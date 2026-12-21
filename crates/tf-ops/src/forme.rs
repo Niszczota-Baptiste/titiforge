@@ -31,8 +31,19 @@
 //! WorldEdit : `//sphere 5` doit donner onze blocs de diamètre, pas dix. Les
 //! constructeurs (`sphere`, `cylindre`, `pyramide`) font l'ajustement une
 //! fois ; construire une variante à la main demande de le faire soi-même.
+//!
+//! ## Et ce qu'aucune formule ne décrit
+//!
+//! La baguette magique, le pinceau, un mur sur une polyligne : `Cases` porte un
+//! [`Ensemble`](crate::ensemble::Ensemble) rangé par sections, dont la
+//! couverture se LIT au lieu de se calculer. Il passe par les mêmes trois
+//! réponses que les autres, donc par le même plan, sans étage de plus.
+
+use std::sync::Arc;
 
 use tf_world::coords::{BBox, BlockPos, SectionPos};
+
+use crate::ensemble::{Bits, Ensemble};
 
 /// Ce qu'une forme fait d'une section entière.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,6 +102,13 @@ pub enum Forme {
         dehors: Box<Forme>,
         dedans: Box<Forme>,
     },
+    /// Un ENSEMBLE de cases quelconque — baguette, pinceau, mur, dalle.
+    ///
+    /// Partagé par `Arc` : la même sélection part au fil moteur, reste à
+    /// l'écran et sert la suivante, et la recopier coûterait 512 octets par
+    /// section à chaque clic. Un ensemble VIDE n'a pas de bornes ; il
+    /// n'accepte alors aucune case, et une opération ne l'écrit nulle part.
+    Cases(Arc<Ensemble>),
 }
 
 impl Forme {
@@ -124,6 +142,11 @@ impl Forme {
             hauteur,
             renversee,
         }
+    }
+
+    /// Un ensemble de cases.
+    pub fn cases(e: Ensemble) -> Forme {
+        Forme::Cases(Arc::new(e))
     }
 
     pub fn pave(b: BBox) -> Forme {
@@ -180,7 +203,9 @@ impl Forme {
     fn retrecie(&self, e: f64) -> Option<Forme> {
         let moins = |v: f64| (v - e).max(0.0);
         Some(match self {
-            Forme::Boite | Forme::Coque { .. } => return None,
+            // Un ensemble ne se rétrécit pas par une formule : sa coque serait
+            // une diffusion, c'est-à-dire `//hollow`, pas une forme.
+            Forme::Boite | Forme::Coque { .. } | Forme::Cases(_) => return None,
             Forme::Pave { min, max } => Forme::Pave {
                 min: [min[0] + e as i32, min[1] + e as i32, min[2] + e as i32],
                 max: [max[0] - e as i32, max[1] - e as i32, max[2] - e as i32],
@@ -289,6 +314,7 @@ impl Forme {
             ),
             // La coque tient dans son extérieur.
             Forme::Coque { dehors, .. } => return dehors.bornes(),
+            Forme::Cases(e) => return e.bornes(),
         })
     }
 
@@ -348,6 +374,18 @@ impl Forme {
             Forme::Coque { dehors, dedans } => {
                 dehors.contient(x, y, z) && !dedans.contient(x, y, z)
             }
+            Forme::Cases(e) => e.contient(BlockPos::new(x, y, z)),
+        }
+    }
+
+    /// Les bits de la section, quand la forme les TIENT — un ensemble de
+    /// cases. L'étage bloc les prend une fois par section partielle au lieu
+    /// de chercher la section dans l'arbre à chaque case.
+    #[inline]
+    pub fn bits_de_section(&self, pos: SectionPos) -> Option<&Bits> {
+        match self {
+            Forme::Cases(e) => e.bits(pos),
+            _ => None,
         }
     }
 
@@ -450,6 +488,7 @@ impl Forme {
                     _ => Couverture::Partielle,
                 }
             }
+            Forme::Cases(e) => e.couverture_boite(lo, hi),
         }
     }
 }

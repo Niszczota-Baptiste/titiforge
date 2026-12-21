@@ -405,23 +405,36 @@ impl Plan {
         // dedans il coûtait 1,88 s par région.
         let tirage = self.motif.tirage();
         let base = [pos.x * 16, pos.y * 16, pos.z * 16];
+        // Un ensemble de cases TIENT déjà la réponse de cette section, bit par
+        // case : on la prend une fois, au lieu de chercher la section dans son
+        // arbre 4 096 fois. Pour toute autre forme c'est `None`, un test
+        // invariant de la boucle.
+        let bits = if BORDE {
+            self.forme.bits_de_section(pos)
+        } else {
+            None
+        };
         let mut n = 0u64;
         for y in zone.y0..=zone.y1 {
             for z in zone.z0..=zone.z1 {
                 for x in zone.x0..=zone.x1 {
+                    let i = (y << 8) | (z << 4) | x;
                     // La forme, quand elle hésite. `borde` est invariant de la
                     // boucle : pour `Forme::Boite` c'est du code mort, et pour
                     // une section entièrement dedans aussi.
-                    if BORDE
-                        && !self.forme.contient(
-                            base[0] + x as i32,
-                            base[1] + y as i32,
-                            base[2] + z as i32,
-                        )
-                    {
-                        continue;
+                    if BORDE {
+                        let dedans = match bits {
+                            Some(b) => b.get(i),
+                            None => self.forme.contient(
+                                base[0] + x as i32,
+                                base[1] + y as i32,
+                                base[2] + z as i32,
+                            ),
+                        };
+                        if !dedans {
+                            continue;
+                        }
                     }
-                    let i = (y << 8) | (z << 4) | x;
                     // **Un indice que la palette ne contient pas ne fait pas
                     // paniquer.** `bits` se DÉDUIT de la longueur de palette :
                     // deux entrées se lisent sur quatre bits, donc seize

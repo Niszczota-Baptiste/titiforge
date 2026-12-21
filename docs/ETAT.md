@@ -21,7 +21,7 @@ n'y valent rien, **les comptes si**.
 
 | | |
 |---|---:|
-| Tests | **1214**, zéro échec |
+| Tests | **1258**, zéro échec |
 | `cargo clippy --all-targets` | propre |
 | Crates finis | tf-nbt · tf-anvil · tf-world · tf-blocks · tf-ops · tf-formats · tf-mesh · tf-assets · tf-render |
 | Crates commencés | **tf-app** — la coque : fenêtre `winit`, interface `egui`, et le même rendu hors écran |
@@ -41,7 +41,7 @@ n'y valent rien, **les comptes si**.
 cargo test --workspace
 ```
 
-1214 tests, répartis par ce qu'ils PROUVENT :
+1258 tests, répartis par ce qu'ils PROUVENT :
 
 | Famille | Tests | Ce qu'elle tient |
 |---|---:|---|
@@ -74,6 +74,9 @@ cargo test --workspace
 | `tf-ops` relief | 10 | la carte de hauteurs, et l'unité qui traverse la frontière |
 | `tf-ops` naturaliser | 11 | la portée `Colonne`, et qu'une colonne n'a qu'UNE surface |
 | `tf-ops` forme | 16 | le verdict par section d'une forme, croisé aux 4 096 cases |
+| `tf-ops` ensemble | 16 | les ENSEMBLES de cases : appartenance, compte, union, différence et intersection contre une référence ; la couverture croisée aux 4 096 cases, et une section pleine À UNE CASE PRÈS qui reste partielle ; les bornes des cases et non des sections ; le contour — arêtes fusionnées, jugées une fois, plafonnées — contre l'énumération brute ; et un plan qui n'écrit que ses cases, relu |
+| `tf-ops` trace | 19 | le PINCEAU, le MUR et la DALLE : chaque pointe suit sa définition case par case, une ligne 3D et une ligne au sol exactes et reliées par les faces, un trait qui relie ses positions mais pas les sauts et ne dépasse jamais son plafond ; l'emprise d'un mur est l'union de ses carrés, étanche en biais ; une dalle est l'intérieur EXACT du polygone plus son contour, et un mur se pose dessus sans fente ; le coût se dit AVANT de construire, et un tracé démesuré est refusé avant de réserver |
+| `tf-ops` baguette | 9 | la BAGUETTE : la diffusion suit une référence lente dans les deux voisinages, une diffusion tronquée garde les cases les plus PROCHES, la question « ce bloc compte-t-il ? » se pose une fois par état ; et de bout en bout sur une copie de travail — le bloc, l'état exact, tout sauf l'air, la portée et la limite qui coupent et le DISENT, et le plancher du monde qui n'est pas une coupure |
 | `tf-ops` creuser | 12 | `//hollow` : le critère est TOPOLOGIQUE, et un coffre vidé ne revient pas en fantôme |
 | `tf-assets` climat | 12 | la couleur d'un biome, DÉRIVÉE : table × température |
 | `tf-assets` pack/textures/rotation/jeu/codex_reel | 70 | parents, uv, atlas, `.jar`, détection d'installation ; et qu'étendre l'atlas par une texture plus GRANDE donne, couche par couche, les pixels d'un bâti direct — plafond compris ; sur le codex RÉEL, que l'eau et la lave n'ont aucun cube qui double leur surface et que leurs textures se trouvent sans repli — et qu'un `TF_PACK` relatif se lit depuis la racine du dépôt, au lieu de faire sauter le test en disant « non défini » ; et, compté sur le vrai pack, ce que le rendu ne pose pas encore — aucune portion de tuile sur un cube plein, 299 blocs à élément penché |

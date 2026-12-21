@@ -209,7 +209,7 @@ contre 11 718 ms pour le moteur JS. Voir `docs/RESULTATS.md`.
 ## Commandes
 
 ```bash
-cargo test            # tous les crates (1214 tests aujourd’hui)
+cargo test            # tous les crates (1258 tests aujourd’hui)
 cargo clippy --all-targets
 cargo fmt
 
@@ -390,6 +390,14 @@ crates/
                la mise à jour PARTOUT (toutes les dimensions) en une entrée
                de journal ; n'écrit que ce qui CHANGE entre deux définitions,
                rogné ; tout ou rien (`defaire_rapport`)
+               ENSEMBLES DE CASES ✅ (`ensemble.rs`, `Forme::Cases`) : une
+               sélection qu'aucune formule ne décrit, rangée par SECTIONS —
+               sa couverture se LIT, donc le cœur garde l'étage palette ;
+               son contour se calcule en arêtes fusionnées, plafonnées
+               BAGUETTE ✅ (`baguette.rs`) : une lecture, puis une diffusion
+               pure ; tronquée ou coupée, elle le DIT
+               PINCEAU, MUR, DALLE ✅ (`trace.rs`) : remplis par RANGÉES, et
+               leur coût se dit AVANT de construire (`Refus`)
   tf-formats/  .schem (Sponge v1–v3) ✅ · .litematic (v4–v7) ✅ · .nbt de
                structure ✅ — entre un fichier et le presse-papiers ; le
                .schematic d'avant 1.13 est refusé et NOMMÉ
@@ -2496,3 +2504,27 @@ propres à ce dépôt.
 - **Un littéral `1.0` passé à `Stroke::new` retombe sur `f32` par défaut**, et
   le compilateur (1.97) annonce que ce sera une erreur. `habit::TRAIT` est une
   constante typée.
+- **Un tirage aléatoire n'approche jamais un cas limite.** Les tests de
+  couverture des ensembles semaient trois mille cases sur des dizaines de
+  sections : aucune section n'était jamais PRESQUE pleine. Deux mutations
+  survivaient donc — « plus de 4 000 cases » pris pour « pleine », une boîte
+  couverte « à une case près » prise pour couverte — et toutes deux font
+  écrire la case qui manque, sans rien qui se voie. Même chose pour le plafond
+  du pinceau : le test le réglait PILE sur le pire cas d'une empreinte, donc
+  une vérification trop lâche (une section au lieu du pire cas) refusait au
+  même instant que la bonne. Une section pleine moins une case, écrite à la
+  main, et un plafond qui n'est pas un multiple du pire cas les ont tuées.
+  Une fixture où deux règles coïncident ne les départage pas — troisième fois
+  dans ce dépôt, après les coffres aux `y` croissants et le `//move` sans
+  chevauchement.
+- **Un chiffre de documentation se CALCULE, il ne s'estime pas.** L'en-tête
+  de `trace.rs` annonçait qu'une sphère de pinceau de rayon 8 fait « 2 109
+  cases mais 289 rangées » : faux des deux côtés, c'est 2 553 et 225. Un test
+  relit maintenant les chiffres de la documentation dans le code.
+- **Ce qu'une forme TIENT ne se recalcule pas par case.** Une sphère calculée
+  case par case et la même sphère tenue en ensemble passent par les mêmes
+  étages — 2 610 sections à l'étage palette, 1 026 à l'étage bloc — mais
+  l'ensemble lit un bit au lieu d'une formule : 32,8 ms contre 60,7 (× 1,85,
+  médiane de trois, `cargo bench -p tf-ops --bench etages -- _sphere_`). Et la
+  lecture des bits n'a rien coûté aux formes calculées : 56,4 ms contre 55,8
+  avant, A/B de deux binaires alternés.

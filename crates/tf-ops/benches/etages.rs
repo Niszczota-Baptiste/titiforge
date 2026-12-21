@@ -13,7 +13,7 @@ use tf_anvil::region::read;
 use tf_anvil::{Interner, Section, StateId};
 use tf_bench::{region, Terrain};
 use tf_ops::plan::{Etage, Plan};
-use tf_ops::{Masque, Motif};
+use tf_ops::{Ensemble, Forme, Masque, Motif};
 use tf_world::coords::{BBox, BlockPos, SectionPos};
 
 fn sections_de(src: &[u8]) -> (Vec<Section>, Interner) {
@@ -152,6 +152,47 @@ fn bench(c: &mut Criterion) {
             BatchSize::LargeInput,
         )
     });
+
+    // L'étage bloc BORDÉ par une forme : une sphère qui se calcule case par
+    // case, puis la même sphère TENUE en ensemble, dont l'étage lit les bits.
+    // Les deux paient leur surface, pas leur volume — le cœur garde l'étage
+    // palette.
+    let sphere = Forme::sphere([256, 128, 256], 200.0);
+    let mut tenue = Ensemble::new();
+    let r: i64 = 200;
+    for dy in -r..=r {
+        for dz in -r..=r {
+            let reste = r * r + r - dy * dy - dz * dz;
+            if reste < 0 {
+                continue;
+            }
+            let w = reste.isqrt() as i32;
+            tenue.inserer_rangee(128 + dy as i32, 256 + dz as i32, 256 - w, 256 + w);
+        }
+    }
+    let par_formule = remplacer.clone().dans(sphere);
+    let par_bits = remplacer.clone().dans(Forme::cases(tenue));
+    for (nom, p) in [
+        ("sphère (formule)", &par_formule),
+        ("sphère (ensemble)", &par_bits),
+    ] {
+        let [rien, section, palette, bloc] = compte_etages(p, &sections, &sel);
+        println!(
+            "{nom:32} rien {rien:5} · section {section:5} · palette {palette:5} · bloc {bloc:5}"
+        );
+    }
+    for (nom, plan) in [
+        ("7_sphere_formule", &par_formule),
+        ("8_sphere_ensemble", &par_bits),
+    ] {
+        g.bench_function(nom, |b| {
+            b.iter_batched_ref(
+                || sections.clone(),
+                |secs| black_box(joue(plan, secs, &sel)),
+                BatchSize::LargeInput,
+            )
+        });
+    }
 
     g.finish();
 }

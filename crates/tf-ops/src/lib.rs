@@ -13,12 +13,14 @@
 
 #![forbid(unsafe_code)]
 
+pub mod baguette;
 pub mod biome;
 pub mod catalogue;
 pub mod colonnes;
 pub mod composant;
 pub mod creuser;
 pub mod edition;
+pub mod ensemble;
 pub mod executer;
 pub mod forme;
 pub mod hash;
@@ -30,7 +32,9 @@ pub mod plan;
 pub mod poi;
 pub mod presse;
 pub mod relief;
+pub mod trace;
 
+pub use baguette::{baguette, diffuser, Critere, Diffusion, Reglage, Voisinage};
 pub use biome::PoserBiome;
 pub use catalogue::{
     chercher, construire, descripteur, normaliser, Composee, Cout, Defaut, Descripteur, Param,
@@ -39,6 +43,7 @@ pub use catalogue::{
 pub use colonnes::{Colonnes, Portee};
 pub use creuser::{creuser, extrait_creuse, Creux};
 pub use edition::{deplacer, empiler, Pas};
+pub use ensemble::Ensemble;
 pub use executer::{executer, CompteRendu, Options, Regle};
 pub use forme::{Couverture, Forme, Volume};
 pub use hash::hash3;
@@ -49,3 +54,4 @@ pub use naturaliser::Naturaliser;
 pub use plan::{Etage, Operation, Plan, Rapport};
 pub use presse::{Collage, Presse, TransfoBoite, Transforme};
 pub use relief::{relever, Carte, Lissage, SANS_SOL};
+pub use trace::{dalle, mur, pinceau, Pointe, Refus, Trace, Trait};
