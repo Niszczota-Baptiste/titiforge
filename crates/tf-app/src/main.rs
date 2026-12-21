@@ -62,14 +62,16 @@ fn main() {
                 }
             }
             "--capture" => capture = args.next(),
-            // Le thème de l'interface : « nuit » (le site) ou « graphite »
-            // (Apple).
+            // Le thème de l'interface : « graphite » (Apple, par défaut) ou
+            // « nuit » (le site). Un mot inconnu se DIT et garde le défaut.
             "--theme" => {
-                if let Some(t) = args.next() {
-                    theme = match t.to_lowercase().as_str() {
-                        "graphite" | "apple" => tf_app::habit::Theme::Graphite,
-                        _ => tf_app::habit::Theme::Nuit,
-                    };
+                let t = args.next().unwrap_or_default();
+                match tf_app::habit::Theme::depuis_nom(&t) {
+                    Some(choisi) => theme = choisi,
+                    None => eprintln!(
+                        "thème inconnu : « {t} » — « graphite » ou « nuit » ; je garde {}",
+                        theme.nom()
+                    ),
                 }
             }
             // La capture montre l'ACCUEIL par-dessus la scène : c'est ce qui
@@ -462,60 +464,26 @@ fn capturer(
     etat.relever_vise(&camera, aspect, Some(ndc), 256.0, &m.solide());
     etat.nommer_vise(|c| m.etat_en(c.x, c.y, c.z));
 
-    // Le quadrillage suit le JOUEUR, pas le build : c'est autour de lui qu'on
-    // veut voir le découpage.
-    let oeil = tf_world::coords::BlockPos::new(
-        camera.oeil[0] as i32,
-        camera.oeil[1] as i32,
-        camera.oeil[2] as i32,
-    );
-    let y = m.hauteurs_du_decoupage(etat.plan.hauteur());
-    let mut lignes = match etat.plan_a_dessiner(&camera) {
-        Some((h, centre)) => scene::grille_du_plan(h, centre),
-        None => tf_render::Lignes::new(),
-    };
-    let plan = lignes.len();
-    lignes
-        .sommets
-        .extend(scene::quadrillage(&etat.quadrillage, oeil, y).sommets);
-    let quadrillage = lignes.len();
-    lignes
-        .sommets
-        .extend(scene::contour_selection(&etat.selection).sommets);
-    let selection = lignes.len() - quadrillage;
-    let visee = etat.instance_visee().map(|i| i.id);
-    lignes.sommets.extend(
-        scene::contours_composants(&etat.composants.projet, etat.composant_choisi, visee).sommets,
-    );
-    let composants_vus = lignes.len() - quadrillage - selection;
-    let arrivee = etat.contour_d_arrivee();
-    lignes
-        .sommets
-        .extend(scene::contour_d_arrivee(arrivee).sommets);
-    let avant_vise = lignes.len();
-    lignes
-        .sommets
-        .extend(scene::contour_vise(etat.vise.case).sommets);
-    println!(
-        "calque : {plan} segment(s) du plan de référence, {} de découpage, \
-         {selection} de sélection, {composants_vus} d'instances de composants, \
-         {} d'arrivée, {} du bloc visé",
-        quadrillage - plan,
-        avant_vise - quadrillage - selection - composants_vus,
-        lignes.len() - avant_vise
-    );
+    // **Le même calque que la fenêtre**, par la même fonction : une liste
+    // recopiée ici finissait par dessiner autre chose que ce que l'on voit.
+    let calque = scene::calque(&etat, &camera, m);
+    let couches: Vec<String> = calque
+        .couches
+        .iter()
+        .map(|(nom, n)| format!("{n} {nom}"))
+        .collect();
+    println!("calque (segments) : {}", couches.join(", "));
     if let Some(c) = etat.vise.case {
         println!("  sous le curseur : {}, {}, {}", c.x, c.y, c.z);
     }
-    if let Some(b) = arrivee {
+    if let Some(b) = etat.contour_d_arrivee() {
         println!("  arrivée : {:?} → {:?}", b.min, b.max);
     }
-    if selection > 0 {
-        let v = &lignes.sommets[quadrillage * 2];
-        println!("  premier sommet de sélection : {:?}", v.position);
+    if let Some(v) = calque.premier_sommet("sélection") {
+        println!("  premier sommet de sélection : {v:?}");
         println!("  oeil : {:?} · cible : {:?}", camera.oeil, camera.cible);
     }
-    sc.poser_lignes(&lignes);
+    sc.poser_lignes(&calque.lignes);
 
     let (pixels, compte) = sc.rendre(&cible, &camera);
     println!(

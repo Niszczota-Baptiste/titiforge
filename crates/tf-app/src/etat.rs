@@ -9,9 +9,19 @@
 //! que derrière un serveur graphique ne se teste pas, et ce dépôt a déjà
 //! tranché la question pour le rendu.
 
+use std::sync::Arc;
+
 use tf_ops::catalogue::{self, Descripteur, Params, Saisie, Valeur};
+use tf_ops::ensemble::Arete;
+use tf_ops::{Ensemble, Forme};
 use tf_render::controles::{Mode, Vue};
-use tf_world::coords::BlockPos;
+use tf_world::coords::{BBox, BlockPos, Height};
+
+use crate::gestes::{
+    self, Action, Barre, But, Clic, Combinaison, Niveaux, OutilSelection, Pinceau, Polyligne,
+    ReglageDalle, ReglageMur, Touche, TraitEnCours,
+};
+use crate::moteur::Commande;
 use tf_world::decoupe::Niveau;
 use tf_world::inference::{accrocher, Accroche, Raison, TOLERANCE};
 use tf_world::selection::{glissement, tranche, Direction, Selection};
@@ -92,6 +102,10 @@ pub struct SousLeCurseur {
     /// sélectionne comme le dessus d'un sol, mais qu'on ne casse ni ne
     /// nomme.
     pub sur_le_plan: bool,
+    /// La colonne `(x, z)` où le rayon coupe le PLAN de référence, qu'il y
+    /// ait un bloc devant ou non : c'est là que le mur et la dalle posent
+    /// leurs points. Revit dessine sur le niveau, pas sur ce qui le cache.
+    pub au_niveau: Option<[i32; 2]>,
 }
 
 /// **L'atelier : l'opération choisie et ses paramètres.**
@@ -207,6 +221,23 @@ impl Atelier {
             }
         }
 
+        // **Une sélection en cases ne sert qu'aux opérations qui prennent une
+        // forme.** Les autres — `//move`, `//stack` — travaillent sur la
+        // BOÎTE : le taire ferait « déplacer » ces cases avec tout ce qui les
+        // entoure.
+        if let Some(n) = s.cases {
+            if d.cout.forme {
+                out.push(Note::Info(format!(
+                    "forme libre : ne touche que les {n} cases sélectionnées"
+                )));
+            } else {
+                out.push(Note::Attention(format!(
+                    "travaille sur la BOÎTE englobante ({} blocs), pas sur les {n} cases",
+                    s.volume
+                )));
+            }
+        }
+
         if d.cout.colonne {
             out.push(Note::Info(
                 "lit la COLONNE entière : ni étage section ni étage palette".into(),
@@ -280,16 +311,32 @@ pub enum Outil {
     Composant,
     /// Coller le PRESSE-PAPIERS — un fichier importé, ou la sélection copiée.
     Coller,
+    /// Le pinceau d'Axiom : change la MATIÈRE de ce qui est bâti sous lui,
+    /// jamais sa forme — l'air reste de l'air.
+    Peindre,
+    /// Le mur de Revit : une polyligne cliquée sur le niveau, une hauteur, une
+    /// épaisseur.
+    Mur,
+    /// La dalle de Revit : un polygone cliqué sur le niveau.
+    Dalle,
 }
 
 impl Outil {
-    pub const TOUS: [Outil; 5] = [
+    pub const TOUS: [Outil; 8] = [
         Outil::Tirer,
         Outil::Poser,
         Outil::Casser,
+        Outil::Peindre,
+        Outil::Mur,
+        Outil::Dalle,
         Outil::Composant,
         Outil::Coller,
     ];
+
+    /// Un outil de TRACÉ : ses clics posent des points sur le niveau.
+    pub const fn trace(self) -> bool {
+        matches!(self, Outil::Mur | Outil::Dalle)
+    }
 
     pub const fn nom(self) -> &'static str {
         match self {
@@ -298,6 +345,9 @@ impl Outil {
             Outil::Casser => "Casser",
             Outil::Composant => "Composant",
             Outil::Coller => "Coller",
+            Outil::Peindre => "Peindre",
+            Outil::Mur => "Mur",
+            Outil::Dalle => "Dalle",
         }
     }
 
@@ -314,6 +364,15 @@ impl Outil {
             }
             Outil::Coller => {
                 "gauche : coller le presse-papiers · droit : le tourner d'un quart de tour"
+            }
+            Outil::Peindre => {
+                "gauche : peindre ce qui est bâti du bloc en main · droit : l'effacer"
+            }
+            Outil::Mur => {
+                "gauche : un point (le premier ferme, le dernier finit) · droit : retirer un point"
+            }
+            Outil::Dalle => {
+                "gauche : un sommet (le premier ou le dernier pose la dalle) · droit : retirer un sommet"
             }
         }
     }
@@ -696,6 +755,56 @@ pub struct Etat {
     pub presse: crate::moteur::PressePapiers,
     /// Le panneau des échanges.
     pub echanges: Echanges,
+    /// Ce que gauche et droit font en Édition.
+    pub outil_selection: OutilSelection,
+    /// **La sélection en CASES**, quand aucune boîte ne la décrit — la
+    /// baguette, le pinceau, une combinaison. `selection` porte alors ses
+    /// BORNES : tout ce qui ne sait lire qu'une boîte (exporter, copier, le
+    /// résumé des coins) continue de lire quelque chose de juste.
+    pub cases: Option<Arc<Ensemble>>,
+    /// Son contour, calculé UNE fois quand elle change — jamais par image.
+    /// `None` alors que `cases` est posé : trop détaillé, la vue dessine la
+    /// boîte englobante.
+    pub contour_cases: Option<Arc<Vec<Arete>>>,
+    /// Les réglages de la baguette.
+    pub reglage_baguette: tf_ops::Reglage,
+    /// Le pinceau — celui de la sélection et celui qui peint.
+    pub pinceau: Pinceau,
+    /// Le trait en cours, s'il y en a un.
+    pub trait_en_cours: Option<TraitEnCours>,
+    /// La polyligne en cours du mur ou de la dalle.
+    pub polyligne: Polyligne,
+    pub mur: ReglageMur,
+    pub dalle: ReglageDalle,
+    /// Les niveaux nommés : des hauteurs du PLAN de référence qu'on retrouve
+    /// d'un clic. Le plan reste la seule hauteur en service.
+    pub niveaux: Niveaux,
+    /// La barre de blocs. Sa case active porte le bloc en main.
+    pub barre: Barre,
+    /// La longueur tapée pendant un tracé.
+    pub saisie: gestes::Saisie,
+    /// L'historique, tel que le fil l'a publié.
+    pub historique: crate::moteur::Historique,
+}
+
+/// Les arêtes au-delà desquelles le contour d'une sélection en cases se
+/// rabat sur sa boîte. Soixante mille segments, c'est 1,9 Mo de sommets par
+/// image — au-delà, un contour ne se lit plus de toute façon.
+pub const ARETES_SELECTION: usize = 60_000;
+
+/// Le premier `DataVersion` dont le monde descend à −64 (21w37a, la
+/// première capture de 1.18). Avant, le monde va de 0 à 255.
+pub const DV_HAUTEUR_MODERNE: i32 = 2834;
+
+/// Ce qu'une touche a produit, pour la coque.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reaction {
+    /// Rien : la touche n'est pas un raccourci — elle peut servir au vol.
+    Rien,
+    /// La touche a été prise.
+    Prise,
+    /// Échap sans rien à abandonner : quitter.
+    Quitter,
 }
 
 /// La face que `viser` rend, dite dans le vocabulaire de la sélection.
@@ -749,6 +858,19 @@ impl Etat {
             orientation: None,
             presse: crate::moteur::PressePapiers::default(),
             echanges: Echanges::default(),
+            outil_selection: OutilSelection::default(),
+            cases: None,
+            contour_cases: None,
+            reglage_baguette: tf_ops::Reglage::default(),
+            pinceau: Pinceau::default(),
+            trait_en_cours: None,
+            polyligne: Polyligne::default(),
+            mur: ReglageMur::default(),
+            dalle: ReglageDalle::default(),
+            niveaux: Niveaux::default(),
+            barre: Barre::default(),
+            saisie: gestes::Saisie::default(),
+            historique: crate::moteur::Historique::default(),
         }
     }
 
@@ -780,6 +902,14 @@ impl Etat {
         // allumé d'un monde vide viserait le ciel d'un monde de terrain.
         self.plan = PlanDeReference::default();
         self.monde_vide = false;
+        // Des cases et des tracés de l'ancien monde désigneraient, dans le
+        // nouveau, des blocs qu'on n'a jamais regardés.
+        self.cases = None;
+        self.contour_cases = None;
+        self.trait_en_cours = None;
+        self.polyligne = Polyligne::default();
+        self.saisie = gestes::Saisie::default();
+        self.historique = crate::moteur::Historique::default();
     }
 
     /// **Un monde vient de s'ouvrir** : les dossiers d'échange par défaut
@@ -1189,6 +1319,15 @@ impl Etat {
     ) {
         let Some(ndc) = curseur else { return };
         let d = tf_render::viser::rayon_ecran(camera, ndc, aspect);
+        // Le niveau d'abord, et quoi qu'il y ait devant : un tracé se pose
+        // SUR le plan, même derrière un mur qui le cache à moitié. Plan
+        // éteint, rien : un tracé posé sur une hauteur qu'on ne voit pas
+        // tomberait là où personne ne l'attend.
+        let au_niveau = self
+            .plan
+            .hauteur()
+            .and_then(|h| tf_render::viser::viser_plan(camera.oeil, d, portee, h))
+            .map(|t| [t.case[0], t.case[2]]);
         // Un bloc réel d'abord ; le plan de référence seulement si le rayon
         // n'en a touché aucun.
         let bloc = tf_render::viser::viser(camera.oeil, d, portee, solide);
@@ -1199,7 +1338,10 @@ impl Etat {
                 .and_then(|h| tf_render::viser::viser_plan(camera.oeil, d, portee, h))
         });
         let Some(t) = touche else {
-            self.vise = SousLeCurseur::default();
+            self.vise = SousLeCurseur {
+                au_niveau,
+                ..SousLeCurseur::default()
+            };
             return;
         };
         let case = BlockPos::new(t.case[0], t.case[1], t.case[2]);
@@ -1225,6 +1367,7 @@ impl Etat {
             pose,
             accroche,
             sur_le_plan,
+            au_niveau,
         };
     }
 
@@ -1247,6 +1390,11 @@ impl Etat {
         let Some(c) = self.vise.case else {
             return false;
         };
+        // Un coin pose une BOÎTE : la sélection en cases, s'il y en avait
+        // une, s'en va — garder ses cases sous une boîte qui a bougé ferait
+        // opérer sur ce qu'on ne voit plus.
+        self.cases = None;
+        self.contour_cases = None;
         if premier {
             self.selection.poser_coin1(c);
         } else {
@@ -1282,6 +1430,14 @@ impl Etat {
     /// pas démarrer un geste fantôme qui déplacera la sélection au premier
     /// mouvement de souris.
     pub fn attraper(&mut self, camera: &tf_render::Camera, aspect: f32, curseur: [f32; 2]) -> bool {
+        // Le pousser-tirer tire la face d'une BOÎTE. Tirer la boîte englobante
+        // d'une sélection en cases écrirait une dalle là où la forme n'a rien.
+        if self.cases.is_some() {
+            self.message = "le pousser-tirer tire une BOÎTE — la sélection est une forme libre \
+                            (Ctrl+D pour repartir d'une boîte)"
+                .into();
+            return false;
+        }
         let d = tf_render::viser::rayon_ecran(camera, curseur, aspect);
         let Some((face, t)) = self.selection.face_visee(camera.oeil, d) else {
             return false;
@@ -1443,6 +1599,16 @@ impl Etat {
             self.armer_pipette(false);
             return true;
         }
+        if self.trait_en_cours.take().is_some() {
+            self.message = "trait abandonné".into();
+            return true;
+        }
+        if !self.polyligne.points.is_empty() || !self.saisie.vide() {
+            self.polyligne = Polyligne::default();
+            self.saisie = gestes::Saisie::default();
+            self.message = "tracé abandonné".into();
+            return true;
+        }
         let Some(t) = self.tirage.take() else {
             return false;
         };
@@ -1468,11 +1634,7 @@ impl Etat {
             // Une opération qui n'accepte pas de forme n'en reçoit pas : le
             // catalogue le DIT (`cout.forme`), et lui en passer une quand
             // même ferait `//move` déplacer une sphère de son contenu.
-            forme: if d.cout.forme {
-                self.volume.forme(&sel, self.creux)
-            } else {
-                tf_ops::Forme::Boite
-            },
+            forme: self.forme_de_la_selection(&sel, d.cout.forme),
             compter: self.compter,
             seed: self.seed,
         })
@@ -1527,6 +1689,531 @@ impl Etat {
         })
     }
 
+    // ── la sélection en cases ───────────────────────────────────────────────
+
+    /// **La forme qu'une opération reçoit** : les CASES si la sélection en
+    /// est, sinon le volume choisi — et la seule boîte pour une opération qui
+    /// ne prend pas de forme (`cout.forme`) : lui en passer une ferait
+    /// `//move` déplacer une sphère de son contenu.
+    pub fn forme_de_la_selection(&self, sel: &BBox, accepte: bool) -> Forme {
+        if !accepte {
+            return Forme::Boite;
+        }
+        match &self.cases {
+            Some(e) => Forme::Cases(e.clone()),
+            None => self.volume.forme(sel, self.creux),
+        }
+    }
+
+    /// **La sélection devient ces cases.** Vide, il n'y a plus de sélection.
+    ///
+    /// Une forme qui remplit EXACTEMENT sa boîte redevient une boîte : elle
+    /// en a tous les gestes (le pousser-tirer, les coins), et rien ne la
+    /// distinguerait à l'écran d'une boîte qui ne se laisse pas tirer.
+    pub fn poser_cases(&mut self, e: Option<Ensemble>) {
+        self.tirage = None;
+        let Some((e, b)) = e.and_then(|e| e.bornes().map(|b| (e, b))) else {
+            self.cases = None;
+            self.contour_cases = None;
+            self.selection.vider();
+            return;
+        };
+        if u128::from(e.len()) == b.volume() {
+            self.cases = None;
+            self.contour_cases = None;
+        } else {
+            self.contour_cases = e.aretes(ARETES_SELECTION).map(Arc::new);
+            self.cases = Some(Arc::new(e));
+        }
+        self.selection.poser_coin1(b.min);
+        self.selection.poser_coin2(b.max);
+    }
+
+    /// **Combine des cases neuves à la sélection**, selon la règle de tous
+    /// les logiciels de dessin.
+    ///
+    /// Une sélection en BOÎTE se combine aussi — on l'agrandit d'une
+    /// baguette, on y creuse au pinceau — tant qu'elle tient dans le plafond
+    /// commun. Au-delà, on refuse en le disant : matérialiser une région
+    /// entière pour lui ajouter trois blocs figerait la fenêtre.
+    ///
+    /// Rend faux sur ce refus, que le message explique : l'appelant ne doit
+    /// pas l'écraser par un compte qui laisserait croire que ça a marché.
+    pub fn combiner(&mut self, neuf: Ensemble, c: Combinaison) -> bool {
+        let avant = match (&self.cases, self.selection.boite()) {
+            (Some(e), _) => Some(Ensemble::clone(e)),
+            (None, Some(b)) if c != Combinaison::Remplacer => match gestes::boite_en_cases(&b) {
+                Some(e) => Some(e),
+                None => {
+                    self.message = "la sélection en boîte est trop grande pour se combiner à \
+                                    des cases — la réduire, ou repartir d'un clic sans Ctrl"
+                        .into();
+                    return false;
+                }
+            },
+            _ => None,
+        };
+        self.poser_cases(c.appliquer(avant.as_ref(), neuf));
+        true
+    }
+
+    /// **Le fil a rendu une sélection** — la baguette.
+    pub fn recevoir_selection(&mut self, cases: Ensemble, c: Combinaison, texte: &str) {
+        if !self.combiner(cases, c) {
+            return;
+        }
+        let total = match (&self.cases, self.selection.boite()) {
+            (Some(e), _) => format!("{} case(s) sélectionnée(s)", e.len()),
+            (None, Some(b)) => format!("{} case(s) sélectionnée(s), en boîte", b.volume()),
+            (None, None) => "plus rien de sélectionné".into(),
+        };
+        self.message = format!("baguette ({}) : {texte} · {total}", c.nom());
+    }
+
+    /// La hauteur du monde ouvert, d'après son `DataVersion` — 1.18.2 quand
+    /// il ne le dit pas, la version que ce projet sert d'abord.
+    pub fn hauteur_du_monde(&self) -> Height {
+        match self.echanges.version_monde {
+            Some(v) if v < DV_HAUTEUR_MODERNE => Height::ANCIENNE,
+            _ => Height::MODERNE,
+        }
+    }
+
+    /// **Le clic de baguette**, sur le bloc visé. Le plan de référence n'est
+    /// pas un bloc : la baguette prend ce qui est BÂTI.
+    pub fn demande_baguette(&mut self, c: Combinaison) -> Option<Commande> {
+        let Some(depart) = self.vise.case.filter(|_| !self.vise.sur_le_plan) else {
+            self.message = "baguette : aucun bloc sous le curseur".into();
+            return None;
+        };
+        Some(Commande::Baguette {
+            depart,
+            reglage: self.reglage_baguette,
+            hauteur: self.hauteur_du_monde(),
+            combinaison: c,
+        })
+    }
+
+    /// La combinaison d'un trait de SÉLECTION : gauche ajoute à une sélection
+    /// déjà peinte et remplace une boîte — une boîte n'a pas été peinte, et
+    /// la compléter au pinceau surprendrait —, Ctrl force l'ajout, droit
+    /// retire.
+    pub fn combinaison_du_pinceau(&self, ctrl: bool, droit: bool) -> Combinaison {
+        if droit {
+            Combinaison::Retirer
+        } else if ctrl || self.cases.is_some() {
+            Combinaison::Ajouter
+        } else {
+            Combinaison::Remplacer
+        }
+    }
+
+    // ── les traits de pinceau ───────────────────────────────────────────────
+
+    /// **Commence un trait** sur la case visée. Rend faux quand rien n'est
+    /// visé — un clic dans le ciel ne commence pas un trait fantôme.
+    ///
+    /// Peindre ne commence pas sur le plan de référence : il n'y a rien de
+    /// bâti à repeindre, et le trait n'écrirait rien.
+    pub fn commencer_trait(&mut self, but: But, droit: bool) -> bool {
+        if self.trait_en_cours.is_some() {
+            return false;
+        }
+        let peinture = matches!(but, But::Peinture { .. });
+        let Some(c) = self.vise.case else {
+            return false;
+        };
+        if peinture && self.vise.sur_le_plan {
+            self.message = "le pinceau peint ce qui est bâti — rien sous le curseur".into();
+            return false;
+        }
+        let mut t = TraitEnCours::new(self.pinceau, but, droit);
+        t.trait_.ajouter(c);
+        t.rafraichir_apercu();
+        self.trait_en_cours = Some(t);
+        true
+    }
+
+    /// **Prolonge le trait** jusqu'à la case visée — appelé à chaque image,
+    /// après `relever_vise`. Le trait RELIE les positions : la souris n'en
+    /// envoie qu'une poignée par seconde, et un pinceau qui n'interpole pas
+    /// est un tampon.
+    pub fn prolonger_trait(&mut self) {
+        let Some(t) = &mut self.trait_en_cours else {
+            return;
+        };
+        let Some(c) = self.vise.case else { return };
+        if matches!(t.but, But::Peinture { .. }) && self.vise.sur_le_plan {
+            return;
+        }
+        let plein = t.trait_.plein();
+        t.trait_.ajouter(c);
+        t.rafraichir_apercu();
+        if t.trait_.plein() && !plein {
+            self.message =
+                "trait plein : le plafond de mémoire est atteint — lâcher, puis repartir".into();
+        }
+    }
+
+    /// **Lâche le trait** du bouton `droit` (ou gauche) : une sélection se
+    /// combine sur place, une peinture part au moteur — UNE opération pour
+    /// tout le trait, donc un seul Ctrl+Z pour le défaire.
+    pub fn finir_trait(&mut self, droit: bool) -> Option<Commande> {
+        if !self
+            .trait_en_cours
+            .as_ref()
+            .is_some_and(|t| t.droit == droit)
+        {
+            return None;
+        }
+        let t = self.trait_en_cours.take()?;
+        let cases = t.trait_.fin();
+        match t.but {
+            But::Selection(c) => {
+                let n = cases.len();
+                if self.combiner(cases, c) {
+                    self.message = format!("pinceau ({}) : {n} case(s)", c.nom());
+                }
+                None
+            }
+            But::Peinture { bloc } => {
+                let sel = cases.bornes()?;
+                let mut params = Params::new();
+                params.poser("bloc", Valeur::Texte(bloc));
+                Some(Commande::Appliquer {
+                    op: "peindre",
+                    params,
+                    sel,
+                    forme: Forme::cases(cases),
+                    compter: self.compter,
+                    seed: self.seed,
+                })
+            }
+        }
+    }
+
+    // ── les tracés : mur et dalle ───────────────────────────────────────────
+
+    /// Prend un outil. Un outil de TRACÉ allume le plan de référence : c'est
+    /// sur lui qu'on clique, et le voir quadrillé dit où le mur ira.
+    pub fn choisir_outil(&mut self, o: Outil) {
+        if self.outil != o {
+            self.polyligne = Polyligne::default();
+            self.saisie = gestes::Saisie::default();
+            self.trait_en_cours = None;
+        }
+        self.outil = o;
+        if o.trace() {
+            self.plan.actif = true;
+        }
+    }
+
+    /// Le point qu'un clic de tracé poserait : la colonne visée SUR le plan,
+    /// couchée sur un axe si elle en est assez proche.
+    pub fn point_de_trace(&self) -> Option<[i32; 2]> {
+        let v = self.vise.au_niveau?;
+        Some(self.polyligne.suivant(v))
+    }
+
+    /// **Un clic de tracé.** Rend la commande quand le clic FINIT le tracé —
+    /// sur le premier point (fermé) ou sur le dernier (ouvert).
+    pub fn cliquer_trace(&mut self) -> Option<Commande> {
+        let Some(p) = self.point_de_trace() else {
+            self.message = if self.plan.actif {
+                "le plan de référence n'est pas sous le curseur".into()
+            } else {
+                "un tracé se pose sur le plan de référence : l'allumer (rail, en bas)".into()
+            };
+            return None;
+        };
+        self.poser_point(p)
+    }
+
+    fn poser_point(&mut self, p: [i32; 2]) -> Option<Commande> {
+        match self.polyligne.cliquer(p) {
+            Clic::Ajoute => {
+                self.message = format!(
+                    "point {} : x {}, z {} — Entrée pour finir, un chiffre pour une longueur",
+                    self.polyligne.points.len(),
+                    p[0],
+                    p[1]
+                );
+                None
+            }
+            Clic::Ferme => self.finir_trace(true),
+            Clic::Finit => self.finir_trace(false),
+        }
+    }
+
+    /// **La longueur tapée** : le point suivant, à tant de blocs du dernier,
+    /// dans la direction que montre la souris.
+    pub fn appliquer_longueur(&mut self) -> Option<Commande> {
+        let Some(l) = self.saisie.valeur() else {
+            self.message = "une longueur se compte en blocs, à partir de 1".into();
+            self.saisie = gestes::Saisie::default();
+            return None;
+        };
+        let &dernier = self.polyligne.points.last()?;
+        let Some(vers) = self.vise.au_niveau else {
+            self.message = "montrer la DIRECTION avec la souris, sur le plan".into();
+            return None;
+        };
+        let Some(p) = gestes::a_distance(dernier, vers, l) else {
+            self.message = "la souris est sur le dernier point : aucune direction".into();
+            return None;
+        };
+        self.saisie = gestes::Saisie::default();
+        // Un segment d'un bloc est le dernier point lui-même : le reposer
+        // FINIRAIT le tracé, ce qu'une longueur tapée ne veut pas dire.
+        if p == dernier {
+            self.message = "un segment d'un bloc est le point lui-même — rien d'ajouté".into();
+            return None;
+        }
+        self.poser_point(p)
+    }
+
+    /// **Le tracé part** : le mur ou la dalle, en cases, posé du bloc en main.
+    ///
+    /// Le coût se dit AVANT de construire (`Refus`) — une faute de frappe dans
+    /// une longueur ne fige pas la fenêtre. Refusé, le tracé RESTE : on
+    /// corrige le dernier point au lieu de tout recliquer.
+    pub fn finir_trace(&mut self, ferme: bool) -> Option<Commande> {
+        if self.polyligne.points.is_empty() {
+            return None;
+        }
+        let h = self.hauteur_du_monde();
+        let y = self.plan.y.clamp(PLAN_Y.0, PLAN_Y.1);
+        let r = match self.outil {
+            Outil::Mur => {
+                // Le mur commence SUR le plan et s'arrête au plafond du monde.
+                let place = (h.max_y as i64 - y as i64 + 1).max(0) as u32;
+                let hauteur = self.mur.hauteur.min(place);
+                if hauteur == 0 {
+                    self.message = format!("le plan est au plafond du monde (y = {y})");
+                    return None;
+                }
+                tf_ops::trace::mur(
+                    &self.polyligne.points,
+                    ferme,
+                    y,
+                    hauteur,
+                    self.mur.epaisseur,
+                )
+            }
+            Outil::Dalle => {
+                let place = (y as i64 - h.min_y as i64).max(0) as u32;
+                let epaisseur = self.dalle.epaisseur.min(place);
+                if epaisseur == 0 {
+                    self.message = format!("le plan est au fond du monde (y = {y})");
+                    return None;
+                }
+                tf_ops::trace::dalle(&self.polyligne.points, y - 1, epaisseur)
+            }
+            _ => return None,
+        };
+        let t = match r {
+            Ok(t) => t,
+            Err(e) => {
+                self.message = e.to_string();
+                return None;
+            }
+        };
+        let Some(sel) = t.bornes() else {
+            self.message = "tracé vide".into();
+            return None;
+        };
+        self.polyligne = Polyligne::default();
+        self.saisie = gestes::Saisie::default();
+        let mut params = Params::new();
+        params.poser("bloc", Valeur::Texte(self.bloc_tirage.clone()));
+        Some(Commande::Appliquer {
+            op: "poser",
+            params,
+            sel,
+            forme: Forme::cases(t.construire()),
+            compter: self.compter,
+            seed: self.seed,
+        })
+    }
+
+    /// Le clic droit d'un tracé : le dernier point s'en va.
+    pub fn retirer_point(&mut self) -> bool {
+        if self.polyligne.points.pop().is_none() {
+            return false;
+        }
+        self.message = format!("{} point(s)", self.polyligne.points.len());
+        true
+    }
+
+    // ── les niveaux ─────────────────────────────────────────────────────────
+
+    /// **Va au niveau `i`** : le plan de référence prend sa hauteur, et
+    /// s'allume. Le plan reste la SEULE hauteur en service — un niveau en est
+    /// un repère nommé, pas une seconde valeur qui divergerait.
+    pub fn activer_niveau(&mut self, i: usize) {
+        let Some(n) = self.niveaux.liste.get(i) else {
+            return;
+        };
+        let y = n.y.clamp(PLAN_Y.0, PLAN_Y.1);
+        self.message = format!("{} : y = {y}", n.nom);
+        self.niveaux.actif = i;
+        self.plan = PlanDeReference { actif: true, y };
+    }
+
+    /// **Change la hauteur du niveau `i`.** S'il porte le plan, le plan le
+    /// suit : un niveau et le plan qui divergeraient en silence diraient deux
+    /// hauteurs pour la même chose.
+    pub fn regler_niveau(&mut self, i: usize, y: i32) {
+        let portait = self.niveau_du_plan() == Some(i);
+        let Some(n) = self.niveaux.liste.get_mut(i) else {
+            return;
+        };
+        n.y = y.clamp(PLAN_Y.0, PLAN_Y.1);
+        if portait {
+            self.plan.y = n.y;
+        }
+    }
+
+    /// Le niveau dont la hauteur est celle du plan, s'il y en a un.
+    pub fn niveau_du_plan(&self) -> Option<usize> {
+        self.niveaux.liste.iter().position(|n| n.y == self.plan.y)
+    }
+
+    // ── la barre de blocs ───────────────────────────────────────────────────
+
+    /// Met en main la case `i` de la barre.
+    pub fn choisir_case(&mut self, i: usize) {
+        let Some(b) = self.barre.cases.get(i) else {
+            return;
+        };
+        self.barre.active = i;
+        self.bloc_tirage = b.clone();
+        self.message = format!("en main : {}", self.bloc_tirage);
+    }
+
+    /// **La case active retient le bloc en main**, d'où qu'il vienne — la
+    /// pipette, un champ tapé, une proposition. Appelé à chaque image : une
+    /// comparaison de chaînes, une copie seulement quand il a changé.
+    pub fn retenir_en_main(&mut self) {
+        let a = self.barre.active.min(self.barre.cases.len() - 1);
+        if self.barre.cases[a] != self.bloc_tirage {
+            self.barre.cases[a] = self.bloc_tirage.clone();
+        }
+    }
+
+    // ── l'historique ────────────────────────────────────────────────────────
+
+    /// **Le fil a publié l'historique.** Rien n'est recopié quand sa version
+    /// n'a pas bougé.
+    pub fn suivre_historique(&mut self, h: crate::moteur::Historique) {
+        if h.version != self.historique.version {
+            self.historique = h;
+        }
+    }
+
+    /// Remonter l'historique jusqu'à juste après l'entrée `apres` — avant la
+    /// première quand `None`.
+    pub fn demande_remonter(&self, apres: Option<u64>) -> Commande {
+        Commande::Remonter { apres }
+    }
+
+    // ── le clavier ──────────────────────────────────────────────────────────
+
+    /// **Une touche.** Pendant un tracé, les chiffres sont une LONGUEUR et
+    /// Retour arrière les efface ; ailleurs, la table des raccourcis décide.
+    pub fn touche(&mut self, t: Touche, ctrl: bool, repete: bool) -> Reaction {
+        let trace = self.mode == Mode::Conception
+            && self.outil.trace()
+            && !self.polyligne.points.is_empty();
+        if trace && !ctrl {
+            match t {
+                Touche::Chiffre(c) => {
+                    if !self.saisie.chiffre(c) {
+                        self.message = format!("longueur plafonnée à {} blocs", gestes::SAISIE_MAX);
+                    }
+                    return Reaction::Prise;
+                }
+                Touche::Retour if !self.saisie.vide() => {
+                    self.saisie.effacer();
+                    return Reaction::Prise;
+                }
+                _ => {}
+            }
+        }
+        match gestes::action(t, ctrl) {
+            // Une touche tenue ne rejoue que ce qui se répète ; le reste est
+            // PRIS quand même, sinon la répétition retomberait sur le vol.
+            Some(a) if repete && !a.se_repete() => Reaction::Prise,
+            Some(a) => self.agir(a),
+            None => Reaction::Rien,
+        }
+    }
+
+    /// **Une action** — du clavier ou du menu, le même chemin : un menu qui
+    /// referait l'action à sa façon finirait par ne pas faire la même chose.
+    pub fn agir(&mut self, a: Action) -> Reaction {
+        match a {
+            Action::Remplir => self.demande = self.demande_remplir(self.bloc_tirage.clone()),
+            Action::Vider => self.demande = self.demande_remplir("minecraft:air".into()),
+            Action::Copier => {
+                self.demande = self.demande_copier();
+                if self.demande.is_none() {
+                    self.message = "rien à copier : aucune sélection".into();
+                }
+            }
+            Action::Coller => {
+                self.mode = Mode::Conception;
+                self.choisir_outil(Outil::Coller);
+                self.message = "outil Coller : clic gauche pour poser le presse-papiers".into();
+            }
+            Action::ToutDeselectionner => {
+                self.poser_cases(None);
+                self.message = "sélection vidée".into();
+            }
+            Action::Annuler => self.demande = Some(Commande::Annuler),
+            Action::Refaire => self.demande = Some(Commande::Refaire),
+            Action::Abandonner => {
+                if !self.abandonner() {
+                    return Reaction::Quitter;
+                }
+            }
+            Action::Finir => {
+                self.demande = if self.saisie.vide() {
+                    self.finir_trace(false)
+                } else {
+                    self.appliquer_longueur()
+                };
+            }
+            Action::RetirerPoint => {
+                if !self.retirer_point() {
+                    return Reaction::Rien;
+                }
+            }
+            Action::Case(i) => self.choisir_case(i),
+        }
+        Reaction::Prise
+    }
+
+    /// **Remplit la sélection** d'un bloc — le Ctrl+F d'Axiom, et Suppr avec
+    /// de l'air. La forme est celle de la sélection : des cases restent des
+    /// cases.
+    pub fn demande_remplir(&mut self, bloc: String) -> Option<Commande> {
+        let Some(sel) = self.selection.boite() else {
+            self.message = "aucune sélection".into();
+            return None;
+        };
+        let mut params = Params::new();
+        params.poser("bloc", Valeur::Texte(bloc));
+        Some(Commande::Appliquer {
+            op: "poser",
+            params,
+            sel,
+            forme: self.forme_de_la_selection(&sel, true),
+            compter: self.compter,
+            seed: self.seed,
+        })
+    }
+
     /// Ce que le panneau de sélection affiche.
     ///
     /// **Le compte de sections se MESURE, il ne se déduit pas.** « Alignée sur
@@ -1536,7 +2223,20 @@ impl Etat {
     pub fn resume_selection(&self) -> Option<ResumeSelection> {
         let b = self.selection.boite()?;
         let (sx, sy, sz) = b.size();
-        let (entieres, total) = b.sections_entieres();
+        // Une sélection en cases se COMPTE sur ses propres sections : une
+        // section pleine de l'ensemble est exactement ce que l'étage palette
+        // demande, quelle que soit la boîte qui l'englobe.
+        let (entieres, total, cases) = match &self.cases {
+            Some(e) => (
+                e.sections().filter(|(_, bits)| bits.est_pleine()).count(),
+                e.nb_sections(),
+                Some(e.len()),
+            ),
+            None => {
+                let (a, t) = b.sections_entieres();
+                (a, t, None)
+            }
+        };
         Some(ResumeSelection {
             taille: (sx, sy, sz),
             volume: b.volume(),
@@ -1544,6 +2244,7 @@ impl Etat {
             max: b.max,
             sections: (entieres, total),
             alignee_chunk: b.est_alignee(Niveau::Chunk),
+            cases,
         })
     }
 }
@@ -1551,11 +2252,17 @@ impl Etat {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ResumeSelection {
     pub taille: (u32, u32, u32),
+    /// Le volume de la BOÎTE, toujours — ce qu'une opération sans forme
+    /// touchera. Pour une forme libre, ce qu'elle touche est `cases` : deux
+    /// nombres différents, donc deux champs, sinon l'un finit affiché pour
+    /// l'autre.
     pub volume: u128,
     pub min: BlockPos,
     pub max: BlockPos,
     pub sections: (usize, usize),
     pub alignee_chunk: bool,
+    /// Le nombre de cases d'une sélection en cases ; `None` pour une boîte.
+    pub cases: Option<u64>,
 }
 
 impl ResumeSelection {

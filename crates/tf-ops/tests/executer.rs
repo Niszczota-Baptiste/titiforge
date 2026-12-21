@@ -300,6 +300,55 @@ fn creuser_pose_de_l_air() {
     let _ = avant;
 }
 
+/// **Peindre ne touche que ce qui est BÂTI.** Le pinceau d'Axiom change la
+/// matière d'une surface sans en changer la forme : une poche d'air creusée
+/// dans la sélection doit rester de l'air, et tout le reste prendre le bloc.
+/// La référence est la lecture d'AVANT, case par case — pas un compte.
+#[test]
+fn peindre_laisse_l_air_ou_il_est() {
+    let (src, _) = monde();
+    let st = staging(src);
+    let mut interner = Interner::new();
+    let poche = BBox::new(BlockPos::new(4, -44, 4), BlockPos::new(11, -37, 11));
+    let mut p = Params::new();
+    p.poser("bloc", Valeur::texte("minecraft:air"));
+    let t = construire("poser", &p, &mut interner).unwrap();
+    let o = Options::default();
+    executer(&t, &st, &SURFACE, DOSSIER, &poche, &mut interner, &o).unwrap();
+    let avant = tf_ops::edition::copier(&st, &SURFACE, DOSSIER, &sel(), &mut interner).unwrap();
+
+    let mut p = Params::new();
+    p.poser("bloc", Valeur::texte("minecraft:gold_block"));
+    let t = construire("peindre", &p, &mut interner).unwrap();
+    executer(&t, &st, &SURFACE, DOSSIER, &sel(), &mut interner, &o).unwrap();
+    let apres = tf_ops::edition::copier(&st, &SURFACE, DOSSIER, &sel(), &mut interner).unwrap();
+
+    let or = interner.get("minecraft:gold_block").unwrap();
+    let airs: Vec<_> = tf_ops::catalogue::AIRS
+        .iter()
+        .filter_map(|a| interner.get(a))
+        .collect();
+    let (sx, sy, sz) = sel().size();
+    let (mut peintes, mut laissees) = (0u64, 0u64);
+    for y in 0..sy {
+        for z in 0..sz {
+            for x in 0..sx {
+                let a = avant.get(x, y, z).unwrap();
+                let b = apres.get(x, y, z).unwrap();
+                if airs.contains(&a) {
+                    assert_eq!(b, a, "l'air en ({x}, {y}, {z}) a été peint");
+                    laissees += 1;
+                } else {
+                    assert_eq!(b, or, "la case ({x}, {y}, {z}) n'a pas été peinte");
+                    peintes += 1;
+                }
+            }
+        }
+    }
+    assert!(laissees >= poche.volume() as u64, "la poche a disparu");
+    assert!(peintes > 0, "rien n'a été peint : le test ne prouve rien");
+}
+
 /// **Le pas d'un `//stack` est la TAILLE de la sélection**, pas un bloc. C'est
 /// ce que fait WorldEdit, et c'est ce qu'on veut neuf fois sur dix — un mur
 /// qu'on prolonge.

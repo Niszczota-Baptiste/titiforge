@@ -18,14 +18,29 @@ capture) par la même fonction : une capture habillée autrement que la fenêtre
 serait une image fausse de ce qu'on livre.
 
 - **Deux thèmes**, choisis dans *Affichage › Thème*, parce que la consigne en
-  nomme deux :
+  nomme deux — et **Graphite par défaut** depuis qu'elle a tranché : « part sur
+  l'interface style Apple moderne pro ».
+  - **Graphite — comme Apple** : le mode sombre de macOS — gris neutres, bleu
+    système — avec l'ALLURE de ses applications pro (Final Cut, Logic,
+    Xcode) : l'inspecteur à plat, une section sous un filet, des titres en
+    demi-gras et en casse de phrase, un chevron qui replie, des contrôles de
+    22 points et des coins de 6. La place va à la scène. Sans dominante : la
+    couleur des blocs se juge sans qu'un cadre violet la tire.
   - **Nuit — comme le site** : les jetons de `titisite/src/site/app.css` repris
-    tels quels — noir violet, lignes lavande, accent `#C9A8E8`. Les fonds sont
+    tels quels — noir violet, lignes lavande, accent `#C9A8E8` — et son allure :
+    des cartes, des étiquettes en petites capitales Space Mono. Les fonds sont
     un peu plus opaques que sur le site : ici ils se posent sur une scène 3D
     claire, pas sur un fond de nuit.
-  - **Graphite — comme Apple** : le mode sombre de macOS — gris neutres, bleu
-    système. Sans dominante : la couleur des blocs se juge sans qu'un cadre
-    violet la tire.
+- **Un thème, deux tables** : sa `Palette` (les couleurs, par ce qu'elles
+  veulent dire) et son `Allure` (tout ce qui n'est pas une couleur — forme des
+  sections, manière d'écrire un titre, coins, densité). L'interface lit l'une
+  et l'autre, elle ne compare jamais deux thèmes. Les règles de l'allure se
+  testent : un contrôle n'est jamais plus rond que ce qui le contient, et le
+  texte TIENT dans son contrôle — mesuré avec nos polices.
+- **L'accent est réservé à ce qui est CHOISI** : l'outil du rail, la case de
+  la barre de blocs, l'opération, le mode. Un titre de section, une icône
+  d'en-tête, la barre de titre d'une fenêtre restent neutres — sinon l'accent
+  ne désigne plus rien.
 - **Polices** : Pretendard (dessinée pour se lire comme la police système
   d'Apple, sa partie latine vient d'Inter — la police de texte du site — et
   elle couvre le hangeul), Space Mono pour les étiquettes de section et les
@@ -36,7 +51,9 @@ serait une image fausse de ce qu'on livre.
   posé devant une scène blanche comme devant une scène noire, une carte dans ce
   panneau, un élément choisi (`tests/habit.rs`). C'est ce qui a fait éclaircir
   le gris discret et le rouge du thème Graphite : ceux d'Apple tombaient à 4,4
-  et 4,3:1 devant un ciel clair.
+  et 4,3:1 devant un ciel clair. Et la couleur qu'un élément choisi porte
+  VRAIMENT se lit dans l'image faite (`tests/interface.rs`) : la case active
+  de la barre de blocs écrivait l'accent sur le voile d'accent, 3,0:1.
 
 ## 2. La disposition d'Axiom — faite pour la charpente
 
@@ -47,18 +64,30 @@ d'appoint (historique, palette, presse-papiers, vues…).
 
 | Axiom | titiforge | État |
 |---|---|---|
-| *Main Menu Bar* (File, Edit, Select, View, Operations, Windows) | **Fichier**, **Édition**, **Affichage** | ✅ trois menus ; *Sélection*, *Opérations* et *Fenêtres* viendront avec ce qu'ils contiendront |
-| Fenêtre *Tools* | le **rail d'outils** à gauche, par mode | ✅ |
-| *Tool Options* | la carte **Outil** de l'inspecteur | ✅ |
-| *Lower bar* : aides de touches, sélection, vitesse de vol | la **barre d'état** : ce que font les boutons, le message de la dernière action, la case visée, le plan de référence, l'état du moteur | ✅ — la vitesse de vol reste à mettre |
-| *Style Editor* (thèmes) | *Affichage › Thème* | ✅ deux thèmes |
-| *History* : la liste des opérations, le nombre de blocs de chacune, un clic pour revenir à un point | — | à faire. Le journal a déjà les entrées, leurs noms et leurs bornes ; il manque la fenêtre et le retour à un point |
-| *Palette* : les 16 derniers blocs, des palettes nommées | le nuancier tient déjà les récents | à faire : une barre de blocs, comme la barre d'inventaire du jeu |
-| *Clipboard*, *Blueprint Browser* (vignettes, étiquettes, dossiers) | presse-papiers, export et import des formats d'échange | à faire : des vignettes rendues par la scène |
-| *Views* : des points de vue nommés | — | à faire |
-| Sélections *Magic*, *Box*, *Freehand*, *Lasso* ; Ctrl+F remplir, Ctrl+R remplacer, Ctrl+C/X/J, Suppr, Entrée ; le *gizmo* qui déplace | la boîte à deux coins, le pousser-tirer | à faire : baguette magique, lasso, gizmo de déplacement, et ces raccourcis |
-| Pinceaux (*Sculpt*, *Paint*, *Smooth*, *Extrude*… avec forme et rayon) | les opérations sur une sélection | à faire : des pinceaux, avec un aperçu local avant d'écrire |
+| *Main Menu Bar* (File, Edit, Select, View, Operations, Windows) | **Fichier**, **Édition**, **Affichage**, **Aide** | ✅ quatre menus ; *Sélection*, *Opérations* et *Fenêtres* viendront avec ce qu'ils contiendront |
+| Fenêtre *Tools* | le **rail d'outils** à gauche, par mode | ✅ — en Édition : Boîte, Baguette, Pinceau de sélection |
+| *Tool Options* | la section **Outil** de l'inspecteur | ✅ |
+| *Lower bar* : aides de touches, sélection, vitesse de vol | la **barre d'état** : ce que font les DEUX boutons de l'outil en main, le message de la dernière action, la case visée, la longueur tapée, le trait en cours, l'état du moteur | ✅ — la vitesse de vol reste à mettre |
+| *Style Editor* (thèmes) | *Affichage › Thème* | ✅ deux thèmes, Graphite par défaut |
+| *History* : la liste des opérations, un clic pour revenir à un point | la section **Historique** : chaque entrée du journal, les défaites en retrait, un clic remonte JUSQU'À elle | ✅ — chaque pas est un vrai Ctrl+Z (`Commande::Remonter`), donc la même séance et le même retour en arrière sur erreur. Le nombre de blocs par entrée reste à afficher |
+| *Palette* : les derniers blocs, des palettes nommées | la **barre de blocs** en bas de la vue, neuf cases, 1 … 9 | ✅ — la case active RETIENT le bloc en main, d'où qu'il vienne (pipette, champ, proposition). Les palettes nommées restent à faire |
+| Sélection *Magic* | la **baguette magique** : ce qui est RELIÉ au bloc cliqué — même bloc, même état exact, ou tout sauf l'air ; par les faces ou aussi les arêtes ; portée et limite réglables | ✅ — calculée par le fil moteur, tronquée ou coupée elle le DIT |
+| Sélection *Freehand* | le **pinceau de sélection** (rayon, pointe) | ✅ |
+| Combiner les sélections | gauche remplace, **Ctrl** ajoute, droit retire | ✅ — Ctrl et pas Maj : Maj fait DESCENDRE la caméra, comme dans le jeu |
+| Ctrl+F remplir, Suppr, Ctrl+C/V, Entrée | Ctrl+F, Suppr, Ctrl+C, Ctrl+V, Ctrl+D, Ctrl+Z/Y, Échap, Entrée, 1 … 9 | ✅ — une seule table (`gestes::RACCOURCIS`), que les menus et *Aide › Raccourcis* lisent aussi |
+| Sélections *Box*, *Lasso* ; le *gizmo* qui déplace ; Ctrl+R, Ctrl+X, Ctrl+J | la boîte à deux coins, le pousser-tirer | à faire : lasso, gizmo de déplacement, ces raccourcis |
+| Pinceau *Paint* | l'outil **Peindre** de la Conception : repeint ce qui est bâti, jamais l'air ; un trait = UNE opération | ✅ |
+| Pinceaux *Sculpt*, *Smooth*, *Extrude* | les opérations sur une sélection | à faire, avec un aperçu local avant d'écrire |
 | Une lettre par outil (B, M, N, L…) | — | à faire, en évitant ZQSD et WASD, qui volent |
+
+**Ce que les sélections d'Axiom deviennent dans le moteur.** Une sélection
+que la baguette ou le pinceau dessinent n'est pas une boîte : c'est un
+`Ensemble` de cases rangé par sections (`tf-ops/src/ensemble.rs`), passé aux
+opérations comme `Forme::Cases`. Sa couverture se LIT section par section, donc
+une section pleine garde l'étage palette ; son contour se dessine en arêtes
+fusionnées, plafonnées (au-delà, la boîte seule le montre, et la section le dit).
+Les opérations qui ne prennent pas de forme — `//move`, `//stack` — travaillent
+sur la boîte englobante, et le verdict l'annonce en donnant les DEUX nombres.
 
 **« Un meilleur moteur »** : Axiom vit dans le jeu et écrit bloc par bloc ;
 titiforge travaille hors du jeu, sur des milliards de blocs, à l'étage palette
@@ -72,25 +101,34 @@ les deux coins de WorldEdit possibles (`CLAUDE.md`, « Deux MODES, et un
 bouton »). Passer au schéma d'Axiom est une décision de l'utilisateur, pas de
 l'interface.
 
-## 3. La Conception, à la Revit et à la SketchUp — à faire
+## 3. La Conception, à la Revit et à la SketchUp — commencée
 
 SketchUp a donné le pousser-tirer, l'inférence qui DIT à quoi elle accroche, et
 les composants (définition + instances) : ils existent. Revit apporte ce qui
 manque pour CONCEVOIR un bâtiment plutôt que de le sculpter — des éléments
 TYPÉS, posés sur des NIVEAUX. Dans l'ordre :
 
-1. **Les niveaux** (Revit). Des plans nommés — « Rez-de-chaussée, y = 64 »,
-   « Étage 1, y = 69 ». Le plan de référence en est le premier : on dessine SUR
-   un niveau, et la hauteur d'un mur va d'un niveau au suivant.
-2. **La saisie chiffrée** (la boîte « Mesures » de SketchUp, les cotes
-   temporaires de Revit) : taper « 12 » pendant un tracé ou un tirage, et
-   obtenir 12 blocs.
-3. **Les murs et les sols typés** (Revit). Un TYPE de mur = un motif de blocs
-   (un cadre en rondins, un remplissage de planches), une épaisseur, une
-   hauteur. On trace une polyligne sur le niveau ; l'instance garde ses
-   paramètres, donc changer le type redessine tous les murs de ce type. C'est
-   exactement ce que la couture `params` du journal a été posée pour permettre :
-   une opération REJOUABLE depuis ses paramètres.
+1. **Les niveaux** (Revit) — ✅. Des plans nommés, « Niveau 0, y = 64 »,
+   « Niveau 1, y = 69 », dans la section **Niveaux** : en choisir un y porte le
+   plan de référence, « Niveau au-dessus » en ajoute un d'une hauteur d'étage
+   plus haut. Le plan reste la SEULE hauteur en service — un niveau en est un
+   repère nommé, et le niveau qui porte le plan l'emmène quand on le règle :
+   deux hauteurs pour la même chose finiraient par diverger.
+2. **La saisie chiffrée** (la boîte « Mesures » de SketchUp) — ✅ pendant un
+   tracé : taper « 12 » puis Entrée pose le point suivant à douze blocs, bouts
+   compris, dans la direction que montre la souris. Retour arrière efface la
+   saisie, puis les points. Reste à faire : pendant un tirage.
+3. **Les murs et les dalles** (Revit) — ✅ tracés, pas encore TYPÉS. Le mur se
+   trace en polyligne sur le plan (un clic sur le premier point le ferme, sur
+   le dernier il part), monte depuis le plan, d'une hauteur et d'une épaisseur
+   réglables ; la dalle pend SOUS le plan, contour compris, donc un mur et une
+   dalle tracés sur les mêmes points se rejoignent sans fente. Un segment se
+   couche sur l'axe en deçà de 22,5°. Le coût se dit AVANT de construire : un
+   tracé refusé garde ses points. Reste à faire : le TYPE — un motif de blocs
+   (rondins en cadre, planches en remplissage), une épaisseur, une hauteur —
+   dont l'instance garde ses paramètres, donc changer le type redessine tous
+   les murs de ce type. C'est exactement ce que la couture `params` du journal
+   a été posée pour permettre.
 4. **Lignes et rectangles** (SketchUp) sur le niveau, que le pousser-tirer
    transforme en volumes.
 5. **Propriétés de TYPE et d'INSTANCE**, et un **navigateur de projet** (les
@@ -99,15 +137,13 @@ TYPÉS, posés sur des NIVEAUX. Dans l'ordre :
    fenêtres posées DANS un mur, qui le percent.
 7. **Les vues en plan** : une vue du dessus, orthographique, par niveau.
 
-## 4. L'ordre proposé
+## 4. L'ordre proposé pour la suite
 
-1. **Les fenêtres d'Axiom qui n'attendent que leur dessin** : historique,
-   barre de blocs, raccourcis de sélection. Le moteur a déjà tout.
-2. **Niveaux et saisie chiffrée** — la fondation de la Conception.
-3. **Murs et sols typés.**
-4. **Sélections d'Axiom** (baguette, lasso) et le gizmo de déplacement.
-5. **Pinceaux** avec aperçu local.
-6. **Toits, ouvertures, vues en plan.**
+1. **Murs et dalles TYPÉS**, rejouables depuis leurs paramètres.
+2. **La saisie chiffrée pendant un tirage**, et les lettres d'outil.
+3. **Lasso et gizmo de déplacement** (Axiom).
+4. **Pinceaux de sculpture** avec aperçu local.
+5. **Toits, ouvertures, vues en plan.**
 
 Les phases du rendu (`docs/ROADMAP.md`, phase 8) continuent à côté : elles ne
 touchent pas à la coque.
@@ -116,7 +152,10 @@ touchent pas à la coque.
 
 - Les formulaires d'opération se GÉNÈRENT depuis les descripteurs du moteur :
   l'habit change leur allure, pas leur origine.
-- `etat.rs` décide, `interface.rs` dessine : un rail, une carte ou une barre
+- `etat.rs` décide, `interface.rs` dessine : un rail, une section ou une barre
   n'ont aucune logique à elles.
-- La capture reste la vérification : `--theme graphite` la prend dans l'autre
+- Les GESTES purs — combinaisons, polyligne, niveaux, saisie, raccourcis —
+  vivent dans `gestes.rs`, sans fenêtre ni monde, et se testent seuls
+  (`tests/gestes.rs`) ; ce que l'état en fait se teste dans `tests/outils.rs`.
+- La capture reste la vérification : `--theme nuit` la prend dans l'autre
   thème.

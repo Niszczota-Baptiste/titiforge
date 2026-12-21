@@ -209,7 +209,7 @@ contre 11 718 ms pour le moteur JS. Voir `docs/RESULTATS.md`.
 ## Commandes
 
 ```bash
-cargo test            # tous les crates (1258 tests aujourd’hui)
+cargo test            # tous les crates (1322 tests aujourd’hui)
 cargo clippy --all-targets
 cargo fmt
 
@@ -330,8 +330,8 @@ cargo run --release -p tf-app -- ../titisite/public/codex --monde D:\monde --zon
 # regarde depuis une machine sans écran, et elle se vérifiera au pixel.
 cargo run --release -p tf-app -- ../titisite/public/codex --capture ecran.png --taille 1400x900
 cargo run --release -p tf-app -- ../titisite/public/codex --capture concep.png --mode conception
-# l'autre THÈME : « nuit » (le site, par défaut) ou « graphite » (Apple)
-cargo run --release -p tf-app -- ../titisite/public/codex --capture apple.png --theme graphite
+# l'autre THÈME : « graphite » (Apple, par défaut) ou « nuit » (le site)
+cargo run --release -p tf-app -- ../titisite/public/codex --capture site.png --theme nuit
 # une capture n'a pas de souris : son curseur est au centre, sauf --curseur (en
 # pixels, depuis le haut à gauche) — le contour du bloc visé doit tomber dessous
 cargo run --release -p tf-app -- ../titisite/public/codex --capture vise.png --curseur 640,640
@@ -463,14 +463,23 @@ crates/
                  lit la cherche, sans jamais écraser ; importer (dossiers
                  habituels, chemin, glisser-déposer) ; l'outil « Coller » et
                  le contour de ce qu'il va poser
-               · HABIT ✅ (`habit.rs`) : les thèmes Nuit (le site) et
-                 Graphite (Apple), Pretendard + Space Mono + icônes Phosphor
-                 embarquées, et un contraste MESURÉ (4,5:1 sur fond composé)
+               · HABIT ✅ (`habit.rs`) : les thèmes Graphite (Apple, par
+                 défaut) et Nuit (le site), chacun une PALETTE et une ALLURE
+                 — filets, titres demi-gras et contrôles de 22 points chez
+                 Apple, cartes et petites capitales sur le site —,
+                 Pretendard + Space Mono + icônes Phosphor embarquées, et un
+                 contraste MESURÉ (4,5:1 sur fond composé)
                · DISPOSITION D'AXIOM ✅ : menus, rail d'outils par mode,
-                 inspecteur en cartes, barre d'état — la cible et l'ordre
-                 de la suite (Axiom, puis Revit et SketchUp pour la
-                 Conception) sont dans `docs/INTERFACE.md`
-               · saisie chiffrée à écrire.
+                 inspecteur en sections repliables, barre d'état — la cible et
+                 l'ordre de la suite sont dans `docs/INTERFACE.md`
+               · OUTILS D'AXIOM ✅ (`gestes.rs`, purs) : baguette magique et
+                 pinceau de sélection — gauche remplace, CTRL ajoute, droit
+                 retire —, pinceau de peinture (un trait = une opération),
+                 section Historique qui remonte d'un clic, barre de blocs
+                 1 … 9, et UNE table de raccourcis que menus et aide lisent
+               · OUTILS DE REVIT ✅ : niveaux nommés qui portent le plan,
+                 mur et dalle tracés en polyligne sur le plan, saisie
+                 chiffrée pendant un tracé ; le TYPE de mur reste à faire
                Elle sait se dessiner dans une TEXTURE (`--capture`) : ce
                n'est pas un mode dégradé, c'est ce qui la rend vérifiable
   tf-bench/    criterion + générateurs de fixtures  ✅ phase 0
@@ -492,8 +501,14 @@ couvriront le même terrain.
 | Le nom d'une direction | `Direction::nom` (`tf-world/src/selection.rs`) — une seule table, et c'est sur Z que la seconde se tromperait |
 | Une capacité de la coque | `etat.rs` si ça DÉCIDE (pur, testable sans écran), `interface.rs` si ça dessine. L'interface ne décide rien |
 | Une COULEUR, une police, un thème de l'interface | `habit.rs` : un champ de `Palette`, nommé par ce qu'il VEUT DIRE (`attention`, pas `orange`), sa valeur dans CHAQUE thème — et `tests/habit.rs` le mesure à 4,5:1 sur le fond composé. Jamais un `Color32` écrit dans `interface.rs`, sauf la légende du quadrillage, qui doit rester celle des lignes 3D. Une police : son fichier et sa licence dans `polices/`, sa ligne dans `LISEZMOI.md` |
+| Une FORME de l'interface (coins, densité, sections, manière d'écrire un titre) | un champ d'`Allure` (`habit.rs`), sa valeur dans CHAQUE thème ; `tests/habit.rs` en tient les règles — un contrôle jamais plus rond que ce qui le contient, un texte qui TIENT dans son contrôle, mesuré avec nos polices. L'interface lit `allure(ui)`, jamais `if theme == …`. Un titre de section ou une étiquette s'écrit en casse de PHRASE à l'appel : les capitales du site sont une manière de l'afficher (`Titres::Capitales`) |
+| Une section de l'INSPECTEUR | `interface::section` — sa clé (stable : elle ne suit pas le titre), son icône, son titre, ouverte ou non d'abord. Elle se replie d'un clic sur toute la rangée du titre, et prend la forme du thème : carte sur le site, filet chez Apple |
 | Un outil dans le RAIL | `Outil` (`etat.rs`) comme avant, et son icône dans `interface::icone_outil` — le `match` exhaustif l'exige |
-| Une fenêtre à la Axiom (historique, palette, vues…) | une carte de `interface::inspecteur`, ou une entrée de `interface::menus`. La cible et l'ordre : `docs/INTERFACE.md` |
+| Une fenêtre à la Axiom (historique, palette, vues…) | une section de `interface::inspecteur` (`interface::section`), ou une entrée de `interface::menus`. La cible et l'ordre : `docs/INTERFACE.md` |
+| Un RACCOURCI clavier | `RACCOURCIS` (`tf-app/src/gestes.rs`) — sa `Touche`, Ctrl ou non, son `Action` — et le bras de l'action dans `Etat::agir`, que les menus appellent AUSSI : un menu qui referait l'action à sa façon finirait par ne pas faire la même chose. `tests/gestes.rs` refuse deux actions sur une touche et une action sans touche (son `match` exhaustif l'exige). Une action qui doit se rejouer touche tenue : `Action::se_repete` |
+| Un GESTE pur (combiner des sélections, coucher un segment, compter une saisie) | `tf-app/src/gestes.rs`, testé seul dans `tests/gestes.rs` ; ce que l'état en FAIT se teste dans `tests/outils.rs` |
+| Un outil de SÉLECTION (Édition) | `OutilSelection` (`gestes.rs`) : sa variante, son `nom`, sa `legende` (les DEUX boutons), son icône dans `interface::icone_selection`, et son cas dans le clic d'Édition (`coque.rs`) |
+| Un calque de LIGNES dans la vue (un contour, l'aperçu d'un geste) | une couche nommée de `scene::calque` : la fenêtre ET la capture le lisent, donc la capture montre ce que la fenêtre montre, et `Calque::premier_sommet` lui fait dire où il tombe |
 | Une FORME (sphère, cylindre…) | `Volume` (`tf-ops/src/forme.rs`) — sa variante, son rang dans `rang` (exhaustif), son entrée dans `TOUS`, son cas dans `forme()`, puis son bras dans `interface::volume`. Les deux hôtes la voient aussitôt |
 | Un OUTIL de Conception | `Outil` (`tf-app/src/etat.rs`) : sa variante, son `nom`, sa `legende`, et son cas dans le `match` du clic (`coque.rs`). Un test exige que chaque outil dise ce que font les DEUX boutons |
 | Un tampon que la scène GPU TIENT | un `Tampon` dans `Scene` (`tf-render/src/scene.rs`), rempli par `Scene::envoyer` depuis les plages sales de l'arène — jamais une reconstruction. Un tampon lu par `arrayLength` se lie à sa taille EXACTE, et sa liaison se refait quand son nombre change, pas seulement quand il grandit |
@@ -2528,3 +2543,49 @@ propres à ce dépôt.
   médiane de trois, `cargo bench -p tf-ops --bench etages -- _sphere_`). Et la
   lecture des bits n'a rien coûté aux formes calculées : 56,4 ms contre 55,8
   avant, A/B de deux binaires alternés.
+- **Une touche se lit par sa LETTRE, un déplacement par sa PLACE.** Le vol se
+  lit sur les codes physiques (ZQSD et WASD au même endroit) ; tout lu de la
+  même façon, Ctrl + la touche marquée Z d'un clavier AZERTY est `KeyW` : la
+  caméra AVANÇAIT au lieu d'annuler. Les lettres d'un raccourci se lisent donc
+  sur la touche LOGIQUE, les chiffres sur la PHYSIQUE — sur AZERTY, la rangée
+  du haut donne `&é"'` sans Maj. Et une touche prise par un raccourci ne part
+  pas au vol ; son relâchement, si, sinon la caméra continuerait d'avancer.
+- **Maj + clic pour ajouter à une sélection fait plonger la caméra.** C'est la
+  règle de Photoshop, et ici Maj fait DESCENDRE, comme dans le jeu : la case
+  visée filait sous le curseur avant le clic. Ctrl ajoute — la règle de Revit
+  et de SketchUp. Le même conflit était déjà là sans que personne l'ait vu :
+  molette + Maj faisait le panoramique ET descendait. Maj ne descend plus
+  pendant que la molette est tenue.
+- **Une touche tenue se répète, et un raccourci répété est une rafale.** winit
+  renvoie l'appui à la cadence du clavier : Ctrl+F tenu aurait rempli la
+  sélection en boucle, une entrée de journal par répétition. Seuls Annuler,
+  Refaire et Retirer un point se rejouent (`Action::se_repete`) ; les autres
+  sont PRIS sans être rejoués — sinon la répétition retomberait sur le vol.
+- **Un champ qui porte deux nombres finit affiché pour l'autre.**
+  `ResumeSelection::volume` valait le nombre de CASES d'une forme libre et le
+  volume de la BOÎTE sinon. Chaque usage était juste dans son cas, et la carte
+  affichait « 3 cases · boîte de 3 blocs » pendant que le verdict d'un
+  `//move` annonçait « la boîte englobante (3 blocs) » pour une boîte de
+  quatre. Deux nombres, deux champs : `volume` est toujours la boîte, `cases`
+  le compte.
+- **Un refus qu'on écrase par un compte se lit comme une réussite.** Combiner
+  une boîte trop grande à des cases est refusé en l'expliquant — et la réponse
+  de la baguette écrasait aussitôt l'explication par « n case(s)
+  sélectionnée(s) ». `combiner` rend faux sur un refus et l'appelant s'arrête
+  là ; deux mutants (ignorer le refus, prétendre réussir) le tiennent.
+- **Un titre écrit en CAPITALES à la source ne redevient pas « Échanges ».**
+  Les titres du site sont en petites capitales ; ceux d'une application
+  d'Apple, en casse de phrase. Écrits « ÉCHANGES » à l'appel, le thème Apple
+  aurait dû les défaire — sans dictionnaire, « SÉLECTION » ne redonne pas
+  « Sélection » à coup sûr. Ils s'écrivent donc en casse de phrase, et c'est
+  l'affichage du site qui capitalise (`Titres::Capitales`). Deux mutants
+  tiennent la section : sans `to_uppercase`, le titre du site sort en casse de phrase ;
+  sans le clic sur la rangée, une section ne se replie plus.
+- **Un test de contraste qui mesure une paire que le code ne dessine pas ne
+  prouve rien.** `tests/habit.rs` mesurait « texte sur élément choisi » à
+  10,1:1 ; la case active de la barre de blocs et l'outil choisi du rail
+  écrivaient l'ACCENT sur le voile d'accent — **3,0:1** en Graphite, une paire
+  que rien ne mesurait. Vu sur une capture, pas par un test. Le test qui
+  manquait lit la couleur dans l'image FAITE (`tests/interface.rs`) et la
+  mesure sur le fond composé ; remettre l'accent le fait rougir avec le
+  chiffre exact.

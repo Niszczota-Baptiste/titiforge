@@ -192,3 +192,78 @@ fn les_polices_se_posent_d_elles_memes_et_prennent_la_main_a_l_image_suivante() 
         "le style a suivi les polices"
     );
 }
+
+/// **Graphite est le défaut**, et le premier du menu : la consigne a tranché
+/// — « part sur l'interface style Apple moderne pro ». Un contexte que
+/// personne n'a habillé le prend aussi.
+#[test]
+fn graphite_est_le_defaut_et_le_premier_du_menu() {
+    assert_eq!(Theme::default(), Theme::Graphite);
+    assert_eq!(Theme::TOUS[0], Theme::default(), "le défaut ouvre le menu");
+    let ctx = egui::Context::default();
+    assert_eq!(habit::theme_de(&ctx), Theme::Graphite);
+    assert_eq!(habit::palette_de(&ctx), Theme::Graphite.palette());
+    assert_eq!(habit::allure_de(&ctx), Theme::Graphite.allure());
+}
+
+/// **Un thème se nomme**, en minuscules ou non — et un mot inconnu se
+/// REFUSE : retomber en silence sur un thème quelconque ferait croire
+/// qu'une faute de frappe a été comprise.
+#[test]
+fn un_theme_se_nomme_et_un_mot_inconnu_se_refuse() {
+    for t in Theme::TOUS {
+        // Exhaustif : un thème de plus devra dire le mot qui le nomme.
+        let mot = match t {
+            Theme::Graphite => "graphite",
+            Theme::Nuit => "nuit",
+        };
+        assert_eq!(Theme::depuis_nom(mot), Some(t));
+        assert_eq!(Theme::depuis_nom(&mot.to_uppercase()), Some(t));
+    }
+    assert_eq!(Theme::depuis_nom("Apple"), Some(Theme::Graphite));
+    assert_eq!(Theme::depuis_nom(" site "), Some(Theme::Nuit));
+    for inconnu in ["", "graphit", "nuits", "clair"] {
+        assert_eq!(Theme::depuis_nom(inconnu), None, "« {inconnu} »");
+    }
+}
+
+/// **L'allure tient ses règles.** Un contrôle n'est jamais plus rond que ce
+/// qui le contient. Et le texte TIENT dans son contrôle : sinon egui grandit
+/// le bouton au-delà de la hauteur des champs, et une rangée de boutons ne
+/// s'aligne plus sur ses champs — mesuré avec NOS polices, pas estimé.
+#[test]
+fn l_allure_tient_ses_regles() {
+    let ctx = egui::Context::default();
+    habit::installer(&ctx, Theme::default());
+    let _ = ctx.run(egui::RawInput::default(), |_| {});
+    assert!(habit::polices_actives(&ctx));
+    for theme in Theme::TOUS {
+        let a = theme.allure();
+        assert!(a.rayon <= a.rayon_menu, "{theme:?} : contrôle et menu");
+        assert!(a.rayon <= a.rayon_carte, "{theme:?} : contrôle et carte");
+        assert!(
+            a.rayon_carte <= a.rayon_fenetre,
+            "{theme:?} : carte et fenêtre"
+        );
+        let ligne = ctx.fonts(|f| f.row_height(&egui::FontId::proportional(a.corps)));
+        let bouton = ligne + 2.0 * a.marge_bouton[1];
+        assert!(
+            bouton <= a.controle,
+            "{theme:?} : un bouton fait {bouton} pour des contrôles de {}",
+            a.controle
+        );
+        // Le style porte l'allure — pas une seconde table à tenir juste.
+        let s = habit::style(theme);
+        assert_eq!(s.spacing.interact_size.y, a.controle);
+        assert_eq!(
+            s.visuals.widgets.inactive.rounding,
+            egui::Rounding::same(a.rayon)
+        );
+        assert_eq!(
+            s.visuals.window_rounding,
+            egui::Rounding::same(a.rayon_fenetre)
+        );
+    }
+    // Les deux thèmes ne se distinguent pas que par leurs couleurs.
+    assert_ne!(Theme::Graphite.allure(), Theme::Nuit.allure());
+}

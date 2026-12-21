@@ -18,7 +18,8 @@ use tf_render::controles::Mode;
 use tf_world::selection::DIRECTIONS;
 
 use crate::etat::{Etat, Note, Outil, PLAN_Y};
-use crate::habit::{self, Palette, Theme};
+use crate::gestes::{self, Action, OutilSelection};
+use crate::habit::{self, Allure, Palette, Sections, Theme, Titres};
 use crate::nuancier::Nuancier;
 
 /// **Ce qu'un champ de bloc propose** : le nuancier, et le bloc visé — la
@@ -49,6 +50,11 @@ pub const ROUGE: Color32 = Color32::from_rgb(255, 90, 90);
 /// La palette du thème posé — ce que chaque fonction de dessin lit.
 fn pal(ui: &Ui) -> Palette {
     habit::palette_de(ui.ctx())
+}
+
+/// L'allure du thème posé — la FORME, là où `pal` donne les couleurs.
+fn allure(ui: &Ui) -> Allure {
+    habit::allure_de(ui.ctx())
 }
 
 /// **Dessine toute l'interface par-dessus le viewport**, dans la
@@ -87,9 +93,14 @@ pub fn dessiner(ctx: &egui::Context, e: &mut Etat) {
     // **Pas de réticule au centre** : on vise sous la SOURIS, et le bloc
     // visé se montre par son contour, dans la scène. Un « + » au milieu de
     // l'écran désignerait un endroit où rien ne se passe.
+    barre_de_blocs(ctx, e);
     if e.accueil.ouvert {
         accueil(ctx, &mut e.accueil);
     }
+    // La case active de la barre RETIENT le bloc en main, d'où qu'il vienne
+    // — un champ tapé, la pipette. C'est l'état qui le fait ; l'appeler ici
+    // garantit qu'aucune image ne l'oublie, la capture comprise.
+    e.retenir_en_main();
 }
 
 // ── les barres ──────────────────────────────────────────────────────────────
@@ -151,17 +162,17 @@ fn barre(ui: &mut Ui, e: &mut Etat) {
             let actif = e.editable && !e.occupe;
             if ui
                 .add_enabled(actif, bouton_icone(icone::ARROW_CLOCKWISE))
-                .on_hover_text("Refaire — Ctrl+Y")
+                .on_hover_text(aide_d_action("Refaire", Action::Refaire))
                 .clicked()
             {
-                e.demande = Some(crate::moteur::Commande::Refaire);
+                e.agir(Action::Refaire);
             }
             if ui
                 .add_enabled(actif, bouton_icone(icone::ARROW_COUNTER_CLOCKWISE))
-                .on_hover_text("Annuler — Ctrl+Z")
+                .on_hover_text(aide_d_action("Annuler", Action::Annuler))
                 .clicked()
             {
-                e.demande = Some(crate::moteur::Commande::Annuler);
+                e.agir(Action::Annuler);
             }
         });
     });
@@ -181,34 +192,47 @@ fn menus(ui: &mut Ui, e: &mut Etat) {
         }
         if e.editable {
             ui.separator();
-            etiquette(ui, &pal(ui), "ÉCRIRE DANS LA SAVE");
+            etiquette(ui, &pal(ui), "Écrire dans la save");
             ecrire_contenu(ui, e);
         }
     });
     ui.menu_button("Édition", |ui| {
+        ui.set_min_width(260.0);
         let actif = e.editable && !e.occupe;
-        if ui
-            .add_enabled(
-                actif,
-                egui::Button::new(format!("{}  Annuler", icone::ARROW_COUNTER_CLOCKWISE))
-                    .shortcut_text("Ctrl+Z"),
-            )
-            .clicked()
-        {
-            e.demande = Some(crate::moteur::Commande::Annuler);
-            ui.close_menu();
-        }
-        if ui
-            .add_enabled(
-                actif,
-                egui::Button::new(format!("{}  Refaire", icone::ARROW_CLOCKWISE))
-                    .shortcut_text("Ctrl+Y"),
-            )
-            .clicked()
-        {
-            e.demande = Some(crate::moteur::Commande::Refaire);
-            ui.close_menu();
-        }
+        let sel = actif && e.selection.boite().is_some();
+        let a = icone::ARROW_COUNTER_CLOCKWISE;
+        entree_d_action(ui, e, actif, a, "Annuler", Action::Annuler);
+        entree_d_action(
+            ui,
+            e,
+            actif,
+            icone::ARROW_CLOCKWISE,
+            "Refaire",
+            Action::Refaire,
+        );
+        ui.separator();
+        entree_d_action(ui, e, sel, icone::COPY, "Copier", Action::Copier);
+        entree_d_action(
+            ui,
+            e,
+            actif,
+            icone::CLIPBOARD_TEXT,
+            "Coller",
+            Action::Coller,
+        );
+        ui.separator();
+        let f = format!("Remplir de « {} »", gestes::nom_court(&e.bloc_tirage));
+        entree_d_action(ui, e, sel, icone::PAINT_BUCKET, &f, Action::Remplir);
+        entree_d_action(ui, e, sel, icone::ERASER, "Vider (de l'air)", Action::Vider);
+        let d = e.selection.boite().is_some();
+        entree_d_action(
+            ui,
+            e,
+            d,
+            icone::SELECTION_SLASH,
+            "Tout désélectionner",
+            Action::ToutDeselectionner,
+        );
         ui.separator();
         if ui
             .add(
@@ -225,16 +249,79 @@ fn menus(ui: &mut Ui, e: &mut Etat) {
         ui.set_min_width(250.0);
         affichage(ui, e);
     });
+    ui.menu_button("Aide", |ui| {
+        ui.set_min_width(330.0);
+        raccourcis(ui);
+    });
+}
+
+/// **Une entrée de menu passe par `agir`** — le chemin du clavier : un menu
+/// qui referait l'action à sa façon finirait par ne pas faire la même chose.
+/// Son raccourci s'écrit depuis LA table, jamais recopié.
+fn entree_d_action(ui: &mut Ui, e: &mut Etat, actif: bool, ic: &str, nom: &str, a: Action) {
+    let mut b = egui::Button::new(format!("{ic}  {nom}"));
+    if let Some(r) = gestes::raccourci_de(a) {
+        b = b.shortcut_text(r.combinaison());
+    }
+    if ui.add_enabled(actif, b).clicked() {
+        e.agir(a);
+        ui.close_menu();
+    }
+}
+
+/// Une bulle d'aide qui dit le raccourci, lu dans la table.
+fn aide_d_action(nom: &str, a: Action) -> String {
+    match gestes::raccourci_de(a) {
+        Some(r) => format!("{nom} — {}", r.combinaison()),
+        None => nom.to_string(),
+    }
+}
+
+/// **Les raccourcis, tels que la table les déclare.** Les neuf cases de la
+/// barre tiennent sur une ligne : elles disent la même chose neuf fois.
+fn raccourcis(ui: &mut Ui) {
+    let p = pal(ui);
+    etiquette(ui, &p, "Raccourcis");
+    egui::Grid::new("raccourcis")
+        .num_columns(2)
+        .spacing([14.0, 4.0])
+        .show(ui, |ui| {
+            for r in gestes::RACCOURCIS
+                .iter()
+                .filter(|r| !matches!(r.action, Action::Case(i) if i > 0))
+            {
+                let (touche, texte) = match r.action {
+                    Action::Case(_) => ("1 … 9".to_string(), "Prendre la case de la barre"),
+                    _ => (r.combinaison(), r.texte),
+                };
+                ui.label(RichText::new(touche).monospace().color(p.accent));
+                ui.label(texte);
+                ui.end_row();
+            }
+        });
+    ui.separator();
+    etiquette(ui, &p, "Souris");
+    for t in [
+        "molette enfoncée : tourner · + Maj : panoramique",
+        "molette roulée : avancer",
+        "Alt + clic gauche : pipette",
+        "pendant un tracé, des CHIFFRES : la longueur du segment",
+    ] {
+        ui.label(RichText::new(t).small().color(p.texte_2));
+    }
 }
 
 /// **Le commutateur de mode**, un contrôle segmenté comme ceux d'Apple. Les
 /// deux modes sont nommés d'après ce qu'ils FONT, pas d'après les logiciels
 /// dont ils héritent.
 fn commutateur_de_mode(ui: &mut Ui, e: &mut Etat, p: &Palette) {
+    // Des coins CONCENTRIQUES : le cadre arrondit de la marge en plus de ses
+    // segments, sinon le segment choisi ne suit plus le bord qui l'entoure.
+    let rayon = allure(ui).rayon;
     egui::Frame::none()
         .fill(p.champ)
         .stroke(egui::Stroke::new(habit::TRAIT, p.ligne))
-        .rounding(9.0)
+        .rounding(rayon + 2.0)
         .inner_margin(egui::Margin::same(2.0))
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
@@ -268,7 +355,7 @@ fn commutateur_de_mode(ui: &mut Ui, e: &mut Etat, p: &Palette) {
                 } else {
                     egui::Stroke::NONE
                 })
-                .rounding(7.0);
+                .rounding(rayon);
                 if ui.add(b).on_hover_text(aide).clicked() {
                     e.mode = m;
                 }
@@ -350,11 +437,19 @@ fn barre_d_etat(ui: &mut Ui, e: &mut Etat) {
         // constantes indépendantes finissent par diverger, et une barre qui
         // annonce le mauvais bouton est pire qu'une barre muette.
         let legende = match e.mode {
-            Mode::Edition => "gauche : coin 1 · droit : coin 2",
+            Mode::Edition => e.outil_selection.legende(),
             Mode::Conception => e.outil.legende(),
         };
         ui.label(RichText::new(icone::MOUSE).color(p.texte_3));
         ui.label(RichText::new(legende).small().color(p.texte_2));
+        // Ce qu'on est en train de faire, en NOMBRES : SketchUp affiche la
+        // longueur pendant le geste, et c'est la moitié de sa précision.
+        if !e.saisie.vide() {
+            pastille(ui, &p, &format!("longueur {} — Entrée", e.saisie.texte));
+        }
+        if let Some(t) = &e.trait_en_cours {
+            pastille(ui, &p, &format!("trait : {} cases", t.trait_.cases().len()));
+        }
         // La répartition de la caméra est FIXE, et écrite là où on la lit
         // sans chercher : la caméra a un bouton à elle, qu'aucun outil ne
         // prend.
@@ -429,13 +524,19 @@ fn rail(ui: &mut Ui, e: &mut Etat) {
             // En Édition, l'outil est la sélection : gauche et droit en posent
             // les deux coins, comme WorldEdit.
             Mode::Edition => {
-                bouton_outil(
-                    ui,
-                    &p,
-                    icone::BOUNDING_BOX,
-                    true,
-                    "Sélection — gauche : coin 1 · droit : coin 2",
-                );
+                for o in OutilSelection::TOUS {
+                    if bouton_outil(
+                        ui,
+                        &p,
+                        icone_selection(o),
+                        e.outil_selection == o,
+                        &format!("{} — {}", o.nom(), o.legende()),
+                    )
+                    .clicked()
+                    {
+                        e.outil_selection = o;
+                    }
+                }
             }
             Mode::Conception => {
                 for o in Outil::TOUS {
@@ -448,7 +549,7 @@ fn rail(ui: &mut Ui, e: &mut Etat) {
                     )
                     .clicked()
                     {
-                        e.outil = o;
+                        e.choisir_outil(o);
                     }
                 }
             }
@@ -522,19 +623,34 @@ pub fn icone_outil(o: Outil) -> &'static str {
         Outil::Tirer => icone::ARROW_FAT_LINES_UP,
         Outil::Poser => icone::CUBE,
         Outil::Casser => icone::HAMMER,
+        Outil::Peindre => icone::PAINT_BRUSH_BROAD,
+        Outil::Mur => icone::WALL,
+        Outil::Dalle => icone::SQUARE_HALF_BOTTOM,
         Outil::Composant => icone::PUZZLE_PIECE,
         Outil::Coller => icone::CLIPBOARD_TEXT,
+    }
+}
+
+/// L'icône d'un outil de SÉLECTION, en Édition.
+pub fn icone_selection(o: OutilSelection) -> &'static str {
+    match o {
+        OutilSelection::Boite => icone::BOUNDING_BOX,
+        OutilSelection::Baguette => icone::MAGIC_WAND,
+        OutilSelection::Pinceau => icone::PAINT_BRUSH,
     }
 }
 
 // ── les briques ─────────────────────────────────────────────────────────────
 
 /// Un bouton du rail : une icône, un fond seulement quand il est choisi ou
-/// survolé — la barre d'outils d'une application d'Apple.
+/// survolé — la barre d'outils d'une application d'Apple. Choisi, l'icône
+/// prend la couleur du TEXTE sur le voile d'accent : de l'accent sur un fond
+/// teinté d'accent ne se lit plus, et c'est la paire que `tests/habit.rs`
+/// mesure (« texte d'un élément choisi »).
 fn bouton_outil(ui: &mut Ui, p: &Palette, ic: &str, actif: bool, aide: &str) -> egui::Response {
     let texte = RichText::new(ic)
         .size(19.0)
-        .color(if actif { p.accent } else { p.texte_2 });
+        .color(if actif { p.texte } else { p.texte_2 });
     ui.add_sized([40.0, 38.0], egui::SelectableLabel::new(actif, texte))
         .on_hover_text(aide)
 }
@@ -544,11 +660,10 @@ fn bouton_icone(ic: &str) -> egui::Button<'_> {
     egui::Button::new(RichText::new(ic).size(16.0)).frame(false)
 }
 
-/// **Le bouton principal** : l'accent plein, le texte qui tient dessus.
+/// **Le bouton principal** : l'accent plein, le texte qui tient dessus. Ses
+/// coins sont ceux de tous les contrôles — le style les porte déjà.
 fn bouton_principal(p: &Palette, texte: &str) -> egui::Button<'static> {
-    egui::Button::new(RichText::new(texte.to_string()).color(p.sur_accent))
-        .fill(p.accent_plein)
-        .rounding(8.0)
+    egui::Button::new(RichText::new(texte.to_string()).color(p.sur_accent)).fill(p.accent_plein)
 }
 
 /// Une pastille : un mot sur un fond voilé — l'état d'une chose, pas une
@@ -565,48 +680,54 @@ fn pastille(ui: &mut Ui, p: &Palette, texte: &str) -> egui::Response {
         .response
 }
 
-/// Une étiquette de section : petite, en capitales, en Space Mono — la
-/// signature du site.
+/// Une étiquette de sous-section, dans l'allure du thème. Elle s'écrit en
+/// casse de PHRASE à l'appel (`Titres`).
 fn etiquette(ui: &mut Ui, p: &Palette, texte: &str) {
-    ui.label(
-        RichText::new(texte)
-            .text_style(egui::TextStyle::Name(habit::ETIQUETTE.into()))
-            .extra_letter_spacing(0.6)
-            .color(p.texte_3),
-    );
+    let t = texte_d_etiquette(ui, p, texte);
+    ui.add(egui::Label::new(t).selectable(false));
 }
 
-/// L'en-tête d'une carte : son icône dans l'accent, son étiquette.
-fn entete(ui: &mut Ui, p: &Palette, ic: &str, titre: &str) {
-    ui.horizontal(|ui| {
-        ui.label(RichText::new(ic).color(p.accent));
-        etiquette(ui, p, titre);
-    });
+/// Le texte d'une étiquette : petites capitales en Space Mono sur le site,
+/// demi-gras discret chez Apple.
+fn texte_d_etiquette(ui: &Ui, p: &Palette, texte: &str) -> RichText {
+    match allure(ui).titres {
+        Titres::Capitales => capitales(texte, p),
+        Titres::DemiGras => RichText::new(texte)
+            .family(habit::famille_titre(ui.ctx()))
+            .size(11.5)
+            .color(p.texte_2),
+    }
 }
 
-/// Le cadre d'une carte : un voile clair, un trait fin, des coins ronds.
-fn cadre_de_carte(p: &Palette) -> egui::Frame {
-    egui::Frame::none()
-        .fill(p.carte)
-        .stroke(egui::Stroke::new(habit::TRAIT, p.ligne))
-        .rounding(12.0)
-        .inner_margin(egui::Margin::same(12.0))
+/// Le titre d'une section : un cran au-dessus d'une étiquette — chez Apple,
+/// du demi-gras dans la couleur du texte ; sur le site, les mêmes capitales.
+fn texte_de_titre(ui: &Ui, p: &Palette, texte: &str) -> RichText {
+    match allure(ui).titres {
+        Titres::Capitales => capitales(texte, p),
+        Titres::DemiGras => RichText::new(texte)
+            .family(habit::famille_titre(ui.ctx()))
+            .size(12.5)
+            .color(p.texte),
+    }
 }
 
-/// **Une carte de l'inspecteur** — ce qu'est une fenêtre dans Axiom : un
-/// titre, et ce qui s'y règle.
-fn carte(ui: &mut Ui, ic: &str, titre: &str, contenu: impl FnOnce(&mut Ui)) {
-    let p = pal(ui);
-    cadre_de_carte(&p).show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
-        entete(ui, &p, ic, titre);
-        ui.add_space(2.0);
-        contenu(ui);
-    });
+/// Les petites capitales du site (`.bn-app-tabgroup`).
+fn capitales(texte: &str, p: &Palette) -> RichText {
+    RichText::new(texte.to_uppercase())
+        .text_style(egui::TextStyle::Name(habit::ETIQUETTE.into()))
+        .extra_letter_spacing(0.6)
+        .color(p.texte_3)
 }
 
-/// Une carte qu'on replie : ce qu'on ne règle pas à chaque geste.
-fn carte_repliable(
+/// **Une section de l'inspecteur** — ce qu'est une fenêtre dans Axiom : un
+/// titre, ce qui s'y règle, et un chevron pour la replier. Toute la RANGÉE
+/// du titre replie, pas seulement le chevron : c'est la cible que la main
+/// vise, et un triangle de dix pixels n'en est pas une.
+///
+/// Sa forme vient du thème (`Sections`) : une carte sur le site, une section
+/// à plat sous un filet chez Apple. `cle` la nomme pour egui et ne suit pas
+/// le titre — replier « l'outil » vaut pour tous les outils.
+fn section(
     ui: &mut Ui,
     cle: &str,
     ic: &str,
@@ -615,35 +736,399 @@ fn carte_repliable(
     contenu: impl FnOnce(&mut Ui),
 ) {
     let p = pal(ui);
-    cadre_de_carte(&p).show(ui, |ui| {
+    let a = allure(ui);
+    let id = ui.make_persistent_id(cle);
+    let dedans = |ui: &mut Ui| {
         ui.set_min_width(ui.available_width());
-        let id = ui.make_persistent_id(cle);
-        egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, ouverte)
-            .show_header(ui, |ui| entete(ui, &p, ic, titre))
-            .body(|ui| contenu(ui));
-    });
+        let mut etat =
+            egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, ouverte);
+        // L'icône : l'accent sur le site ; chez Apple, un gris — l'accent y
+        // est réservé à ce qui est CHOISI, sinon il ne désigne plus rien.
+        let teinte = match a.titres {
+            Titres::Capitales => p.accent,
+            Titres::DemiGras => p.texte_3,
+        };
+        let rangee = ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let (place, _) =
+                    ui.allocate_exact_size(egui::Vec2::splat(12.0), egui::Sense::hover());
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add(egui::Label::new(RichText::new(ic).color(teinte)).selectable(false));
+                    let t = texte_de_titre(ui, &p, titre);
+                    ui.add(egui::Label::new(t).selectable(false).truncate());
+                });
+                place
+            })
+            .inner
+        });
+        let r = ui.interact(
+            rangee.response.rect,
+            id.with("entete"),
+            egui::Sense::click(),
+        );
+        if r.clicked() {
+            etat.toggle(ui);
+        }
+        let couleur = if r.hovered() { p.texte } else { p.texte_3 };
+        chevron(ui, rangee.inner, etat.openness(ui.ctx()), couleur);
+        r.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::WidgetType::CollapsingHeader, true, titre)
+        });
+        etat.show_body_unindented(ui, |ui| {
+            ui.add_space(2.0);
+            contenu(ui)
+        });
+    };
+    match a.sections {
+        Sections::Cartes => {
+            egui::Frame::none()
+                .fill(p.carte)
+                .stroke(egui::Stroke::new(habit::TRAIT, p.ligne))
+                .rounding(a.rayon_carte)
+                .inner_margin(egui::Margin::same(12.0))
+                .show(ui, dedans);
+        }
+        Sections::Filets => {
+            egui::Frame::none()
+                .inner_margin(egui::Margin::symmetric(2.0, 0.0))
+                .show(ui, dedans);
+            ui.add(egui::Separator::default().spacing(0.0));
+        }
+    }
+}
+
+/// Le chevron d'une section : vers la droite repliée, vers le bas ouverte,
+/// et il TOURNE entre les deux pendant l'animation — celui d'Apple.
+fn chevron(ui: &Ui, place: egui::Rect, ouverture: f32, couleur: Color32) {
+    let c = place.center();
+    let s = 3.5;
+    let angle = egui::remap(ouverture, 0.0..=1.0, -std::f32::consts::FRAC_PI_2..=0.0);
+    let tour = egui::emath::Rot2::from_angle(angle);
+    let points = [
+        egui::vec2(-s, -s / 2.0),
+        egui::vec2(0.0, s / 2.0),
+        egui::vec2(s, -s / 2.0),
+    ]
+    .map(|v| c + tour * v);
+    ui.painter().add(egui::Shape::line(
+        points.to_vec(),
+        egui::Stroke::new(1.5_f32, couleur),
+    ));
 }
 
 // ── l'inspecteur ────────────────────────────────────────────────────────────
 
-/// **L'inspecteur** : des cartes, comme les fenêtres d'Axiom — où l'on vise,
-/// l'outil, la sélection, l'opération, les échanges.
+/// **L'inspecteur** : des sections, comme les fenêtres d'Axiom — où l'on
+/// vise, l'outil, la sélection, l'opération, l'historique, les échanges.
+/// Toutes se replient ; ouvertes d'abord, sauf ce qu'on ne règle pas à
+/// chaque geste.
 fn inspecteur(ui: &mut Ui, e: &mut Etat) {
     ui.spacing_mut().item_spacing.y = 8.0;
-    carte(ui, icone::CROSSHAIR, "SOUS LE CURSEUR", |ui| {
+    let ic = icone::CROSSHAIR;
+    section(ui, "sous-le-curseur", ic, "Sous le curseur", true, |ui| {
         sous_le_curseur(ui, e)
     });
     // Le pousser-tirer n'a de sens qu'en Conception : l'afficher en Édition
     // proposerait un geste que les boutons n'y font pas.
-    if e.mode == Mode::Conception {
-        let titre = format!("OUTIL · {}", e.outil.nom().to_uppercase());
-        carte(ui, icone_outil(e.outil), &titre, |ui| fiche_outil(ui, e));
+    match e.mode {
+        // La boîte n'a rien à régler : la barre d'état dit ses deux boutons.
+        Mode::Edition if e.outil_selection != OutilSelection::Boite => {
+            let o = e.outil_selection;
+            let titre = format!("Outil · {}", o.nom());
+            section(ui, "outil", icone_selection(o), &titre, true, |ui| {
+                fiche_selection(ui, e)
+            });
+        }
+        Mode::Edition => {}
+        Mode::Conception => {
+            let titre = format!("Outil · {}", e.outil.nom());
+            section(ui, "outil", icone_outil(e.outil), &titre, true, |ui| {
+                fiche_outil(ui, e)
+            });
+            let ouverte = e.outil.trace();
+            section(ui, "niveaux", icone::BUILDINGS, "Niveaux", ouverte, |ui| {
+                niveaux(ui, e)
+            });
+        }
     }
-    carte(ui, icone::BOUNDING_BOX, "SÉLECTION", |ui| selection(ui, e));
-    carte(ui, icone::SPARKLE, "OPÉRATION", |ui| operations(ui, e));
-    carte_repliable(ui, "echanges", icone::EXPORT, "ÉCHANGES", false, |ui| {
-        echanges(ui, e)
+    let ic = icone::BOUNDING_BOX;
+    section(ui, "selection", ic, "Sélection", true, |ui| {
+        selection(ui, e)
     });
+    let ic = icone::SPARKLE;
+    section(ui, "operation", ic, "Opération", true, |ui| {
+        operations(ui, e)
+    });
+    let ic = icone::CLOCK_COUNTER_CLOCKWISE;
+    section(ui, "historique", ic, "Historique", true, |ui| {
+        historique(ui, e)
+    });
+    let ic = icone::EXPORT;
+    section(ui, "echanges", ic, "Échanges", false, |ui| echanges(ui, e));
+}
+
+/// **La fiche de l'outil de sélection** — la baguette ou le pinceau : ce que
+/// la fenêtre « Tool Options » d'Axiom montre pour eux.
+fn fiche_selection(ui: &mut Ui, e: &mut Etat) {
+    let p = pal(ui);
+    match e.outil_selection {
+        OutilSelection::Boite => {}
+        OutilSelection::Baguette => {
+            let r = &mut e.reglage_baguette;
+            etiquette(ui, &p, "Continue si");
+            ui.horizontal_wrapped(|ui| {
+                for c in tf_ops::Critere::TOUS {
+                    ui.selectable_value(&mut r.critere, c, c.nom());
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut r.voisinage, tf_ops::Voisinage::Faces, "par les faces")
+                    .on_hover_text("Six voisins : deux blocs qui ne se touchent que par un coin ne se continuent pas.");
+                ui.selectable_value(&mut r.voisinage, tf_ops::Voisinage::Tout, "coins compris")
+                    .on_hover_text("Vingt-six voisins : une branche, un escalier posé en diagonale.");
+            });
+            ui.add(
+                egui::Slider::new(&mut r.portee, 1..=tf_ops::baguette::PORTEE_MAX)
+                    .text("portée (blocs)"),
+            )
+            .on_hover_text("Demi-côté de la boîte lue autour du clic. Au-delà, la sélection est COUPÉE — et le dit.");
+            ui.add(
+                egui::DragValue::new(&mut r.limite)
+                    .speed(1000.0)
+                    .range(1..=tf_ops::baguette::LIMITE_MAX)
+                    .prefix("au plus ")
+                    .suffix(" cases"),
+            );
+            ui.label(
+                RichText::new("gauche remplace · Ctrl + gauche ajoute · droit retire")
+                    .small()
+                    .color(p.texte_3),
+            );
+        }
+        OutilSelection::Pinceau => {
+            reglage_pinceau(ui, e);
+            ui.label(
+                RichText::new(
+                    "gauche ajoute à une forme libre, remplace une boîte · Ctrl \
+                     ajoute toujours · droit retire",
+                )
+                .small()
+                .color(p.texte_3),
+            );
+        }
+    }
+}
+
+/// Le rayon et la pointe du pinceau — partagés par le pinceau de sélection et
+/// celui qui peint : une main qui change d'outil garde sa brosse.
+fn reglage_pinceau(ui: &mut Ui, e: &mut Etat) {
+    ui.add(egui::Slider::new(&mut e.pinceau.rayon, 0..=gestes::RAYON_PROPOSE).text("rayon"));
+    ui.horizontal(|ui| {
+        for t in tf_ops::Pointe::TOUTES {
+            ui.selectable_value(&mut e.pinceau.pointe, t, t.nom());
+        }
+    });
+}
+
+/// **Les niveaux**, à la Revit : des hauteurs NOMMÉES. Aller à un niveau pose
+/// le plan de référence à sa hauteur — le plan reste la seule hauteur en
+/// service, un niveau n'en est qu'un repère.
+fn niveaux(ui: &mut Ui, e: &mut Etat) {
+    let p = pal(ui);
+    let au_plan = e.niveau_du_plan().filter(|_| e.plan.actif);
+    let mut aller = None;
+    let mut retirer = None;
+    let mut regler = None;
+    for (i, n) in e.niveaux.liste.iter().enumerate() {
+        ui.horizontal(|ui| {
+            let r = ui.selectable_label(
+                au_plan == Some(i),
+                format!("{}  {}", icone::STACK_SIMPLE, n.nom),
+            );
+            if r.on_hover_text("Y aller : le plan de référence prend cette hauteur")
+                .clicked()
+            {
+                aller = Some(i);
+            }
+            let mut y = n.y;
+            if ui
+                .add(
+                    egui::DragValue::new(&mut y)
+                        .speed(0.25)
+                        .range(PLAN_Y.0..=PLAN_Y.1)
+                        .prefix("y "),
+                )
+                .changed()
+            {
+                regler = Some((i, y));
+            }
+            if ui
+                .add_enabled(e.niveaux.liste.len() > 1, bouton_icone(icone::TRASH))
+                .on_hover_text("Retirer ce niveau (il en reste toujours un)")
+                .clicked()
+            {
+                retirer = Some(i);
+            }
+        });
+    }
+    if let Some((i, y)) = regler {
+        e.regler_niveau(i, y);
+    }
+    if let Some(i) = aller {
+        e.activer_niveau(i);
+    }
+    if let Some(i) = retirer {
+        e.niveaux.retirer(i);
+    }
+    if let Some(n) = e.niveaux.liste.get_mut(e.niveaux.actif) {
+        ui.horizontal(|ui| {
+            ui.label("nom");
+            ui.add(egui::TextEdit::singleline(&mut n.nom).desired_width(150.0));
+        });
+    }
+    ui.horizontal(|ui| {
+        if ui
+            .button(format!("{}  Niveau au-dessus", icone::PLUS))
+            .on_hover_text("Un étage plus haut que le plus haut niveau")
+            .clicked()
+        {
+            let i = e.niveaux.ajouter(PLAN_Y.1);
+            e.activer_niveau(i);
+        }
+        ui.add(
+            egui::DragValue::new(&mut e.niveaux.hauteur_d_etage)
+                .speed(0.25)
+                .range(1..=64)
+                .prefix("étage ")
+                .suffix(" blocs"),
+        );
+    });
+    if au_plan.is_none() && e.plan.actif {
+        ui.label(
+            RichText::new(format!("le plan (y = {}) n'est sur aucun niveau", e.plan.y))
+                .small()
+                .color(p.texte_3),
+        );
+    }
+}
+
+/// **L'historique**, comme la fenêtre d'Axiom : chaque action, et un clic y
+/// REMONTE — le fil défait ou refait autant d'actions qu'il faut, une par une,
+/// par le même chemin que Ctrl+Z.
+fn historique(ui: &mut Ui, e: &mut Etat) {
+    let p = pal(ui);
+    let actif = e.editable && !e.occupe;
+    let h = e.historique.clone();
+    if h.entrees.is_empty() {
+        ui.label(RichText::new("aucune action pour l'instant").color(p.texte_3));
+        return;
+    }
+    let hauteur = ui.text_style_height(&egui::TextStyle::Body) + 4.0;
+    let mut vise: Option<Option<u64>> = None;
+    egui::ScrollArea::vertical()
+        .id_salt("historique")
+        .max_height(190.0)
+        .stick_to_bottom(true)
+        .show_rows(ui, hauteur, h.entrees.len() + 1, |ui, rangs| {
+            for k in rangs {
+                // Le rang 0 est l'état d'avant toute action ; le rang k est
+                // l'état APRÈS la k-ième.
+                let (texte, ici, fait, apres) = if k == 0 {
+                    ("état initial".to_string(), h.curseur == 0, true, None)
+                } else {
+                    let l = &h.entrees[k - 1];
+                    let marque = if l.reprise {
+                        icone::FLAG
+                    } else {
+                        icone::DOT_OUTLINE
+                    };
+                    (
+                        format!("{marque}  {}", l.label),
+                        h.curseur == k,
+                        k <= h.curseur,
+                        Some(l.id),
+                    )
+                };
+                let couleur = if ici {
+                    p.accent
+                } else if fait {
+                    p.texte
+                } else {
+                    p.texte_3
+                };
+                let r = ui.add_enabled(
+                    actif,
+                    egui::SelectableLabel::new(ici, RichText::new(texte).color(couleur)),
+                );
+                if r.clicked() && !ici {
+                    vise = Some(apres);
+                }
+            }
+        });
+    if let Some(apres) = vise {
+        e.demande = Some(e.demande_remonter(apres));
+    }
+    ui.label(
+        RichText::new("en gris : ce qu'un Ctrl+Y referait · cliquer remonte jusque-là")
+            .small()
+            .color(p.texte_3),
+    );
+}
+
+/// **La barre de blocs**, en bas de la vue comme celle du jeu : neuf blocs
+/// sous la main, 1 à 9 pour les prendre. La case active RETIENT ce qu'on met
+/// en main par ailleurs.
+fn barre_de_blocs(ctx: &egui::Context, e: &mut Etat) {
+    let p = e.habit.palette();
+    let a = e.habit.allure();
+    let zone = ctx.available_rect();
+    let n = e.barre.cases.len() as f32;
+    let large = ((zone.width() - 48.0) / n - 4.0).clamp(40.0, 84.0);
+    let lettres = (((large - 10.0) / 6.0) as usize).max(3);
+    egui::Area::new(egui::Id::new("barre-de-blocs"))
+        .pivot(egui::Align2::CENTER_BOTTOM)
+        .fixed_pos(zone.center_bottom() - egui::vec2(0.0, 10.0))
+        .show(ctx, |ui| {
+            egui::Frame::none()
+                .fill(p.panneau)
+                .stroke(egui::Stroke::new(habit::TRAIT, p.ligne))
+                .rounding(a.rayon_carte)
+                .inner_margin(egui::Margin::same(5.0))
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    ui.horizontal(|ui| {
+                        let mut choisi = None;
+                        for (i, cle) in e.barre.cases.iter().enumerate() {
+                            let actif = i == e.barre.active;
+                            let nom = couper(&gestes::nom_court(cle), lettres);
+                            // Choisie : le texte sur le voile, comme le rail.
+                            let texte = RichText::new(format!("{}\n{nom}", i + 1))
+                                .small()
+                                .color(if actif { p.texte } else { p.texte_2 });
+                            let r = ui
+                                .add_sized([large, 38.0], egui::SelectableLabel::new(actif, texte))
+                                .on_hover_text(format!("{cle} — touche {}", i + 1));
+                            if r.clicked() {
+                                choisi = Some(i);
+                            }
+                        }
+                        if let Some(i) = choisi {
+                            e.choisir_case(i);
+                        }
+                    });
+                });
+        });
+}
+
+/// Coupe un nom à `n` caractères — des CARACTÈRES, pas des octets : un nom de
+/// bloc en hangeul se couperait au milieu d'une lettre.
+fn couper(s: &str, n: usize) -> String {
+    if s.chars().count() <= n {
+        return s.to_string();
+    }
+    let mut c: String = s.chars().take(n.saturating_sub(1)).collect();
+    c.push('…');
+    c
 }
 
 /// Ce que le curseur désigne : la case qu'on casserait, celle où l'on
@@ -733,11 +1218,34 @@ fn selection(ui: &mut Ui, e: &mut Etat) {
                     .family(habit::famille_titre(ui.ctx()))
                     .size(16.0),
             );
-            ui.label(
-                RichText::new(format!("{} blocs", r.volume))
-                    .small()
-                    .color(p.texte_2),
-            );
+            match r.cases {
+                Some(n) => {
+                    ui.horizontal(|ui| {
+                        pastille(ui, &p, "forme libre");
+                        ui.label(
+                            RichText::new(format!("{n} cases · boîte de {} blocs", r.volume))
+                                .small()
+                                .color(p.texte_2),
+                        );
+                    });
+                    if e.contour_cases.is_none() {
+                        ui.label(
+                            RichText::new(
+                                "contour trop détaillé pour être dessiné : la boîte le montre",
+                            )
+                            .small()
+                            .color(p.texte_3),
+                        );
+                    }
+                }
+                None => {
+                    ui.label(
+                        RichText::new(format!("{} blocs", r.volume))
+                            .small()
+                            .color(p.texte_2),
+                    );
+                }
+            }
             ui.label(
                 RichText::new(format!(
                     "{}, {}, {} ↔ {}, {}, {}",
@@ -759,6 +1267,13 @@ fn selection(ui: &mut Ui, e: &mut Etat) {
                 .small()
                 .color(if r.alignee_chunk { p.ok } else { p.texte_3 }),
             );
+            if let Some(rc) = gestes::raccourci_de(Action::ToutDeselectionner) {
+                ui.label(
+                    RichText::new(format!("{} : tout désélectionner", rc.combinaison()))
+                        .small()
+                        .color(p.texte_3),
+                );
+            }
         }
     }
 }
@@ -767,13 +1282,13 @@ fn selection(ui: &mut Ui, e: &mut Etat) {
 /// menu « Affichage » : ce n'est le réglage d'aucun outil.
 fn affichage(ui: &mut Ui, e: &mut Etat) {
     let p = pal(ui);
-    etiquette(ui, &p, "THÈME");
+    etiquette(ui, &p, "Thème");
     for t in Theme::TOUS {
         ui.radio_value(&mut e.habit, t, t.nom());
     }
 
     ui.separator();
-    etiquette(ui, &p, "DÉCOUPAGE");
+    etiquette(ui, &p, "Découpage");
     let mut chunks = e.quadrillage.chunks.is_some();
     if ui.checkbox(&mut chunks, "chunks (16)").changed() {
         e.quadrillage.chunks = chunks.then_some(2);
@@ -800,7 +1315,7 @@ fn affichage(ui: &mut Ui, e: &mut Etat) {
     });
 
     ui.separator();
-    etiquette(ui, &p, "PLAN DE RÉFÉRENCE");
+    etiquette(ui, &p, "Plan de référence");
     ui.horizontal(|ui| {
         ui.checkbox(&mut e.plan.actif, "viser le vide à y =");
         ui.add_enabled(
@@ -836,6 +1351,23 @@ fn fiche_outil(ui: &mut Ui, e: &mut Etat) {
     match e.outil {
         Outil::Composant => composants(ui, e),
         Outil::Coller => coller(ui, e),
+        Outil::Peindre => {
+            reglage_pinceau(ui, e);
+            ui.label(
+                RichText::new(
+                    "Peint ce qui est BÂTI : l'air reste de l'air. Un trait est UNE \
+                     opération — un seul Ctrl+Z le défait.",
+                )
+                .small()
+                .color(p.texte_3),
+            );
+            bloc_en_main(ui, e);
+            return;
+        }
+        Outil::Mur | Outil::Dalle => {
+            fiche_trace(ui, e);
+            return;
+        }
         Outil::Poser | Outil::Casser => {
             ui.label(
                 RichText::new(
@@ -905,13 +1437,139 @@ fn fiche_outil(ui: &mut Ui, e: &mut Etat) {
 
     // ── l'accrochage : ce que la POSE fait de la case visée
     ui.add_space(4.0);
-    etiquette(ui, &p, "ACCROCHAGE");
+    etiquette(ui, &p, "Accrochage");
     ui.add(egui::Slider::new(&mut e.tolerance, 0..=8).text("tolérance (blocs)"));
     ui.label(
         RichText::new("0 éteint. La tolérance est en BLOCS, pas en pixels.")
             .small()
             .color(p.texte_3),
     );
+}
+
+/// **La fiche d'un TRACÉ** — mur ou dalle : ses dimensions, la hauteur où il
+/// se pose, ses points, et la longueur qu'on tape. Le geste se DIT pendant
+/// qu'on le fait : un segment de « 12 blocs » se vérifie avant le clic.
+fn fiche_trace(ui: &mut Ui, e: &mut Etat) {
+    let p = pal(ui);
+    let mur = e.outil == Outil::Mur;
+    let epaisseur = tf_ops::trace::EPAISSEUR_MAX;
+    ui.horizontal(|ui| {
+        if mur {
+            ui.add(
+                egui::DragValue::new(&mut e.mur.hauteur)
+                    .speed(0.25)
+                    .range(1..=384)
+                    .prefix("hauteur ")
+                    .suffix(" blocs"),
+            );
+            ui.add(
+                egui::DragValue::new(&mut e.mur.epaisseur)
+                    .speed(0.1)
+                    .range(1..=epaisseur)
+                    .prefix("épaisseur "),
+            );
+        } else {
+            ui.add(
+                egui::DragValue::new(&mut e.dalle.epaisseur)
+                    .speed(0.1)
+                    .range(1..=epaisseur)
+                    .prefix("épaisseur ")
+                    .suffix(" blocs"),
+            );
+        }
+    });
+    ui.horizontal(|ui| {
+        ui.label(if mur { "pied du mur" } else { "dalle sous" });
+        ui.add(
+            egui::DragValue::new(&mut e.plan.y)
+                .speed(0.25)
+                .range(PLAN_Y.0..=PLAN_Y.1)
+                .prefix("y "),
+        );
+        if let Some(n) = e.niveau_du_plan().and_then(|i| e.niveaux.liste.get(i)) {
+            pastille(ui, &p, &n.nom.clone());
+        }
+    });
+    ui.label(
+        RichText::new(if mur {
+            "le mur part DU plan et monte ; un point seul fait un poteau"
+        } else {
+            "la dalle est juste SOUS le plan : on y marche à la hauteur du niveau"
+        })
+        .small()
+        .color(p.texte_3),
+    );
+
+    ui.add_space(4.0);
+    let n = e.polyligne.points.len();
+    match e.polyligne.points.last().copied() {
+        None => {
+            ui.label(RichText::new("gauche pose le premier point sur le plan").color(p.texte_3));
+        }
+        Some(d) => {
+            ui.label(format!("{n} point(s) — dernier : x {}, z {}", d[0], d[1]));
+            if let Some(q) = e.point_de_trace() {
+                let (dx, dz) = (q[0] - d[0], q[1] - d[1]);
+                let l = dx.unsigned_abs().max(dz.unsigned_abs()) + 1;
+                ui.label(
+                    RichText::new(format!("segment : {l} blocs (x {dx:+}, z {dz:+})"))
+                        .monospace()
+                        .color(p.accent),
+                );
+            }
+            if e.saisie.vide() {
+                ui.label(
+                    RichText::new("taper une longueur au clavier, puis Entrée")
+                        .small()
+                        .color(p.texte_3),
+                );
+            } else {
+                ui.label(
+                    RichText::new(format!(
+                        "longueur tapée : {} — Entrée la pose vers la souris",
+                        e.saisie.texte
+                    ))
+                    .color(p.ok),
+                );
+            }
+            let actif = e.editable && !e.occupe;
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .add_enabled(actif, egui::Button::new("Finir"))
+                    .on_hover_text(aide_d_action("Finir le tracé", Action::Finir))
+                    .clicked()
+                {
+                    e.agir(Action::Finir);
+                }
+                if mur
+                    && ui
+                        .add_enabled(actif && n >= 3, egui::Button::new("Fermer"))
+                        .on_hover_text("Relier le dernier point au premier : une pièce")
+                        .clicked()
+                {
+                    e.demande = e.finir_trace(true);
+                }
+                if ui
+                    .button("Retirer un point")
+                    .on_hover_text(aide_d_action(
+                        "Retirer le dernier point",
+                        Action::RetirerPoint,
+                    ))
+                    .clicked()
+                {
+                    e.agir(Action::RetirerPoint);
+                }
+                if ui
+                    .button("Abandonner")
+                    .on_hover_text(aide_d_action("Abandonner", Action::Abandonner))
+                    .clicked()
+                {
+                    e.agir(Action::Abandonner);
+                }
+            });
+        }
+    }
+    bloc_en_main(ui, e);
 }
 
 /// **La fiche de l'outil Composant** : les définitions du monde, la création
@@ -1209,7 +1867,7 @@ fn echanges(ui: &mut Ui, e: &mut Etat) {
 fn coller(ui: &mut Ui, e: &mut Etat) {
     use crate::etat::{nom_orientation, ORIENTATIONS};
     let p = pal(ui);
-    etiquette(ui, &p, "PRESSE-PAPIERS");
+    etiquette(ui, &p, "Presse-papiers");
     match e.presse.taille {
         None => {
             ui.label(
@@ -1431,7 +2089,15 @@ fn volume(ui: &mut Ui, e: &mut Etat) {
     use tf_ops::Volume;
     let p = pal(ui);
     ui.add_space(4.0);
-    etiquette(ui, &p, "FORME");
+    etiquette(ui, &p, "Forme");
+    if e.cases.is_some() {
+        ui.label(
+            RichText::new("la sélection est une forme libre : c'est elle qui sert de forme")
+                .small()
+                .color(p.texte_3),
+        );
+        return;
+    }
     let courant = e.volume.rang();
     let mut choix = None;
     ui.horizontal_wrapped(|ui| {
@@ -1725,7 +2391,7 @@ fn accueil(ctx: &egui::Context, a: &mut crate::accueil::Accueil) {
                 .max_height(420.0)
                 .show(ui, |ui| {
                     if !a.recents.is_empty() {
-                        etiquette(ui, &p, "RÉCENTS");
+                        etiquette(ui, &p, "Récents");
                         let mut choix = None;
                         for s in &a.recents {
                             if ligne_de_save(ui, s) {

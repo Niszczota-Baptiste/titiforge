@@ -12,8 +12,8 @@
 use std::sync::Arc;
 
 use tf_app::accueil::Depart;
-use tf_app::etat::Etat;
-use tf_app::etat::Outil;
+use tf_app::etat::{Etat, Outil, Reaction};
+use tf_app::gestes::{But, Combinaison, OutilSelection, Touche};
 use tf_app::moteur::Moteur;
 use tf_app::pilote::{Pilote, CELLULES_PAR_IMAGE};
 use tf_app::{interface, scene};
@@ -22,7 +22,7 @@ use tf_render::{Appareil, AtlasGpu, Scene};
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::keyboard::{KeyCode, PhysicalKey};
+use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 use winit::window::{Window, WindowId};
 
 /// Radians par pixel de souris. Réglé comme Minecraft à sensibilité moyenne :
@@ -272,50 +272,47 @@ impl ApplicationHandler for Coque {
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 let bas = event.state == ElementState::Pressed;
-                if let PhysicalKey::Code(c) = event.physical_key {
-                    match c {
-                        // Les modificateurs se suivent TOUJOURS : ce ne sont
-                        // pas des gestes, et un Ctrl relâché dans un champ de
-                        // texte resterait sinon « tenu » au-dehors.
-                        KeyCode::ControlLeft | KeyCode::ControlRight => g.ctrl = bas,
-                        KeyCode::AltLeft | KeyCode::AltRight => g.alt = bas,
-                        KeyCode::ShiftLeft => {
-                            g.maj = bas;
-                            g.avance[5] = bas && !pris;
+                let code = match event.physical_key {
+                    PhysicalKey::Code(c) => Some(c),
+                    PhysicalKey::Unidentified(_) => None,
+                };
+                // Les modificateurs se suivent TOUJOURS : ce ne sont pas des
+                // gestes, et un Ctrl relâché dans un champ de texte resterait
+                // sinon « tenu » au-dehors.
+                match code {
+                    Some(KeyCode::ControlLeft | KeyCode::ControlRight) => g.ctrl = bas,
+                    Some(KeyCode::AltLeft | KeyCode::AltRight) => g.alt = bas,
+                    Some(KeyCode::ShiftLeft | KeyCode::ShiftRight) => g.maj = bas,
+                    _ => {}
+                }
+                // **Les gestes : LA table des raccourcis, par l'état.** Une
+                // lettre tapée dans un champ n'en est pas un — sans cette
+                // garde, chercher « dirt » faisait filer la caméra et Échap
+                // dans un champ QUITTAIT l'application.
+                let mut prise = false;
+                if bas && !pris {
+                    if let Some(t) = touche_de(&event) {
+                        match g.etat.touche(t, g.ctrl, event.repeat) {
+                            Reaction::Quitter => evb.exit(),
+                            Reaction::Prise => prise = true,
+                            Reaction::Rien => {}
                         }
-                        // **Une lettre tapée dans un champ n'est pas un
-                        // geste.** Sans cette garde, chercher « dirt » dans
-                        // le sélecteur de blocs faisait filer la caméra à
-                        // droite, et Échap dans un champ QUITTAIT
-                        // l'application. Seuls les appuis sont retenus : un
-                        // relâchement passe toujours, sinon une touche de vol
-                        // enfoncée avant le focus resterait tenue.
-                        _ if pris && bas => {}
-                        // Échap abandonne d'abord le geste en cours. Quitter
-                        // l'application au milieu d'un tirage serait une
-                        // surprise coûteuse.
-                        KeyCode::Escape if bas => {
-                            if !g.etat.abandonner() {
-                                evb.exit();
-                            }
-                        }
-                        // **Ctrl est REGARDÉ, pas supposé.** « Z » qui répond
-                        // aussi à Ctrl+Z, c'est une annulation qui change
-                        // d'outil au passage — piège payé dans
-                        // `ExeWorldEdit`, et la parade est de comparer les
-                        // modificateurs ABSENTS autant que les présents.
-                        KeyCode::KeyZ if bas && g.ctrl => {
-                            g.etat.demande = Some(tf_app::moteur::Commande::Annuler);
-                        }
-                        KeyCode::KeyY if bas && g.ctrl => {
-                            g.etat.demande = Some(tf_app::moteur::Commande::Refaire);
-                        }
-                        KeyCode::KeyW => g.avance[0] = bas,
-                        KeyCode::KeyZ => g.avance[0] = bas,
-                        KeyCode::KeyS => g.avance[1] = bas,
-                        KeyCode::KeyA | KeyCode::KeyQ => g.avance[2] = bas,
-                        KeyCode::KeyD => g.avance[3] = bas,
-                        KeyCode::Space => g.avance[4] = bas,
+                    }
+                }
+                // **Le vol, par la POSITION** : ZQSD sur un AZERTY et WASD sur
+                // un QWERTY tombent sous les mêmes doigts. Un appui pris par
+                // un champ ou un raccourci ne vole pas — sinon Ctrl+Z sur un
+                // AZERTY, dont le Z est à la place du W, avançait au lieu
+                // d'annuler. Un relâchement passe toujours, sinon une touche
+                // enfoncée avant resterait tenue.
+                if !(bas && (pris || prise)) {
+                    match code {
+                        Some(KeyCode::KeyW | KeyCode::KeyZ) => g.avance[0] = bas,
+                        Some(KeyCode::KeyS) => g.avance[1] = bas,
+                        Some(KeyCode::KeyA | KeyCode::KeyQ) => g.avance[2] = bas,
+                        Some(KeyCode::KeyD) => g.avance[3] = bas,
+                        Some(KeyCode::Space) => g.avance[4] = bas,
+                        Some(KeyCode::ShiftLeft) => g.avance[5] = bas,
                         _ => {}
                     }
                 }
@@ -338,14 +335,25 @@ impl ApplicationHandler for Coque {
                     // outil n'y perd son bouton.
                 } else if state == ElementState::Pressed && !pris {
                     match (g.etat.mode, button) {
-                        // **Édition** : gauche = coin 1, droit = coin 2. La
-                        // convention de WorldEdit, que la main de tout
-                        // constructeur connaît.
-                        (Mode::Edition, MouseButton::Left) => {
-                            g.etat.poser_coin(true);
-                        }
-                        (Mode::Edition, MouseButton::Right) => {
-                            g.etat.poser_coin(false);
+                        // **Édition** : l'outil de SÉLECTION décide. La boîte
+                        // garde la convention de WorldEdit — gauche = coin 1,
+                        // droit = coin 2 — que la main de tout constructeur
+                        // connaît ; la baguette et le pinceau sont d'Axiom.
+                        (Mode::Edition, b @ (MouseButton::Left | MouseButton::Right)) => {
+                            let droit = b == MouseButton::Right;
+                            match g.etat.outil_selection {
+                                OutilSelection::Boite => {
+                                    g.etat.poser_coin(!droit);
+                                }
+                                OutilSelection::Baguette => {
+                                    let c = Combinaison::depuis(g.ctrl, droit);
+                                    g.etat.demande = g.etat.demande_baguette(c);
+                                }
+                                OutilSelection::Pinceau => {
+                                    let c = g.etat.combinaison_du_pinceau(g.ctrl, droit);
+                                    g.etat.commencer_trait(But::Selection(c), droit);
+                                }
+                            }
                         }
                         // **Conception** : l'OUTIL décide. Le mode dit ce
                         // qu'on manipule, l'outil dit avec quoi.
@@ -378,6 +386,23 @@ impl ApplicationHandler for Coque {
                                 (Outil::Coller, MouseButton::Left) => {
                                     g.etat.demande = g.etat.coller_ici();
                                 }
+                                // Peindre ce qui est bâti ; le droit peint de
+                                // l'AIR, c'est-à-dire efface — le masque de
+                                // l'opération laisse l'air où il est.
+                                (Outil::Peindre, MouseButton::Left) => {
+                                    let bloc = g.etat.bloc_tirage.clone();
+                                    g.etat.commencer_trait(But::Peinture { bloc }, false);
+                                }
+                                (Outil::Peindre, MouseButton::Right) => {
+                                    let bloc = "minecraft:air".to_string();
+                                    g.etat.commencer_trait(But::Peinture { bloc }, true);
+                                }
+                                (Outil::Mur | Outil::Dalle, MouseButton::Left) => {
+                                    g.etat.demande = g.etat.cliquer_trace();
+                                }
+                                (Outil::Mur | Outil::Dalle, MouseButton::Right) => {
+                                    g.etat.retirer_point();
+                                }
                                 _ => {}
                             }
                         }
@@ -392,6 +417,13 @@ impl ApplicationHandler for Coque {
                     // produirait vingt entrées de journal, et vingt Ctrl+Z
                     // pour les défaire.
                     g.etat.demande = g.etat.lacher();
+                } else if state == ElementState::Released && g.etat.trait_en_cours.is_some() {
+                    // Même règle pour un trait de pinceau : UNE opération au
+                    // relâchement du bouton qui l'a commencé — même lâché
+                    // au-dessus d'un panneau.
+                    if let Some(d) = g.etat.finir_trait(button == MouseButton::Right) {
+                        g.etat.demande = Some(d);
+                    }
                 }
             }
             WindowEvent::CursorMoved { position, .. } => {
@@ -447,6 +479,7 @@ impl ApplicationHandler for Coque {
                 if let Some(m) = &self.moteur {
                     g.etat.suivre_composants(m.composants());
                     g.etat.suivre_presse(m.presse_papiers());
+                    g.etat.suivre_historique(m.historique());
                 }
                 g.etat.occupe = self.moteur.as_ref().is_some_and(|m| m.occupe());
                 g.etat.editable = self.ouvert.editable();
@@ -672,6 +705,57 @@ fn titre(o: &scene::Ouvert) -> String {
     }
 }
 
+/// **Une touche de winit, telle que les gestes la comprennent.**
+///
+/// Les CHIFFRES par leur position physique : la rangée du haut d'un AZERTY
+/// donne « & é " » sans Maj, et la barre se lit pourtant à la position, comme
+/// dans le jeu. Les LETTRES par ce qu'elles écrivent (`logical_key`, que Ctrl
+/// ne change pas) : Ctrl+Z doit annuler sur un AZERTY, où la touche Z est à
+/// la place du W — lue par sa position, elle FAISAIT AVANCER la caméra.
+fn touche_de(ev: &winit::event::KeyEvent) -> Option<Touche> {
+    if let PhysicalKey::Code(c) = ev.physical_key {
+        let chiffre = match c {
+            KeyCode::Digit0 | KeyCode::Numpad0 => Some(0),
+            KeyCode::Digit1 | KeyCode::Numpad1 => Some(1),
+            KeyCode::Digit2 | KeyCode::Numpad2 => Some(2),
+            KeyCode::Digit3 | KeyCode::Numpad3 => Some(3),
+            KeyCode::Digit4 | KeyCode::Numpad4 => Some(4),
+            KeyCode::Digit5 | KeyCode::Numpad5 => Some(5),
+            KeyCode::Digit6 | KeyCode::Numpad6 => Some(6),
+            KeyCode::Digit7 | KeyCode::Numpad7 => Some(7),
+            KeyCode::Digit8 | KeyCode::Numpad8 => Some(8),
+            KeyCode::Digit9 | KeyCode::Numpad9 => Some(9),
+            _ => None,
+        };
+        if let Some(n) = chiffre {
+            return Some(Touche::Chiffre(n));
+        }
+        match c {
+            KeyCode::Enter | KeyCode::NumpadEnter => return Some(Touche::Entree),
+            KeyCode::Backspace => return Some(Touche::Retour),
+            KeyCode::Delete => return Some(Touche::Suppr),
+            KeyCode::Escape => return Some(Touche::Echap),
+            _ => {}
+        }
+    }
+    match &ev.logical_key {
+        Key::Named(NamedKey::Enter) => Some(Touche::Entree),
+        Key::Named(NamedKey::Backspace) => Some(Touche::Retour),
+        Key::Named(NamedKey::Delete) => Some(Touche::Suppr),
+        Key::Named(NamedKey::Escape) => Some(Touche::Echap),
+        Key::Character(s) => {
+            let mut it = s.chars();
+            match (it.next(), it.next()) {
+                (Some(c), None) if c.is_alphabetic() => {
+                    Some(Touche::Lettre(c.to_lowercase().next().unwrap_or(c)))
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
 /// **La souris, en coordonnées normalisées** — `None` si elle est hors de la
 /// fenêtre.
 fn ndc_de_la_souris(g: &Gpu) -> Option<[f32; 2]> {
@@ -717,6 +801,17 @@ fn ramasser(m: &mut Option<Moteur>, e: &mut Etat) -> Vec<tf_world::BBox> {
     };
     let mut bouge = Vec::new();
     for r in moteur.recevoir() {
+        // Une SÉLECTION rendue par le fil — la baguette — se combine à celle
+        // qui existe : c'est l'état qui le fait, et qui le dit.
+        if let tf_app::moteur::Reponse::Selection {
+            cases,
+            texte,
+            combinaison,
+        } = r
+        {
+            e.recevoir_selection(cases, combinaison, &texte);
+            continue;
+        }
         e.message = r.texte();
         // Un export vient peut-être d'écrire dans un dossier que la liste
         // d'import montre : elle se relit, pour qu'il y soit.
@@ -823,11 +918,15 @@ fn cle_atlas(o: &scene::Ouvert) -> (u32, usize, u32) {
 fn monter_atlas(app: &Appareil, a: &tf_assets::Atlas) -> AtlasGpu {
     AtlasGpu::avec_mips(app, a.cote, a.len() as u32, &a.pyramide())
 }
+/// **Le vol au clavier.** Maj descend, comme dans le jeu — sauf pendant que
+/// la molette est enfoncée : Maj y fait le PANORAMIQUE, et la vue plongeait
+/// en même temps qu'elle glissait.
 fn voler(g: &mut Gpu) {
     let v = 0.6;
     let a = (g.avance[0] as i32 - g.avance[1] as i32) as f32;
     let c = (g.avance[3] as i32 - g.avance[2] as i32) as f32;
-    let h = (g.avance[4] as i32 - g.avance[5] as i32) as f32;
+    let descend = g.avance[5] && !g.tourne;
+    let h = (g.avance[4] as i32 - descend as i32) as f32;
     if a != 0.0 || c != 0.0 || h != 0.0 {
         g.etat.vue.deplacer(a * v, c * v, h * v);
     }
@@ -940,35 +1039,11 @@ fn dessiner(f: &Arc<Window>, g: &mut Gpu, m: &scene::Monde) -> Result<(), String
     g.etat
         .relever_vise(&camera, aspect, curseur, 256.0, &m.solide());
     g.etat.nommer_vise(|c| m.etat_en(c.x, c.y, c.z));
-
-    let oeil = tf_world::coords::BlockPos::new(
-        camera.oeil[0] as i32,
-        camera.oeil[1] as i32,
-        camera.oeil[2] as i32,
-    );
-    let y = m.hauteurs_du_decoupage(g.etat.plan.hauteur());
-    let mut lignes = match g.etat.plan_a_dessiner(&camera) {
-        Some((h, centre)) => scene::grille_du_plan(h, centre),
-        None => tf_render::Lignes::new(),
-    };
-    lignes
-        .sommets
-        .extend(scene::quadrillage(&g.etat.quadrillage, oeil, y).sommets);
-    lignes
-        .sommets
-        .extend(scene::contour_selection(&g.etat.selection).sommets);
-    let visee = g.etat.instance_visee().map(|i| i.id);
-    lignes.sommets.extend(
-        scene::contours_composants(&g.etat.composants.projet, g.etat.composant_choisi, visee)
-            .sommets,
-    );
-    lignes
-        .sommets
-        .extend(scene::contour_d_arrivee(g.etat.contour_d_arrivee()).sommets);
-    lignes
-        .sommets
-        .extend(scene::contour_vise(g.etat.vise.case).sommets);
-    g.scene.poser_lignes(&lignes);
+    // Un trait de pinceau suit la visée de CETTE image : il relie la case
+    // d'avant à celle-ci, donc un geste rapide reste un trait continu.
+    g.etat.prolonger_trait();
+    let calque = scene::calque(&g.etat, &camera, m);
+    g.scene.poser_lignes(&calque.lignes);
 
     g.scene.dessiner_sur(
         &vue,

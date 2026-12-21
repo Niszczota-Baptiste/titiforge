@@ -2131,3 +2131,209 @@ pub fn contour_selection(sel: &tf_world::Selection) -> Lignes {
     }
     l
 }
+
+/// Le vert de la sélection — une seule valeur, pour la boîte et la forme
+/// libre : deux verts différents diraient deux choses.
+const VERT_SELECTION: (u8, u8, u8) = (120, 220, 140);
+
+/// **Tout ce que l'état dessine dans la scène**, dans un ordre fixe. UNE
+/// fonction pour la fenêtre ET la capture : la liste était recopiée aux deux
+/// endroits, et une liste recopiée finit par dessiner deux choses
+/// différentes — or seule la capture est vérifiée au pixel.
+pub struct Calque {
+    pub lignes: Lignes,
+    /// Le nombre de SEGMENTS de chaque couche, dans l'ordre où elles sont
+    /// posées — ce que la capture imprime.
+    pub couches: Vec<(&'static str, usize)>,
+}
+
+impl Calque {
+    /// Le premier sommet de la couche `nom`, s'il y en a un.
+    pub fn premier_sommet(&self, nom: &str) -> Option<[f32; 3]> {
+        let mut avant = 0;
+        for &(n, k) in &self.couches {
+            if n == nom {
+                return (k > 0).then(|| self.lignes.sommets[avant * 2].position);
+            }
+            avant += k;
+        }
+        None
+    }
+}
+
+pub fn calque(e: &crate::etat::Etat, camera: &tf_render::Camera, m: &Monde) -> Calque {
+    let mut c = Calque {
+        lignes: Lignes::new(),
+        couches: Vec::new(),
+    };
+    let mut poser = |nom: &'static str, l: Lignes| {
+        c.couches.push((nom, l.len()));
+        c.lignes.sommets.extend(l.sommets);
+    };
+    poser(
+        "plan de référence",
+        match e.plan_a_dessiner(camera) {
+            Some((h, centre)) => grille_du_plan(h, centre),
+            None => Lignes::new(),
+        },
+    );
+    // Le quadrillage suit le JOUEUR, pas le build : c'est autour de lui qu'on
+    // veut voir le découpage.
+    let oeil = BlockPos::new(
+        camera.oeil[0] as i32,
+        camera.oeil[1] as i32,
+        camera.oeil[2] as i32,
+    );
+    let y = m.hauteurs_du_decoupage(e.plan.hauteur());
+    poser("découpage", quadrillage(&e.quadrillage, oeil, y));
+    poser("sélection", contour_de_la_selection(e));
+    let visee = e.instance_visee().map(|i| i.id);
+    poser(
+        "instances de composants",
+        contours_composants(&e.composants.projet, e.composant_choisi, visee),
+    );
+    poser("arrivée", contour_d_arrivee(e.contour_d_arrivee()));
+    poser("geste", geste_en_cours(e));
+    poser("bloc visé", contour_vise(e.vise.case));
+    c
+}
+
+/// **La sélection** : la boîte, ou la FORME LIBRE — ses arêtes fusionnées en
+/// vert, sa boîte d'un trait léger autour pour dire où elle s'étend. Trop
+/// détaillée pour être dessinée, elle se montre par sa boîte, et
+/// l'inspecteur le dit.
+pub fn contour_de_la_selection(e: &crate::etat::Etat) -> Lignes {
+    let (r, g, b) = VERT_SELECTION;
+    match (&e.cases, &e.contour_cases) {
+        (Some(_), Some(aretes)) => {
+            let mut l = aretes_en_lignes(aretes, tf_render::rgba(r, g, b, 255));
+            if let Some(bo) = e.selection.boite() {
+                let (min, max) = bo.coins();
+                l.contour(min, max, tf_render::rgba(r, g, b, 60));
+            }
+            l
+        }
+        _ => contour_selection(&e.selection),
+    }
+}
+
+/// Des arêtes d'ensemble — coordonnées du SOLIDE, coin exclusif — en
+/// segments de la scène.
+pub fn aretes_en_lignes(aretes: &[tf_ops::ensemble::Arete], couleur: u32) -> Lignes {
+    let mut l = Lignes::new();
+    l.sommets.reserve(aretes.len() * 2);
+    for [a, b] in aretes {
+        l.segment(
+            [a[0] as f32, a[1] as f32, a[2] as f32],
+            [b[0] as f32, b[1] as f32, b[2] as f32],
+            couleur,
+        );
+    }
+    l
+}
+
+/// **Le geste en cours** : le trait de pinceau qui grandit, le tracé d'un mur
+/// ou d'une dalle et son élastique jusqu'à la souris, ou — avant de cliquer —
+/// la taille de la brosse autour de la case visée.
+///
+/// Les couleurs disent ce que le geste FERA : vert ce qui entre dans la
+/// sélection, rouge ce qui en sort, ambre ce qui sera ÉCRIT dans le monde —
+/// l'ambre du contour d'arrivée.
+pub fn geste_en_cours(e: &crate::etat::Etat) -> Lignes {
+    use crate::gestes::{But, Combinaison, OutilSelection};
+    use tf_render::controles::Mode;
+    let ambre = tf_render::rgba(255, 196, 64, 255);
+    let mut l = Lignes::new();
+
+    if let Some(t) = &e.trait_en_cours {
+        let couleur = match &t.but {
+            But::Selection(Combinaison::Retirer) => tf_render::rgba(255, 120, 120, 255),
+            But::Selection(_) => tf_render::rgba(170, 240, 190, 255),
+            But::Peinture { .. } => ambre,
+        };
+        match &t.apercu {
+            Some((_, Some(aretes))) => l = aretes_en_lignes(aretes, couleur),
+            // Trop détaillé pour l'aperçu : sa boîte.
+            _ => {
+                if let Some(b) = t.trait_.cases().bornes() {
+                    let (min, max) = b.coins();
+                    l.contour(min, max, couleur);
+                }
+            }
+        }
+        return l;
+    }
+
+    // Avant le clic : la brosse, d'un trait léger.
+    let brosse = match e.mode {
+        Mode::Edition => e.outil_selection == OutilSelection::Pinceau,
+        Mode::Conception => e.outil == crate::etat::Outil::Peindre,
+    };
+    if brosse {
+        if let Some(c) = e.vise.case.filter(|_| !e.vise.sur_le_plan) {
+            let r = e.pinceau.rayon as f32;
+            l.contour(
+                [c.x as f32 - r, c.y as f32 - r, c.z as f32 - r],
+                [
+                    c.x as f32 + 1.0 + r,
+                    c.y as f32 + 1.0 + r,
+                    c.z as f32 + 1.0 + r,
+                ],
+                tf_render::rgba(255, 255, 255, 70),
+            );
+        }
+        return l;
+    }
+
+    if e.mode == Mode::Conception && e.outil.trace() {
+        trace_en_cours(e, &mut l);
+    }
+    l
+}
+
+/// Le tracé d'un mur ou d'une dalle : les points sur le plan, reliés par le
+/// CENTRE des cases — c'est là que le générateur les prend —, et l'élastique
+/// jusqu'au point que le prochain clic poserait. Un mur montre aussi son
+/// sommet et ses montants : sa hauteur se voit avant d'être construite.
+fn trace_en_cours(e: &crate::etat::Etat, l: &mut Lignes) {
+    use crate::etat::Outil;
+    const CHEVEU: f32 = 0.03;
+    let ambre = tf_render::rgba(255, 196, 64, 255);
+    let elastique = tf_render::rgba(255, 220, 140, 170);
+    let y0 = e.plan.y as f32 + CHEVEU;
+    let haut = match e.outil {
+        Outil::Mur => Some(e.plan.y as f32 + e.mur.hauteur as f32),
+        _ => None,
+    };
+    let centre = |p: [i32; 2], y: f32| [p[0] as f32 + 0.5, y, p[1] as f32 + 0.5];
+    let pts = &e.polyligne.points;
+    let mut relier = |a: [i32; 2], b: [i32; 2], couleur: u32| {
+        l.segment(centre(a, y0), centre(b, y0), couleur);
+        if let Some(h) = haut {
+            l.segment(centre(a, h), centre(b, h), couleur);
+        }
+    };
+    for w in pts.windows(2) {
+        relier(w[0], w[1], ambre);
+    }
+    let suivant = e.point_de_trace();
+    if let (Some(&d), Some(q)) = (pts.last(), suivant) {
+        if q != d {
+            relier(d, q, elastique);
+        }
+    }
+    // Une dalle est toujours fermée : sa fermeture se montre, légère.
+    if e.outil == Outil::Dalle && pts.len() >= 3 {
+        relier(pts[pts.len() - 1], pts[0], elastique);
+    }
+    if let Some(h) = haut {
+        for &p in pts {
+            l.segment(centre(p, y0), centre(p, h), ambre);
+        }
+    }
+    // La case que le prochain clic prendrait, à plat sur le plan.
+    if let Some(q) = suivant {
+        let (x, z) = (q[0] as f32, q[1] as f32);
+        l.contour([x, y0, z], [x + 1.0, y0, z + 1.0], ambre);
+    }
+}

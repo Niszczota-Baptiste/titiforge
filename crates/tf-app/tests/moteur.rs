@@ -977,3 +977,130 @@ fn ce_qui_n_est_pas_genere_se_dit_dans_la_reponse() {
         "{trop}"
     );
 }
+
+// ── la baguette, l'historique, la remontée ──────────────────────────────────
+
+/// Trois cases en L au cœur du terrain. Aucune émeraude dans la fixture :
+/// la baguette ne peut rien trouver d'autre.
+fn trois_emeraudes() -> tf_ops::Ensemble {
+    let mut e = tf_ops::Ensemble::new();
+    for p in [[5, -40, 5], [6, -40, 5], [6, -40, 6]] {
+        e.inserer(BlockPos::new(p[0], p[1], p[2]));
+    }
+    e
+}
+
+fn baguette(depart: BlockPos) -> Commande {
+    Commande::Baguette {
+        depart,
+        reglage: tf_ops::Reglage::default(),
+        hauteur: tf_world::coords::Height::MODERNE,
+        combinaison: tf_app::gestes::Combinaison::Ajouter,
+    }
+}
+
+/// **Une forme libre traverse le fil, et la baguette la retrouve.** Les deux
+/// moitiés se vérifient l'une par l'autre : poser un L ne doit écrire que ses
+/// trois cases, et la baguette partie de l'une doit rendre exactement
+/// celles-là — ni le terrain autour, ni une de moins.
+#[test]
+fn une_forme_libre_s_ecrit_et_la_baguette_la_retrouve() {
+    let (mut m, _) = moteur();
+    let cases = trois_emeraudes();
+    let mut params = Params::new();
+    params.poser("bloc", Valeur::texte("minecraft:emerald_block"));
+    let r = faire(
+        &mut m,
+        Commande::Appliquer {
+            op: "poser",
+            params,
+            sel: cases.bornes().unwrap(),
+            forme: Forme::cases(cases.clone()),
+            compter: false,
+            seed: 0,
+        },
+    );
+    assert!(matches!(r, Reponse::Fait { .. }), "{r:?}");
+
+    let r = faire(&mut m, baguette(BlockPos::new(5, -40, 5)));
+    let Reponse::Selection {
+        cases: trouvees,
+        texte,
+        combinaison,
+    } = r
+    else {
+        panic!("attendu une sélection, reçu {r:?}")
+    };
+    assert!(trouvees == cases, "la baguette n'a pas rendu le L");
+    assert_eq!(
+        combinaison,
+        tf_app::gestes::Combinaison::Ajouter,
+        "la combinaison revient telle quelle : c'est la coque qui l'applique"
+    );
+    assert!(texte.starts_with("3 bloc(s)"), "{texte}");
+    // Une sélection n'écrit rien : rien à annuler de plus que la pose.
+    assert_eq!(m.historique().entrees.len(), 1);
+}
+
+/// **L'historique est publié AVANT la réponse** — la coque qui reçoit
+/// « fait » doit trouver la ligne déjà là, sinon la liste retarde d'une
+/// action sur le message qui l'annonce. Et la remontée passe par le même
+/// `defaire` que Ctrl+Z.
+#[test]
+fn l_historique_est_publie_avant_la_reponse_et_se_remonte() {
+    let (mut m, _) = moteur();
+    let h = m.historique();
+    assert!(h.entrees.is_empty() && h.curseur == 0);
+    let v0 = h.version;
+
+    for bloc in ["minecraft:dirt", "minecraft:stone", "minecraft:tuff"] {
+        let r = faire(&mut m, poser(bloc));
+        assert!(matches!(r, Reponse::Fait { .. }), "{r:?}");
+    }
+    let h = m.historique();
+    assert_eq!(
+        (h.entrees.len(), h.curseur),
+        (3, 3),
+        "publié avant la réponse"
+    );
+    assert!(h.version > v0);
+    let ids: Vec<u64> = h.entrees.iter().map(|l| l.id).collect();
+
+    // Remonter juste après la première : deux pas en arrière.
+    let r = faire(
+        &mut m,
+        Commande::Remonter {
+            apres: Some(ids[0]),
+        },
+    );
+    assert!(matches!(r, Reponse::Defait { .. }), "{r:?}");
+    assert!(r.texte().contains("2 action(s)"), "{}", r.texte());
+    assert_eq!(m.historique().curseur, 1);
+    assert_eq!(m.historique().entrees.len(), 3, "défaites, pas oubliées");
+
+    // Puis jusqu'au bout : on refait.
+    let r = faire(
+        &mut m,
+        Commande::Remonter {
+            apres: Some(ids[2]),
+        },
+    );
+    assert!(matches!(r, Reponse::Refait { .. }), "{r:?}");
+    assert_eq!(m.historique().curseur, 3);
+
+    // Avant la première.
+    let r = faire(&mut m, Commande::Remonter { apres: None });
+    assert!(matches!(r, Reponse::Defait { .. }), "{r:?}");
+    assert_eq!(m.historique().curseur, 0);
+
+    // Déjà là, et une ligne inconnue : dits, jamais silencieux.
+    let r = faire(&mut m, Commande::Remonter { apres: None });
+    assert!(matches!(r, Reponse::Rien(_)), "{r:?}");
+    let r = faire(
+        &mut m,
+        Commande::Remonter {
+            apres: Some(u64::MAX),
+        },
+    );
+    assert!(r.echoue(), "{r:?}");
+}

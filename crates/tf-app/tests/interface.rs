@@ -473,3 +473,142 @@ fn l_inspecteur_dit_la_hauteur_du_plan_vu_d_en_dessous() {
     // ouvrir de menu : dans un monde vide, c'est lui qu'on vise.
     assert!(t.contains("plan  y 64"), "le réglage du plan : {t}");
 }
+
+/// Le texte affiché, avec l'endroit où il s'affiche — image faite.
+fn textes_places(
+    ctx: &egui::Context,
+    e: &mut Etat,
+    entree: egui::RawInput,
+) -> Vec<(String, egui::Rect)> {
+    fn recueillir(s: &egui::Shape, v: &mut Vec<(String, egui::Rect)>) {
+        match s {
+            egui::Shape::Text(x) => v.push((x.galley.text().to_string(), s.visual_bounding_rect())),
+            egui::Shape::Vec(l) => l.iter().for_each(|s| recueillir(s, v)),
+            _ => {}
+        }
+    }
+    let sortie = ctx.run(entree, |ctx| tf_app::interface::dessiner(ctx, e));
+    let mut v = Vec::new();
+    for s in &sortie.shapes {
+        recueillir(&s.shape, &mut v);
+    }
+    v
+}
+
+/// **Les titres de section suivent l'allure du thème** : en casse de phrase
+/// chez Apple, en capitales sur le site — la même phrase, écrite une fois à
+/// l'appel. Un titre écrit en capitales à la source ne pourrait pas
+/// redevenir « Sélection ».
+#[test]
+fn les_titres_de_section_suivent_l_allure_du_theme() {
+    use tf_app::habit::Theme;
+    for (theme, attendu, refuse) in [
+        (Theme::Graphite, "Sélection", "SÉLECTION"),
+        (Theme::Nuit, "SÉLECTION", "Sélection"),
+    ] {
+        let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
+        e.habit = theme;
+        let t = texte_affiche(&mut e);
+        assert!(t.lines().any(|l| l == attendu), "{theme:?} : {t}");
+        assert!(!t.lines().any(|l| l == refuse), "{theme:?} : {t}");
+    }
+}
+
+/// **Un clic sur la rangée du titre replie et déplie une section** — la
+/// rangée entière, pas seulement le chevron : c'est la cible que la main
+/// vise. « Échanges » est repliée d'abord : on ne l'ouvre pas à chaque geste.
+#[test]
+fn un_clic_sur_le_titre_deplie_puis_replie_la_section() {
+    let ctx = egui::Context::default();
+    // Sans animation : le dépliage est complet à l'image même du clic.
+    ctx.style_mut(|s| s.animation_time = 0.0);
+    let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
+    let format = ".schem (Sponge v2)";
+    let montre = |v: &[(String, egui::Rect)]| v.iter().any(|(t, _)| t == format);
+
+    let avant = textes_places(&ctx, &mut e, egui::RawInput::default());
+    assert!(!montre(&avant), "Échanges est repliée d'abord");
+    let (_, titre) = avant
+        .iter()
+        .find(|(t, _)| t == "Échanges")
+        .expect("le titre de la section est affiché");
+    let pos = titre.center();
+    let cliquer = |ctx: &egui::Context, e: &mut Etat| {
+        for presse in [true, false] {
+            let entree = egui::RawInput {
+                events: vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed: presse,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+                ..Default::default()
+            };
+            textes_places(ctx, e, entree);
+        }
+        textes_places(ctx, e, egui::RawInput::default())
+    };
+    assert!(
+        montre(&cliquer(&ctx, &mut e)),
+        "un clic sur le titre la déplie"
+    );
+    assert!(!montre(&cliquer(&ctx, &mut e)), "un second la replie");
+    assert!(e.demande.is_none(), "replier n'envoie rien au moteur");
+}
+
+/// **Ce qui est choisi se lit** — la case active de la barre de blocs, sur
+/// chaque thème, devant une scène claire comme sombre. `tests/habit.rs`
+/// mesure « texte sur élément choisi » ; ceci vérifie que c'est bien la
+/// paire que l'interface DESSINE. Elle écrivait l'ACCENT sur le voile
+/// d'accent : 3,0:1 en Graphite, une paire que rien ne mesurait — vue sur
+/// une capture, pas par un test.
+#[test]
+fn la_case_active_de_la_barre_se_lit_sur_chaque_theme() {
+    use tf_app::habit::{composer, contraste, Theme};
+    fn couleurs(s: &egui::Shape, v: &mut Vec<(String, egui::Color32)>) {
+        match s {
+            egui::Shape::Text(x) => {
+                for section in &x.galley.job.sections {
+                    v.push((x.galley.text().to_string(), section.format.color));
+                }
+            }
+            egui::Shape::Vec(l) => l.iter().for_each(|s| couleurs(s, v)),
+            _ => {}
+        }
+    }
+    for theme in Theme::TOUS {
+        let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
+        e.habit = theme;
+        assert_eq!(e.barre.active, 0);
+        let ctx = egui::Context::default();
+        // Deux images : une `Area` d'egui — la barre de blocs en est une —
+        // passe sa PREMIÈRE à se mesurer, invisible.
+        let mut sortie = None;
+        for _ in 0..2 {
+            sortie = Some(ctx.run(egui::RawInput::default(), |ctx| {
+                tf_app::interface::dessiner(ctx, &mut e)
+            }));
+        }
+        let sortie = sortie.expect("deux images");
+        let mut v = Vec::new();
+        for s in &sortie.shapes {
+            couleurs(&s.shape, &mut v);
+        }
+        let (_, couleur) = v
+            .iter()
+            .find(|(t, _)| t.starts_with("1\n"))
+            .expect("la case 1 de la barre de blocs est dessinée");
+        let p = theme.palette();
+        for derriere in [egui::Color32::WHITE, egui::Color32::BLACK] {
+            let choisi = composer(p.voile(60), composer(p.panneau, derriere));
+            let c = contraste(*couleur, choisi);
+            assert!(
+                c >= 4.5,
+                "{theme:?} : case active = {c:.2}:1 (scène {derriere:?})"
+            );
+        }
+    }
+}

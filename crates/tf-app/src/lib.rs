@@ -26,6 +26,7 @@
 pub mod accueil;
 pub mod chargeur;
 pub mod etat;
+pub mod gestes;
 pub mod habit;
 pub mod interface;
 pub mod moteur;

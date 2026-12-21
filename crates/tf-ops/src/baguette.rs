@@ -285,10 +285,13 @@ pub fn baguette<S: RegionSource, O: RegionStore>(
 ) -> Result<Diffusion, Erreur> {
     let boite = boite_lue(depart, reglage.portee, hauteur);
     let extrait = crate::edition::copier_blocs(staging, dim, folder, &boite, interner)?;
-    let air = interner.get("minecraft:air");
-    let cave = interner.get("minecraft:cave_air");
-    let vide = interner.get("minecraft:void_air");
-    let est_air = |id: StateId| Some(id) == air || Some(id) == cave || Some(id) == vide;
+    // Les trois airs du jeu, par la liste que « peindre » écarte aussi : deux
+    // listes finiraient par ne pas dire la même chose de `cave_air`.
+    let airs: Vec<StateId> = crate::catalogue::AIRS
+        .iter()
+        .filter_map(|a| interner.get(a))
+        .collect();
+    let est_air = |id: StateId| airs.contains(&id);
     let l0 = [
         (depart.x - boite.min.x) as u32,
         (depart.y - boite.min.y) as u32,

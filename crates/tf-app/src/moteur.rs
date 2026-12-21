@@ -33,7 +33,7 @@ use tf_ops::composant::{self, Projet};
 use tf_ops::edition::{coller, copier, rejouer, Pas, Sens};
 use tf_ops::executer::{executer, Options};
 use tf_ops::{Forme, Presse};
-use tf_world::coords::{BBox, BlockPos};
+use tf_world::coords::{BBox, BlockPos, Height};
 use tf_world::journal::{Journal, Record};
 use tf_world::source::{Dimension, Folder, RegionSource};
 use tf_world::staging::{CommitError, RegionStore, Staging};
@@ -146,6 +146,29 @@ pub enum Commande {
         transfo: Option<Transfo>,
         avec_air: bool,
     },
+    /// **La baguette magique** : ce qui est RELIÉ à `depart`, lu sur la copie
+    /// de travail. Ni le monde ni le journal ne sont touchés : la réponse est
+    /// une sélection ([`Reponse::Selection`]), que la coque combine à la
+    /// sienne selon `combinaison` — qui fait l'aller-retour plutôt que
+    /// d'attendre dans l'état, parce que deux clics peuvent être en vol.
+    Baguette {
+        depart: BlockPos,
+        reglage: tf_ops::Reglage,
+        /// La hauteur du MONDE : la lecture s'y borne, et la diffusion ne se
+        /// dit pas « coupée » au plafond du jeu.
+        hauteur: Height,
+        combinaison: crate::gestes::Combinaison,
+    },
+    /// **Remonte l'historique** jusqu'à se trouver juste APRÈS l'entrée
+    /// `apres` — avant la toute première quand `None`. Une suite
+    /// d'annulations ou de rétablissements, et UNE réponse.
+    ///
+    /// Par identifiant, jamais par position : les positions bougent à chaque
+    /// élagage, et un clic posé sur une position désignerait un jour une
+    /// autre action.
+    Remonter {
+        apres: Option<u64>,
+    },
     /// Range le chantier et termine le fil.
     Arreter,
 }
@@ -160,6 +183,7 @@ impl Commande {
             Commande::Exporter { .. }
                 | Commande::Importer { .. }
                 | Commande::Copier { .. }
+                | Commande::Baguette { .. }
                 | Commande::Arreter
         )
     }
@@ -233,6 +257,46 @@ pub struct Composants {
     pub version: u64,
 }
 
+/// **L'historique, tel que le fil l'a publié** — la fenêtre « History »
+/// d'Axiom. Des étiquettes et des identifiants, pas les correctifs : la coque
+/// n'a besoin que de les MONTRER, et de désigner celle où remonter.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Historique {
+    pub entrees: Vec<LigneHistorique>,
+    /// Combien d'entrées sont APPLIQUÉES : celles d'après sont défaites, et
+    /// attendent qu'on les refasse.
+    pub curseur: usize,
+    /// Change à chaque publication.
+    pub version: u64,
+}
+
+/// Une ligne de l'historique.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LigneHistorique {
+    pub id: u64,
+    pub label: String,
+    /// Un point de reprise nommé : un repère, qui ne défait rien.
+    pub reprise: bool,
+}
+
+impl Historique {
+    fn depuis(j: &Journal, version: u64) -> Historique {
+        Historique {
+            entrees: j
+                .entrees()
+                .iter()
+                .map(|e| LigneHistorique {
+                    id: e.id,
+                    label: e.label.clone(),
+                    reprise: e.est_reprise(),
+                })
+                .collect(),
+            curseur: j.curseur(),
+            version,
+        }
+    }
+}
+
 /// Ce qu'il répond. **Une réponse par commande, toujours** : sans ça, le
 /// compteur d'en-vol dériverait et l'interface resterait grise pour toujours.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -269,6 +333,12 @@ pub enum Reponse {
     /// Ce qui s'est fait sans toucher au monde : un fichier écrit, un
     /// presse-papiers rempli.
     Note(String),
+    /// Une SÉLECTION calculée par le fil — la baguette. Rien n'a été écrit.
+    Selection {
+        cases: tf_ops::Ensemble,
+        texte: String,
+        combinaison: crate::gestes::Combinaison,
+    },
     Echec(String),
 }
 
@@ -307,6 +377,7 @@ impl Reponse {
                 sauvegarde,
             } => format!("écrit : {regions} région(s) · sauvegarde dans {sauvegarde}"),
             Reponse::Note(s) | Reponse::Echec(s) => s.clone(),
+            Reponse::Selection { texte, .. } => format!("baguette : {texte}"),
         }
     }
 
@@ -333,6 +404,8 @@ pub struct Moteur {
     composants: std::sync::Arc<std::sync::Mutex<Composants>>,
     /// Le presse-papiers, publié par le fil.
     presse: std::sync::Arc<std::sync::Mutex<PressePapiers>>,
+    /// L'historique, publié par le fil.
+    historique: std::sync::Arc<std::sync::Mutex<Historique>>,
 }
 
 impl Moteur {
@@ -396,6 +469,11 @@ impl Moteur {
         let composants_du_fil = composants.clone();
         let presse = std::sync::Arc::new(std::sync::Mutex::new(PressePapiers::default()));
         let presse_du_fil = presse.clone();
+        // L'historique aussi, AVANT le fil : une séance reprise montre ses
+        // actions dès la première image.
+        let historique =
+            std::sync::Arc::new(std::sync::Mutex::new(Historique::depuis(&journal, 1)));
+        let historique_du_fil = historique.clone();
         let fil = std::thread::Builder::new()
             .name("moteur".into())
             .spawn(move || {
@@ -411,12 +489,19 @@ impl Moteur {
                     doc_vu,
                     presse: None,
                     presse_publiee: presse_du_fil,
+                    historique: historique_du_fil,
+                    historique_vu: None,
                 };
+                c.publier_historique();
                 while let Ok(cmd) = commandes.recv() {
                     if matches!(cmd, Commande::Arreter) {
                         break;
                     }
                     let r = c.traiter(cmd);
+                    // AVANT la réponse : la coque qui la reçoit doit trouver
+                    // l'historique déjà à jour, sinon la liste retarde d'une
+                    // action sur le message qui l'annonce.
+                    c.publier_historique();
                     if reponses.send(r).is_err() {
                         break;
                     }
@@ -437,7 +522,16 @@ impl Moteur {
             regles,
             composants,
             presse,
+            historique,
         }
+    }
+
+    /// **L'historique**, tel que le fil l'a publié en dernier.
+    pub fn historique(&self) -> Historique {
+        self.historique
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default()
     }
 
     /// **Le presse-papiers**, tel que le fil l'a publié en dernier.
@@ -562,6 +656,10 @@ struct Chantier<S: RegionSource, O: RegionStore> {
     /// états dans l'interner de CE fil, et sa provenance.
     presse: Option<(Presse, String)>,
     presse_publiee: std::sync::Arc<std::sync::Mutex<PressePapiers>>,
+    historique: std::sync::Arc<std::sync::Mutex<Historique>>,
+    /// `(entrées, curseur, dernier identifiant)` à la dernière publication :
+    /// on ne republie que ce qui a bougé.
+    historique_vu: Option<(usize, usize, Option<u64>)>,
 }
 
 impl Composants {
@@ -663,13 +761,18 @@ impl<S: RegionSource, O: RegionStore> Chantier<S, O> {
             Commande::Importer { chemin } => format!("Importer « {} »", nom_de(chemin)),
             Commande::Copier { .. } => "Copier la sélection".into(),
             Commande::Coller { .. } => self.label_coller(),
+            Commande::Baguette { .. } => "Baguette magique".into(),
+            Commande::Remonter { .. } => "Remonter l'historique".into(),
             Commande::Arreter => "Arrêter".into(),
         };
         // Ce qui a pu changer le document des composants : une action sur
         // eux, et le journal qu'on rejoue — il porte leurs correctifs aussi.
         let doc = matches!(
             c,
-            Commande::Composant(_) | Commande::Annuler | Commande::Refaire
+            Commande::Composant(_)
+                | Commande::Annuler
+                | Commande::Refaire
+                | Commande::Remonter { .. }
         );
         let marque = c.ecrit();
         if marque {
@@ -762,7 +865,137 @@ impl<S: RegionSource, O: RegionStore> Chantier<S, O> {
                 transfo,
                 avec_air,
             } => self.coller(coin, transfo, avec_air),
+            Commande::Baguette {
+                depart,
+                reglage,
+                hauteur,
+                combinaison,
+            } => self.baguette(depart, &reglage, hauteur, combinaison),
+            Commande::Remonter { apres } => self.remonter(apres),
             Commande::Arreter => Reponse::Rien("arrêt".into()),
+        }
+    }
+
+    /// Voir `Commande::Baguette`.
+    fn baguette(
+        &mut self,
+        depart: BlockPos,
+        reglage: &tf_ops::Reglage,
+        hauteur: Height,
+        combinaison: crate::gestes::Combinaison,
+    ) -> Reponse {
+        match tf_ops::baguette(
+            self.staging.as_ref(),
+            &self.dim,
+            Folder::Region,
+            depart,
+            reglage,
+            hauteur,
+            &mut self.interner,
+        ) {
+            Ok(d) => {
+                let texte = d.texte();
+                Reponse::Selection {
+                    cases: d.cases,
+                    texte,
+                    combinaison,
+                }
+            }
+            Err(e) => Reponse::Echec(format!("baguette : {e}")),
+        }
+    }
+
+    /// **Publie l'historique** s'il a bougé depuis la dernière fois.
+    fn publier_historique(&mut self) {
+        let j = &self.journal;
+        let cle = (
+            j.entrees().len(),
+            j.curseur(),
+            j.entrees().last().map(|e| e.id),
+        );
+        if self.historique_vu == Some(cle) {
+            return;
+        }
+        self.historique_vu = Some(cle);
+        if let Ok(mut g) = self.historique.lock() {
+            let version = g.version + 1;
+            *g = Historique::depuis(&self.journal, version);
+        }
+    }
+
+    /// Voir `Commande::Remonter`. **Chaque pas est un vrai `defaire`** : le
+    /// même rejeu, la même séance, le même retour en arrière sur erreur. Un
+    /// chemin de plus qui rejouerait les correctifs à sa façon serait une
+    /// jonction de plus à tenir juste — ce dépôt a payé deux fois celle-là.
+    ///
+    /// Un pas qui échoue ARRÊTE la remontée là où elle est : ce qui est fait
+    /// est fait et se dit, et le reste n'est pas tenté par-dessus un monde
+    /// qui ne correspond plus.
+    fn remonter(&mut self, apres: Option<u64>) -> Reponse {
+        let vise = match apres {
+            None => 0,
+            Some(id) => match self.journal.entrees().iter().position(|e| e.id == id) {
+                Some(i) => i + 1,
+                None => {
+                    return Reponse::Echec(
+                        "cette action n'est plus dans l'historique — il a été élagué".into(),
+                    )
+                }
+            },
+        };
+        let depart = self.journal.curseur();
+        if vise == depart {
+            return Reponse::Rien("l'historique est déjà là".into());
+        }
+        let sens = if vise < depart {
+            Sens::Annuler
+        } else {
+            Sens::Refaire
+        };
+        let mut zones = Vec::new();
+        let mut bornes: Option<BBox> = None;
+        let mut faits = 0usize;
+        let mut arret = String::new();
+        for _ in 0..vise.abs_diff(depart) {
+            let r = self.defaire(sens);
+            if let Reponse::Echec(e) = &r {
+                arret = format!(" — arrêté : {e}");
+                break;
+            }
+            zones.extend_from_slice(r.zones());
+            if let Some(b) = r.bornes() {
+                match &mut bornes {
+                    Some(t) => {
+                        t.extend(b.min);
+                        t.extend(b.max);
+                    }
+                    None => bornes = Some(b),
+                }
+            }
+            faits += 1;
+        }
+        if faits == 0 {
+            return Reponse::Echec(format!("rien n'a été remonté{arret}"));
+        }
+        let ou = match self.journal.curseur() {
+            0 => "avant la première action".to_string(),
+            c => match self.journal.entree(c - 1) {
+                Some(e) => format!("jusqu'à « {} »", e.label),
+                None => String::new(),
+            },
+        };
+        let label = format!("{faits} action(s), {ou}{arret}");
+        match sens {
+            Sens::Annuler => Reponse::Defait {
+                label,
+                bornes,
+                zones,
+            },
+            Sens::Refaire => Reponse::Refait {
+                label,
+                bornes,
+                zones,
+            },
         }
     }
 

@@ -1,6 +1,14 @@
 //! **L'habit de la coque** : couleurs, polices, formes. Rien ici ne décide ;
-//! tout ici fait qu'elle se lit comme le site ou comme une application
-//! d'Apple — la direction donnée : « moderne, couleurs sobres ».
+//! tout ici fait qu'elle se lit comme une application PRO d'Apple — le thème
+//! par défaut, la direction donnée : « style Apple moderne pro » — ou comme
+//! le site.
+//!
+//! Un thème, c'est deux tables : sa `Palette` (les couleurs, par ce qu'elles
+//! veulent dire) et son `Allure` (tout ce qui n'est pas une couleur : la
+//! forme des sections, des titres, des coins, la densité). Les séparer, c'est
+//! ce qui permet au test de contraste de parcourir les couleurs sans rien
+//! savoir des formes, et à l'interface de lire les formes sans comparer des
+//! thèmes : elle ne fait jamais `if theme == Graphite`.
 //!
 //! **Une seule table par thème, installée par une seule fonction**, et les
 //! deux hôtes — la fenêtre et la capture — passent par elle. Une capture
@@ -34,26 +42,79 @@ pub const TITRE: &str = "titre";
 pub const ETIQUETTE: &str = "etiquette";
 
 /// **Les thèmes.** Deux, parce que la consigne en nomme deux : « type Apple
-/// ou mon site ».
+/// ou mon site » — et Apple d'abord depuis qu'elle a tranché : « part sur
+/// l'interface style Apple moderne pro ».
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
 pub enum Theme {
+    /// Le graphite d'Apple : des gris neutres et un accent bleu — le mode
+    /// sombre de macOS, avec l'allure de ses applications pro (Final Cut,
+    /// Logic, Xcode). Sans dominante, donc la couleur des blocs se juge sans
+    /// qu'un cadre violet la tire — c'est aussi pour ça qu'il est le défaut.
+    #[default]
+    Graphite,
     /// La nuit du site : un noir violet et un accent lavande — les jetons de
     /// `titisite/src/site/app.css`, repris tels quels.
-    #[default]
     Nuit,
-    /// Le graphite d'Apple : des gris neutres et un accent bleu — le mode
-    /// sombre de macOS. Sans dominante, donc la couleur des blocs se juge
-    /// sans qu'un cadre violet la tire.
-    Graphite,
 }
 
 impl Theme {
-    pub const TOUS: [Theme; 2] = [Theme::Nuit, Theme::Graphite];
+    /// Le défaut d'abord : c'est l'ordre du menu.
+    pub const TOUS: [Theme; 2] = [Theme::Graphite, Theme::Nuit];
 
     pub const fn nom(self) -> &'static str {
         match self {
-            Theme::Nuit => "Nuit — comme le site",
             Theme::Graphite => "Graphite — comme Apple",
+            Theme::Nuit => "Nuit — comme le site",
+        }
+    }
+
+    /// **Le thème que nomme un mot** — celui de `--theme`, en minuscules ou
+    /// non. `None` pour un mot inconnu : c'est à l'appelant de le DIRE, et de
+    /// garder le défaut. Retomber en silence sur un thème quelconque ferait
+    /// croire qu'une faute de frappe a été comprise.
+    pub fn depuis_nom(mot: &str) -> Option<Theme> {
+        match mot.trim().to_lowercase().as_str() {
+            "graphite" | "apple" => Some(Theme::Graphite),
+            "nuit" | "site" => Some(Theme::Nuit),
+            _ => None,
+        }
+    }
+
+    /// **L'allure du thème** : tout ce qui n'est pas une couleur.
+    ///
+    /// Le site pose des CARTES — un voile, un trait, de grands coins — et des
+    /// étiquettes en petites capitales. Une application pro d'Apple pose ses
+    /// réglages À PLAT, une section sous un filet, avec des titres en
+    /// demi-gras et des contrôles serrés : la place va à ce qu'on édite, ici
+    /// la scène. Les chiffres sont ceux de macOS — un contrôle « regular » de
+    /// 22 points, du texte en 13, des coins de 6 sur un contrôle et de 10 sur
+    /// une fenêtre.
+    pub const fn allure(self) -> Allure {
+        match self {
+            Theme::Graphite => Allure {
+                sections: Sections::Filets,
+                titres: Titres::DemiGras,
+                corps: 13.0,
+                controle: 22.0,
+                marge_bouton: [8.0, 3.0],
+                interligne: 6.0,
+                rayon: 6.0,
+                rayon_carte: 10.0,
+                rayon_menu: 8.0,
+                rayon_fenetre: 12.0,
+            },
+            Theme::Nuit => Allure {
+                sections: Sections::Cartes,
+                titres: Titres::Capitales,
+                corps: 13.5,
+                controle: 26.0,
+                marge_bouton: [10.0, 5.0],
+                interligne: 7.0,
+                rayon: 8.0,
+                rayon_carte: 12.0,
+                rayon_menu: 10.0,
+                rayon_fenetre: 14.0,
+            },
         }
     }
 
@@ -152,6 +213,55 @@ impl Palette {
     }
 }
 
+/// **L'allure d'un thème** : ce qui n'est pas une couleur, nommé par ce que
+/// ça FAIT — comme la palette. `tests/habit.rs` en vérifie les règles :
+/// des coins concentriques, et un texte qui tient dans son contrôle.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Allure {
+    /// La forme d'une section de l'inspecteur.
+    pub sections: Sections,
+    /// La manière d'écrire un titre de section ou une étiquette.
+    pub titres: Titres,
+    /// La taille du texte courant, en points.
+    pub corps: f32,
+    /// La hauteur d'un contrôle — bouton, champ, case.
+    pub controle: f32,
+    /// L'air autour du texte d'un bouton, en largeur puis en hauteur.
+    pub marge_bouton: [f32; 2],
+    /// L'espace vertical entre deux éléments.
+    pub interligne: f32,
+    /// Les coins : d'un contrôle, d'une carte ou d'une barre flottante,
+    /// d'un menu, d'une fenêtre. Un contrôle n'est jamais plus rond que ce
+    /// qui le contient.
+    pub rayon: f32,
+    pub rayon_carte: f32,
+    pub rayon_menu: f32,
+    pub rayon_fenetre: f32,
+}
+
+/// La forme d'une section de l'inspecteur.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sections {
+    /// Un voile clair, un trait fin, de grands coins — les cartes du site.
+    Cartes,
+    /// À plat, un filet sous chaque section — l'inspecteur d'une
+    /// application pro d'Apple.
+    Filets,
+}
+
+/// La manière d'écrire un titre. **Il s'écrit en casse de PHRASE à
+/// l'appel** : les capitales sont une manière de l'afficher, pas une autre
+/// phrase — sinon le thème qui ne les veut pas devrait les défaire, et
+/// « ÉCHANGES » ne redevient pas « Échanges » sans dictionnaire.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Titres {
+    /// Petites capitales en Space Mono, espacées — la signature du site
+    /// (`.bn-app-tabgroup`).
+    Capitales,
+    /// Demi-gras, en casse de phrase — comme Apple.
+    DemiGras,
+}
+
 /// **Le contraste WCAG** entre deux couleurs opaques : 1 (rien) à 21 (noir
 /// sur blanc). Ce que les tests exigent des textes : 4,5:1, la règle du
 /// texte courant.
@@ -239,6 +349,7 @@ pub fn polices() -> FontDefinitions {
 /// **Le style** d'un thème : couleurs, formes, espacements, tailles.
 pub fn style(theme: Theme) -> egui::Style {
     let p = theme.palette();
+    let a = theme.allure();
     let mut s = egui::Style {
         visuals: egui::Visuals::dark(),
         ..Default::default()
@@ -249,10 +360,13 @@ pub fn style(theme: Theme) -> egui::Style {
             TextStyle::Small,
             FontId::new(11.0, FontFamily::Proportional),
         ),
-        (TextStyle::Body, FontId::new(13.5, FontFamily::Proportional)),
+        (
+            TextStyle::Body,
+            FontId::new(a.corps, FontFamily::Proportional),
+        ),
         (
             TextStyle::Button,
-            FontId::new(13.5, FontFamily::Proportional),
+            FontId::new(a.corps, FontFamily::Proportional),
         ),
         (
             TextStyle::Heading,
@@ -269,14 +383,14 @@ pub fn style(theme: Theme) -> egui::Style {
     ]
     .into();
 
-    // Un peu d'air, comme une application d'Apple : des contrôles de 26
-    // points, huit points entre deux éléments.
+    // La densité vient de l'allure : serrée chez Apple, plus aérée sur le
+    // site. Huit points entre deux éléments d'une rangée, dans les deux.
     let sp = &mut s.spacing;
-    sp.item_spacing = Vec2::new(8.0, 7.0);
-    sp.button_padding = Vec2::new(10.0, 5.0);
-    sp.interact_size = Vec2::new(40.0, 26.0);
+    sp.item_spacing = Vec2::new(8.0, a.interligne);
+    sp.button_padding = Vec2::from(a.marge_bouton);
+    sp.interact_size = Vec2::new(40.0, a.controle);
     sp.window_margin = Margin::same(14.0);
-    sp.menu_margin = Margin::same(8.0);
+    sp.menu_margin = Margin::same(6.0);
     sp.indent = 14.0;
     sp.slider_width = 140.0;
 
@@ -284,19 +398,25 @@ pub fn style(theme: Theme) -> egui::Style {
     v.panel_fill = p.panneau;
     v.window_fill = p.fenetre;
     v.window_stroke = Stroke::new(TRAIT, p.ligne_forte);
-    v.window_rounding = Rounding::same(14.0);
-    v.menu_rounding = Rounding::same(10.0);
+    v.window_rounding = Rounding::same(a.rayon_fenetre);
+    v.menu_rounding = Rounding::same(a.rayon_menu);
+    // Une barre de titre NEUTRE : egui teinte d'accent celle de la fenêtre
+    // au premier plan, ce qui fait d'un simple titre la chose la plus vive
+    // de l'écran. L'accent reste à ce qui est choisi.
+    v.window_highlight_topmost = false;
+    // Des ombres DOUCES : une fenêtre d'Apple se détache par un halo large
+    // et léger, pas par une tache sombre sous elle.
     v.window_shadow = Shadow {
-        offset: Vec2::new(0.0, 16.0),
-        blur: 40.0,
-        spread: 0.0,
-        color: Color32::from_black_alpha(150),
-    };
-    v.popup_shadow = Shadow {
-        offset: Vec2::new(0.0, 10.0),
-        blur: 28.0,
+        offset: Vec2::new(0.0, 12.0),
+        blur: 36.0,
         spread: 0.0,
         color: Color32::from_black_alpha(130),
+    };
+    v.popup_shadow = Shadow {
+        offset: Vec2::new(0.0, 6.0),
+        blur: 20.0,
+        spread: 0.0,
+        color: Color32::from_black_alpha(110),
     };
     v.extreme_bg_color = p.champ;
     v.faint_bg_color = p.carte;
@@ -314,7 +434,7 @@ pub fn style(theme: Theme) -> egui::Style {
     v.striped = false;
 
     let w = &mut v.widgets;
-    let rond = Rounding::same(8.0);
+    let rond = Rounding::same(a.rayon);
     w.noninteractive.bg_fill = p.carte;
     w.noninteractive.weak_bg_fill = p.carte;
     w.noninteractive.bg_stroke = Stroke::new(TRAIT, p.ligne);
@@ -390,13 +510,22 @@ pub fn famille_titre(ctx: &egui::Context) -> FontFamily {
     }
 }
 
-/// **La palette du thème posé sur ce contexte** — ce que les fonctions de
-/// dessin lisent, sans qu'on la leur passe de main en main. Sur un contexte
-/// que personne n'a habillé, celle du thème par défaut.
-pub fn palette_de(ctx: &egui::Context) -> Palette {
+/// **Le thème posé sur ce contexte** — sur un contexte que personne n'a
+/// habillé, le thème par défaut.
+pub fn theme_de(ctx: &egui::Context) -> Theme {
     ctx.data(|d| d.get_temp::<Theme>(cle_theme()))
         .unwrap_or_default()
-        .palette()
+}
+
+/// **La palette du thème posé sur ce contexte** — ce que les fonctions de
+/// dessin lisent, sans qu'on la leur passe de main en main.
+pub fn palette_de(ctx: &egui::Context) -> Palette {
+    theme_de(ctx).palette()
+}
+
+/// **L'allure du thème posé sur ce contexte**, comme sa palette.
+pub fn allure_de(ctx: &egui::Context) -> Allure {
+    theme_de(ctx).allure()
 }
 
 /// Pose le style d'un thème, sans toucher à ce que l'hôte a réglé lui-même —

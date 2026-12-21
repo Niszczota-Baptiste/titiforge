@@ -310,6 +310,20 @@ pub const OPS: &[Descripteur] = &[
         cout: AVEC_FORME,
     },
     Descripteur {
+        id: "peindre",
+        we: &["//brush paint", "//replace !air"],
+        label: "Peindre",
+        resume: "Change la MATIÈRE de ce qui est bâti sans en changer la forme : \
+                 l'air reste de l'air. Le pinceau d'Axiom.",
+        params: &[Param {
+            nom: "bloc",
+            label: "Bloc",
+            saisie: Saisie::Bloc,
+            defaut: Some(Defaut::Texte("minecraft:stone")),
+        }],
+        cout: AVEC_FORME,
+    },
+    Descripteur {
         id: "melanger",
         we: &["//set", "//pattern"],
         label: "Mélange",
@@ -950,6 +964,10 @@ impl Travail {
     }
 }
 
+/// Les états que le jeu tient pour de l'AIR. Ce que « peindre » laisse tel
+/// quel ; la baguette les écarte par la même liste.
+pub const AIRS: [&str; 3] = ["minecraft:air", "minecraft:cave_air", "minecraft:void_air"];
+
 /// **La seule façon de fabriquer un travail depuis un nom.**
 ///
 /// Elle commence par le descripteur et par `normaliser` : il n'existe donc pas
@@ -976,6 +994,19 @@ pub fn construire(
             plan: Plan::nouveau(
                 Masque::Etat(interner.intern(p.texte("de"))),
                 Motif::Bloc(interner.intern(p.texte("vers"))),
+            ),
+        },
+        // **Tout sauf les TROIS airs.** `cave_air` et `void_air` sont de l'air
+        // pour le jeu ; les peindre remplirait les grottes d'un monde ancien
+        // et le dessous de ses îles. Un masque sur l'ÉTAT : il s'évalue par
+        // entrée de palette, donc une section pleine garde l'étage palette.
+        "peindre" => Travail::Direct {
+            id: "peindre",
+            plan: Plan::nouveau(
+                Masque::Non(Box::new(Masque::parmi(
+                    AIRS.iter().map(|a| interner.intern(a)).collect(),
+                ))),
+                Motif::Bloc(interner.intern(p.texte("bloc"))),
             ),
         },
         "melanger" => {
