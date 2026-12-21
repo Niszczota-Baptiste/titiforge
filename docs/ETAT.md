@@ -21,7 +21,7 @@ n'y valent rien, **les comptes si**.
 
 | | |
 |---|---:|
-| Tests | **1207**, zéro échec |
+| Tests | **1214**, zéro échec |
 | `cargo clippy --all-targets` | propre |
 | Crates finis | tf-nbt · tf-anvil · tf-world · tf-blocks · tf-ops · tf-formats · tf-mesh · tf-assets · tf-render |
 | Crates commencés | **tf-app** — la coque : fenêtre `winit`, interface `egui`, et le même rendu hors écran |
@@ -41,7 +41,7 @@ n'y valent rien, **les comptes si**.
 cargo test --workspace
 ```
 
-1207 tests, répartis par ce qu'ils PROUVENT :
+1214 tests, répartis par ce qu'ils PROUVENT :
 
 | Famille | Tests | Ce qu'elle tient |
 |---|---:|---|
@@ -99,6 +99,7 @@ cargo test --workspace
 | `tf-app` accueil | 7 | l'ACCUEIL sans fenêtre : les saves des installations se proposent et le travail pas encore écrit se SIGNALE ; ce qui n'est pas une save est refusé en le disant ; un `level.dat` glissé désigne son dossier ; un chemin collé avec ses guillemets se comprend ; les récents montent en tête, sans doublon, bornés, et un récent qui n'est plus une save ne se propose pas ; un monde s'ouvre là où l'on joue ; et les assets viennent de l'installation du monde — jamais d'un launcher sans version téléchargée |
 | `tf-app` changer | 2 | changer de monde dans la même fenêtre donne EXACTEMENT la scène d'une ouverture directe, sans rien de l'ancien monde inscrit à la fenêtre de résidence ; la copie jetable de l'ancien part avec lui, celle d'une séance non |
 | `tf-app` interface | 13 | que CHAQUE genre de paramètre a son champ — le formulaire se génère, il ne s'écrit pas ; qu'une valeur du mauvais genre est refusée au lieu d'être convertie ; en pilotant egui sans fenêtre (focus, puis Entrée), que le champ de bloc COMPLÈTE ce qui n'est pas encore un bloc sans remplacer un identifiant exact par un voisin ; et que la fiche des composants se dessine, document lisible ou non, sans rien envoyer d'elle-même ; et que la section ÉCHANGES et la fiche « Coller » se dessinent, presse-papiers vide ou plein, fichier plus récent que le monde compris, sans rien envoyer d'elles-mêmes ; et, en lisant le TEXTE de l'image faite, que sur le plan de référence l'inspecteur dit la hauteur du plan, même vu d'en dessous, et ne propose pas de casser |
+| `tf-app` habit | 7 | que chaque texte de chaque thème — Nuit (le site), Graphite (Apple) — tient 4,5:1 sur le fond qu'on VOIT : un panneau translucide devant une scène blanche ou noire, une carte, un élément choisi ; que le bouton principal se lit sur son accent plein ; que les couleurs de sens ne se confondent pas ; que les icônes passent devant le texte dans chaque famille ; que le style suit le thème sans toucher aux animations que l'hôte a réglées ; et qu'un contexte sans nos polices ne panique pas — elles s'y posent, et prennent la main à l'image suivante |
 | `tf-app` glyphes | 1 | que chaque caractère non ASCII que la coque ÉCRIT — lu dans les sources, entre guillemets, hors terminal — existe dans la police d'egui : sans, il s'affiche en carré, sans erreur ni avertissement |
 | `tf-app` regles | 6 | qu'une rotation lancée DEPUIS LA COQUE tourne aussi les états — un pack écrit à la volée, des règles dérivées de lui, le fil moteur, la copie de travail relue ; que sans règles la case bouge, l'orientation non, et que la réponse le DIT ; qu'un bloc que le pack ne sait pas tourner se signale autrement ; qu'un `//set` n'attend pas une dérivation en cours quand une rotation, si ; et qu'une dérivation MORTE vaut « aucune règle » au lieu d'un moteur qui attend pour toujours — chaque scénario dans un fil témoin à attente bornée |
 | `tf-app` nuancier | 9 | le SÉLECTEUR DE BLOCS : le visé, puis les récents, puis le monde — pas le pack entier — quand rien n'est tapé ; la correspondance classe avant l'origine, et chaque mot d'une recherche compte ; les états que le JEU a écrits passent avant le nom nu ; la syntaxe du jeu tapée à la main trouve ses états ; un ordre TOTAL, le même quel que soit l'ordre d'entrée ; des récents canoniques, sans air ni doublon, bornés, qui survivent au fichier ; et un bloc inconnu du pack ET du monde qui se signale |
@@ -1182,11 +1183,59 @@ jeu »).
 **55 mutations, toutes tuées** — sur le chunk vide, la lecture de `level.dat`,
 la séance, la règle de création et ses cinq conditions, l'annulation, le
 plan, sa grille, le cadrage et ce que l'inspecteur en dit. Deux ont d'abord
-survécu. « Seul `air` est de l'air » : Toutes les fixtures écrivaient `minecraft:air` ; un plat de
-`cave_air` ou de `void_air`, tapé à la main dans un préréglage, n'aurait pas
-été reconnu vide. Et « la hauteur du plan se déduit de la case visée » : vrai
+survécu. « Seul `air` est de l'air » : toutes les fixtures écrivaient
+`minecraft:air`, et un plat de `cave_air` ou de `void_air`, tapé à la main dans
+un préréglage, n'aurait pas été reconnu vide. Et « la hauteur du plan se déduit de la case visée » : vrai
 d'au-dessus, faux d'un bloc vu d'en dessous — aucun test ne lisait le texte
 de l'inspecteur ; il y en a un maintenant, qui lit l'image faite.
+
+### L'habit, et la disposition d'Axiom
+
+```bash
+cargo test -p tf-app --test habit --test interface --test glyphes
+cargo run --release -p tf-app -- <assets> --capture nuit.png --mode conception
+cargo run --release -p tf-app -- <assets> --capture apple.png --mode conception --theme graphite
+```
+
+La consigne de la reprise : une interface « moderne, aux couleurs sobres, type
+Apple ou comme le site », l'application sur le modèle d'Axiom, et la partie
+dessin sur celui de Revit ou de SketchUp. La cible entière, point par point
+contre la documentation d'Axiom, est dans **`docs/INTERFACE.md`** ; ce qui est
+fait :
+
+- **Deux thèmes** (`src/habit.rs`, *Affichage › Thème*) : **Nuit**, les jetons
+  de `titisite/src/site/app.css` repris tels quels, et **Graphite**, le mode
+  sombre de macOS. Pretendard pour le texte (le latin d'Inter, la police du
+  site ; le hangeul en plus), Space Mono pour les étiquettes et les nombres,
+  icônes Phosphor — embarquées, licences et provenance dans
+  `crates/tf-app/polices/`.
+- **La disposition d'Axiom** : une barre de menus (*Fichier*, *Édition*,
+  *Affichage*) avec le commutateur de mode et le monde ouvert ; le **rail
+  d'outils** à gauche, les outils du mode en haut et ce qui s'allume dans la vue
+  en bas ; l'**inspecteur en cartes** à droite, comme les fenêtres d'Axiom ; la
+  **barre d'état** en bas — ce que font les boutons, ce que la dernière action a
+  dit, la case visée, le plan de référence réglable sans menu, l'état du
+  moteur. « Écrire dans la save » devient le bouton principal, avec sa
+  confirmation sous lui.
+- **Rien n'a été perdu en route** : les formulaires d'opération se génèrent
+  toujours des descripteurs, et les 182 tests de la coque passent sans qu'aucun
+  n'ait été retiré — un seul a changé d'assertion, parce que le réglage du plan
+  a quitté l'inspecteur pour la barre d'état.
+
+**Le contraste se mesure, il ne s'estime pas.** Un panneau est translucide,
+donc ce qu'on lit dépend de ce qu'il y a derrière : chaque texte est mesuré sur
+le fond COMPOSÉ, devant une scène blanche et devant une scène noire. Les
+couleurs d'Apple ne passaient pas toutes : le gris discret `#8E8E93` à 4,4:1,
+le rouge `#FF453A` à 4,3:1, le blanc sur le bleu système à 3,7:1. D'où un gris
+plus clair, le rouge à contraste renforcé, et deux bleus — celui qui se lit sur
+le fond, celui qu'on remplit —, l'encre et le plein du site.
+
+**14 mutations, toutes tuées** : chacune des couleurs qu'Apple propose et
+qu'on a dû changer, le panneau rendu plus transparent, les icônes repassées
+derrière le texte, les animations de l'hôte écrasées, le style reposé à chaque
+image, les polices jamais posées sur un contexte neuf, les titres et les
+fenêtres sans repli, la palette figée sur un thème, le réglage du plan retiré
+de la barre d'état, et le voile composé sans son alpha.
 
 ---
 

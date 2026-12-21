@@ -42,6 +42,7 @@ fn main() {
     let mut outil: Option<tf_app::etat::Outil> = None;
     let mut a_importer: Option<String> = None;
     let mut mode = tf_render::controles::Mode::Edition;
+    let mut theme = tf_app::habit::Theme::default();
     let (mut larg, mut haut) = (1400u32, 900u32);
     // **La distance d'affichage, en CHUNKS.** Un disque de rayon 8 porte 201
     // cellules ; sur du bâti, à 182 ko résidents par chunk, ça fait 37 Mo —
@@ -61,6 +62,16 @@ fn main() {
                 }
             }
             "--capture" => capture = args.next(),
+            // Le thème de l'interface : « nuit » (le site) ou « graphite »
+            // (Apple).
+            "--theme" => {
+                if let Some(t) = args.next() {
+                    theme = match t.to_lowercase().as_str() {
+                        "graphite" | "apple" => tf_app::habit::Theme::Graphite,
+                        _ => tf_app::habit::Theme::Nuit,
+                    };
+                }
+            }
             // La capture montre l'ACCUEIL par-dessus la scène : c'est ce qui
             // permet de le regarder depuis une machine sans écran.
             "--accueil" => montrer_accueil = true,
@@ -140,7 +151,7 @@ fn main() {
                  usage : titiforge [<assets>] [--monde <dossier>] [--zone \"cx0,cz0,cx1,cz1\"]\n\
                  \x20       [--rayon <cellules>]\n\
                  \x20       titiforge [<assets>] --capture sortie.png [--taille 1400x900]\n\
-                 \x20                 [--curseur x,y] [--accueil] [--bloc <texte>] [--mode conception]\n\
+                 \x20                 [--curseur x,y] [--accueil] [--bloc <texte>] [--mode conception] [--theme graphite]\n\
                  \x20                 [--outil composant] [--importer <fichier>]\n\n\
                  <assets> : un codex extrait, un pack, ou une INSTALLATION de launcher.\n\
                  Le genre se reconnaît au CONTENU — demander de le choisir serait\n\
@@ -244,6 +255,7 @@ fn main() {
                     presse: a_importer.map(|f| presse_de(&f)),
                     curseur,
                     niveau,
+                    theme,
                 },
             )
         }
@@ -303,6 +315,8 @@ struct AMontrer {
     /// Ce que `level.dat` dit du monde : un monde vide allume le plan de
     /// référence, comme dans la fenêtre.
     niveau: Option<tf_world::niveau::Niveau>,
+    /// Le thème de l'interface.
+    theme: tf_app::habit::Theme,
 }
 
 /// Le presse-papiers qu'un fichier donnerait — lu par le MÊME lecteur que le
@@ -348,6 +362,7 @@ fn capturer(
         presse,
         curseur,
         niveau,
+        theme,
     } = montrer;
     let app = match Appareil::ouvrir() {
         Ok(a) => a,
@@ -362,6 +377,10 @@ fn capturer(
     // Le plan de référence d'un monde vide, et le cadrage de ce plan quand il
     // n'y a rien d'autre à cadrer — ce que la fenêtre fait en ouvrant.
     etat.regler_pour_le_monde(niveau.as_ref());
+    etat.habit = theme;
+    // Le nom que la barre du haut montre, comme la fenêtre le tient de
+    // `situer_echanges`.
+    etat.nom_du_monde = niveau.as_ref().and_then(|n| n.nom.clone());
     let cadre = tf_app::etat::cadre_du_vide(
         m.bornes_d_ouverture(),
         etat.plan.hauteur(),
@@ -542,6 +561,9 @@ fn dessiner_interface(
 ) -> Vec<u8> {
     let ctx = egui::Context::default();
     ctx.set_pixels_per_point(1.0);
+    // Le MÊME habit que la fenêtre, par la même fonction : une capture
+    // habillée autrement serait une image fausse de ce qu'on livre.
+    tf_app::habit::installer(&ctx, etat.habit);
     // Aucune animation : la capture ne dessine que deux images, et tout ce
     // qui apparaît en fondu — une fenêtre, une liste de propositions — y
     // sortait à moitié transparent.

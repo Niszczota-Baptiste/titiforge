@@ -19,6 +19,9 @@ tf-render.workspace = true
 tf-world.workspace = true
 rayon.workspace = true
 egui = "0.29"
+# Les icônes de la coque (Phosphor, MIT) : la MÊME version d'egui, sinon deux
+# types `FontDefinitions` incompatibles.
+egui-phosphor = "0.7"
 # La MÊME version de wgpu que `tf-render` (22). Une majeure d'écart rend deux
 # types `Device` incompatibles, et le message du compilateur ne dit pas que
 # c'est une question de version.

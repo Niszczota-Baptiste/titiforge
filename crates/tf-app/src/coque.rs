@@ -893,6 +893,9 @@ fn preparer(f: &Arc<Window>, o: &mut scene::Ouvert) -> Result<Gpu, String> {
     let atlas_monte = cle_atlas(o);
     let m = &o.monde;
     let egui = egui::Context::default();
+    // L'habit AVANT la première image : posé à la première, il ferait
+    // clignoter les polices d'egui le temps d'une image.
+    tf_app::habit::installer(&egui, tf_app::habit::Theme::default());
     let etat_egui = egui_winit::State::new(
         egui.clone(),
         egui::ViewportId::ROOT,

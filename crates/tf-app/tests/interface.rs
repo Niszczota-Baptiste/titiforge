@@ -469,8 +469,7 @@ fn l_inspecteur_dit_la_hauteur_du_plan_vu_d_en_dessous() {
     let t = texte_affiche(&mut e);
     assert!(t.contains("plan de référence, y = 64"), "{t}");
     assert!(!t.contains("casser :"), "{t}");
-    assert!(
-        t.contains("PLAN DE RÉFÉRENCE"),
-        "la section de réglage : {t}"
-    );
+    // Et son réglage reste à portée de main, dans la barre d'état — sans
+    // ouvrir de menu : dans un monde vide, c'est lui qu'on vise.
+    assert!(t.contains("plan  y 64"), "le réglage du plan : {t}");
 }

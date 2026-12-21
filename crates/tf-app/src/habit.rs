@@ -1,0 +1,440 @@
+//! **L'habit de la coque** : couleurs, polices, formes. Rien ici ne décide ;
+//! tout ici fait qu'elle se lit comme le site ou comme une application
+//! d'Apple — la direction donnée : « moderne, couleurs sobres ».
+//!
+//! **Une seule table par thème, installée par une seule fonction**, et les
+//! deux hôtes — la fenêtre et la capture — passent par elle. Une capture
+//! habillée autrement que la fenêtre serait une image fausse de ce qu'on
+//! livre, et ce dépôt ne vérifie que les captures.
+//!
+//! Les polices sont EMBARQUÉES, non modifiées (`polices/LISEZMOI.md`) :
+//! - **Pretendard**, dessinée pour se lire comme la police système d'Apple
+//!   — sa partie latine vient d'Inter, la police de texte du site — et qui
+//!   couvre le hangeul ;
+//! - **Space Mono**, la police des étiquettes et des nombres du site ;
+//! - les icônes **Phosphor** (`egui-phosphor`).
+//!
+//! Les polices d'egui restent derrière, en REPLI : un caractère qu'aucune des
+//! nôtres n'a se dessine encore, au lieu d'un carré (`tests/glyphes.rs`).
+
+use egui::{Color32, FontData, FontDefinitions, FontFamily, FontId, Rounding, Shadow, Stroke};
+use egui::{Margin, TextStyle, Vec2};
+
+/// L'épaisseur d'un trait de l'interface. Une constante typée : un littéral
+/// `1.0` passé à `Stroke::new` retombe sur `f32` par défaut, ce que le
+/// compilateur annonce comme une erreur à venir.
+pub const TRAIT: f32 = 1.0;
+
+/// La famille des TITRES : Pretendard demi-gras. egui ne sait pas épaissir
+/// une police ; un titre gras demande donc son propre fichier.
+pub const TITRE: &str = "titre";
+
+/// Le style des ÉTIQUETTES de section — petites, en capitales, en Space
+/// Mono : la signature du site (`.bn-app-tabgroup`).
+pub const ETIQUETTE: &str = "etiquette";
+
+/// **Les thèmes.** Deux, parce que la consigne en nomme deux : « type Apple
+/// ou mon site ».
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
+pub enum Theme {
+    /// La nuit du site : un noir violet et un accent lavande — les jetons de
+    /// `titisite/src/site/app.css`, repris tels quels.
+    #[default]
+    Nuit,
+    /// Le graphite d'Apple : des gris neutres et un accent bleu — le mode
+    /// sombre de macOS. Sans dominante, donc la couleur des blocs se juge
+    /// sans qu'un cadre violet la tire.
+    Graphite,
+}
+
+impl Theme {
+    pub const TOUS: [Theme; 2] = [Theme::Nuit, Theme::Graphite];
+
+    pub const fn nom(self) -> &'static str {
+        match self {
+            Theme::Nuit => "Nuit — comme le site",
+            Theme::Graphite => "Graphite — comme Apple",
+        }
+    }
+
+    /// Les couleurs du thème.
+    pub fn palette(self) -> Palette {
+        let rgba = Color32::from_rgba_unmultiplied;
+        let rgb = Color32::from_rgb;
+        match self {
+            // `app.css` : --bar, --app-panel, --app-input, --line, --text…
+            // Les fonds sont un peu plus OPAQUES que sur le site : ici ils se
+            // posent sur une scène 3D claire, pas sur un fond de nuit.
+            Theme::Nuit => Palette {
+                panneau: rgba(10, 7, 24, 236),
+                carte: rgba(255, 255, 255, 8),
+                fenetre: rgba(17, 12, 35, 250),
+                champ: rgba(6, 4, 16, 190),
+                ligne: rgba(160, 120, 230, 43),
+                ligne_forte: rgba(170, 130, 240, 77),
+                texte: rgb(0xed, 0xe8, 0xf8),
+                texte_2: rgb(0xc3, 0xb9, 0xd8),
+                texte_3: rgb(0x97, 0x8c, 0xb1),
+                accent: rgb(0xc9, 0xa8, 0xe8),
+                accent_plein: rgb(0xc9, 0xa8, 0xe8),
+                sur_accent: rgb(0x15, 0x0e, 0x28),
+                ok: rgb(0x8f, 0xd6, 0xa8),
+                attention: rgb(0xf0, 0xc2, 0x7a),
+                erreur: rgb(0xff, 0x8a, 0x9b),
+            },
+            // Le mode sombre de macOS : fonds #1C1C1E / #2C2C2E, libellés
+            // clairs, couleurs système. Deux bleus, comme deux encres sur le
+            // site (`--accent-ink` / `--accent-fill`) : le bleu système pour ce
+            // qui se lit SUR le fond, celui d'apple.com pour le bouton plein —
+            // le blanc ne tient pas 4,5:1 sur le premier, et le test l'exige.
+            // Le libellé discret est un cran plus clair que celui d'Apple :
+            // posé sur un panneau translucide devant une scène claire, le gris
+            // d'origine tombait à 4,4:1.
+            Theme::Graphite => Palette {
+                panneau: rgba(28, 28, 30, 240),
+                carte: rgba(255, 255, 255, 10),
+                fenetre: rgba(36, 36, 38, 252),
+                champ: rgba(0, 0, 0, 90),
+                ligne: rgba(255, 255, 255, 22),
+                ligne_forte: rgba(255, 255, 255, 44),
+                texte: rgb(0xf5, 0xf5, 0xf7),
+                texte_2: rgb(0xc7, 0xc7, 0xcc),
+                texte_3: rgb(0x98, 0x98, 0x9d),
+                accent: rgb(0x0a, 0x84, 0xff),
+                accent_plein: rgb(0x00, 0x71, 0xe3),
+                sur_accent: rgb(0xff, 0xff, 0xff),
+                ok: rgb(0x30, 0xd1, 0x58),
+                attention: rgb(0xff, 0x9f, 0x0a),
+                // Le rouge système à contraste RENFORCÉ : le rouge ordinaire
+                // (#FF453A) tombait à 4,3:1 devant une scène claire.
+                erreur: rgb(0xff, 0x69, 0x61),
+            },
+        }
+    }
+}
+
+/// Les couleurs d'un thème, par ce qu'elles VEULENT DIRE — jamais par leur
+/// teinte : « attention » reste « attention » quel que soit le thème.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Palette {
+    /// Les barres et les panneaux, posés sur la scène.
+    pub panneau: Color32,
+    /// Une carte dans un panneau : un voile clair, un cran au-dessus.
+    pub carte: Color32,
+    /// Une fenêtre flottante, un menu : presque opaque, sinon on lit au
+    /// travers.
+    pub fenetre: Color32,
+    /// Le fond d'un champ de saisie.
+    pub champ: Color32,
+    /// Les traits : séparateurs, bordures de carte.
+    pub ligne: Color32,
+    pub ligne_forte: Color32,
+    /// Le texte : principal, secondaire, discret.
+    pub texte: Color32,
+    pub texte_2: Color32,
+    pub texte_3: Color32,
+    /// L'accent qui se lit SUR le fond : icônes, liens, élément choisi.
+    pub accent: Color32,
+    /// L'accent PLEIN, fond du bouton principal…
+    pub accent_plein: Color32,
+    /// … et ce qui s'écrit dessus.
+    pub sur_accent: Color32,
+    pub ok: Color32,
+    pub attention: Color32,
+    pub erreur: Color32,
+}
+
+impl Palette {
+    /// L'accent, voilé : le fond d'un élément choisi ou survolé.
+    pub fn voile(&self, alpha: u8) -> Color32 {
+        let [r, g, b, _] = self.accent.to_array();
+        Color32::from_rgba_unmultiplied(r, g, b, alpha)
+    }
+}
+
+/// **Le contraste WCAG** entre deux couleurs opaques : 1 (rien) à 21 (noir
+/// sur blanc). Ce que les tests exigent des textes : 4,5:1, la règle du
+/// texte courant.
+pub fn contraste(a: Color32, b: Color32) -> f32 {
+    fn lineaire(c: u8) -> f32 {
+        let c = c as f32 / 255.0;
+        if c <= 0.039_28 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    }
+    let lum =
+        |c: Color32| 0.2126 * lineaire(c.r()) + 0.7152 * lineaire(c.g()) + 0.0722 * lineaire(c.b());
+    let (la, lb) = (lum(a), lum(b));
+    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+}
+
+/// La couleur qu'on VOIT d'un fond translucide posé sur `dessous` — ce que
+/// le contraste doit mesurer, pas la couleur déclarée.
+pub fn composer(dessus: Color32, dessous: Color32) -> Color32 {
+    let a = dessus.a() as f32 / 255.0;
+    let m = |x: u8, y: u8| (x as f32 * a + y as f32 * (1.0 - a)).round() as u8;
+    // `Color32` garde ses canaux PRÉMULTIPLIÉS : on mélange les valeurs
+    // DÉCLARÉES, sinon l'alpha s'appliquerait deux fois.
+    let [r, g, b, _] = dessus.to_srgba_unmultiplied();
+    Color32::from_rgb(m(r, dessous.r()), m(g, dessous.g()), m(b, dessous.b()))
+}
+
+/// **Les polices** : les nôtres d'abord, celles d'egui en repli.
+pub fn polices() -> FontDefinitions {
+    let mut f = FontDefinitions::default();
+    f.font_data.insert(
+        "pretendard".into(),
+        FontData::from_static(include_bytes!("../polices/Pretendard-Regular.otf")),
+    );
+    f.font_data.insert(
+        "pretendard-demi".into(),
+        FontData::from_static(include_bytes!("../polices/Pretendard-SemiBold.otf")),
+    );
+    f.font_data.insert(
+        "space-mono".into(),
+        FontData::from_static(include_bytes!("../polices/SpaceMono-Regular.ttf")),
+    );
+    // Phosphor RÉDUITE à la zone privée d'Unicode (`polices/LISEZMOI.md`) :
+    // Pretendard a 382 glyphes dans cette zone, dont 145 aux codes mêmes
+    // des icônes — derrière elle, « refaire » se dessinait « ő ». Et la
+    // police entière ne peut pas passer DEVANT, elle porte aussi l'espace et
+    // les lettres de ses ligatures.
+    f.font_data.insert(
+        "phosphor".into(),
+        FontData::from_static(include_bytes!("../polices/Phosphor-icones.ttf")),
+    );
+
+    // Les replis d'egui (emoji, symboles), communs à toutes les familles :
+    // ce qu'aucune de nos polices n'a doit encore se dessiner.
+    let replis: Vec<String> = f
+        .families
+        .get(&FontFamily::Proportional)
+        .cloned()
+        .unwrap_or_default();
+    let famille = |tete: &[&str]| -> Vec<String> {
+        // Les icônes EN TÊTE, et dans toutes les familles : réduite à la
+        // zone privée, Phosphor ne prend la place d'aucune lettre, et une
+        // icône dans un titre ou une étiquette ne tombe pas en carré.
+        let mut v: Vec<String> = vec!["phosphor".into()];
+        v.extend(tete.iter().map(|s| s.to_string()));
+        v.extend(replis.iter().cloned());
+        v
+    };
+    f.families
+        .insert(FontFamily::Proportional, famille(&["pretendard"]));
+    f.families.insert(
+        FontFamily::Monospace,
+        // Space Mono n'a pas le hangeul : Pretendard derrière elle.
+        famille(&["space-mono", "pretendard", "Hack"]),
+    );
+    f.families.insert(
+        FontFamily::Name(TITRE.into()),
+        famille(&["pretendard-demi", "pretendard"]),
+    );
+    f
+}
+
+/// **Le style** d'un thème : couleurs, formes, espacements, tailles.
+pub fn style(theme: Theme) -> egui::Style {
+    let p = theme.palette();
+    let mut s = egui::Style {
+        visuals: egui::Visuals::dark(),
+        ..Default::default()
+    };
+
+    s.text_styles = [
+        (
+            TextStyle::Small,
+            FontId::new(11.0, FontFamily::Proportional),
+        ),
+        (TextStyle::Body, FontId::new(13.5, FontFamily::Proportional)),
+        (
+            TextStyle::Button,
+            FontId::new(13.5, FontFamily::Proportional),
+        ),
+        (
+            TextStyle::Heading,
+            FontId::new(17.0, FontFamily::Name(TITRE.into())),
+        ),
+        (
+            TextStyle::Monospace,
+            FontId::new(12.0, FontFamily::Monospace),
+        ),
+        (
+            TextStyle::Name(ETIQUETTE.into()),
+            FontId::new(10.5, FontFamily::Monospace),
+        ),
+    ]
+    .into();
+
+    // Un peu d'air, comme une application d'Apple : des contrôles de 26
+    // points, huit points entre deux éléments.
+    let sp = &mut s.spacing;
+    sp.item_spacing = Vec2::new(8.0, 7.0);
+    sp.button_padding = Vec2::new(10.0, 5.0);
+    sp.interact_size = Vec2::new(40.0, 26.0);
+    sp.window_margin = Margin::same(14.0);
+    sp.menu_margin = Margin::same(8.0);
+    sp.indent = 14.0;
+    sp.slider_width = 140.0;
+
+    let v = &mut s.visuals;
+    v.panel_fill = p.panneau;
+    v.window_fill = p.fenetre;
+    v.window_stroke = Stroke::new(TRAIT, p.ligne_forte);
+    v.window_rounding = Rounding::same(14.0);
+    v.menu_rounding = Rounding::same(10.0);
+    v.window_shadow = Shadow {
+        offset: Vec2::new(0.0, 16.0),
+        blur: 40.0,
+        spread: 0.0,
+        color: Color32::from_black_alpha(150),
+    };
+    v.popup_shadow = Shadow {
+        offset: Vec2::new(0.0, 10.0),
+        blur: 28.0,
+        spread: 0.0,
+        color: Color32::from_black_alpha(130),
+    };
+    v.extreme_bg_color = p.champ;
+    v.faint_bg_color = p.carte;
+    v.code_bg_color = p.champ;
+    v.hyperlink_color = p.accent;
+    v.warn_fg_color = p.attention;
+    v.error_fg_color = p.erreur;
+    // Un élément choisi : l'accent voilé derrière un texte qui reste le
+    // texte — c'est le `aria-current` du site.
+    v.selection.bg_fill = p.voile(60);
+    v.selection.stroke = Stroke::new(TRAIT, p.texte);
+    v.slider_trailing_fill = true;
+    v.handle_shape = egui::style::HandleShape::Circle;
+    v.indent_has_left_vline = false;
+    v.striped = false;
+
+    let w = &mut v.widgets;
+    let rond = Rounding::same(8.0);
+    w.noninteractive.bg_fill = p.carte;
+    w.noninteractive.weak_bg_fill = p.carte;
+    w.noninteractive.bg_stroke = Stroke::new(TRAIT, p.ligne);
+    w.noninteractive.fg_stroke = Stroke::new(TRAIT, p.texte);
+    w.noninteractive.rounding = rond;
+
+    w.inactive.weak_bg_fill = Color32::from_white_alpha(12);
+    w.inactive.bg_fill = Color32::from_white_alpha(22);
+    w.inactive.bg_stroke = Stroke::new(TRAIT, p.ligne);
+    w.inactive.fg_stroke = Stroke::new(TRAIT, p.texte);
+    w.inactive.rounding = rond;
+
+    // Survoler et presser ne FONT PAS GRANDIR un bouton (`expansion` à
+    // zéro) : un contrôle qui bouge sous la souris se lit comme un saut.
+    w.hovered.weak_bg_fill = p.voile(34);
+    w.hovered.bg_fill = p.voile(48);
+    w.hovered.bg_stroke = Stroke::new(TRAIT, p.voile(120));
+    w.hovered.fg_stroke = Stroke::new(TRAIT, p.texte);
+    w.hovered.rounding = rond;
+    w.hovered.expansion = 0.0;
+
+    w.active.weak_bg_fill = p.voile(62);
+    w.active.bg_fill = p.voile(80);
+    w.active.bg_stroke = Stroke::new(TRAIT, p.accent);
+    w.active.fg_stroke = Stroke::new(TRAIT, p.texte);
+    w.active.rounding = rond;
+    w.active.expansion = 0.0;
+
+    w.open = w.hovered;
+    s
+}
+
+/// **Installe l'habit** sur un contexte neuf : ses polices, qui deviennent
+/// actives à la première image. Les deux hôtes l'appellent AVANT elle —
+/// posées à la première, elles feraient clignoter celles d'egui le temps
+/// d'une image. Le style suit à la première image (`suivre`).
+pub fn installer(ctx: &egui::Context, theme: Theme) {
+    ctx.set_fonts(polices());
+    ctx.data_mut(|d| {
+        d.insert_temp(cle_polices(), true);
+        d.insert_temp(cle_theme(), theme);
+    });
+}
+
+/// Ce que le contexte retient : le thème choisi, l'état posé (thème, polices
+/// actives), et si nos polices ont déjà été demandées.
+fn cle_theme() -> egui::Id {
+    egui::Id::new("titiforge-habit-theme")
+}
+fn cle_pose() -> egui::Id {
+    egui::Id::new("titiforge-habit-pose")
+}
+fn cle_polices() -> egui::Id {
+    egui::Id::new("titiforge-habit-polices")
+}
+
+/// **Nos polices sont-elles ACTIVES sur ce contexte ?** Pas sur un contexte
+/// qu'aucun hôte n'a habillé — un test qui dessine l'interface. Y nommer la
+/// famille des titres ferait paniquer epaint (« FontFamily::Name("titre") is
+/// not bound to any fonts ») : une interface ne doit jamais tomber faute
+/// d'une police. À n'appeler que pendant une image.
+pub fn polices_actives(ctx: &egui::Context) -> bool {
+    ctx.fonts(|f| f.families().contains(&FontFamily::Name(TITRE.into())))
+}
+
+/// La famille des titres — ou celle du texte, tant que nos polices ne sont
+/// pas actives.
+pub fn famille_titre(ctx: &egui::Context) -> FontFamily {
+    if polices_actives(ctx) {
+        FontFamily::Name(TITRE.into())
+    } else {
+        FontFamily::Proportional
+    }
+}
+
+/// **La palette du thème posé sur ce contexte** — ce que les fonctions de
+/// dessin lisent, sans qu'on la leur passe de main en main. Sur un contexte
+/// que personne n'a habillé, celle du thème par défaut.
+pub fn palette_de(ctx: &egui::Context) -> Palette {
+    ctx.data(|d| d.get_temp::<Theme>(cle_theme()))
+        .unwrap_or_default()
+        .palette()
+}
+
+/// Pose le style d'un thème, sans toucher à ce que l'hôte a réglé lui-même —
+/// la durée des animations, que la capture met à zéro : une capture en deux
+/// passes prise au milieu d'une animation montrerait un panneau à moitié
+/// ouvert.
+fn poser_le_style(ctx: &egui::Context, theme: Theme, polices: bool) {
+    ctx.style_mut(|s| {
+        let animation = s.animation_time;
+        *s = style(theme);
+        s.animation_time = animation;
+        if !polices {
+            // La famille des titres n'existe pas encore : les titres de
+            // fenêtre prennent celle du texte jusqu'à l'image suivante.
+            s.text_styles.insert(
+                TextStyle::Heading,
+                FontId::new(17.0, FontFamily::Proportional),
+            );
+        }
+    });
+}
+
+/// **Suit le thème choisi**, à chaque image : repose le style quand le thème
+/// a changé — ou quand nos polices viennent de devenir actives —, et
+/// seulement alors. Pose nos polices sur un contexte qui ne les a pas.
+pub fn suivre(ctx: &egui::Context, theme: Theme) {
+    let actives = polices_actives(ctx);
+    if !actives && ctx.data(|d| d.get_temp::<bool>(cle_polices())) != Some(true) {
+        // Actives à l'image SUIVANTE : celle-ci se dessine sans elles.
+        ctx.set_fonts(polices());
+        ctx.data_mut(|d| d.insert_temp(cle_polices(), true));
+    }
+    let voulu = (theme, actives);
+    if ctx.data(|d| d.get_temp::<(Theme, bool)>(cle_pose())) != Some(voulu) {
+        poser_le_style(ctx, theme, actives);
+        ctx.data_mut(|d| {
+            d.insert_temp(cle_pose(), voulu);
+            d.insert_temp(cle_theme(), theme);
+        });
+    }
+}

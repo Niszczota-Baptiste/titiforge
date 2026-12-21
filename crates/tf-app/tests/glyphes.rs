@@ -11,8 +11,8 @@
 //! encore écrit, avaient le même sort.
 //!
 //! Le test lit les SOURCES de ce qui parle à l'utilisateur — ce qu'il peut
-//! voir s'y écrit en littéraux — et demande chaque caractère non ASCII à la
-//! police que la coque utilise, celle d'egui par défaut.
+//! voir s'y écrit en littéraux — et demande chaque caractère non ASCII aux
+//! polices que la coque installe (`habit`) : Pretendard et ses replis.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -92,7 +92,9 @@ fn chaque_caractere_affiche_a_son_glyphe() {
     );
 
     let ctx = egui::Context::default();
-    // Les polices ne se chargent qu'à la première image.
+    // Les polices de la COQUE, celles que les deux hôtes installent — elles
+    // ne se chargent qu'à la première image.
+    tf_app::habit::installer(&ctx, tf_app::habit::Theme::default());
     let _ = ctx.run(egui::RawInput::default(), |_| {});
     let manquants: Vec<String> = ctx.fonts(|f| {
         vus.iter()

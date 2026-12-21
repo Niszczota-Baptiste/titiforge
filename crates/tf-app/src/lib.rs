@@ -11,6 +11,8 @@
 //! - `nuancier` : choisir un bloc sans connaître son identifiant — le visé,
 //!   les récents, ce que le monde porte, ce que le pack déclare. Pur.
 //! - `interface` : le dessin egui. Il LIT l'état, il ne décide rien.
+//! - `habit` : ses couleurs, ses polices et ses formes — les thèmes Nuit
+//!   (le site) et Graphite (Apple), installés par la fenêtre ET la capture.
 //! - `regles` : les règles de rotation des états, dérivées en fond et
 //!   données au fil moteur.
 //! - `scene` : le montage du monde vers l'arène GPU.
@@ -24,6 +26,7 @@
 pub mod accueil;
 pub mod chargeur;
 pub mod etat;
+pub mod habit;
 pub mod interface;
 pub mod moteur;
 pub mod nuancier;

@@ -209,7 +209,7 @@ contre 11 718 ms pour le moteur JS. Voir `docs/RESULTATS.md`.
 ## Commandes
 
 ```bash
-cargo test            # tous les crates (1207 tests aujourd’hui)
+cargo test            # tous les crates (1214 tests aujourd’hui)
 cargo clippy --all-targets
 cargo fmt
 
@@ -330,6 +330,8 @@ cargo run --release -p tf-app -- ../titisite/public/codex --monde D:\monde --zon
 # regarde depuis une machine sans écran, et elle se vérifiera au pixel.
 cargo run --release -p tf-app -- ../titisite/public/codex --capture ecran.png --taille 1400x900
 cargo run --release -p tf-app -- ../titisite/public/codex --capture concep.png --mode conception
+# l'autre THÈME : « nuit » (le site, par défaut) ou « graphite » (Apple)
+cargo run --release -p tf-app -- ../titisite/public/codex --capture apple.png --theme graphite
 # une capture n'a pas de souris : son curseur est au centre, sauf --curseur (en
 # pixels, depuis le haut à gauche) — le contour du bloc visé doit tomber dessous
 cargo run --release -p tf-app -- ../titisite/public/codex --capture vise.png --curseur 640,640
@@ -453,6 +455,13 @@ crates/
                  lit la cherche, sans jamais écraser ; importer (dossiers
                  habituels, chemin, glisser-déposer) ; l'outil « Coller » et
                  le contour de ce qu'il va poser
+               · HABIT ✅ (`habit.rs`) : les thèmes Nuit (le site) et
+                 Graphite (Apple), Pretendard + Space Mono + icônes Phosphor
+                 embarquées, et un contraste MESURÉ (4,5:1 sur fond composé)
+               · DISPOSITION D'AXIOM ✅ : menus, rail d'outils par mode,
+                 inspecteur en cartes, barre d'état — la cible et l'ordre
+                 de la suite (Axiom, puis Revit et SketchUp pour la
+                 Conception) sont dans `docs/INTERFACE.md`
                · saisie chiffrée à écrire.
                Elle sait se dessiner dans une TEXTURE (`--capture`) : ce
                n'est pas un mode dégradé, c'est ce qui la rend vérifiable
@@ -474,6 +483,9 @@ couvriront le même terrain.
 | Un plafond réglable | les bornes du `Param`, jamais une constante dans l'interface. Le champ se génère depuis elles et le serrage s'y réfère |
 | Le nom d'une direction | `Direction::nom` (`tf-world/src/selection.rs`) — une seule table, et c'est sur Z que la seconde se tromperait |
 | Une capacité de la coque | `etat.rs` si ça DÉCIDE (pur, testable sans écran), `interface.rs` si ça dessine. L'interface ne décide rien |
+| Une COULEUR, une police, un thème de l'interface | `habit.rs` : un champ de `Palette`, nommé par ce qu'il VEUT DIRE (`attention`, pas `orange`), sa valeur dans CHAQUE thème — et `tests/habit.rs` le mesure à 4,5:1 sur le fond composé. Jamais un `Color32` écrit dans `interface.rs`, sauf la légende du quadrillage, qui doit rester celle des lignes 3D. Une police : son fichier et sa licence dans `polices/`, sa ligne dans `LISEZMOI.md` |
+| Un outil dans le RAIL | `Outil` (`etat.rs`) comme avant, et son icône dans `interface::icone_outil` — le `match` exhaustif l'exige |
+| Une fenêtre à la Axiom (historique, palette, vues…) | une carte de `interface::inspecteur`, ou une entrée de `interface::menus`. La cible et l'ordre : `docs/INTERFACE.md` |
 | Une FORME (sphère, cylindre…) | `Volume` (`tf-ops/src/forme.rs`) — sa variante, son rang dans `rang` (exhaustif), son entrée dans `TOUS`, son cas dans `forme()`, puis son bras dans `interface::volume`. Les deux hôtes la voient aussitôt |
 | Un OUTIL de Conception | `Outil` (`tf-app/src/etat.rs`) : sa variante, son `nom`, sa `legende`, et son cas dans le `match` du clic (`coque.rs`). Un test exige que chaque outil dise ce que font les DEUX boutons |
 | Un tampon que la scène GPU TIENT | un `Tampon` dans `Scene` (`tf-render/src/scene.rs`), rempli par `Scene::envoyer` depuis les plages sales de l'arène — jamais une reconstruction. Un tampon lu par `arrayLength` se lie à sa taille EXACTE, et sa liaison se refait quand son nombre change, pas seulement quand il grandit |
@@ -2458,4 +2470,29 @@ propres à ce dépôt.
   éditable. Et « illisible » recouvrait cinq causes sans en nommer aucune :
   le bilan dit maintenant POURQUOI (`Bilan::raisons`), chunk et cause, parce
   qu'un message sans raison ne laisse rien à vérifier chez l'utilisateur.
-
+- **`egui::menu::bar` prend TOUTE la largeur de sa barre.** Posée au milieu de
+  la barre du haut, elle a poussé dehors le commutateur de mode, le nom du
+  monde et les boutons de droite — sans erreur, une absence de plus. Les menus
+  gardent leur style dans une portée (`ui.scope`), sans la barre.
+- **Deux polices se partagent la zone privée d'Unicode.** Pretendard y a 382
+  glyphes, dont 145 aux codes mêmes des icônes Phosphor : « annuler » et
+  « refaire » se dessinaient « ǒ ő ». Mettre Phosphor devant ne marche pas non
+  plus, elle porte l'espace et les lettres de ses ligatures. Elle est RETAILLÉE
+  à la zone privée (sa licence, MIT, le permet), et passe en tête de chaque
+  famille sans prendre la place d'une lettre. Pretendard, elle, ne se retaille
+  pas : sa licence réserve son nom.
+- **Un contexte egui sans nos polices panique sur une famille nommée.** Les
+  tests dessinent l'interface sur un contexte neuf : « FontFamily::Name("titre")
+  is not bound to any fonts ». Une interface ne doit jamais tomber faute d'une
+  police : `habit::suivre` pose les polices qui manquent, et les titres restent
+  dans la famille du texte jusqu'à l'image suivante, où elles sont actives.
+- **Les couleurs d'Apple ne tiennent pas 4,5:1 sur un panneau translucide.**
+  Mesuré devant un ciel clair : le gris discret `#8E8E93` 4,4:1, le rouge
+  `#FF453A` 4,3:1, le blanc sur le bleu système 3,7:1. D'où un gris un cran
+  plus clair, le rouge à contraste renforcé, et DEUX bleus — celui qui se lit
+  sur le fond, celui qu'on remplit — comme l'encre et le plein du site
+  (`--accent-ink`, `--accent-fill`). Une couleur juste sur un fond opaque ne
+  l'est plus sur la scène : le test mesure le fond COMPOSÉ.
+- **Un littéral `1.0` passé à `Stroke::new` retombe sur `f32` par défaut**, et
+  le compilateur (1.97) annonce que ce sera une erreur. `habit::TRAIT` est une
+  constante typée.

@@ -675,6 +675,12 @@ pub struct Etat {
     /// La surface du monde ouvert est-elle VIDE ? Alors les opérations y
     /// créent les chunks qui manquent — l'interface le dit.
     pub monde_vide: bool,
+    /// Le nom du monde ouvert, tel que le JEU l'affiche — `level.dat`, sinon
+    /// son dossier. `None` : la fixture, aucun monde derrière.
+    pub nom_du_monde: Option<String>,
+    /// Le thème de l'interface. Un choix d'affichage, qui ne change rien de
+    /// ce que la coque décide.
+    pub habit: crate::habit::Theme,
     /// Le document des composants, tel que le fil l'a PUBLIÉ. L'interface ne
     /// le lit jamais du disque.
     pub composants: crate::moteur::Composants,
@@ -735,6 +741,8 @@ impl Etat {
             pipette_armee: false,
             plan: PlanDeReference::default(),
             monde_vide: false,
+            nom_du_monde: None,
+            habit: crate::habit::Theme::default(),
             composants: crate::moteur::Composants::default(),
             composant_choisi: None,
             nom_composant: String::new(),
@@ -784,6 +792,14 @@ impl Etat {
         version_monde: Option<i32>,
         nom: Option<&str>,
     ) {
+        // Le nom que le JEU donne au monde, sinon celui de son dossier — un
+        // « Nouveau monde (3) » se reconnaît mieux que son dossier.
+        self.nom_du_monde = nom.map(str::to_string).or_else(|| {
+            monde
+                .as_deref()
+                .and_then(|m| m.file_name())
+                .map(|n| n.to_string_lossy().into_owned())
+        });
         let e = &mut self.echanges;
         e.installation = installation;
         e.monde = monde;

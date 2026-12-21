@@ -243,6 +243,13 @@ Void »), les opérations créent les chunks qui manquent et un plan de
 référence donne quelque chose à viser : de quoi essayer les outils sur une
 base vide, sans bord sur les côtés.
 
+**L'habit et la disposition d'Axiom.** La coque porte les couleurs du site
+(thème Nuit) ou celles d'Apple (Graphite), une barre de menus, un rail
+d'outils, un inspecteur en cartes et une barre d'état. La suite de l'interface
+— les fenêtres d'Axiom, puis la Conception à la Revit et à la SketchUp
+(niveaux, saisie chiffrée, murs et sols typés, toits, vues en plan) — a sa
+page et son ordre : **`docs/INTERFACE.md`**.
+
 **Les formulaires sont ENGENDRÉS.** `tf-ops/src/catalogue.rs` dit ce que les
 opérations prennent en paramètre — nom, noms WorldEdit, bornes, coût — et la
 coque ne connaît AUCUNE opération : elle sait dessiner une saisie (un bloc, un
