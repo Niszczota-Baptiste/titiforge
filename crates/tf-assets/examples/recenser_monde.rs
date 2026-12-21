@@ -374,7 +374,7 @@ fn main() {
         sec.last().copied().unwrap_or(0)
     );
     let mut chunks = rel.par_chunk.clone();
-    chunks.sort_unstable_by(|a, b| b.2.cmp(&a.2));
+    chunks.sort_unstable_by_key(|e| std::cmp::Reverse(e.2));
     println!("  les huit chunks les plus chargés :");
     for &(cx, cz, n) in chunks.iter().take(8) {
         println!(
@@ -391,7 +391,7 @@ fn main() {
         .filter(|(i, _)| !est_air(&cles[*i]))
         .map(|(i, &n)| (n, cles[i].as_str()))
         .collect();
-    top.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+    top.sort_unstable_by_key(|e| std::cmp::Reverse(e.0));
     println!("\n  les quinze plus posés :");
     for (n, c) in top.iter().take(15) {
         println!("    {n:10} ({:5.2} %) {c}", pourcent(*n, poses));
@@ -508,7 +508,7 @@ fn main() {
             poids.push((n * k as u64, n, k, cles[i].as_str()));
         }
     }
-    poids.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+    poids.sort_unstable_by_key(|e| std::cmp::Reverse(e.0));
     if !poids.is_empty() {
         println!("\n  ce qui pèse dans la passe de modèles :");
         for (p, n, k, c) in poids.iter().take(10) {
@@ -519,7 +519,7 @@ fn main() {
         }
     }
 
-    inconnus.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+    inconnus.sort_unstable_by_key(|e| std::cmp::Reverse(e.0));
     if !inconnus.is_empty() {
         println!("\n  les dix plus posés que le pack ne connaît pas :");
         for (n, c) in inconnus.iter().take(10) {

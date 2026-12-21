@@ -87,7 +87,7 @@ fn main() {
     // ── échantillonner, STRATIFIÉ par nombre de cuboïdes
     let mut rng = Rng(1789);
     let mut choisis: Vec<&(String, &str, usize)> = Vec::new();
-    for (_, pool) in par_classe.iter() {
+    for pool in par_classe.values() {
         let quota = ((CIBLE * pool.len()) as f64 / total as f64).round() as usize;
         let quota = quota.max(1).min(pool.len());
         let mut par_n: BTreeMap<usize, Vec<&&(String, &str, usize)>> = BTreeMap::new();

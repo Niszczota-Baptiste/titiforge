@@ -116,7 +116,7 @@ fn les_modeles_les_plus_lourds_sont_ceux_qu_on_attend() {
         .blocs()
         .filter_map(|(nom, _)| cat.modele_de(nom).map(|m| (m.elements.len(), nom.clone())))
         .collect();
-    pire.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+    pire.sort_unstable_by_key(|e| std::cmp::Reverse(e.0));
     eprintln!("les plus lourds : {:?}", &pire[..pire.len().min(5)]);
     assert!(
         pire[0].0 >= 80,
@@ -199,7 +199,7 @@ fn la_rotation_d_une_variante_fait_un_vrai_travail_sur_le_pack() {
     let part = invariants as f64 * 100.0 / couples.max(1) as f64;
     eprintln!("{couples} couples d'angles · {invariants} invariants ({part:.1} %)");
     let mut top: Vec<_> = symetriques.into_iter().collect();
-    top.sort_by(|a, b| b.1.cmp(&a.1));
+    top.sort_by_key(|e| std::cmp::Reverse(e.1));
     for (id, n) in top.iter().take(5) {
         eprintln!("   invariant {n} fois : {id}");
     }

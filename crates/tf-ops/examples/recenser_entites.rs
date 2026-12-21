@@ -285,7 +285,7 @@ fn main() {
     } else {
         println!("  ce que le moteur annoncerait comme APPROCHÉ (rotation + miroir) :");
         let mut a: Vec<_> = approches.into_iter().collect();
-        a.sort_by(|x, y| y.1.cmp(&x.1));
+        a.sort_by_key(|e| std::cmp::Reverse(e.1));
         for ((id, raison), n) in a {
             println!("    {n:>7}  {id} — {raison}");
         }

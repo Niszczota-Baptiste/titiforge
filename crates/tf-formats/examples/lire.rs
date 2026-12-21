@@ -60,7 +60,7 @@ fn main() {
             .or_default() += 1;
     }
     let mut v: Vec<_> = compte.into_iter().collect();
-    v.sort_by(|a, b| b.1.cmp(&a.1));
+    v.sort_by_key(|e| std::cmp::Reverse(e.1));
     println!("  {} états distincts ; les plus fréquents :", v.len());
     for (cle, n) in v.iter().take(12) {
         println!("    {n:>10}  {cle}");
