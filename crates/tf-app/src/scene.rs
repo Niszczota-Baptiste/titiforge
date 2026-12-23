@@ -2313,6 +2313,28 @@ fn trace_en_cours(e: &crate::etat::Etat, l: &mut Lignes) {
             l.segment(centre(a, h), centre(b, h), couleur);
         }
     };
+    // **Le rectangle en cours** : ses quatre côtés jusqu'à la souris, d'un
+    // trait d'élastique — et ses montants, pour qu'une pièce se voie debout
+    // avant d'être construite.
+    if let Some(r) = e.rectangle_en_cours() {
+        let n = r.len();
+        for i in 0..n {
+            if n == 2 && i == 1 {
+                break;
+            }
+            relier(r[i], r[(i + 1) % n], elastique);
+        }
+        if let Some(h) = haut {
+            for &p in &r {
+                l.segment(centre(p, y0), centre(p, h), elastique);
+            }
+        }
+        if let Some(q) = e.point_de_trace() {
+            let (x, z) = (q[0] as f32, q[1] as f32);
+            l.contour([x, y0, z], [x + 1.0, y0, z + 1.0], ambre);
+        }
+        return;
+    }
     for w in pts.windows(2) {
         relier(w[0], w[1], ambre);
     }

@@ -2,10 +2,12 @@
 //! barre de blocs, saisie chiffrée et table des raccourcis. Rien ici n'ouvre
 //! de fenêtre ni ne lit de monde.
 
+use tf_app::etat::Outil;
 use tf_app::gestes::{
-    a_distance, action, boite_en_cases, contraindre, nom_court, raccourci_de, Action, Barre, But,
-    Clic, Combinaison, Niveaux, Pinceau, Polyligne, Saisie, Touche, TraitEnCours, RACCOURCIS,
-    SAISIE_MAX, TAN_22_5_MILLIEMES,
+    a_distance, action, boite_en_cases, coin_tape, contraindre, nom_court, raccourci_de, rectangle,
+    Action, Barre, But, Clic, Combinaison, ModeDeTrace, Niveaux, OutilSelection, Pinceau,
+    Polyligne, Saisie, Touche, TraitEnCours, LETTRES_DE_VOL, RACCOURCIS, SAISIE_MAX,
+    TAN_22_5_MILLIEMES,
 };
 use tf_ops::Ensemble;
 use tf_world::coords::{BBox, BlockPos};
@@ -257,6 +259,120 @@ fn une_faute_de_frappe_ne_depasse_pas_le_plafond() {
     assert_eq!(s.valeur(), Some(SAISIE_MAX));
 }
 
+// ── le rectangle ────────────────────────────────────────────────────────────
+
+/// **Les quatre sommets, dans l'ordre du TOUR**, en partant du premier coin
+/// — un mur fermé les relie dans cet ordre, et un ordre en croix (a, b, …)
+/// tracerait un sablier.
+#[test]
+fn un_rectangle_se_parcourt_en_tournant() {
+    assert_eq!(
+        rectangle([0, 0], [4, 2]),
+        vec![[0, 0], [4, 0], [4, 2], [0, 2]]
+    );
+    // Depuis n'importe quel coin, vers n'importe quel autre.
+    assert_eq!(
+        rectangle([4, 2], [0, 0]),
+        vec![[4, 2], [0, 2], [0, 0], [4, 0]]
+    );
+    // Chaque côté est sur UN axe : deux sommets consécutifs partagent une
+    // coordonnée, et un seul côté ne bouge pas les deux.
+    for (a, b) in [([-3, 5], [7, -1]), ([10, 10], [-10, -12])] {
+        let r = rectangle(a, b);
+        for i in 0..4 {
+            let (p, q) = (r[i], r[(i + 1) % 4]);
+            assert!((p[0] == q[0]) != (p[1] == q[1]), "{p:?} → {q:?}");
+        }
+        assert_eq!((r[0], r[2]), (a, b), "les coins donnés sont opposés");
+    }
+}
+
+/// **Un rectangle aplati n'est plus un rectangle** : une case de large est
+/// un segment, une case en tout un point — jamais quatre sommets dont deux
+/// confondus, qui feraient repasser le mur sur lui-même.
+#[test]
+fn un_rectangle_aplati_devient_segment_puis_point() {
+    assert_eq!(rectangle([2, 3], [2, 9]), vec![[2, 3], [2, 9]]);
+    assert_eq!(rectangle([2, 3], [8, 3]), vec![[2, 3], [8, 3]]);
+    assert_eq!(rectangle([2, 3], [2, 3]), vec![[2, 3]]);
+}
+
+/// **Les dimensions tapées comptent les deux bouts**, comme une longueur :
+/// une pièce de 5 × 3 va de x à x + 4 et de z à z + 2 — et part du côté
+/// que montre la souris, axe par axe.
+#[test]
+fn un_coin_tape_compte_les_deux_bouts_du_cote_de_la_souris() {
+    assert_eq!(coin_tape([0, 0], [9, 9], 5, 3), Some([4, 2]));
+    assert_eq!(coin_tape([0, 0], [-9, 9], 5, 3), Some([-4, 2]));
+    assert_eq!(coin_tape([0, 0], [9, -9], 5, 3), Some([4, -2]));
+    assert_eq!(coin_tape([0, 0], [-1, -1], 5, 3), Some([-4, -2]));
+    // La souris alignée sur un axe : vers les coordonnées croissantes.
+    assert_eq!(coin_tape([0, 0], [0, 0], 5, 3), Some([4, 2]));
+    assert_eq!(coin_tape([0, 0], [0, -4], 5, 3), Some([4, -2]));
+    // Une dimension de 1 : le coin reste sur cet axe.
+    assert_eq!(coin_tape([3, 3], [9, 9], 1, 4), Some([3, 6]));
+    assert_eq!(coin_tape([3, 3], [9, 9], 0, 4), None);
+    assert_eq!(coin_tape([3, 3], [9, 9], 4, 0), None);
+    // Au bord des entiers, ça se serre au lieu de déborder.
+    assert_eq!(
+        coin_tape([i32::MAX - 1, 0], [i32::MAX, 1], SAISIE_MAX, 1),
+        Some([i32::MAX, 0])
+    );
+}
+
+#[test]
+fn le_mode_de_trace_bascule_entre_ses_deux_valeurs() {
+    for m in ModeDeTrace::TOUS {
+        assert_ne!(m.autre(), m);
+        assert_eq!(m.autre().autre(), m);
+        assert!(!m.nom().is_empty());
+    }
+    assert_eq!(ModeDeTrace::default(), ModeDeTrace::Polyligne);
+}
+
+/// **Deux dimensions, séparées d'UNE virgule.** « 5,3 » est une pièce de 5
+/// sur 3, « 5 » un carré ; une seconde virgule, ou une virgule en tête, ne
+/// veulent rien dire et sont refusées.
+#[test]
+fn une_saisie_porte_une_ou_deux_dimensions() {
+    let mut s = Saisie::default();
+    assert!(!s.separer(), "« ,3 » ne dit pas la première dimension");
+    s.chiffre(5);
+    assert_eq!(s.valeur(), Some(5));
+    assert_eq!(s.dimensions(), Some((5, 5)), "une seule : un carré");
+    assert!(s.separer());
+    assert!(!s.separer(), "une seule virgule");
+    assert_eq!(s.dimensions(), None, "la seconde dimension manque");
+    assert_eq!(s.valeur(), None, "un segment n'a qu'une longueur");
+    s.chiffre(0);
+    s.chiffre(3);
+    assert_eq!(s.texte, "5,3", "le zéro de tête de la seconde se remplace");
+    assert_eq!(s.dimensions(), Some((5, 3)));
+    assert_eq!(s.lisible(), "5 × 3");
+    assert_eq!(s.valeur(), None);
+    s.effacer();
+    s.effacer();
+    assert_eq!(s.texte, "5");
+    assert!(s.separer(), "la virgule effacée, on peut la remettre");
+    s.chiffre(0);
+    assert_eq!(s.dimensions(), None, "une dimension nulle ne se pose pas");
+}
+
+/// Le plafond vaut pour CHAQUE dimension, pas pour le texte entier.
+#[test]
+fn le_plafond_vaut_pour_chaque_dimension() {
+    let mut s = Saisie::default();
+    for c in SAISIE_MAX.to_string().bytes() {
+        assert!(s.chiffre(c - b'0'));
+    }
+    assert!(s.separer());
+    for c in SAISIE_MAX.to_string().bytes() {
+        assert!(s.chiffre(c - b'0'));
+    }
+    assert!(!s.chiffre(1));
+    assert_eq!(s.dimensions(), Some((SAISIE_MAX, SAISIE_MAX)));
+}
+
 // ── les raccourcis ──────────────────────────────────────────────────────────
 
 /// Toutes les actions — écrit avec un `match` EXHAUSTIF : une action ajoutée
@@ -266,32 +382,60 @@ fn toutes_les_actions() -> Vec<Action> {
         Action::Remplir
         | Action::Vider
         | Action::Copier
-        | Action::Coller
         | Action::ToutDeselectionner
         | Action::Annuler
         | Action::Refaire
         | Action::Abandonner
         | Action::Finir
         | Action::RetirerPoint
-        | Action::Case(_) => a,
+        | Action::BasculerTrace
+        | Action::Case(_)
+        | Action::Outil(_)
+        | Action::Selection(_) => a,
     };
     let mut v: Vec<Action> = [
         Action::Remplir,
         Action::Vider,
         Action::Copier,
-        Action::Coller,
         Action::ToutDeselectionner,
         Action::Annuler,
         Action::Refaire,
         Action::Abandonner,
         Action::Finir,
         Action::RetirerPoint,
+        Action::BasculerTrace,
     ]
     .into_iter()
     .map(temoin)
     .collect();
     v.extend((0..9).map(Action::Case));
+    // **Chaque outil a sa touche**, dans les deux modes : la liste vient des
+    // `TOUS` des outils, donc un outil ajouté sans lettre fait rougir
+    // `chaque_action_a_son_raccourci`.
+    v.extend(Outil::TOUS.map(Action::Outil));
+    v.extend(OutilSelection::TOUS.map(Action::Selection));
     v
+}
+
+/// **Aucune lettre de vol sans Ctrl**, sur les deux claviers : le vol se lit
+/// à la POSITION, et une lettre prise par un raccourci ne vole plus — un
+/// outil sur Q aurait empêché d'aller à gauche sur un AZERTY.
+#[test]
+fn aucune_lettre_de_vol_n_est_un_raccourci() {
+    for r in &RACCOURCIS {
+        if let (Touche::Lettre(c), false) = (r.touche, r.ctrl) {
+            assert!(
+                !LETTRES_DE_VOL.contains(&c),
+                "{} prend une lettre de vol pour « {} »",
+                r.combinaison(),
+                r.texte
+            );
+        }
+    }
+    // Et la liste couvre bien les deux claviers.
+    for c in "wasdzq".chars() {
+        assert!(LETTRES_DE_VOL.contains(&c), "{c}");
+    }
 }
 
 #[test]

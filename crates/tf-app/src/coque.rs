@@ -362,7 +362,7 @@ impl ApplicationHandler for Coque {
                             match (g.etat.outil, b) {
                                 (Outil::Tirer, MouseButton::Left) => {
                                     if let Some(ndc) = ndc_de_la_souris(g) {
-                                        g.etat.attraper(&cam, aspect, ndc);
+                                        g.etat.demande = g.etat.cliquer_tirer(&cam, aspect, ndc);
                                     }
                                 }
                                 (Outil::Tirer, MouseButton::Right) => {
@@ -415,8 +415,9 @@ impl ApplicationHandler for Coque {
                     // Le trait part au moteur au RELÂCHEMENT, pas à chaque
                     // image : sinon une poignée tirée de vingt blocs
                     // produirait vingt entrées de journal, et vingt Ctrl+Z
-                    // pour les défaire.
-                    g.etat.demande = g.etat.lacher();
+                    // pour les défaire. Un tirage qui n'a pas bougé reste en
+                    // main : le clic-déplacer-clic de SketchUp.
+                    g.etat.demande = g.etat.relacher_tirage();
                 } else if state == ElementState::Released && g.etat.trait_en_cours.is_some() {
                     // Même règle pour un trait de pinceau : UNE opération au
                     // relâchement du bouton qui l'a commencé — même lâché
@@ -736,6 +737,7 @@ fn touche_de(ev: &winit::event::KeyEvent) -> Option<Touche> {
             KeyCode::Backspace => return Some(Touche::Retour),
             KeyCode::Delete => return Some(Touche::Suppr),
             KeyCode::Escape => return Some(Touche::Echap),
+            KeyCode::NumpadComma | KeyCode::NumpadDecimal => return Some(Touche::Virgule),
             _ => {}
         }
     }
@@ -747,6 +749,9 @@ fn touche_de(ev: &winit::event::KeyEvent) -> Option<Touche> {
         Key::Character(s) => {
             let mut it = s.chars();
             match (it.next(), it.next()) {
+                // Le point-virgule est à la place de la virgule sur un
+                // AZERTY : les deux séparent les dimensions d'un rectangle.
+                (Some(',' | ';'), None) => Some(Touche::Virgule),
                 (Some(c), None) if c.is_alphabetic() => {
                     Some(Touche::Lettre(c.to_lowercase().next().unwrap_or(c)))
                 }

@@ -6,7 +6,7 @@
 //! monde — la visée est posée à la main, comme la souris la poserait.
 
 use tf_app::etat::{Etat, Note, Outil, Reaction, PLAN_Y};
-use tf_app::gestes::{Action, But, Combinaison, Touche};
+use tf_app::gestes::{Action, But, Combinaison, ModeDeTrace, OutilSelection, Touche};
 use tf_app::moteur::{ActionElement, Commande, Historique, LigneHistorique};
 use tf_ops::catalogue::Valeur;
 use tf_ops::elements::{self, Choix, Element, Gabarit, GabaritMur, Implantation, TypeElement};
@@ -750,6 +750,197 @@ fn entree_finit_le_trace() {
     ));
 }
 
+// ── le rectangle ────────────────────────────────────────────────────────────
+
+/// Les points que le tracé envoyé emporte, et s'il est fermé.
+fn points_du_trace(c: &Commande) -> (Vec<[i32; 2]>, Option<bool>) {
+    match c {
+        Commande::Element(ActionElement::Tracer { implantation, .. }) => match implantation {
+            Implantation::Mur { points, ferme, .. } => (points.clone(), Some(*ferme)),
+            Implantation::Dalle { points, .. } => (points.clone(), None),
+        },
+        _ => panic!("pas un tracé : {c:?}"),
+    }
+}
+
+/// **Deux coins, une pièce** : le premier clic pose un coin, le second
+/// envoie un mur FERMÉ sur les quatre sommets — ce qu'une polyligne aurait
+/// demandé en cinq clics.
+#[test]
+fn un_mur_en_rectangle_part_au_second_coin_et_se_ferme() {
+    let mut e = conception(Outil::Mur);
+    e.agir(Action::BasculerTrace);
+    assert_eq!(e.mode_de_trace, ModeDeTrace::Rectangle);
+    assert!(cliquer(&mut e, 0, 0).is_none());
+    assert_eq!(e.polyligne.points, vec![[0, 0]]);
+    let c = cliquer(&mut e, 6, 4).expect("le second coin pose la pièce");
+    assert_eq!(
+        points_du_trace(&c),
+        (vec![[0, 0], [6, 0], [6, 4], [0, 4]], Some(true))
+    );
+    assert!(e.polyligne.points.is_empty(), "le tracé est parti");
+    // Ce que le monde recevra : la pièce entière, ses deux bouts compris.
+    let (bornes, _) = rendu_du_trace(&e, &c);
+    assert_eq!((bornes.min.x, bornes.max.x), (0, 6));
+    assert_eq!((bornes.min.z, bornes.max.z), (0, 4));
+}
+
+/// **Le second coin ne se couche pas sur un axe** : un rectangle long et
+/// plat visé de loin tomberait dans les 22,5° et sortirait en segment.
+#[test]
+fn le_second_coin_ne_se_couche_pas() {
+    let mut e = conception(Outil::Mur);
+    e.mode_de_trace = ModeDeTrace::Rectangle;
+    cliquer(&mut e, 0, 0);
+    e.vise.au_niveau = Some([40, 3]);
+    assert_eq!(e.point_de_trace(), Some([40, 3]));
+    assert_eq!(
+        e.rectangle_en_cours(),
+        Some(vec![[0, 0], [40, 0], [40, 3], [0, 3]])
+    );
+    // En polyligne, le même point se couche — c'est bien le mode qui décide.
+    e.mode_de_trace = ModeDeTrace::Polyligne;
+    assert_eq!(e.point_de_trace(), Some([40, 0]));
+    assert!(e.rectangle_en_cours().is_none());
+}
+
+/// Un rectangle d'une case de large est un SEGMENT ouvert, d'une case en
+/// tout un poteau — jamais un mur qui repasse sur lui-même.
+#[test]
+fn un_rectangle_aplati_part_ouvert() {
+    let mut e = conception(Outil::Mur);
+    e.mode_de_trace = ModeDeTrace::Rectangle;
+    cliquer(&mut e, 2, 2);
+    let c = cliquer(&mut e, 2, 9).unwrap();
+    assert_eq!(points_du_trace(&c), (vec![[2, 2], [2, 9]], Some(false)));
+    cliquer(&mut e, 5, 5);
+    let c = cliquer(&mut e, 5, 5).unwrap();
+    assert_eq!(points_du_trace(&c), (vec![[5, 5]], Some(false)));
+}
+
+/// **« 5,3 » puis Entrée** : une pièce de 5 sur 3 depuis le premier coin,
+/// du côté que montre la souris.
+#[test]
+fn une_piece_se_tape_en_deux_dimensions() {
+    let mut e = conception(Outil::Dalle);
+    e.mode_de_trace = ModeDeTrace::Rectangle;
+    cliquer(&mut e, 10, 10);
+    e.vise.au_niveau = Some([0, 20]); // vers l'ouest et le sud
+    for t in [Touche::Chiffre(5), Touche::Virgule, Touche::Chiffre(3)] {
+        assert_eq!(e.touche(t, false, false), Reaction::Prise);
+    }
+    assert_eq!(e.saisie.texte, "5,3");
+    assert_eq!(e.touche(Touche::Entree, false, false), Reaction::Prise);
+    let c = e.demande.take().expect("Entrée pose la pièce");
+    assert_eq!(
+        points_du_trace(&c).0,
+        vec![[10, 10], [6, 10], [6, 12], [10, 12]]
+    );
+    assert!(e.saisie.vide());
+
+    // « 4 » seul : un carré, et sans souris sur le plan, vers l'est et le
+    // sud — un rectangle tapé n'a pas besoin de direction.
+    cliquer(&mut e, 0, 0);
+    e.vise.au_niveau = None;
+    e.touche(Touche::Chiffre(4), false, false);
+    e.touche(Touche::Entree, false, false);
+    let c = e.demande.take().unwrap();
+    assert_eq!(points_du_trace(&c).0, vec![[0, 0], [3, 0], [3, 3], [0, 3]]);
+}
+
+/// La virgule n'a de sens qu'en rectangle : ailleurs elle est PRISE (sinon
+/// elle tomberait sur un raccourci) et dit pourquoi elle ne fait rien.
+#[test]
+fn une_virgule_hors_rectangle_ne_separe_rien() {
+    let mut e = conception(Outil::Mur);
+    cliquer(&mut e, 0, 0);
+    e.touche(Touche::Chiffre(5), false, false);
+    assert_eq!(e.touche(Touche::Virgule, false, false), Reaction::Prise);
+    assert_eq!(e.saisie.texte, "5");
+    assert!(e.message.contains("une seule longueur"), "{}", e.message);
+}
+
+/// **Un rectangle refusé RESTE sur son premier coin** : le clic suivant en
+/// repose un autre, comme une polyligne refusée garde ses points.
+#[test]
+fn un_rectangle_refuse_garde_son_premier_coin() {
+    let mut e = conception(Outil::Mur);
+    e.mode_de_trace = ModeDeTrace::Rectangle;
+    e.plan.y = PLAN_Y.1; // au plafond : le mur n'a plus où monter
+    cliquer(&mut e, 0, 0);
+    assert!(cliquer(&mut e, 4, 4).is_none());
+    assert!(e.message.contains("plafond"), "{}", e.message);
+    assert_eq!(e.polyligne.points, vec![[0, 0]]);
+}
+
+/// **La bascule ne jette rien en silence** : au milieu d'une polyligne de
+/// plusieurs points, elle refuse et dit quoi faire ; avec un seul point, ce
+/// point devient le premier coin.
+#[test]
+fn la_bascule_refuse_de_jeter_une_polyligne() {
+    let mut e = conception(Outil::Mur);
+    cliquer(&mut e, 0, 0);
+    cliquer(&mut e, 5, 0);
+    assert_eq!(e.touche(Touche::Lettre('r'), false, false), Reaction::Prise);
+    assert_eq!(e.mode_de_trace, ModeDeTrace::Polyligne);
+    assert_eq!(e.polyligne.points.len(), 2);
+    assert!(e.message.contains("finir ou abandonner"), "{}", e.message);
+
+    e.retirer_point();
+    assert!(e.basculer_trace());
+    assert_eq!(e.mode_de_trace, ModeDeTrace::Rectangle);
+    assert_eq!(e.polyligne.points, vec![[0, 0]]);
+    let c = cliquer(&mut e, 3, 3).unwrap();
+    assert_eq!(points_du_trace(&c).0.len(), 4);
+}
+
+// ── les lettres d'outils ────────────────────────────────────────────────────
+
+/// **Une lettre prend son outil ET son mode** : une touche qui ne ferait
+/// rien hors de son mode serait une touche qu'on croit cassée.
+#[test]
+fn une_lettre_prend_l_outil_et_passe_dans_son_mode() {
+    let mut e = etat();
+    assert_eq!(e.mode, Mode::Edition);
+    assert_eq!(e.touche(Touche::Lettre('m'), false, false), Reaction::Prise);
+    assert_eq!((e.mode, e.outil), (Mode::Conception, Outil::Mur));
+    assert!(e.plan.actif, "un outil de tracé allume le plan");
+
+    assert_eq!(e.touche(Touche::Lettre('b'), false, false), Reaction::Prise);
+    assert_eq!(e.mode, Mode::Edition);
+    assert_eq!(e.outil_selection, OutilSelection::Baguette);
+
+    // Chaque outil, par SA lettre lue dans la table : rien n'est recopié.
+    for o in Outil::TOUS {
+        let r = tf_app::gestes::raccourci_de(Action::Outil(o)).unwrap();
+        e.touche(r.touche, r.ctrl, false);
+        assert_eq!(
+            (e.mode, e.outil),
+            (Mode::Conception, o),
+            "{}",
+            r.combinaison()
+        );
+    }
+    for o in OutilSelection::TOUS {
+        let r = tf_app::gestes::raccourci_de(Action::Selection(o)).unwrap();
+        e.touche(r.touche, r.ctrl, false);
+        assert_eq!((e.mode, e.outil_selection), (Mode::Edition, o));
+    }
+}
+
+/// Pendant un tracé, les chiffres sont une longueur — mais une LETTRE reste
+/// un raccourci : changer d'outil abandonne le tracé, il ne l'écrit pas.
+#[test]
+fn changer_d_outil_abandonne_le_trace() {
+    let mut e = conception(Outil::Mur);
+    cliquer(&mut e, 0, 0);
+    cliquer(&mut e, 5, 0);
+    e.touche(Touche::Lettre('n'), false, false);
+    assert_eq!(e.outil, Outil::Dalle);
+    assert!(e.polyligne.points.is_empty());
+    assert!(e.demande.is_none(), "rien n'est parti au moteur");
+}
+
 /// **Une touche tenue ne rejoue que ce qui se répète** : Ctrl+F tenu remplit
 /// UNE fois, pas soixante par seconde ; Ctrl+Z tenu remonte l'historique.
 #[test]
@@ -790,7 +981,7 @@ fn coller_copier_et_tout_deselectionner() {
     e.agir(Action::Copier);
     assert!(matches!(e.demande.take(), Some(Commande::Copier { .. })));
 
-    assert_eq!(e.agir(Action::Coller), Reaction::Prise);
+    assert_eq!(e.agir(Action::Outil(Outil::Coller)), Reaction::Prise);
     assert!(
         e.mode == Mode::Conception,
         "coller est un outil de Conception"

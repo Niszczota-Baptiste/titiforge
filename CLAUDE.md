@@ -209,7 +209,7 @@ contre 11 718 ms pour le moteur JS. Voir `docs/RESULTATS.md`.
 ## Commandes
 
 ```bash
-cargo test            # tous les crates (1382 tests aujourd’hui)
+cargo test            # tous les crates (1404 tests aujourd’hui)
 cargo clippy --all-targets
 cargo fmt
 
@@ -484,8 +484,10 @@ crates/
                  section Historique qui remonte d'un clic, barre de blocs
                  1 … 9, et UNE table de raccourcis que menus et aide lisent
                · OUTILS DE REVIT ✅ : niveaux nommés qui portent le plan,
-                 mur et dalle tracés en polyligne sur le plan, saisie
-                 chiffrée pendant un tracé
+                 mur et dalle tracés en polyligne ou en RECTANGLE (R : deux
+                 coins, ou « 5,3 » puis Entrée) sur le plan, saisie
+                 chiffrée pendant un tracé ET pendant un tirage, une
+                 LETTRE par outil qui passe dans son mode
                · TYPE DE MUR ✅ : la fiche « Type de mur » / « Type de dalle »
                  — un type EN MAIN (`TypeEnMain` : du monde, ou un modèle que
                  le premier tracé crée), des champs qui ne partent qu'à
@@ -516,7 +518,7 @@ couvriront le même terrain.
 | Une section de l'INSPECTEUR | `interface::section` — sa clé (stable : elle ne suit pas le titre), son icône, son titre, ouverte ou non d'abord. Elle se replie d'un clic sur toute la rangée du titre, et prend la forme du thème : carte sur le site, filet chez Apple |
 | Un outil dans le RAIL | `Outil` (`etat.rs`) comme avant, et son icône dans `interface::icone_outil` — le `match` exhaustif l'exige |
 | Une fenêtre à la Axiom (historique, palette, vues…) | une section de `interface::inspecteur` (`interface::section`), ou une entrée de `interface::menus`. La cible et l'ordre : `docs/INTERFACE.md` |
-| Un RACCOURCI clavier | `RACCOURCIS` (`tf-app/src/gestes.rs`) — sa `Touche`, Ctrl ou non, son `Action` — et le bras de l'action dans `Etat::agir`, que les menus appellent AUSSI : un menu qui referait l'action à sa façon finirait par ne pas faire la même chose. `tests/gestes.rs` refuse deux actions sur une touche et une action sans touche (son `match` exhaustif l'exige). Une action qui doit se rejouer touche tenue : `Action::se_repete` |
+| Un RACCOURCI clavier | `RACCOURCIS` (`tf-app/src/gestes.rs`) — sa `Touche`, Ctrl ou non, son `Action` — et le bras de l'action dans `Etat::agir`, que les menus appellent AUSSI : un menu qui referait l'action à sa façon finirait par ne pas faire la même chose. `tests/gestes.rs` refuse deux actions sur une touche et une action sans touche (son `match` exhaustif l'exige). Une action qui doit se rejouer touche tenue : `Action::se_repete`. Une LETTRE sans Ctrl ne peut pas être une lettre de vol (`LETTRES_DE_VOL`) : le vol lit la position physique, les raccourcis la lettre, et une touche prise par un raccourci ne vole plus — un test l'exige. Tab est inutilisable : egui-winit le consomme toujours |
 | Un GESTE pur (combiner des sélections, coucher un segment, compter une saisie) | `tf-app/src/gestes.rs`, testé seul dans `tests/gestes.rs` ; ce que l'état en FAIT se teste dans `tests/outils.rs` |
 | Un outil de SÉLECTION (Édition) | `OutilSelection` (`gestes.rs`) : sa variante, son `nom`, sa `legende` (les DEUX boutons), son icône dans `interface::icone_selection`, et son cas dans le clic d'Édition (`coque.rs`) |
 | Un calque de LIGNES dans la vue (un contour, l'aperçu d'un geste) | une couche nommée de `scene::calque` : la fenêtre ET la capture le lisent, donc la capture montre ce que la fenêtre montre, et `Calque::premier_sommet` lui fait dire où il tombe |

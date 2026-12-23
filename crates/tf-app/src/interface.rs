@@ -219,7 +219,7 @@ fn menus(ui: &mut Ui, e: &mut Etat) {
             actif,
             icone::CLIPBOARD_TEXT,
             "Coller",
-            Action::Coller,
+            Action::Outil(Outil::Coller),
         );
         ui.separator();
         let f = format!("Remplir de « {} »", gestes::nom_court(&e.bloc_tirage));
@@ -358,7 +358,7 @@ fn commutateur_de_mode(ui: &mut Ui, e: &mut Etat, p: &Palette) {
                 })
                 .rounding(rayon);
                 if ui.add(b).on_hover_text(aide).clicked() {
-                    e.mode = m;
+                    e.choisir_mode(m);
                 }
             }
         });
@@ -446,7 +446,17 @@ fn barre_d_etat(ui: &mut Ui, e: &mut Etat) {
         // Ce qu'on est en train de faire, en NOMBRES : SketchUp affiche la
         // longueur pendant le geste, et c'est la moitié de sa précision.
         if !e.saisie.vide() {
-            pastille(ui, &p, &format!("longueur {} — Entrée", e.saisie.texte));
+            let quoi = if e.tirage.is_some() {
+                "distance"
+            } else if e.mode_de_trace == gestes::ModeDeTrace::Rectangle {
+                "dimensions"
+            } else {
+                "longueur"
+            };
+            pastille(ui, &p, &format!("{quoi} {} — Entrée", e.saisie.lisible()));
+        }
+        if let Some(t) = &e.tirage {
+            pastille(ui, &p, &format!("tirage : {} bloc(s)", t.blocs));
         }
         if let Some(t) = &e.trait_en_cours {
             pastille(ui, &p, &format!("trait : {} cases", t.trait_.cases().len()));
@@ -531,11 +541,15 @@ fn rail(ui: &mut Ui, e: &mut Etat) {
                         &p,
                         icone_selection(o),
                         e.outil_selection == o,
-                        &format!("{} — {}", o.nom(), o.legende()),
+                        &format!(
+                            "{} — {}",
+                            aide_d_action(o.nom(), Action::Selection(o)),
+                            o.legende()
+                        ),
                     )
                     .clicked()
                     {
-                        e.outil_selection = o;
+                        e.agir(Action::Selection(o));
                     }
                 }
             }
@@ -546,11 +560,15 @@ fn rail(ui: &mut Ui, e: &mut Etat) {
                         &p,
                         icone_outil(o),
                         e.outil == o,
-                        &format!("{} — {}", o.nom(), o.legende()),
+                        &format!(
+                            "{} — {}",
+                            aide_d_action(o.nom(), Action::Outil(o)),
+                            o.legende()
+                        ),
                     )
                     .clicked()
                     {
-                        e.choisir_outil(o);
+                        e.agir(Action::Outil(o));
                     }
                 }
             }
@@ -1486,34 +1504,91 @@ fn fiche_trace(ui: &mut Ui, e: &mut Etat) {
     );
 
     ui.add_space(4.0);
+    // **Par points ou par deux coins** : le choix se voit et se bascule ici,
+    // et sa touche est écrite à côté — une bascule qu'on ne trouve qu'au
+    // clavier est une bascule que personne ne trouve.
+    ui.horizontal(|ui| {
+        for m in gestes::ModeDeTrace::TOUS {
+            let choisi = e.mode_de_trace == m;
+            let aide = aide_d_action(
+                match m {
+                    gestes::ModeDeTrace::Polyligne => "Un point par clic",
+                    gestes::ModeDeTrace::Rectangle => "Deux coins opposés : une pièce",
+                },
+                Action::BasculerTrace,
+            );
+            if ui
+                .selectable_label(choisi, m.nom())
+                .on_hover_text(aide)
+                .clicked()
+                && !choisi
+            {
+                e.basculer_trace();
+            }
+        }
+    });
+    let rectangle = e.mode_de_trace == gestes::ModeDeTrace::Rectangle;
     let n = e.polyligne.points.len();
     match e.polyligne.points.last().copied() {
         None => {
-            ui.label(RichText::new("gauche pose le premier point sur le plan").color(p.texte_3));
+            ui.label(
+                RichText::new(if rectangle {
+                    "gauche pose le premier coin sur le plan"
+                } else {
+                    "gauche pose le premier point sur le plan"
+                })
+                .color(p.texte_3),
+            );
         }
         Some(d) => {
-            ui.label(format!("{n} point(s) — dernier : x {}, z {}", d[0], d[1]));
-            if let Some(q) = e.point_de_trace() {
-                let (dx, dz) = (q[0] - d[0], q[1] - d[1]);
-                let l = dx.unsigned_abs().max(dz.unsigned_abs()) + 1;
-                ui.label(
-                    RichText::new(format!("segment : {l} blocs (x {dx:+}, z {dz:+})"))
-                        .monospace()
-                        .color(p.accent),
-                );
+            if rectangle {
+                ui.label(format!("coin 1 : x {}, z {}", d[0], d[1]));
+                if let Some(q) = e.point_de_trace() {
+                    let (lx, lz) = (
+                        (q[0] - d[0]).unsigned_abs() + 1,
+                        (q[1] - d[1]).unsigned_abs() + 1,
+                    );
+                    ui.label(
+                        RichText::new(format!("rectangle : {lx} × {lz} blocs"))
+                            .monospace()
+                            .color(p.accent),
+                    );
+                }
+            } else {
+                ui.label(format!("{n} point(s) — dernier : x {}, z {}", d[0], d[1]));
+                if let Some(q) = e.point_de_trace() {
+                    let (dx, dz) = (q[0] - d[0], q[1] - d[1]);
+                    let l = dx.unsigned_abs().max(dz.unsigned_abs()) + 1;
+                    ui.label(
+                        RichText::new(format!("segment : {l} blocs (x {dx:+}, z {dz:+})"))
+                            .monospace()
+                            .color(p.accent),
+                    );
+                }
             }
             if e.saisie.vide() {
                 ui.label(
-                    RichText::new("taper une longueur au clavier, puis Entrée")
-                        .small()
-                        .color(p.texte_3),
+                    RichText::new(if rectangle {
+                        "taper « 5,3 » (ou « 5 » pour un carré), puis Entrée"
+                    } else {
+                        "taper une longueur au clavier, puis Entrée"
+                    })
+                    .small()
+                    .color(p.texte_3),
                 );
             } else {
                 ui.label(
-                    RichText::new(format!(
-                        "longueur tapée : {} — Entrée la pose vers la souris",
-                        e.saisie.texte
-                    ))
+                    RichText::new(if rectangle {
+                        format!(
+                            "dimensions tapées : {} — Entrée pose la pièce vers la souris",
+                            e.saisie.lisible()
+                        )
+                    } else {
+                        format!(
+                            "longueur tapée : {} — Entrée la pose vers la souris",
+                            e.saisie.lisible()
+                        )
+                    })
                     .color(p.ok),
                 );
             }
@@ -1527,6 +1602,7 @@ fn fiche_trace(ui: &mut Ui, e: &mut Etat) {
                     e.agir(Action::Finir);
                 }
                 if mur
+                    && !rectangle
                     && ui
                         .add_enabled(actif && n >= 3, egui::Button::new("Fermer"))
                         .on_hover_text("Relier le dernier point au premier : une pièce")

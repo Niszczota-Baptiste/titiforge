@@ -18,8 +18,8 @@ use tf_render::controles::{Mode, Vue};
 use tf_world::coords::{BBox, BlockPos, Height};
 
 use crate::gestes::{
-    self, Action, Barre, But, Clic, Combinaison, Niveaux, OutilSelection, Pinceau, Polyligne,
-    Touche, TraitEnCours,
+    self, Action, Barre, But, Clic, Combinaison, ModeDeTrace, Niveaux, OutilSelection, Pinceau,
+    Polyligne, Touche, TraitEnCours,
 };
 use crate::moteur::{ActionElement, Commande};
 use tf_ops::elements::{self, Categorie, Choix, Gabarit, Implantation, TypeElement};
@@ -773,8 +773,11 @@ pub struct Etat {
     pub pinceau: Pinceau,
     /// Le trait en cours, s'il y en a un.
     pub trait_en_cours: Option<TraitEnCours>,
-    /// La polyligne en cours du mur ou de la dalle.
+    /// La polyligne en cours du mur ou de la dalle. En rectangle, elle ne
+    /// porte que le PREMIER coin : le second finit le tracé.
     pub polyligne: Polyligne,
+    /// Comment le mur et la dalle se tracent : par points, ou par deux coins.
+    pub mode_de_trace: ModeDeTrace,
     /// Le document des murs et dalles typés, tel que le fil l'a PUBLIÉ.
     pub elements: crate::moteur::Elements,
     /// Le type de mur en main, et celui de dalle — un par outil, comme le
@@ -1015,6 +1018,7 @@ impl Etat {
             pinceau: Pinceau::default(),
             trait_en_cours: None,
             polyligne: Polyligne::default(),
+            mode_de_trace: ModeDeTrace::default(),
             elements: crate::moteur::Elements::default(),
             type_mur: TypeEnMain::modele(Categorie::Mur, 0),
             type_dalle: TypeEnMain::modele(Categorie::Dalle, 0),
@@ -1748,6 +1752,71 @@ impl Etat {
         })
     }
 
+    /// **Le bouton relâché pendant un tirage.** Un tirage qui n'a pas encore
+    /// bougé RESTE en main : c'est le clic-déplacer-clic de SketchUp, qui
+    /// laisse les deux mains libres — on déplace la souris, on tape « 5 »,
+    /// Entrée. Un tirage qui a bougé part au relâchement, comme avant.
+    pub fn relacher_tirage(&mut self) -> Option<crate::moteur::Commande> {
+        let t = self.tirage.as_ref()?;
+        if t.blocs == 0 && self.saisie.vide() {
+            self.message = format!(
+                "face {} en main — déplacer puis cliquer, ou taper une distance puis Entrée",
+                t.face.nom()
+            );
+            return None;
+        }
+        if !self.saisie.vide() {
+            // Des chiffres tapés pendant qu'on tenait le bouton : c'est eux
+            // qui décident, pas l'endroit où la souris est allée entre-temps.
+            return None;
+        }
+        self.lacher()
+    }
+
+    /// **Le clic gauche de l'outil Tirer** : finit le tirage en main s'il y
+    /// en a un, sinon attrape une face.
+    pub fn cliquer_tirer(
+        &mut self,
+        camera: &tf_render::Camera,
+        aspect: f32,
+        curseur: [f32; 2],
+    ) -> Option<crate::moteur::Commande> {
+        if self.tirage.is_some() {
+            if !self.saisie.vide() {
+                return self.finir_tirage_tape();
+            }
+            return self.lacher();
+        }
+        self.attraper(camera, aspect, curseur);
+        None
+    }
+
+    /// **La distance TAPÉE pendant un tirage** : la face va à exactement tant
+    /// de blocs, du côté où on l'emmène — poussée si on la pousse. Le geste
+    /// à la souris ne sert plus qu'à montrer le sens.
+    pub fn finir_tirage_tape(&mut self) -> Option<crate::moteur::Commande> {
+        let t = self.tirage.as_ref()?;
+        let Some(n) = self.saisie.valeur() else {
+            self.message = "une distance se compte en blocs, à partir de 1".into();
+            self.saisie = gestes::Saisie::default();
+            return None;
+        };
+        self.saisie = gestes::Saisie::default();
+        let n = i32::try_from(n).unwrap_or(i32::MAX);
+        let blocs = if t.blocs < 0 { -n } else { n };
+        let (face, mut s) = (t.face, t.depart);
+        if !s.agrandir(face, blocs) {
+            self.message = format!("la face {} ne peut pas aller plus loin", face.nom());
+            return None;
+        }
+        self.selection = s;
+        if let Some(t) = &mut self.tirage {
+            t.blocs = blocs;
+            t.raison = None;
+        }
+        self.lacher()
+    }
+
     /// Abandonne le geste et remet la sélection d'avant. Échap, ou un clic
     /// droit pendant le tirage : SketchUp fait les deux, et un geste qu'on ne
     /// peut pas annuler est un geste qu'on n'ose pas commencer.
@@ -1760,18 +1829,36 @@ impl Etat {
             self.message = "trait abandonné".into();
             return true;
         }
+        // Le tirage AVANT le tracé : une distance tapée pendant un tirage
+        // est dans la même saisie, et Échap doit lâcher la poignée — pas
+        // annoncer « tracé abandonné » en la laissant en main.
+        if let Some(t) = self.tirage.take() {
+            self.selection = t.depart;
+            self.saisie = gestes::Saisie::default();
+            self.message = "tirage abandonné".into();
+            return true;
+        }
         if !self.polyligne.points.is_empty() || !self.saisie.vide() {
             self.polyligne = Polyligne::default();
             self.saisie = gestes::Saisie::default();
             self.message = "tracé abandonné".into();
             return true;
         }
-        let Some(t) = self.tirage.take() else {
-            return false;
-        };
-        self.selection = t.depart;
-        self.message = "tirage abandonné".into();
-        true
+        false
+    }
+
+    /// **Change de mode.** Un tirage en cours se lâche — la poignée suivrait
+    /// sinon la souris en Édition, où les clics posent des coins. Un tracé,
+    /// lui, attend : il n'écrit rien tant qu'il n'est pas fini, et on le
+    /// retrouve en revenant.
+    pub fn choisir_mode(&mut self, m: Mode) {
+        if self.mode != m {
+            if let Some(t) = self.tirage.take() {
+                self.selection = t.depart;
+                self.saisie = gestes::Saisie::default();
+            }
+        }
+        self.mode = m;
     }
 
     /// La commande qu'un « Appliquer » enverrait, ou rien si la sélection
@@ -2058,6 +2145,9 @@ impl Etat {
             self.polyligne = Polyligne::default();
             self.saisie = gestes::Saisie::default();
             self.trait_en_cours = None;
+            if let Some(t) = self.tirage.take() {
+                self.selection = t.depart;
+            }
         }
         self.outil = o;
         if o.trace() {
@@ -2067,9 +2157,45 @@ impl Etat {
 
     /// Le point qu'un clic de tracé poserait : la colonne visée SUR le plan,
     /// couchée sur un axe si elle en est assez proche.
+    ///
+    /// **Le second coin d'un rectangle ne se couche pas.** Coucher sa
+    /// diagonale sur un axe l'aplatirait — un rectangle de 10 × 3 visé de
+    /// loin tomberait dans les 22,5° et sortirait en segment.
     pub fn point_de_trace(&self) -> Option<[i32; 2]> {
         let v = self.vise.au_niveau?;
-        Some(self.polyligne.suivant(v))
+        Some(match self.mode_de_trace {
+            ModeDeTrace::Polyligne => self.polyligne.suivant(v),
+            ModeDeTrace::Rectangle => v,
+        })
+    }
+
+    /// Le rectangle que le prochain clic poserait, depuis le premier coin.
+    pub fn rectangle_en_cours(&self) -> Option<Vec<[i32; 2]>> {
+        if self.mode_de_trace != ModeDeTrace::Rectangle {
+            return None;
+        }
+        let &a = self.polyligne.points.first()?;
+        Some(gestes::rectangle(a, self.point_de_trace()?))
+    }
+
+    /// **Bascule le tracé** entre points et rectangle. Refusée au milieu
+    /// d'une polyligne de plus d'un point : un rectangle n'a qu'un premier
+    /// coin, et jeter les autres en silence serait perdre ce qu'on vient de
+    /// cliquer.
+    pub fn basculer_trace(&mut self) -> bool {
+        if self.mode_de_trace == ModeDeTrace::Polyligne && self.polyligne.points.len() > 1 {
+            self.message = "finir ou abandonner la polyligne avant de passer au rectangle".into();
+            return false;
+        }
+        self.mode_de_trace = self.mode_de_trace.autre();
+        self.saisie = gestes::Saisie::default();
+        self.message = match self.mode_de_trace {
+            ModeDeTrace::Polyligne => "tracé par points".into(),
+            ModeDeTrace::Rectangle => {
+                "tracé en rectangle : deux coins opposés, ou « 5,3 » puis Entrée".into()
+            }
+        };
+        true
     }
 
     /// **Un clic de tracé.** Rend la commande quand le clic FINIT le tracé —
@@ -2087,6 +2213,9 @@ impl Etat {
     }
 
     fn poser_point(&mut self, p: [i32; 2]) -> Option<Commande> {
+        if self.mode_de_trace == ModeDeTrace::Rectangle {
+            return self.poser_coin_du_rectangle(p);
+        }
         match self.polyligne.cliquer(p) {
             Clic::Ajoute => {
                 self.message = format!(
@@ -2102,10 +2231,48 @@ impl Etat {
         }
     }
 
+    /// Un coin de rectangle : le premier se pose, le second FINIT.
+    fn poser_coin_du_rectangle(&mut self, p: [i32; 2]) -> Option<Commande> {
+        let Some(&a) = self.polyligne.points.first() else {
+            self.polyligne.points.push(p);
+            self.message = format!(
+                "coin 1 : x {}, z {} — le coin opposé pose le rectangle, ou « 5,3 » puis Entrée",
+                p[0], p[1]
+            );
+            return None;
+        };
+        self.finir_rectangle(a, p)
+    }
+
+    /// **Le rectangle de coins `a` et `b` part.** Refusé, il RESTE sur son
+    /// premier coin : le clic suivant en repose un autre, comme une
+    /// polyligne refusée garde ses points.
+    fn finir_rectangle(&mut self, a: [i32; 2], b: [i32; 2]) -> Option<Commande> {
+        let points = gestes::rectangle(a, b);
+        let ferme = points.len() == 4;
+        self.polyligne.points = points;
+        let c = self.finir_trace(ferme);
+        if c.is_none() {
+            self.polyligne.points = vec![a];
+        }
+        c
+    }
+
     /// **La longueur tapée** : le point suivant, à tant de blocs du dernier,
-    /// dans la direction que montre la souris.
+    /// dans la direction que montre la souris. En rectangle : ses deux
+    /// dimensions, depuis le premier coin.
     pub fn appliquer_longueur(&mut self) -> Option<Commande> {
+        if self.mode_de_trace == ModeDeTrace::Rectangle {
+            return self.appliquer_dimensions();
+        }
         let Some(l) = self.saisie.valeur() else {
+            if self.saisie.dimensions().is_some() {
+                self.message =
+                    "deux dimensions, c'est un rectangle (R) — un segment n'a qu'une longueur"
+                        .into();
+                self.saisie = gestes::Saisie::default();
+                return None;
+            }
             self.message = "une longueur se compte en blocs, à partir de 1".into();
             self.saisie = gestes::Saisie::default();
             return None;
@@ -2127,6 +2294,23 @@ impl Etat {
             return None;
         }
         self.poser_point(p)
+    }
+
+    /// **Les dimensions tapées d'un rectangle** : « 5,3 » pose une pièce de 5
+    /// sur 3 depuis le premier coin, du côté que montre la souris — « 5 » un
+    /// carré. Sans souris sur le plan, vers l'est et le sud : un rectangle
+    /// tapé n'a pas BESOIN de direction pour exister.
+    fn appliquer_dimensions(&mut self) -> Option<Commande> {
+        let Some((lx, lz)) = self.saisie.dimensions() else {
+            self.message = "des dimensions se comptent en blocs, à partir de 1 : « 5,3 »".into();
+            self.saisie = gestes::Saisie::default();
+            return None;
+        };
+        let &a = self.polyligne.points.first()?;
+        let vers = self.vise.au_niveau.unwrap_or(a);
+        let b = gestes::coin_tape(a, vers, lx, lz)?;
+        self.saisie = gestes::Saisie::default();
+        self.finir_rectangle(a, b)
     }
 
     // ── les types de murs et de dalles ───────────────────────────────────────
@@ -2508,15 +2692,28 @@ impl Etat {
 
     /// **Une touche.** Pendant un tracé, les chiffres sont une LONGUEUR et
     /// Retour arrière les efface ; ailleurs, la table des raccourcis décide.
+    ///
+    /// **Pendant un pousser-tirer aussi** : la face attrapée, « 5 » puis
+    /// Entrée la tire d'exactement cinq blocs — la boîte de mesures de
+    /// SketchUp, sur le geste qui en a le plus besoin.
     pub fn touche(&mut self, t: Touche, ctrl: bool, repete: bool) -> Reaction {
         let trace = self.mode == Mode::Conception
             && self.outil.trace()
             && !self.polyligne.points.is_empty();
-        if trace && !ctrl {
+        if (trace || self.tirage.is_some()) && !ctrl {
             match t {
                 Touche::Chiffre(c) => {
                     if !self.saisie.chiffre(c) {
                         self.message = format!("longueur plafonnée à {} blocs", gestes::SAISIE_MAX);
+                    }
+                    return Reaction::Prise;
+                }
+                Touche::Virgule => {
+                    let rectangle = trace && self.mode_de_trace == ModeDeTrace::Rectangle;
+                    if !rectangle {
+                        self.message = "une seule longueur ici — deux, c'est un rectangle".into();
+                    } else if !self.saisie.separer() {
+                        self.message = "« 5,3 » : la première dimension, puis la virgule".into();
                     }
                     return Reaction::Prise;
                 }
@@ -2548,11 +2745,6 @@ impl Etat {
                     self.message = "rien à copier : aucune sélection".into();
                 }
             }
-            Action::Coller => {
-                self.mode = Mode::Conception;
-                self.choisir_outil(Outil::Coller);
-                self.message = "outil Coller : clic gauche pour poser le presse-papiers".into();
-            }
             Action::ToutDeselectionner => {
                 self.poser_cases(None);
                 self.message = "sélection vidée".into();
@@ -2565,7 +2757,9 @@ impl Etat {
                 }
             }
             Action::Finir => {
-                self.demande = if self.saisie.vide() {
+                self.demande = if self.tirage.is_some() {
+                    self.finir_tirage_tape()
+                } else if self.saisie.vide() {
                     self.finir_trace(false)
                 } else {
                     self.appliquer_longueur()
@@ -2577,6 +2771,19 @@ impl Etat {
                 }
             }
             Action::Case(i) => self.choisir_case(i),
+            Action::Outil(o) => {
+                self.choisir_mode(Mode::Conception);
+                self.choisir_outil(o);
+                self.message = format!("{} — {}", o.nom(), o.legende());
+            }
+            Action::Selection(o) => {
+                self.choisir_mode(Mode::Edition);
+                self.outil_selection = o;
+                self.message = format!("{} — {}", o.nom(), o.legende());
+            }
+            Action::BasculerTrace => {
+                self.basculer_trace();
+            }
         }
         Reaction::Prise
     }

@@ -74,11 +74,11 @@ d'appoint (historique, palette, presse-papiers, vues…).
 | Sélection *Magic* | la **baguette magique** : ce qui est RELIÉ au bloc cliqué — même bloc, même état exact, ou tout sauf l'air ; par les faces ou aussi les arêtes ; portée et limite réglables | ✅ — calculée par le fil moteur, tronquée ou coupée elle le DIT |
 | Sélection *Freehand* | le **pinceau de sélection** (rayon, pointe) | ✅ |
 | Combiner les sélections | gauche remplace, **Ctrl** ajoute, droit retire | ✅ — Ctrl et pas Maj : Maj fait DESCENDRE la caméra, comme dans le jeu |
-| Ctrl+F remplir, Suppr, Ctrl+C/V, Entrée | Ctrl+F, Suppr, Ctrl+C, Ctrl+V, Ctrl+D, Ctrl+Z/Y, Échap, Entrée, 1 … 9 | ✅ — une seule table (`gestes::RACCOURCIS`), que les menus et *Aide › Raccourcis* lisent aussi |
+| Ctrl+F remplir, Suppr, Ctrl+C/V, Entrée | Ctrl+F, Suppr, Ctrl+C, Ctrl+V (qui prend l'outil Coller), Ctrl+D, Ctrl+Z/Y, Échap, Entrée, 1 … 9 | ✅ — une seule table (`gestes::RACCOURCIS`), que les menus, les bulles du rail et *Aide › Raccourcis* lisent aussi |
 | Sélections *Box*, *Lasso* ; le *gizmo* qui déplace ; Ctrl+R, Ctrl+X, Ctrl+J | la boîte à deux coins, le pousser-tirer | à faire : lasso, gizmo de déplacement, ces raccourcis |
 | Pinceau *Paint* | l'outil **Peindre** de la Conception : repeint ce qui est bâti, jamais l'air ; un trait = UNE opération | ✅ |
 | Pinceaux *Sculpt*, *Smooth*, *Extrude* | les opérations sur une sélection | à faire, avec un aperçu local avant d'écrire |
-| Une lettre par outil (B, M, N, L…) | — | à faire, en évitant ZQSD et WASD, qui volent |
+| Une lettre par outil (B, M, N, L…) | C, B, U en Édition ; P, O, E, I, M, N, G en Conception ; R bascule le tracé polyligne / rectangle | ✅ — une lettre prend l'outil ET passe dans son mode. Aucune lettre de vol sans Ctrl (ZQSD et WASD, lues par leur position physique) : une touche prise par un raccourci ne vole plus, et un test l'exige |
 
 **Ce que les sélections d'Axiom deviennent dans le moteur.** Une sélection
 que la baguette ou le pinceau dessinent n'est pas une boîte : c'est un
@@ -117,7 +117,9 @@ TYPÉS, posés sur des NIVEAUX. Dans l'ordre :
 2. **La saisie chiffrée** (la boîte « Mesures » de SketchUp) — ✅ pendant un
    tracé : taper « 12 » puis Entrée pose le point suivant à douze blocs, bouts
    compris, dans la direction que montre la souris. Retour arrière efface la
-   saisie, puis les points. Reste à faire : pendant un tirage.
+   saisie, puis les points. ✅ aussi pendant un TIRAGE : une face attrapée et
+   relâchée sans bouger reste en main, et « 7 » puis Entrée — ou un second
+   clic — la pousse d'exactement sept blocs, dans le sens du geste.
 3. **Les murs et les dalles** (Revit) — ✅ tracés ET TYPÉS. Le mur se trace en
    polyligne sur le plan (un clic sur le premier point le ferme, sur le
    dernier il part) et monte depuis le plan ; la dalle pend SOUS le plan,
@@ -140,8 +142,10 @@ TYPÉS, posés sur des NIVEAUX. Dans l'ordre :
    `tf-ops/src/elements.rs` — le document `elements` du monde, chaque élément
    gardant ses paramètres, ce que la couture `params` du journal a été posée
    pour permettre.
-4. **Lignes et rectangles** (SketchUp) sur le niveau, que le pousser-tirer
-   transforme en volumes.
+4. **Lignes et rectangles** (SketchUp) sur le niveau — ✅ le RECTANGLE pour
+   les murs et les dalles : R bascule le tracé, deux coins opposés le posent
+   (fermé), ou « 5,3 » puis Entrée depuis le premier coin, vers la souris.
+   Reste : des lignes libres que le pousser-tirer transforme en volumes.
 5. **Propriétés de TYPE et d'INSTANCE**, et un **navigateur de projet** (les
    niveaux, les vues, les composants — les *familles* de Revit).
 6. **Toits** depuis une emprise (pignon, croupe) et **ouvertures** — portes et
@@ -151,7 +155,8 @@ TYPÉS, posés sur des NIVEAUX. Dans l'ordre :
 ## 4. L'ordre proposé pour la suite
 
 1. ~~**Murs et dalles TYPÉS**, rejouables depuis leurs paramètres.~~ ✅
-2. **La saisie chiffrée pendant un tirage**, et les lettres d'outil.
+2. ~~**La saisie chiffrée pendant un tirage**, et les lettres d'outil.~~ ✅
+   (avec le tracé en rectangle)
 3. **Lasso et gizmo de déplacement** (Axiom).
 4. **Pinceaux de sculpture** avec aperçu local.
 5. **Toits, ouvertures, vues en plan** — les ouvertures d'abord : une porte

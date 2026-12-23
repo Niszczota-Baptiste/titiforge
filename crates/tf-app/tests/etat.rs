@@ -9,7 +9,11 @@
 //! Ce qui est vérifié ici est exactement ce qu'aucune moitié ne peut prouver
 //! seule : la JONCTION entre viser, accrocher et poser.
 
-use tf_app::etat::{direction, Etat, Quadrillage};
+use tf_app::etat::{direction, Etat, Outil, Quadrillage, Reaction};
+use tf_app::gestes::Touche;
+use tf_app::moteur::Commande;
+use tf_ops::catalogue::Valeur;
+use tf_render::controles::Mode;
 use tf_render::Camera;
 use tf_world::coords::{BBox, BlockPos};
 use tf_world::decoupe::Niveau;
@@ -701,6 +705,161 @@ fn un_tirage_nul_n_ecrit_rien() {
     let (mut e, cam) = devant_un_cube();
     assert!(e.attraper(&cam, 1.0, CENTRE));
     assert!(e.lacher().is_none());
+}
+
+/// **Une distance TAPÉE pendant le tirage** : la face attrapée, « 6 » puis
+/// Entrée la tire d'exactement six blocs — la souris ne sert qu'à montrer
+/// le sens. Ce qui part est la tranche de six, et elle seule.
+#[test]
+fn une_distance_tapee_tire_d_exactement_autant() {
+    let (mut e, cam) = devant_un_cube();
+    e.bloc_tirage = "minecraft:stone".into();
+    assert!(e.attraper(&cam, 1.0, CENTRE));
+    // La souris montre le sens (vers +X), à deux blocs seulement.
+    let vue = Camera {
+        oeil: [5.0, 5.0, -40.0],
+        cible: [12.0, 5.0, 5.0],
+        fov: 1.0,
+        proche: 0.1,
+        loin: 1000.0,
+    };
+    assert!(e.tirer(&vue, 1.0, [0.0, 0.0]));
+    assert_eq!(e.tirage.as_ref().unwrap().blocs, 2);
+    assert_eq!(e.touche(Touche::Chiffre(6), false, false), Reaction::Prise);
+    assert_eq!(
+        e.barre.active, 0,
+        "un chiffre de distance ne prend pas de case"
+    );
+    assert_eq!(e.touche(Touche::Entree, false, false), Reaction::Prise);
+    let Some(Commande::Appliquer { sel, params, .. }) = e.demande.take() else {
+        panic!("Entrée pose la tranche tapée");
+    };
+    assert_eq!(
+        sel,
+        BBox::new(BlockPos::new(10, 0, 0), BlockPos::new(15, 9, 9)),
+        "six blocs, de 10 à 15"
+    );
+    assert_eq!(params.get("bloc"), Some(&Valeur::texte("minecraft:stone")));
+    assert!(e.tirage.is_none());
+    assert!(e.saisie.vide());
+    assert_eq!(e.selection.boite().unwrap().max.x, 15);
+}
+
+/// Poussée, la distance tapée pousse : le SENS vient du geste.
+#[test]
+fn une_distance_tapee_garde_le_sens_du_geste() {
+    let (mut e, cam) = devant_un_cube();
+    assert!(e.attraper(&cam, 1.0, CENTRE));
+    let vue = Camera {
+        oeil: [5.0, 5.0, -40.0],
+        cible: [8.0, 5.0, 5.0],
+        fov: 1.0,
+        proche: 0.1,
+        loin: 1000.0,
+    };
+    assert!(e.tirer(&vue, 1.0, [0.0, 0.0]));
+    assert!(e.tirage.as_ref().unwrap().blocs < 0);
+    e.touche(Touche::Chiffre(4), false, false);
+    e.touche(Touche::Entree, false, false);
+    let Some(Commande::Appliquer { sel, params, .. }) = e.demande.take() else {
+        panic!();
+    };
+    assert_eq!(params.get("bloc"), Some(&Valeur::texte("minecraft:air")));
+    assert_eq!(
+        sel,
+        BBox::new(BlockPos::new(6, 0, 0), BlockPos::new(9, 9, 9))
+    );
+}
+
+/// **Le clic-déplacer-clic de SketchUp** : relâché sans avoir bougé, le
+/// tirage RESTE en main ; le clic suivant le finit. Les deux mains restent
+/// libres pour taper une distance.
+#[test]
+fn un_tirage_relache_sans_bouger_reste_en_main() {
+    let (mut e, cam) = devant_un_cube();
+    assert!(e.cliquer_tirer(&cam, 1.0, CENTRE).is_none());
+    assert!(e.tirage.is_some(), "le clic attrape");
+    assert!(e.relacher_tirage().is_none());
+    assert!(e.tirage.is_some(), "relâché à zéro : toujours en main");
+    assert!(e.message.contains("en main"), "{}", e.message);
+
+    let vue = Camera {
+        oeil: [5.0, 5.0, -40.0],
+        cible: [13.0, 5.0, 5.0],
+        fov: 1.0,
+        proche: 0.1,
+        loin: 1000.0,
+    };
+    assert!(e.tirer(&vue, 1.0, [0.0, 0.0]));
+    let c = e
+        .cliquer_tirer(&vue, 1.0, CENTRE)
+        .expect("le second clic finit");
+    assert!(matches!(c, Commande::Appliquer { .. }));
+    assert!(e.tirage.is_none());
+}
+
+/// Un tirage qui a BOUGÉ part au relâchement, comme avant — et des
+/// chiffres tapés bouton tenu attendent Entrée au lieu de partir à la
+/// position de la souris.
+#[test]
+fn un_tirage_qui_a_bouge_part_au_relachement_sauf_s_il_attend_une_distance() {
+    let vue = Camera {
+        oeil: [5.0, 5.0, -40.0],
+        cible: [13.0, 5.0, 5.0],
+        fov: 1.0,
+        proche: 0.1,
+        loin: 1000.0,
+    };
+    let (mut e, cam) = devant_un_cube();
+    assert!(e.attraper(&cam, 1.0, CENTRE));
+    assert!(e.tirer(&vue, 1.0, [0.0, 0.0]));
+    assert!(e.relacher_tirage().is_some());
+    assert!(e.tirage.is_none());
+
+    let (mut e, cam) = devant_un_cube();
+    assert!(e.attraper(&cam, 1.0, CENTRE));
+    assert!(e.tirer(&vue, 1.0, [0.0, 0.0]));
+    e.touche(Touche::Chiffre(2), false, false);
+    assert!(e.relacher_tirage().is_none());
+    assert!(e.tirage.is_some(), "la distance tapée attend Entrée");
+    let Some(Commande::Appliquer { sel, .. }) = e.cliquer_tirer(&vue, 1.0, CENTRE) else {
+        panic!("un clic finit aussi, à la distance TAPÉE");
+    };
+    assert_eq!(sel.max.x, 11, "deux blocs tapés, pas trois visés");
+}
+
+/// **Échap lâche la poignée, même avec une distance tapée** — et ne dit pas
+/// « tracé abandonné » en la laissant en main : la saisie est partagée, le
+/// geste ne l'est pas.
+#[test]
+fn echap_abandonne_le_tirage_avant_la_saisie() {
+    let (mut e, cam) = devant_un_cube();
+    let avant = e.selection.boite().unwrap();
+    assert!(e.attraper(&cam, 1.0, CENTRE));
+    e.touche(Touche::Chiffre(3), false, false);
+    assert_eq!(e.touche(Touche::Echap, false, false), Reaction::Prise);
+    assert!(e.tirage.is_none());
+    assert!(e.saisie.vide());
+    assert_eq!(e.selection.boite().unwrap(), avant);
+    assert!(e.message.contains("tirage"), "{}", e.message);
+}
+
+/// Changer d'outil ou de mode LÂCHE le tirage : sinon la poignée suivrait
+/// la souris là où les clics veulent dire autre chose.
+#[test]
+fn changer_d_outil_ou_de_mode_lache_le_tirage() {
+    let (mut e, cam) = devant_un_cube();
+    let avant = e.selection.boite().unwrap();
+    assert!(e.attraper(&cam, 1.0, CENTRE));
+    e.choisir_outil(Outil::Poser);
+    assert!(e.tirage.is_none());
+    assert_eq!(e.selection.boite().unwrap(), avant);
+
+    e.choisir_outil(Outil::Tirer);
+    e.mode = Mode::Conception;
+    assert!(e.attraper(&cam, 1.0, CENTRE));
+    e.choisir_mode(Mode::Edition);
+    assert!(e.tirage.is_none());
 }
 
 /// **Le mot qui manquait au geste : « en accrochant ».**

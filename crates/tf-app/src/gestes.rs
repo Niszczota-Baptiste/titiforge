@@ -265,6 +265,77 @@ pub fn a_distance(depuis: [i32; 2], vers: [i32; 2], longueur: u32) -> Option<[i3
     })
 }
 
+// ── le rectangle ────────────────────────────────────────────────────────────
+
+/// **Comment un mur ou une dalle se trace** : point par point, ou par deux
+/// coins opposés — le rectangle de SketchUp, et la pièce de Revit. Une pièce
+/// rectangulaire est le cas de TOUS les jours ; la cliquer en cinq points
+/// (le cinquième pour fermer) est cinq occasions de rater un coin.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ModeDeTrace {
+    #[default]
+    Polyligne,
+    Rectangle,
+}
+
+impl ModeDeTrace {
+    pub const TOUS: [ModeDeTrace; 2] = [ModeDeTrace::Polyligne, ModeDeTrace::Rectangle];
+
+    pub const fn nom(self) -> &'static str {
+        match self {
+            ModeDeTrace::Polyligne => "Polyligne",
+            ModeDeTrace::Rectangle => "Rectangle",
+        }
+    }
+
+    pub const fn autre(self) -> ModeDeTrace {
+        match self {
+            ModeDeTrace::Polyligne => ModeDeTrace::Rectangle,
+            ModeDeTrace::Rectangle => ModeDeTrace::Polyligne,
+        }
+    }
+}
+
+/// **Les sommets du rectangle de coins opposés `a` et `b`**, dans l'ordre du
+/// tour, en partant de `a`.
+///
+/// **Un rectangle APLATI n'est pas un rectangle.** Quatre sommets dont deux
+/// confondus feraient un mur qui repasse sur lui-même — deux fois les mêmes
+/// cases, et un « fermé » qui relie un point à lui-même. Un rectangle d'une
+/// case de large est donc un SEGMENT (deux points), et d'une case en tout un
+/// POINT : un poteau, une dalle d'une case. Le tracé qui en sort est le même
+/// que si on l'avait cliqué ainsi.
+pub fn rectangle(a: [i32; 2], b: [i32; 2]) -> Vec<[i32; 2]> {
+    if a == b {
+        vec![a]
+    } else if a[0] == b[0] || a[1] == b[1] {
+        vec![a, b]
+    } else {
+        vec![a, [b[0], a[1]], b, [a[0], b[1]]]
+    }
+}
+
+/// **Le coin opposé d'un rectangle TAPÉ** : `lx` blocs sur X et `lz` sur Z
+/// depuis `a`, du côté que montre la souris (`vers`).
+///
+/// Les longueurs comptent les deux bouts, comme [`a_distance`] : une pièce
+/// de 5 × 3 va de `x` à `x + 4` et de `z` à `z + 2`. Sur un axe où la souris
+/// est exactement alignée, le rectangle part vers les coordonnées
+/// CROISSANTES (l'est, le sud) plutôt que de refuser : la direction d'un
+/// rectangle se lit sur deux axes, et l'un des deux suffit à la montrer.
+/// `None` pour une longueur nulle.
+pub fn coin_tape(a: [i32; 2], vers: [i32; 2], lx: u32, lz: u32) -> Option<[i32; 2]> {
+    if lx == 0 || lz == 0 {
+        return None;
+    }
+    let serrer = |v: i64| v.clamp(i32::MIN as i64, i32::MAX as i64) as i32;
+    let cote = |depart: i32, cible: i32, l: u32| {
+        let sens = if cible < depart { -1 } else { 1 };
+        serrer(depart as i64 + sens * (l as i64 - 1))
+    };
+    Some([cote(a[0], vers[0], lx), cote(a[1], vers[1], lz)])
+}
+
 /// **Une polyligne en cours** — les points cliqués sur le niveau, en
 /// colonnes `(x, z)`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -427,9 +498,10 @@ pub fn nom_court(cle: &str) -> String {
 
 // ── la saisie chiffrée ──────────────────────────────────────────────────────
 
-/// **Ce qu'on tape pendant un tracé** : une longueur en blocs, comme dans la
-/// boîte de mesures de SketchUp. Des chiffres seulement — un bloc ne se
-/// coupe pas.
+/// **Ce qu'on tape pendant un geste** : une longueur en blocs, comme dans la
+/// boîte de mesures de SketchUp — ou DEUX, séparées d'une virgule, pour un
+/// rectangle (« 5,3 » : une pièce de 5 sur 3). Des chiffres seulement : un
+/// bloc ne se coupe pas.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Saisie {
     pub texte: String,
@@ -439,35 +511,74 @@ pub struct Saisie {
 /// faute de frappe, et le moteur la refuserait de toute façon (`Refus`).
 pub const SAISIE_MAX: u32 = 1 << 20;
 
+/// Ce qui sépare les deux dimensions d'un rectangle, dans le texte tapé.
+pub const SEPARATEUR: char = ',';
+
 impl Saisie {
-    /// Un chiffre de plus. Refusé s'il ferait dépasser [`SAISIE_MAX`].
+    /// Un chiffre de plus, à la dimension en cours. Refusé s'il la ferait
+    /// dépasser [`SAISIE_MAX`].
     pub fn chiffre(&mut self, c: u8) -> bool {
         if c > 9 {
             return false;
         }
+        let (tete, part) = match self.texte.split_once(SEPARATEUR) {
+            Some((a, b)) => (Some(a), b),
+            None => (None, self.texte.as_str()),
+        };
         // Un zéro de tête se REMPLACE : sans ça, une touche 0 tenue
         // allongeait le texte sans fin pour une valeur qui reste nulle.
-        let mut t = if self.texte == "0" {
+        let mut t = if part == "0" {
             String::new()
         } else {
-            self.texte.clone()
+            part.to_string()
         };
         t.push(char::from(b'0' + c));
         match t.parse::<u32>() {
             Ok(v) if v <= SAISIE_MAX => {
-                self.texte = t;
+                self.texte = match tete {
+                    Some(a) => format!("{a}{SEPARATEUR}{t}"),
+                    None => t,
+                };
                 true
             }
             _ => false,
         }
     }
 
+    /// **Passe à la seconde dimension.** Une seule fois, et jamais en tête :
+    /// « ,3 » ne dit pas la première.
+    pub fn separer(&mut self) -> bool {
+        if self.texte.is_empty() || self.texte.contains(SEPARATEUR) {
+            return false;
+        }
+        self.texte.push(SEPARATEUR);
+        true
+    }
+
     pub fn effacer(&mut self) -> bool {
         self.texte.pop().is_some()
     }
 
+    /// UNE longueur — `None` pour zéro, ou quand deux dimensions sont tapées :
+    /// un segment n'a qu'une longueur, et en prendre la première en silence
+    /// poserait autre chose que ce qu'on a tapé.
     pub fn valeur(&self) -> Option<u32> {
         self.texte.parse().ok().filter(|&v| v > 0)
+    }
+
+    /// **Les dimensions d'un rectangle** : « 5,3 » donne (5, 3), et « 5 » un
+    /// CARRÉ (5, 5). `None` quand l'une manque ou vaut zéro.
+    pub fn dimensions(&self) -> Option<(u32, u32)> {
+        let lire = |t: &str| t.parse::<u32>().ok().filter(|&v| v > 0);
+        match self.texte.split_once(SEPARATEUR) {
+            None => self.valeur().map(|v| (v, v)),
+            Some((a, b)) => Some((lire(a)?, lire(b)?)),
+        }
+    }
+
+    /// Le texte tel qu'on l'affiche : « 5 × 3 », pas « 5,3 ».
+    pub fn lisible(&self) -> String {
+        self.texte.replace(SEPARATEUR, " × ")
     }
 
     pub fn vide(&self) -> bool {
@@ -486,6 +597,9 @@ impl Saisie {
 pub enum Touche {
     Chiffre(u8),
     Lettre(char),
+    /// La virgule — ou le point-virgule, qui est à sa place sur un AZERTY :
+    /// ce qui sépare les deux dimensions d'un rectangle tapé.
+    Virgule,
     Entree,
     Retour,
     Suppr,
@@ -497,6 +611,7 @@ impl Touche {
         match self {
             Touche::Chiffre(c) => c.to_string(),
             Touche::Lettre(c) => c.to_ascii_uppercase().to_string(),
+            Touche::Virgule => ",".into(),
             Touche::Entree => "Entrée".into(),
             Touche::Retour => "Retour arrière".into(),
             Touche::Suppr => "Suppr".into(),
@@ -513,8 +628,6 @@ pub enum Action {
     /// Vider la sélection : de l'air.
     Vider,
     Copier,
-    /// Prendre l'outil « Coller » : le clic suivant pose.
-    Coller,
     ToutDeselectionner,
     Annuler,
     Refaire,
@@ -526,6 +639,14 @@ pub enum Action {
     RetirerPoint,
     /// Mettre en main la case `n` de la barre (0..9).
     Case(usize),
+    /// **Prendre un outil de Conception** — et passer en Conception : une
+    /// lettre qui ne ferait rien hors de son mode serait une touche qu'on
+    /// croit cassée. « Coller » en est un : Ctrl+V le prend.
+    Outil(crate::etat::Outil),
+    /// Prendre un outil de SÉLECTION — et passer en Édition.
+    Selection(OutilSelection),
+    /// Tracer par points ou par rectangle.
+    BasculerTrace,
 }
 
 impl Action {
@@ -572,7 +693,14 @@ const fn r(touche: Touche, ctrl: bool, action: Action, texte: &'static str) -> R
 
 /// **LA table des raccourcis.** Le clavier, les menus et l'aide la lisent ;
 /// personne n'en recopie une ligne.
-pub const RACCOURCIS: [Raccourci; 19] = [
+///
+/// **Aucune lettre de vol.** Le vol se lit à la POSITION (ZQSD sur un
+/// AZERTY, WASD sur un QWERTY), et une lettre prise par un raccourci ne vole
+/// plus : `z`, `q`, `s`, `d`, `w` et `a` sont donc interdites sans Ctrl, sur
+/// les deux claviers à la fois — un test le vérifie. Les lettres d'outils
+/// suivent SketchUp quand elles le peuvent (P pousser-tirer, E effacer,
+/// G composant, R rectangle), et le reste s'en déduit du nom.
+pub const RACCOURCIS: [Raccourci; 30] = [
     r(
         Touche::Lettre('f'),
         true,
@@ -589,7 +717,7 @@ pub const RACCOURCIS: [Raccourci; 19] = [
     r(
         Touche::Lettre('v'),
         true,
-        Action::Coller,
+        Action::Outil(crate::etat::Outil::Coller),
         "Coller (prend l'outil)",
     ),
     r(
@@ -610,13 +738,79 @@ pub const RACCOURCIS: [Raccourci; 19] = [
         Touche::Entree,
         false,
         Action::Finir,
-        "Finir le tracé, ou poser la longueur tapée",
+        "Finir le tracé, ou poser ce qui est tapé",
     ),
     r(
         Touche::Retour,
         false,
         Action::RetirerPoint,
         "Retirer le dernier point du tracé",
+    ),
+    r(
+        Touche::Lettre('c'),
+        false,
+        Action::Selection(OutilSelection::Boite),
+        "Édition · sélection en boîte",
+    ),
+    r(
+        Touche::Lettre('b'),
+        false,
+        Action::Selection(OutilSelection::Baguette),
+        "Édition · baguette magique",
+    ),
+    r(
+        Touche::Lettre('u'),
+        false,
+        Action::Selection(OutilSelection::Pinceau),
+        "Édition · pinceau de sélection",
+    ),
+    r(
+        Touche::Lettre('p'),
+        false,
+        Action::Outil(crate::etat::Outil::Tirer),
+        "Conception · pousser-tirer une face",
+    ),
+    r(
+        Touche::Lettre('o'),
+        false,
+        Action::Outil(crate::etat::Outil::Poser),
+        "Conception · poser un bloc",
+    ),
+    r(
+        Touche::Lettre('e'),
+        false,
+        Action::Outil(crate::etat::Outil::Casser),
+        "Conception · casser un bloc",
+    ),
+    r(
+        Touche::Lettre('i'),
+        false,
+        Action::Outil(crate::etat::Outil::Peindre),
+        "Conception · peindre",
+    ),
+    r(
+        Touche::Lettre('m'),
+        false,
+        Action::Outil(crate::etat::Outil::Mur),
+        "Conception · mur",
+    ),
+    r(
+        Touche::Lettre('n'),
+        false,
+        Action::Outil(crate::etat::Outil::Dalle),
+        "Conception · dalle",
+    ),
+    r(
+        Touche::Lettre('g'),
+        false,
+        Action::Outil(crate::etat::Outil::Composant),
+        "Conception · composant",
+    ),
+    r(
+        Touche::Lettre('r'),
+        false,
+        Action::BasculerTrace,
+        "Tracer par points ou en rectangle",
     ),
     r(
         Touche::Chiffre(1),
@@ -673,6 +867,10 @@ pub const RACCOURCIS: [Raccourci; 19] = [
         "Case 9 de la barre",
     ),
 ];
+
+/// **Les lettres du VOL**, sur les deux claviers : WASD en QWERTY, ZQSD en
+/// AZERTY. Un raccourci sans Ctrl sur l'une d'elles empêcherait de voler.
+pub const LETTRES_DE_VOL: [char; 6] = ['w', 'a', 's', 'd', 'z', 'q'];
 
 /// L'action d'une touche, s'il y en a une. **Les modificateurs ABSENTS
 /// comptent autant que les présents** : « Z » ne doit pas répondre à Ctrl+Z,
