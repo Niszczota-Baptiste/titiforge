@@ -2,22 +2,64 @@
 
 use bytemuck::{Pod, Zeroable};
 
+/// Ce que les shaders reçoivent. Tout en `vec4` : la correspondance avec le
+/// WGSL se LIT au lieu de reposer sur les règles de bourrage (un `vec3`
+/// s'aligne sur seize octets — piège déjà payé).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 pub struct CameraGpu {
     pub vue_projection: [[f32; 4]; 4],
-    pub position: [f32; 3],
-    pub _pad: f32,
+    /// L'œil en coordonnées HOMOGÈNES. `w = 1` : un point, celui d'une
+    /// perspective. `w = 0` : une DIRECTION, vers l'observateur — celle d'une
+    /// projection orthogonale, où tous les rayons sont parallèles. Le shader
+    /// en tire « vers l'œil » d'une seule écriture, `oeil.xyz − monde × w`,
+    /// sans brancher sur la projection.
+    pub oeil: [f32; 4],
+    /// `x` : la hauteur de COUPE ; `y` : 1 si elle est active, 0 sinon.
+    pub coupe: [f32; 4],
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Camera {
     pub oeil: [f32; 3],
     pub cible: [f32; 3],
-    /// Champ de vision vertical, en radians.
+    /// Champ de vision vertical, en radians — sans effet en projection
+    /// orthogonale.
     pub fov: f32,
     pub proche: f32,
     pub loin: f32,
+    /// Le HAUT de l'écran, dans le monde : le haut du monde, sauf quand le
+    /// regard est vertical. Il est alors colinéaire au regard, leur produit
+    /// vectoriel est nul et la base de la vue dégénère — l'image tournerait
+    /// d'un quart de tour sans prévenir. La vue en plan le donne donc :
+    /// c'est le nord de l'écran.
+    pub haut: [f32; 3],
+    /// `Some(demi_hauteur)` : une projection ORTHOGONALE, l'image couvrant
+    /// `2 × demi_hauteur` blocs de haut. `None` : la perspective du vol.
+    pub ortho: Option<f32>,
+    /// La hauteur au-dessus de laquelle rien ne se dessine — la COUPE d'un
+    /// plan. Ce qu'elle tranche se remplit d'un aplat (le poché), au lieu de
+    /// laisser voir l'envers des faces.
+    pub coupe: Option<f32>,
+}
+
+impl Default for Camera {
+    /// Une perspective de 50°, sans coupe, qui regarde vers le sud depuis
+    /// l'origine. Ce qui sert à quelque chose se pose champ par champ — le
+    /// défaut évite seulement de recopier les champs qu'un appelant n'a pas
+    /// à connaître.
+    fn default() -> Camera {
+        Camera {
+            oeil: [0.0; 3],
+            cible: [0.0, 0.0, 1.0],
+            fov: 50f32.to_radians(),
+            proche: 0.1,
+            loin: 4096.0,
+            haut: [0.0, 1.0, 0.0],
+            ortho: None,
+            coupe: None,
+        }
+    }
 }
 
 fn soustraire(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
@@ -84,13 +126,58 @@ impl Camera {
             fov,
             proche: (distance * 0.01).max(0.05),
             loin: distance * 4.0 + rayon * 4.0,
+            ..Camera::default()
+        }
+    }
+
+    /// La base de la vue : `(avant, droite, haut)`, orthonormée.
+    ///
+    /// UNE fois, ici : la matrice et le rayon sous le curseur s'en servent
+    /// tous les deux, et deux copies divergeraient sur un signe — le rayon
+    /// viserait à côté de ce que l'image montre, de plus en plus loin du
+    /// centre.
+    pub fn base(&self) -> ([f32; 3], [f32; 3], [f32; 3]) {
+        let avant = normaliser(soustraire(self.cible, self.oeil));
+        let droite = normaliser(produit_vectoriel(avant, self.haut));
+        let haut = produit_vectoriel(droite, avant);
+        (avant, droite, haut)
+    }
+
+    /// **Le rayon sous un point de l'écran** : son ORIGINE et sa direction.
+    ///
+    /// `ndc` va de −1 à +1, le bas et la gauche en négatif. En perspective,
+    /// tous les rayons partent de l'œil. En projection orthogonale, ils ont
+    /// tous la MÊME direction et partent de points différents : un rayon qui
+    /// partirait de l'œil viserait le centre de l'image quel que soit le
+    /// curseur — juste au centre, faux partout ailleurs.
+    pub fn rayon(&self, ndc: [f32; 2], aspect: f32) -> ([f32; 3], [f32; 3]) {
+        let (avant, droite, haut) = self.base();
+        match self.ortho {
+            Some(demi) => {
+                let (dx, dy) = (ndc[0] * demi * aspect, ndc[1] * demi);
+                let mut o = self.oeil;
+                for k in 0..3 {
+                    o[k] += droite[k] * dx + haut[k] * dy;
+                }
+                (o, avant)
+            }
+            None => {
+                // La demi-hauteur du plan à une unité : la même tangente que
+                // la matrice de projection. Un facteur différent ferait viser
+                // à côté du curseur, de plus en plus loin du centre — le
+                // défaut qu'on croit être un décalage de souris.
+                let t = (self.fov * 0.5).tan();
+                let mut d = [0.0f32; 3];
+                for k in 0..3 {
+                    d[k] = avant[k] + droite[k] * (ndc[0] * t * aspect) + haut[k] * (ndc[1] * t);
+                }
+                (self.oeil, normaliser(d))
+            }
         }
     }
 
     pub fn gpu(&self, aspect: f32) -> CameraGpu {
-        let avant = normaliser(soustraire(self.cible, self.oeil));
-        let droite = normaliser(produit_vectoriel(avant, [0.0, 1.0, 0.0]));
-        let haut = produit_vectoriel(droite, avant);
+        let (avant, droite, haut) = self.base();
 
         // Vue : la base inversée, appliquée à l'œil.
         let vue = [
@@ -108,14 +195,32 @@ impl Camera {
         // Projection en profondeur 0..1 — la convention de wgpu, pas celle
         // d'OpenGL. Se tromper de convention donne une image où TOUT est
         // derrière le plan proche, donc noire, sans la moindre erreur.
-        let f = 1.0 / (self.fov * 0.5).tan();
-        let a = self.loin / (self.proche - self.loin);
-        let proj = [
-            [f / aspect, 0.0, 0.0, 0.0],
-            [0.0, f, 0.0, 0.0],
-            [0.0, 0.0, a, -1.0],
-            [0.0, 0.0, a * self.proche, 0.0],
-        ];
+        let proj = match self.ortho {
+            None => {
+                let f = 1.0 / (self.fov * 0.5).tan();
+                let a = self.loin / (self.proche - self.loin);
+                [
+                    [f / aspect, 0.0, 0.0, 0.0],
+                    [0.0, f, 0.0, 0.0],
+                    [0.0, 0.0, a, -1.0],
+                    [0.0, 0.0, a * self.proche, 0.0],
+                ]
+            }
+            // Orthogonale : `w` reste 1, donc la taille à l'écran ne dépend
+            // plus de la distance — deux murs de même largeur ont la même
+            // largeur, à n'importe quelle hauteur. La profondeur va de 0 au
+            // plan proche à 1 au plan lointain, linéairement.
+            Some(demi) => {
+                let demi = demi.max(1e-3);
+                let p = 1.0 / (self.loin - self.proche).max(1e-3);
+                [
+                    [1.0 / (demi * aspect), 0.0, 0.0, 0.0],
+                    [0.0, 1.0 / demi, 0.0, 0.0],
+                    [0.0, 0.0, -p, 0.0],
+                    [0.0, 0.0, -self.proche * p, 1.0],
+                ]
+            }
+        };
 
         let mut vp = [[0.0f32; 4]; 4];
         for i in 0..4 {
@@ -129,8 +234,14 @@ impl Camera {
         }
         CameraGpu {
             vue_projection: vp,
-            position: self.oeil,
-            _pad: 0.0,
+            oeil: match self.ortho {
+                None => [self.oeil[0], self.oeil[1], self.oeil[2], 1.0],
+                Some(_) => [-avant[0], -avant[1], -avant[2], 0.0],
+            },
+            coupe: match self.coupe {
+                Some(h) => [h, 1.0, 0.0, 0.0],
+                None => [0.0; 4],
+            },
         }
     }
 }

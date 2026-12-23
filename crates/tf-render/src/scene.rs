@@ -319,9 +319,11 @@ impl Scene {
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("scène"),
                 entries: &[
+                    // La caméra se lit AUSSI au fragment : la coupe et son
+                    // poché se décident par fragment (`quad.wgsl`).
                     wgpu::BindGroupLayoutEntry {
                         binding: 0,
-                        visibility: wgpu::ShaderStages::VERTEX,
+                        visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                         ty: wgpu::BindingType::Buffer {
                             ty: wgpu::BufferBindingType::Uniform,
                             has_dynamic_offset: false,

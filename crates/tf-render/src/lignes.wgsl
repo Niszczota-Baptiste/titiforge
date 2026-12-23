@@ -6,7 +6,11 @@
 
 struct Camera {
     vue_projection: mat4x4<f32>,
-    position: vec4<f32>,
+    // L'œil en coordonnées HOMOGÈNES : w = 1 pour une perspective (un point),
+    // w = 0 pour une projection orthogonale (la direction VERS l'observateur).
+    oeil: vec4<f32>,
+    // x : la hauteur de COUPE ; y : 1 si elle est active.
+    coupe: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> camera: Camera;

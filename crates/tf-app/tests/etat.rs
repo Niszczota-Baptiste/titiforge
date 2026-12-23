@@ -40,6 +40,7 @@ fn camera_face_au_mur() -> Camera {
         fov: 1.0,
         proche: 0.1,
         loin: 1000.0,
+        ..Default::default()
     }
 }
 
@@ -222,6 +223,7 @@ fn le_verrou_porte_sur_l_axe_de_la_face_traversee() {
         fov: 1.0,
         proche: 0.1,
         loin: 1000.0,
+        ..Default::default()
     };
     let plafond = |c: [i32; 3]| c[1] >= 10;
 
@@ -260,6 +262,7 @@ fn l_etat_d_ouverture_regarde_le_contenu() {
         fov: 1.0,
         proche: 0.1,
         loin: 1000.0,
+        ..Default::default()
     };
     let cam = e.vue.camera(&modele);
     let centre = [32.0f32, 16.0, 32.0];
@@ -318,6 +321,7 @@ fn un_clic_pose_le_coin_sur_la_case_visee() {
         fov: 1.0,
         proche: 0.1,
         loin: 1000.0,
+        ..Default::default()
     };
     e.relever_vise(&cam, 1.0, Some(CENTRE), 64.0, &mur);
     let autre = e.vise.case.unwrap();
@@ -517,6 +521,7 @@ fn devant_un_cube() -> (Etat, Camera) {
         fov: 1.0,
         proche: 0.1,
         loin: 1000.0,
+        ..Default::default()
     };
     (e, cam)
 }
@@ -540,6 +545,7 @@ fn pousser_tirer_ecrit_la_tranche_et_rien_d_autre() {
         fov: 1.0,
         proche: 0.1,
         loin: 1000.0,
+        ..Default::default()
     };
     // Le NDC qui regarde x = 14 : on le trouve en visant, mais le plus simple
     // ici est de pointer droit devant depuis une caméra déjà orientée.
@@ -584,6 +590,7 @@ fn pousser_retire_la_matiere() {
         fov: 1.0,
         proche: 0.1,
         loin: 1000.0,
+        ..Default::default()
     };
     assert!(e.tirer(&vue, 1.0, [0.0, 0.0]));
     assert!(
@@ -621,6 +628,7 @@ fn un_tirage_ne_cumule_pas() {
         fov: 1.0,
         proche: 0.1,
         loin: 1000.0,
+        ..Default::default()
     };
     for _ in 0..5 {
         assert!(e.tirer(&vue(13.0), 1.0, [0.0, 0.0]));
@@ -642,6 +650,7 @@ fn regarder_dans_l_axe_ne_ramene_pas_la_face() {
         fov: 1.0,
         proche: 0.1,
         loin: 1000.0,
+        ..Default::default()
     };
     assert!(e.tirer(&vue, 1.0, [0.0, 0.0]));
     let tenu = e.selection.boite().unwrap();
@@ -653,6 +662,7 @@ fn regarder_dans_l_axe_ne_ramene_pas_la_face() {
         fov: 1.0,
         proche: 0.1,
         loin: 1000.0,
+        ..Default::default()
     };
     assert!(!e.tirer(&dans_l_axe, 1.0, [0.0, 0.0]));
     assert_eq!(e.selection.boite().unwrap(), tenu);
@@ -669,6 +679,7 @@ fn attraper_a_cote_ne_demarre_rien() {
         fov: 1.0,
         proche: 0.1,
         loin: 1000.0,
+        ..Default::default()
     };
     assert!(!e.attraper(&ailleurs, 1.0, CENTRE));
     assert!(e.tirage.is_none());
@@ -688,6 +699,7 @@ fn abandonner_un_tirage_remet_la_selection() {
         fov: 1.0,
         proche: 0.1,
         loin: 1000.0,
+        ..Default::default()
     };
     assert!(e.tirer(&vue, 1.0, [0.0, 0.0]));
     assert_ne!(e.selection.boite().unwrap(), avant);
@@ -722,6 +734,7 @@ fn une_distance_tapee_tire_d_exactement_autant() {
         fov: 1.0,
         proche: 0.1,
         loin: 1000.0,
+        ..Default::default()
     };
     assert!(e.tirer(&vue, 1.0, [0.0, 0.0]));
     assert_eq!(e.tirage.as_ref().unwrap().blocs, 2);
@@ -756,6 +769,7 @@ fn une_distance_tapee_garde_le_sens_du_geste() {
         fov: 1.0,
         proche: 0.1,
         loin: 1000.0,
+        ..Default::default()
     };
     assert!(e.tirer(&vue, 1.0, [0.0, 0.0]));
     assert!(e.tirage.as_ref().unwrap().blocs < 0);
@@ -789,6 +803,7 @@ fn un_tirage_relache_sans_bouger_reste_en_main() {
         fov: 1.0,
         proche: 0.1,
         loin: 1000.0,
+        ..Default::default()
     };
     assert!(e.tirer(&vue, 1.0, [0.0, 0.0]));
     let c = e
@@ -809,6 +824,7 @@ fn un_tirage_qui_a_bouge_part_au_relachement_sauf_s_il_attend_une_distance() {
         fov: 1.0,
         proche: 0.1,
         loin: 1000.0,
+        ..Default::default()
     };
     let (mut e, cam) = devant_un_cube();
     assert!(e.attraper(&cam, 1.0, CENTRE));
@@ -882,6 +898,7 @@ fn un_tirage_s_accroche_a_ce_qui_est_bati_et_le_dit() {
         fov: 1.0,
         proche: 0.1,
         loin: 1000.0,
+        ..Default::default()
     };
     assert!(e.tirer(&vue, 1.0, [0.0, 0.0]));
     assert_eq!(
@@ -914,6 +931,7 @@ fn un_tirage_ne_deplace_que_son_axe() {
         fov: 1.0,
         proche: 0.1,
         loin: 1000.0,
+        ..Default::default()
     };
     assert!(e.tirer(&vue, 1.0, [0.0, 0.0]));
     let apres = e.selection.boite().unwrap();
@@ -942,6 +960,7 @@ fn une_face_ne_s_accroche_pas_a_son_propre_point_de_depart() {
         fov: 1.0,
         proche: 0.1,
         loin: 1000.0,
+        ..Default::default()
     };
     assert!(e.tirer(&vue, 1.0, [0.0, 0.0]));
     assert_eq!(
@@ -964,6 +983,7 @@ fn une_tolerance_nulle_eteint_l_accrochage_du_tirage() {
         fov: 1.0,
         proche: 0.1,
         loin: 1000.0,
+        ..Default::default()
     };
     assert!(e.tirer(&vue, 1.0, [0.0, 0.0]));
     // Sans accrochage la face reste où le geste l'a mise — à 6, pas au
@@ -991,6 +1011,7 @@ fn une_tolerance_nulle_ne_rapporte_meme_pas_une_coincidence() {
         fov: 1.0,
         proche: 0.1,
         loin: 1000.0,
+        ..Default::default()
     };
     assert!(e.tirer(&vue, 1.0, [0.0, 0.0]));
     assert_eq!(e.selection.boite().unwrap().max.x, 5, "le geste va bien là");
@@ -1017,6 +1038,7 @@ fn tirer_une_face_negative_va_dans_le_bon_sens() {
         fov: 1.0,
         proche: 0.1,
         loin: 1000.0,
+        ..Default::default()
     };
     assert!(e.attraper(&cam, 1.0, CENTRE));
     assert_eq!(e.tirage.as_ref().unwrap().face, Direction::MoinsX);
@@ -1028,6 +1050,7 @@ fn tirer_une_face_negative_va_dans_le_bon_sens() {
         fov: 1.0,
         proche: 0.1,
         loin: 1000.0,
+        ..Default::default()
     };
     assert!(e.tirer(&vue, 1.0, [0.0, 0.0]));
     let b = e.selection.boite().unwrap();
@@ -1163,6 +1186,7 @@ fn le_tirage_porte_les_reglages_mais_pas_la_forme() {
         fov: 1.0,
         proche: 0.1,
         loin: 1000.0,
+        ..Default::default()
     };
     assert!(e.tirer(&vue, 1.0, [0.0, 0.0]));
     let tf_app::moteur::Commande::Appliquer {
@@ -1802,6 +1826,7 @@ fn camera_au_dessus_du_vide() -> Camera {
         fov: 1.0,
         proche: 0.1,
         loin: 1000.0,
+        ..Default::default()
     }
 }
 

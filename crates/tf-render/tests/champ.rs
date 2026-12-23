@@ -21,6 +21,7 @@ fn camera() -> Camera {
         fov: 60f32.to_radians(),
         proche: 0.1,
         loin: 150.0,
+        ..Default::default()
     }
 }
 

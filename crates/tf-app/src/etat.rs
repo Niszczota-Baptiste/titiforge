@@ -82,6 +82,93 @@ impl PlanDeReference {
     }
 }
 
+/// **La vue EN PLAN** : une projection orthogonale vue de dessus, coupée
+/// au-dessus du niveau — le plan d'un architecte, où un mur se lit par sa
+/// coupe et une porte par le passage qu'elle y laisse.
+///
+/// Elle a son PROPRE cadrage, et `Etat::vue` n'en sait rien : en sortir rend
+/// le vol exactement là où on l'avait laissé. Un plan qui déplacerait l'œil
+/// du vol ferait payer chaque coup d'œil au plan d'un retour à la main.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct VuePlan {
+    /// Le point du monde au centre de l'écran, `(x, z)`, en blocs.
+    pub centre: [f32; 2],
+    /// La demi-hauteur de l'image en blocs : le ZOOM, borné par
+    /// [`DEMI_PLAN`].
+    pub demi: f32,
+    /// Où pointe le HAUT de l'écran, mesuré comme le cap du vol : 0 vers
+    /// l'est (+X), π/2 vers le sud (+Z). Le nord en haut : [`CAP_NORD`].
+    pub cap: f32,
+}
+
+/// Le zoom de la vue en plan : de quatre blocs de demi-hauteur — une pièce
+/// remplit l'écran — à deux mille — une ville entière.
+pub const DEMI_PLAN: (f32, f32) = (4.0, 2048.0);
+
+/// Le nord en haut, comme sur toute carte : −Z est le nord de Minecraft.
+pub const CAP_NORD: f32 = -std::f32::consts::FRAC_PI_2;
+
+/// **Où passe la coupe**, au-dessus du niveau. Un bloc et demi : une
+/// fenêtre posée à un bloc du sol est traversée — elle se lit comme une baie
+/// dans le mur, une porte comme un passage. C'est le 1,20 m de Revit, ramené
+/// à des blocs.
+pub const COUPE_AU_DESSUS_DU_NIVEAU: f32 = 1.5;
+
+/// Un cran de molette zoome de 15 % : un FACTEUR, pour que le geste soit le
+/// même de la pièce à la ville (piège du zoom à pas fixe, déjà payé).
+const FACTEUR_ZOOM_PLAN: f32 = 0.85;
+
+/// L'œil d'un plan SANS coupe : au-dessus de tout ce que le jeu laisse
+/// construire.
+const Y_HAUT_DU_PLAN: f32 = PLAN_Y.1 as f32 + 2.0;
+/// Et jusqu'où le plan regarde : sous tout ce que le jeu laisse construire.
+const Y_BAS_DU_PLAN: f32 = PLAN_Y.0 as f32 - 2.0;
+
+impl VuePlan {
+    /// Les deux axes de l'écran posés sur le sol, `(haut, droite)`, chacun
+    /// en `(x, z)`. Le nord en haut met l'EST à droite — la carte, pas son
+    /// miroir. C'est `Camera::base` qui décide de l'image ; un test croise
+    /// les deux.
+    pub fn axes(&self) -> ([f32; 2], [f32; 2]) {
+        let (s, c) = self.cap.sin_cos();
+        ([c, s], [-s, c])
+    }
+
+    /// Le point du sol sous un point de l'écran (`ndc` de −1 à +1, le bas et
+    /// la gauche en négatif).
+    pub fn au_sol(&self, ndc: [f32; 2], aspect: f32) -> [f32; 2] {
+        let (h, d) = self.axes();
+        let (u, v) = (ndc[0] * self.demi * aspect, ndc[1] * self.demi);
+        [
+            self.centre[0] + d[0] * u + h[0] * v,
+            self.centre[1] + d[1] * u + h[1] * v,
+        ]
+    }
+
+    /// **Zoomer VERS LE CURSEUR** : le point du sol sous la souris ne bouge
+    /// pas. C'est ce que fait toute carte — un zoom vers le centre oblige à
+    /// recentrer à la main après chaque cran.
+    pub fn zoomer(&mut self, crans: f32, ndc: [f32; 2], aspect: f32) {
+        let avant = self.au_sol(ndc, aspect);
+        self.demi = (self.demi * FACTEUR_ZOOM_PLAN.powf(crans)).clamp(DEMI_PLAN.0, DEMI_PLAN.1);
+        let apres = self.au_sol(ndc, aspect);
+        self.centre[0] += avant[0] - apres[0];
+        self.centre[1] += avant[1] - apres[1];
+    }
+
+    /// **Glisser le plan sous la main**, en PIXELS d'une image de
+    /// `hauteur_px` : le sol suit la souris au pixel près, à tous les zooms.
+    /// Un pas fixe serait trop lent de loin et ferait sauter la vue de près.
+    pub fn glisser(&mut self, dx: f32, dy: f32, hauteur_px: f32) {
+        let (h, d) = self.axes();
+        let s = 2.0 * self.demi / hauteur_px.max(1.0);
+        // La main va à droite : le sol la suit, donc le CENTRE part à
+        // gauche. Elle descend (y d'écran croissant) : le centre monte.
+        self.centre[0] += (-d[0] * dx + h[0] * dy) * s;
+        self.centre[1] += (-d[1] * dx + h[1] * dy) * s;
+    }
+}
+
 /// Ce que le CURSEUR désigne, tel que la dernière image l'a trouvé.
 ///
 /// **Sous la souris, pas au centre de l'écran.** La souris est libre — la
@@ -585,6 +672,9 @@ pub const PLAN_Y: (i32, i32) = (-64, 320);
 /// couperait le plan à des milliers de blocs.
 pub const PORTEE_DU_PLAN: f32 = 512.0;
 
+/// Ce qu'un pixel de panoramique déplace l'œil du VOL, en blocs.
+const PAN_DU_VOL: f32 = 0.05;
+
 /// **Ce qu'on cadre en ouvrant un monde qui ne montre RIEN.**
 ///
 /// Un monde vide n'a pas de bornes : le cadrage retombait sur un cube
@@ -677,6 +767,12 @@ pub struct Tirage {
 pub struct Etat {
     pub mode: Mode,
     pub vue: Vue,
+    /// La vue EN PLAN quand elle est active (F5) ; `None` : le vol. Elle ne
+    /// touche pas à `vue` — voir [`VuePlan`].
+    pub en_plan: Option<VuePlan>,
+    /// Couper AUSSI la vue 3D au-dessus du niveau, comme le plan : regarder
+    /// dans un bâtiment sans lui ôter son toit.
+    pub coupe_3d: bool,
     pub selection: Selection,
     pub quadrillage: Quadrillage,
     /// Tolérance d'accrochage, en blocs. Zéro l'éteint.
@@ -1130,6 +1226,8 @@ impl Etat {
         Etat {
             mode: Mode::Edition,
             vue: Vue::cadrer(min, max, aspect),
+            en_plan: None,
+            coupe_3d: false,
             selection: Selection::nouvelle(),
             quadrillage: Quadrillage::default(),
             tolerance: TOLERANCE,
@@ -1193,6 +1291,8 @@ impl Etat {
     /// « Minecraft est fermé » se redemande : c'était vrai d'une AUTRE save.
     pub fn recadrer(&mut self, min: [f32; 3], max: [f32; 3], aspect: f32) {
         self.vue = Vue::cadrer(min, max, aspect);
+        // Le plan regardait les coordonnées de l'ANCIEN monde.
+        self.en_plan = None;
         self.selection = Selection::nouvelle();
         self.tirage = None;
         self.vise = SousLeCurseur::default();
@@ -1559,6 +1659,131 @@ impl Etat {
         };
     }
 
+    /// **La hauteur de la coupe** : un bloc et demi au-dessus du niveau, s'il
+    /// y en a un. Sans niveau, rien ne dit où couper — et un plan coupé au
+    /// hasard cacherait la moitié de ce qu'on cherche.
+    pub fn hauteur_de_coupe(&self) -> Option<f32> {
+        self.plan
+            .hauteur()
+            .map(|h| h as f32 + COUPE_AU_DESSUS_DU_NIVEAU)
+    }
+
+    /// **La caméra de l'image** : le vol, ou le plan s'il est actif.
+    ///
+    /// `modele` porte le champ de vision et les plans du VOL. Le plan n'en
+    /// garde rien : sa projection est orthogonale, et ses plans se déduisent
+    /// du monde. La fenêtre, la capture et la visée passent toutes par ici —
+    /// une image construite ailleurs viserait à côté de ce qu'elle montre.
+    pub fn camera(&self, modele: &tf_render::Camera) -> tf_render::Camera {
+        let coupe = self.hauteur_de_coupe();
+        let Some(p) = self.en_plan else {
+            return tf_render::Camera {
+                coupe: coupe.filter(|_| self.coupe_3d),
+                ..self.vue.camera(modele)
+            };
+        };
+        let (h, _) = p.axes();
+        // **L'œil À la coupe** : un rayon parti de lui ne peut toucher que ce
+        // que l'image montre. Sans coupe, au-dessus de tout le monde.
+        let y = coupe.unwrap_or(Y_HAUT_DU_PLAN);
+        tf_render::Camera {
+            oeil: [p.centre[0], y, p.centre[1]],
+            cible: [p.centre[0], y - 1.0, p.centre[1]],
+            // Le regard est vertical : c'est le HAUT qui oriente l'image, le
+            // haut du monde y dégénérerait (voir `Camera::haut`).
+            haut: [h[0], 0.0, h[1]],
+            ortho: Some(p.demi),
+            // Le plan proche AU-DESSUS de l'œil — une projection orthogonale
+            // le permet : un contour de sélection plus haut que la coupe
+            // reste visible. La coupe des BLOCS, ce sont les shaders qui la
+            // font.
+            proche: y - Y_HAUT_DU_PLAN,
+            loin: y - Y_BAS_DU_PLAN,
+            coupe,
+            ..*modele
+        }
+    }
+
+    /// **Entre dans la vue en plan, ou en sort** (F5, la touche de
+    /// perspective du jeu).
+    ///
+    /// On y entre centré sur ce qu'on regardait — là où le regard coupe le
+    /// niveau, sinon sous l'œil —, à un zoom qui montre à peu près ce que le
+    /// vol montrait à cette distance, et le NORD EN HAUT : c'est un plan.
+    pub fn basculer_plan(&mut self) {
+        if self.en_plan.take().is_some() {
+            self.message = "vue 3D".into();
+            return;
+        }
+        let cam = self.vue.camera(&tf_render::Camera::default());
+        let (o, d) = cam.rayon([0.0, 0.0], 1.0);
+        let vise = self
+            .plan
+            .hauteur()
+            .and_then(|h| tf_render::viser::viser_plan(o, d, PORTEE_DU_PLAN, h));
+        let (centre, demi) = match vise {
+            Some(t) => (
+                [t.case[0] as f32 + 0.5, t.case[2] as f32 + 0.5],
+                t.distance * (cam.fov * 0.5).tan(),
+            ),
+            None => ([o[0], o[2]], 32.0),
+        };
+        self.en_plan = Some(VuePlan {
+            centre,
+            demi: demi.clamp(DEMI_PLAN.0, DEMI_PLAN.1),
+            cap: CAP_NORD,
+        });
+        self.message = match self.hauteur_de_coupe() {
+            Some(c) => format!("vue en plan — coupée à y = {c}, nord en haut (F5 : retour au vol)"),
+            None => "vue en plan — vue de dessus, sans coupe : aucun niveau ne dit où couper \
+                     (F5 : retour au vol)"
+                .into(),
+        };
+    }
+
+    /// **La molette ROULÉE** : avancer en vol, zoomer vers le curseur en
+    /// plan. `pas` est la longueur d'un cran de vol, en blocs.
+    pub fn molette(&mut self, crans: f32, pas: f32, ndc: Option<[f32; 2]>, aspect: f32) {
+        match &mut self.en_plan {
+            Some(p) => p.zoomer(crans, ndc.unwrap_or([0.0, 0.0]), aspect),
+            None => self.vue.deplacer(crans * pas, 0.0, 0.0),
+        }
+    }
+
+    /// **La molette ENFONCÉE qui glisse** : le regard pivote en vol ; en plan,
+    /// seul le CAP tourne — un plan penché ne serait plus un plan. Angles en
+    /// radians, déjà mis à l'échelle de la souris.
+    pub fn tourner_vue(&mut self, cap: f32, pente: f32) {
+        match &mut self.en_plan {
+            Some(p) => p.cap += cap,
+            None => self.vue.tourner(cap, pente),
+        }
+    }
+
+    /// **Le panoramique** (molette enfoncée + Maj), en PIXELS d'une image de
+    /// `hauteur_px`. En plan, le sol suit la main au pixel près.
+    pub fn glisser_vue(&mut self, dx: f32, dy: f32, hauteur_px: f32) {
+        match &mut self.en_plan {
+            Some(p) => p.glisser(dx, dy, hauteur_px),
+            None => self.vue.glisser(-dx * PAN_DU_VOL, dy * PAN_DU_VOL),
+        }
+    }
+
+    /// **Le vol au clavier** : avancer, aller de côté, monter. En plan, les
+    /// mêmes touches font glisser le plan dans le sens de l'ÉCRAN, à une
+    /// vitesse qui suit le zoom — et monter n'y veut rien dire.
+    pub fn voler(&mut self, avant: f32, droite: f32, haut: f32) {
+        match &mut self.en_plan {
+            Some(p) => {
+                let (h, d) = p.axes();
+                let v = p.demi / 32.0;
+                p.centre[0] += (h[0] * avant + d[0] * droite) * v;
+                p.centre[1] += (h[1] * avant + d[1] * droite) * v;
+            }
+            None => self.vue.deplacer(avant, droite, haut),
+        }
+    }
+
     /// **Où quadriller le plan de référence** : sa hauteur, et la colonne
     /// autour de laquelle le dessiner — là où le REGARD le coupe, sinon sous
     /// l'œil.
@@ -1568,14 +1793,10 @@ impl Etat {
     /// dessiné, et nulle part où il sert.
     pub fn plan_a_dessiner(&self, camera: &tf_render::Camera) -> Option<(i32, [i32; 2])> {
         let h = self.plan.hauteur()?;
-        let regard = [
-            camera.cible[0] - camera.oeil[0],
-            camera.cible[1] - camera.oeil[1],
-            camera.cible[2] - camera.oeil[2],
-        ];
-        let centre = match tf_render::viser::viser_plan(camera.oeil, regard, PORTEE_DU_PLAN, h) {
+        let (o, regard) = camera.rayon([0.0, 0.0], 1.0);
+        let centre = match tf_render::viser::viser_plan(o, regard, PORTEE_DU_PLAN, h) {
             Some(t) => [t.case[0], t.case[2]],
-            None => [camera.oeil[0].floor() as i32, camera.oeil[2].floor() as i32],
+            None => [o[0].floor() as i32, o[2].floor() as i32],
         };
         Some((h, centre))
     }
@@ -1635,7 +1856,21 @@ impl Etat {
         solide: &dyn Fn([i32; 3]) -> bool,
     ) {
         let Some(ndc) = curseur else { return };
-        let d = tf_render::viser::rayon_ecran(camera, ndc, aspect);
+        // **L'origine ET la direction** : en plan, les rayons sont parallèles
+        // et partent de points différents — un rayon parti de l'œil viserait
+        // le centre de l'image quel que soit le curseur.
+        let (o, d) = camera.rayon(ndc, aspect);
+        // Le plan regarde de plus haut que ne porte le vol : sa portée est
+        // toute la hauteur qu'il montre.
+        let portee = match camera.ortho {
+            Some(_) => portee.max(camera.loin),
+            None => portee,
+        };
+        // **Ce que la coupe a ôté ne se vise pas.** Un bloc entièrement
+        // au-dessus d'elle n'est pas à l'écran : le toucher ferait casser,
+        // poser ou sélectionner ce qu'on ne voit pas.
+        let coupe = camera.coupe;
+        let visible = |q: [i32; 3]| coupe.is_none_or(|c| (q[1] as f32) < c) && solide(q);
         // Le niveau d'abord, et quoi qu'il y ait devant : un tracé se pose
         // SUR le plan, même derrière un mur qui le cache à moitié. Plan
         // éteint, rien : un tracé posé sur une hauteur qu'on ne voit pas
@@ -1643,16 +1878,16 @@ impl Etat {
         let au_niveau = self
             .plan
             .hauteur()
-            .and_then(|h| tf_render::viser::viser_plan(camera.oeil, d, portee, h))
+            .and_then(|h| tf_render::viser::viser_plan(o, d, portee, h))
             .map(|t| [t.case[0], t.case[2]]);
         // Un bloc réel d'abord ; le plan de référence seulement si le rayon
         // n'en a touché aucun.
-        let bloc = tf_render::viser::viser(camera.oeil, d, portee, solide);
+        let bloc = tf_render::viser::viser(o, d, portee, &visible);
         let sur_le_plan = bloc.is_none();
         let touche = bloc.or_else(|| {
             self.plan
                 .hauteur()
-                .and_then(|h| tf_render::viser::viser_plan(camera.oeil, d, portee, h))
+                .and_then(|h| tf_render::viser::viser_plan(o, d, portee, h))
         });
         let Some(t) = touche else {
             self.vise = SousLeCurseur {
@@ -1755,15 +1990,11 @@ impl Etat {
                 .into();
             return false;
         }
-        let d = tf_render::viser::rayon_ecran(camera, curseur, aspect);
-        let Some((face, t)) = self.selection.face_visee(camera.oeil, d) else {
+        let (o, d) = camera.rayon(curseur, aspect);
+        let Some((face, t)) = self.selection.face_visee(o, d) else {
             return false;
         };
-        let ancre = [
-            camera.oeil[0] + d[0] * t,
-            camera.oeil[1] + d[1] * t,
-            camera.oeil[2] + d[2] * t,
-        ];
+        let ancre = [o[0] + d[0] * t, o[1] + d[1] * t, o[2] + d[2] * t];
         self.tirage = Some(Tirage {
             face,
             ancre,
@@ -1791,8 +2022,8 @@ impl Etat {
     /// d'un zéro, qui n'est pas une promesse faite ici.
     pub fn tirer(&mut self, camera: &tf_render::Camera, aspect: f32, ndc: [f32; 2]) -> bool {
         let Some(t) = &self.tirage else { return false };
-        let d = tf_render::viser::rayon_ecran(camera, ndc, aspect);
-        let Some(n) = glissement(t.ancre, t.face, camera.oeil, d) else {
+        let (o, d) = camera.rayon(ndc, aspect);
+        let Some(n) = glissement(t.ancre, t.face, o, d) else {
             return false;
         };
         let (face, depart) = (t.face, t.depart);
@@ -3120,6 +3351,7 @@ impl Etat {
                 }
             }
             Action::Case(i) => self.choisir_case(i),
+            Action::VueEnPlan => self.basculer_plan(),
             Action::Outil(o) => {
                 self.choisir_mode(Mode::Conception);
                 self.choisir_outil(o);

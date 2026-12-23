@@ -170,7 +170,22 @@ TYPÉS, posés sur des NIVEAUX. Dans l'ordre :
    hauteur où il montera. Chaque marche porte déjà la forme que le jeu lui
    recalculerait — un arêtier en marches extérieures, une noue en marches
    intérieures —, et le PACK refuse des « escaliers » qui n'en sont pas.
-7. **Les vues en plan** : une vue du dessus, orthographique, par niveau.
+7. **La vue en plan** — ✅ F5 (la touche qui change de vue dans le jeu), le
+   bouton plan du rail, ou Affichage › Vue en plan. Une projection
+   ORTHOGONALE vue de dessus, le nord en haut et l'est à droite, COUPÉE un
+   bloc et demi au-dessus du niveau : ce que la coupe tranche se remplit d'un
+   aplat hachuré (le poché d'un plan d'architecte) : un mur se lit par sa
+   coupe, ce qui est plus bas que la coupe se voit tel quel, et les toits
+   disparaissent. On y entre centré sur ce qu'on
+   regardait, au zoom qui montrait la même chose ; on en sort exactement où
+   l'on était : le plan a son propre cadrage. Les gestes de la caméra gardent
+   leur sens : molette roulée = zoomer VERS le curseur, enfoncée = pivoter le
+   plan, + Maj = glisser (le sol suit la main au pixel près), ZQSD/WASD =
+   glisser dans le sens de l'écran. Tout ce qui vise vise sous le curseur, et
+   jamais ce que la coupe a ôté : tracer un mur en plan est le geste de Revit.
+   Sans niveau, c'est une vue de dessus sans coupe, et elle le dit.
+   **Couper la vue 3D au niveau** (Affichage) applique la même coupe au vol :
+   regarder dans un bâtiment sans lui ôter son toit.
 
 ## 4. L'ordre proposé pour la suite
 
@@ -179,10 +194,10 @@ TYPÉS, posés sur des NIVEAUX. Dans l'ordre :
    (avec le tracé en rectangle)
 3. **Lasso et gizmo de déplacement** (Axiom).
 4. **Pinceaux de sculpture** avec aperçu local.
-5. **Toits, ouvertures, vues en plan** — ~~les ouvertures~~ ✅ (une porte
-   posée DANS un mur typé, qui le perce et le suit quand son type change) ;
-   ~~les toits~~ ✅ (deux pans, croupe, appentis, depuis une emprise) ; reste
-   la vue en plan.
+5. ~~**Toits, ouvertures, vues en plan**~~ ✅ — les ouvertures (une porte
+   posée DANS un mur typé, qui le perce et le suit quand son type change),
+   les toits (deux pans, croupe, appentis, depuis une emprise), la vue en
+   plan coupée au niveau.
 
 Les phases du rendu (`docs/ROADMAP.md`, phase 8) continuent à côté : elles ne
 touchent pas à la coque.

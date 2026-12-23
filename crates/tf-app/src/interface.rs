@@ -464,11 +464,30 @@ fn barre_d_etat(ui: &mut Ui, e: &mut Etat) {
         // La répartition de la caméra est FIXE, et écrite là où on la lit
         // sans chercher : la caméra a un bouton à elle, qu'aucun outil ne
         // prend.
-        ui.label(
-            RichText::new("· molette enfoncée : tourner · +Maj : panoramique · rouler : avancer")
+        if let Some(v) = &e.en_plan {
+            let coupe = match e.hauteur_de_coupe() {
+                Some(c) => format!("coupe y {c}"),
+                None => "sans coupe".into(),
+            };
+            pastille(
+                ui,
+                &p,
+                &format!("plan · {coupe} · {:.0} blocs de haut", 2.0 * v.demi),
+            );
+            ui.label(
+                RichText::new("· molette enfoncée : pivoter · +Maj : glisser · rouler : zoomer")
+                    .small()
+                    .color(p.texte_3),
+            );
+        } else {
+            ui.label(
+                RichText::new(
+                    "· molette enfoncée : tourner · +Maj : panoramique · rouler : avancer",
+                )
                 .small()
                 .color(p.texte_3),
-        );
+            );
+        }
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if e.occupe {
@@ -591,6 +610,22 @@ fn rail(ui: &mut Ui, e: &mut Etat) {
     });
     ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
         ui.spacing_mut().item_spacing.y = 6.0;
+        // La vue en plan passe par `agir`, comme F5 : un bouton qui
+        // basculerait à sa façon finirait par ne pas cadrer pareil.
+        if bouton_outil(
+            ui,
+            &p,
+            icone::BLUEPRINT,
+            e.en_plan.is_some(),
+            &aide_d_action(
+                "Vue en plan, coupée au niveau — ou retour au vol",
+                Action::VueEnPlan,
+            ),
+        )
+        .clicked()
+        {
+            e.agir(Action::VueEnPlan);
+        }
         if bouton_outil(
             ui,
             &p,
@@ -1314,6 +1349,33 @@ fn selection(ui: &mut Ui, e: &mut Etat) {
 /// menu « Affichage » : ce n'est le réglage d'aucun outil.
 fn affichage(ui: &mut Ui, e: &mut Etat) {
     let p = pal(ui);
+    etiquette(ui, &p, "Vue");
+    let mut en_plan = e.en_plan.is_some();
+    let r = ui.checkbox(&mut en_plan, "Vue en plan");
+    let r = match gestes::raccourci_de(Action::VueEnPlan) {
+        Some(k) => r.on_hover_text(format!("{} — {}", k.combinaison(), k.texte)),
+        None => r,
+    };
+    if r.changed() {
+        e.agir(Action::VueEnPlan);
+    }
+    // La coupe a besoin d'un NIVEAU : sans lui, rien ne dit où couper.
+    let niveau = e.plan.hauteur().is_some();
+    ui.add_enabled(
+        niveau && e.en_plan.is_none(),
+        egui::Checkbox::new(&mut e.coupe_3d, "Couper la vue 3D au niveau"),
+    );
+    let aide = if niveau {
+        match e.hauteur_de_coupe() {
+            Some(c) => format!("la coupe passe à y = {c}, un bloc et demi au-dessus du niveau"),
+            None => String::new(),
+        }
+    } else {
+        "pas de niveau : le plan est une vue de dessus, sans coupe".to_string()
+    };
+    ui.label(RichText::new(aide).small().color(p.texte_3));
+
+    ui.separator();
     etiquette(ui, &p, "Thème");
     for t in Theme::TOUS {
         ui.radio_value(&mut e.habit, t, t.nom());

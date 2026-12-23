@@ -76,6 +76,21 @@ pub const PENTE_MAX: f32 = std::f32::consts::FRAC_PI_2 - 0.0087;
 /// Une seule fois, ici : tout ce qui s'oriente s'en sert, et deux copies de la
 /// même trigonométrie finissent par diverger sur un signe — c'est arrivé
 /// quatre fois dans ce dépôt, sur les rotations de modèles.
+/// **La DROITE de l'écran, posée à l'horizontale** : le regard de cap
+/// `cap`, tourné d'un quart de tour dans le sens des aiguilles d'une montre
+/// vu d'en haut — regarder l'est met le SUD à droite.
+///
+/// Une fonction, parce que le pas de côté et le panoramique la prenaient
+/// chacun en recopie, et que la recopie était le côté GAUCHE : `D` faisait
+/// aller à gauche, et le panoramique tirait le monde à l'inverse de la main.
+/// Aucun test ne regardait le SENS d'un pas de côté, seulement qu'il restait
+/// horizontal. C'est `Camera::base` qui décide de l'image ; un test croise
+/// les deux.
+pub fn cote_droit(cap: f32) -> [f32; 3] {
+    let (s, c) = cap.sin_cos();
+    [-s, 0.0, c]
+}
+
 pub fn direction(cap: f32, pente: f32) -> [f32; 3] {
     let (sc, cc) = cap.sin_cos();
     let (sp, cp) = pente.sin_cos();
@@ -146,8 +161,7 @@ impl Vue {
     /// raison — un pas de côté en piqué ne doit pas plonger.
     pub fn deplacer(&mut self, avant: f32, droite: f32, haut: f32) {
         let d = direction(self.cap, self.pente);
-        let (sc, cc) = self.cap.sin_cos();
-        let cote = [sc, 0.0, -cc];
+        let cote = cote_droit(self.cap);
         for k in 0..3 {
             self.position[k] += d[k] * avant + cote[k] * droite;
         }
@@ -163,8 +177,7 @@ impl Vue {
     /// déjà le ciel.
     pub fn glisser(&mut self, droite: f32, haut: f32) {
         let d = direction(self.cap, self.pente);
-        let (sc, cc) = self.cap.sin_cos();
-        let cote = [sc, 0.0, -cc];
+        let cote = cote_droit(self.cap);
         let vrai_haut = [-d[0] * d[1], d[0] * d[0] + d[2] * d[2], -d[2] * d[1]];
         let n = (vrai_haut[0] * vrai_haut[0]
             + vrai_haut[1] * vrai_haut[1]

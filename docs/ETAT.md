@@ -21,7 +21,7 @@ n'y valent rien, **les comptes si**.
 
 | | |
 |---|---:|
-| Tests | **1481**, zéro échec |
+| Tests | **1506**, zéro échec |
 | `cargo clippy --all-targets` | propre |
 | Crates finis | tf-nbt · tf-anvil · tf-world · tf-blocks · tf-ops · tf-formats · tf-mesh · tf-assets · tf-render |
 | Crates commencés | **tf-app** — la coque : fenêtre `winit`, interface `egui`, et le même rendu hors écran |
@@ -41,7 +41,7 @@ n'y valent rien, **les comptes si**.
 cargo test --workspace
 ```
 
-1481 tests, répartis par ce qu’ils PROUVENT :
+1506 tests, répartis par ce qu’ils PROUVENT :
 
 | Famille | Tests | Ce qu'elle tient |
 |---|---:|---|
@@ -90,9 +90,10 @@ cargo test --workspace
 | `tf-mesh` fluides | 14 | la passe de FLUIDES contre une référence INDÉPENDANTE qui transcrit le code du jeu case par case, croisées sur soixante mondes (252 616 faces) ; et à la main : 227/255 au milieu d'un lac, 174 pour une source seule, un côté de colonne pleine fusionné, l'angle du courant, le voile contre le verre, un bloc inondé qui fusionne avec l'eau, la lave sans biome, la frontière de biome qui coupe l'eau et pas la lave, un dessus caché sous la pierre seulement à 255 |
 | `tf-render` orientation | 2 | **au pixel**, par les deux passes : une tuile à QUATRE quadrants, et chaque point de chaque face comparé à la règle du jeu — dix variantes, avec et sans `uvlock` ; 1 920 points. C'est ce test qui a trouvé le quart de face jamais dessiné |
 | `tf-render` rendu | 31 | **au pixel** : ombrage, teinte, dalle, alignement WGSL ; qu'une arène à TROUS dessine au pixel près l'image d'une arène neuve, vue des deux côtés ; qu'une scène SYNCHRONISÉE dessine ce que dessine une scène neuve à travers croissance, départs, marge et rechargement, qu'elle ne montre jamais ce qu'elle n'a pas reçu, et qu'elle n'envoie que ce qui a changé (compté à l'octet) ; que la teinte de biome atteint AUSSI les blocs-modèles ; que le quadrillage est dans la MÊME unité que la géométrie ; qu'une DEMI-teinte ne se délave pas — les primaires saturées sont des points fixes de la conversion sRGB et ne prouvaient rien ; et qu'une arête qui passe DERRIÈRE la caméra reste une ligne, ni aplat ni rien, même derrière une arête que la découpe retire — et qu'un calque tout entier hors du champ ne coûte pas d'appel |
-| `tf-render` fluides | 8 | **au pixel** : vingt octets par face, des champs empaquetés qui ne se marchent pas dessus ; qu'un côté monte du côté de sa PREMIÈRE hauteur, sur ±Z comme sur ±X où ses rangées sont le premier axe du plan ; qu'un dessus monte chacun de ses quatre coins ; que l'eau laisse voir ce qu'elle recouvre et la lave non ; que l'eau n'écrit pas la profondeur ; et qu'une scène SUIVIE montre les fluides d'une scène neuve, à l'arrivée, au départ d'une section, et pour une scène neuve qui rattrape une arène déjà synchronisée |
+| `tf-render` fluides | 9 | **au pixel** : vingt octets par face, des champs empaquetés qui ne se marchent pas dessus ; qu'un côté monte du côté de sa PREMIÈRE hauteur, sur ±Z comme sur ±X où ses rangées sont le premier axe du plan ; qu'un dessus monte chacun de ses quatre coins ; que l'eau laisse voir ce qu'elle recouvre et la lave non ; que l'eau n'écrit pas la profondeur ; et qu'une scène SUIVIE montre les fluides d'une scène neuve, à l'arrivée, au départ d'une section, et pour une scène neuve qui rattrape une arène déjà synchronisée ; et que la coupe d'une vue retire l'eau comme la lave, sans aplat : une eau tranchée n'est pas un mur |
 | `tf-render` champ | 7 | la découpe des lignes au champ de la caméra : sur 2 000 segments tirés d'une graine, tout ce qui reste est DANS le champ et tout ce qui était visible est RESTÉ ; un segment qui traverse l'œil commence au plan proche, un segment qui file au loin s'arrête au plan lointain, un segment qui sort par le côté s'arrête au bord |
-| `tf-render` controles | 12 | le pilotage : le JOUEUR est le point fixe, et les bornes qui évitent une vue dégénérée |
+| `tf-render` controles | 13 | le pilotage : le JOUEUR est le point fixe, et les bornes qui évitent une vue dégénérée ; et qu'un pas à droite et le panoramique vont à la droite de l'IMAGE — croisés à la base de la caméra sous quatre caps et quatre pentes : le pas de côté allait à gauche depuis le début |
+| `tf-render` plan | 7 | **au pixel**, la vue en PLAN : en orthogonale ce qui est haut n'est pas plus gros (le témoin en perspective, si) ; la coupe retire le dessus et remplit d'un aplat EXACTEMENT les pixels de ce qu'elle tranche — en perspective aussi ; un bloc-modèle tranché se remplit, un bloc PLAT jamais ; un clic en plan vise ce que l'image montre ; et sans GPU, qu'un point du rayon d'un pixel retombe sur ce pixel par la matrice — perspective, plan, plan tourné, trois formats —, plans proche et lointain en 0 et 1, y compris un plan proche AU-DESSUS de l'œil |
 | `tf-render` viser | 24 | quel bloc et quelle FACE sous le curseur ; que poser et casser ne visent pas la même case ; que les DEUX tables de directions disent la même chose ; le GESTE SketchUp complet, de bout en bout ; et que le rayon lancé vers un pixel passe par ce que la PROJECTION du shader y dessine — trois formats d'écran, loin du centre — et que le pixel où un bloc est dessiné, compté depuis le haut comme une souris, désigne ce bloc-là et pas celui du milieu ; et le PLAN de référence, touché comme le dessus d'un sol — d'en dessous comme un plafond —, seulement devant l'œil et à portée |
 | `tf-world` decoupe | 17 | les cellules de chunk et de `.mca` ; que `//chunk` ÉTEND sans rétrécir ; et qu'il ne suffit PAS à l'étage palette sans la hauteur |
 | `tf-world` selection | 24 | deux coins, `//expand` qui ne se retourne pas, la face qu'on attrape, le VERROU que la pose impose, et le POUSSER-TIRER : combien de blocs un rayon désigne le long d'un axe, et la TRANCHE que le geste écrit |
@@ -110,6 +111,7 @@ cargo test --workspace
 | `tf-app` regles | 6 | qu'une rotation lancée DEPUIS LA COQUE tourne aussi les états — un pack écrit à la volée, des règles dérivées de lui, le fil moteur, la copie de travail relue ; que sans règles la case bouge, l'orientation non, et que la réponse le DIT ; qu'un bloc que le pack ne sait pas tourner se signale autrement ; qu'un `//set` n'attend pas une dérivation en cours quand une rotation, si ; et qu'une dérivation MORTE vaut « aucune règle » au lieu d'un moteur qui attend pour toujours — chaque scénario dans un fil témoin à attente bornée |
 | `tf-app` nuancier | 9 | le SÉLECTEUR DE BLOCS : le visé, puis les récents, puis le monde — pas le pack entier — quand rien n'est tapé ; la correspondance classe avant l'origine, et chaque mot d'une recherche compte ; les états que le JEU a écrits passent avant le nom nu ; la syntaxe du jeu tapée à la main trouve ses états ; un ordre TOTAL, le même quel que soit l'ordre d'entrée ; des récents canoniques, sans air ni doublon, bornés, qui survivent au fichier ; et un bloc inconnu du pack ET du monde qui se signale |
 | `tf-app` gestes | 26 | les GESTES purs, sans état ni écran : combiner deux sélections fait ce que dit le mode case par case, et retirer l'emporte sur ajouter ; une sélection vidée n'en est plus une ; une boîte ne se matérialise en cases que sous le plafond ; l'aperçu d'un trait ne se refait que quand il grandit ; un segment se couche sur l'axe en deçà de 22,5° et une longueur tapée compte les deux bouts ; un clic sur le dernier point ferme la dalle sur le premier ; les niveaux s'ajoutent un étage au-dessus du plus haut, le dernier reste et l'actif suit les retraits ; la barre porte neuf blocs lisibles sous un nom court qui garde ce qui les distingue ; une saisie de longueur se tape chiffre par chiffre sans dépasser le plafond ; et UNE table de raccourcis : aucune touche ne sert deux fois, chaque action a la sienne, un modificateur absent compte, et seuls annuler, refaire et retirer un point se rejouent touche tenue ; un rectangle se parcourt en TOURNANT, jamais en croix, et aplati il devient segment puis point ; un coin tapé compte les deux bouts et part du côté de la souris ; une saisie porte une ou deux dimensions (« 5,3 »), et le plafond vaut pour chacune ; et aucune lettre de VOL (ZQSD, WASD) n'est un raccourci sans Ctrl — une touche prise par un raccourci ne vole plus |
+| `tf-app` plan | 16 | la vue en PLAN dans l'état : F5 y entre et en ressort sans toucher au vol, et changer de monde en sort ; sans niveau elle se centre sous l'œil et ne coupe rien ; sa caméra regarde d'en haut, le nord en haut, coupée au niveau, son plan proche au-dessus de tout ce qui se construit ; la coupe 3D ne vaut que cochée ; zoomer garde le point sous le curseur, glisser suit la main au pixel près, pivoter ne tourne que le cap ; les axes de l'état sont ceux de l'IMAGE ; un clic vise SOUS la coupe (le témoin sans coupe touche le toit), sans coupe la visée descend jusqu'au sol, et attraper une face part du PIXEL ; le zoom d'entrée est borné |
 | `tf-app` outils | 78 | ce que l'ÉTAT fait des gestes : une forme qui remplit sa boîte redevient une boîte, un coin repart d'une boîte, une boîte trop grande refuse de se combiner et le DIT — sans que le compte écrase le refus, à la baguette comme au pinceau ; la baguette part du bloc visé, jamais du plan, et dit ce qu'elle a fait et le total ; les cases vont aux opérations qui prennent une forme, et la hauteur du monde suit sa version ; un trait de sélection se combine au lâcher, un trait de peinture part en UNE opération et ne commence pas sur le plan, Échap l'abandonne ; un outil de tracé allume le plan, un mur monte depuis lui et une dalle pend dessous en se fermant sur son premier point, au plafond comme au fond du monde ; un tracé refusé garde ses points ; une longueur se tape pendant le tracé, nulle ou d'un bloc elle ne pose rien, Retour efface la saisie puis les points, Ctrl et un chiffre n'en tapent pas, Entrée finit ; Échap abandonne d'abord et quitte ensuite ; un niveau porte le plan ; la case active retient le bloc en main ; et l'historique ne se recopie qu'à version neuve ; et le TYPE en main : le premier tracé d'un modèle le crée et la publication lui donne son numéro, un nom pris part sous un nom libre, un modèle que le monde a déjà est retrouvé ; des modifications en attente refusent le tracé — un nom seul non —, « Annuler » les jette, « Dupliquer » fait un type neuf ; le document qui change sous le type fait suivre les champs, sauf modifications en attente, et ne réécrit pas sous les doigts ce qui ne change pas ; un document illisible refuse le tracé ; un type employé ne se supprime pas ; l'élément visé se retire et donne son type, l'outil suivant sa catégorie ; un autre monde oublie les numéros mais garde les champs ; et un cadre décoché garde son bloc ; et le RECTANGLE : le second coin pose un mur FERMÉ, sans que le coin se couche sur l'axe ; aplati, il part ouvert ; « 5,3 » puis Entrée pose une pièce de cinq sur trois depuis le premier coin, vers la souris ; une virgule hors rectangle ne sépare rien et le dit ; un rectangle refusé garde son premier coin ; la bascule refuse de jeter une polyligne commencée ; une lettre prend l'outil ET passe dans son mode, et changer d'outil abandonne le tracé ; et les OUVERTURES et les TOITS : une porte se pose centrée sur la case visée, le pack refuse une porte qui n'en est pas une et coche « relier » pour une vitre, et le type en main suit le document ; un toit pose ses marches sur le plan et son débord dessous, son sens suit l'emprise — le faîtage dans la longueur — sauf choix, des « escaliers » que le pack ne connaît pas à cinq formes sont refusés en gardant le premier coin, ses pignons décochés gardent leur bloc ; un autre monde oublie les numéros de TOUS les types en main ; et le FILAIRE du toit, debout pendant le tracé, monte exactement à la hauteur du rendu du moteur, son emprise se montre fermée, et le bord haut d'un appentis est à l'opposé de son bas |
 | `tf-ops` executer | 13 | la boucle complète depuis un NOM : chaque opération du catalogue s'exécute vraiment, la source reste intacte, annuler rend le monde d'avant OCTET pour octet — et un `//move` qui se chevauche s'annule dans le bon ORDRE ; et peindre ne touche que ce qui est BÂTI — une poche d'air reste de l'air, tout le reste prend le bloc, case par case contre la lecture d'avant |
 | `tf-ops` catalogue | 23 | que la description et l'opération ne peuvent pas diverger : chaque descripteur se construit, construit CE qu'il nomme, et passe par un normaliseur idempotent que personne ne peut sauter ; et qu'un bloc TAPÉ — `stone`, `Minecraft:Stone`, `oak_stairs[half=top,facing=east]` — arrive au moteur sous la clé que le décodeur rend pour le même bloc, pour CHAQUE paramètre de bloc du catalogue et chaque entrée de mélange, qu'un bloc illisible est refusé en nommant l'opération et le paramètre, et qu'un mélange tapé ne se coupe pas entre crochets |
@@ -1598,6 +1600,86 @@ son EMPRISE, la hauteur de son plan et son sens.
   (une écriture par coin, piège des règles de rotation) : leur donner
   `outer_right` écrirait un état qui n'existe pas. La fiche refuse en le
   disant, et sans pack elle ne prétend rien savoir.
+
+### La vue en plan : orthogonale, coupée au niveau, et l'aplat de ce qu'elle tranche
+
+```bash
+cargo test -p tf-render --test plan
+cargo test -p tf-app --test plan
+cargo run --release -p tf-app -- <assets> --monde <save> --mode conception --vue plan --capture plan.png
+cargo run --release -p tf-app -- <assets> --monde <save> --vue coupe --capture coupe.png
+```
+
+F5 — la touche qui change de vue dans le jeu —, le bouton plan au pied du
+rail, ou Affichage › Vue en plan. Un second F5 rend le vol tel qu'on l'avait
+laissé : le plan a son propre cadrage (`VuePlan` : un centre, une
+demi-hauteur, un cap), et le vol n'est pas touché pendant qu'on y est.
+
+- **Une projection ORTHOGONALE, à la verticale, le nord en haut.** Ce qui est
+  haut n'y est pas plus gros — mesuré au pixel : un bloc à sept de haut et un
+  bloc au sol couvrent chacun 256 pixels, quand le même œil en perspective
+  leur en donne 120 contre 49. La caméra porte trois champs de plus — `haut`,
+  `ortho`, `coupe`, le reste par `Camera::default` — et UNE base
+  (`Camera::base`) sert à la matrice comme au rayon d'un pixel
+  (`Camera::rayon`). En orthogonale le rayon part DU PIXEL, parallèle au
+  regard : parti de l'œil, il passerait au centre de l'image quel que soit le
+  pixel cliqué. Un test sans GPU prend un point sur le rayon de quatre
+  pixels, le projette par la matrice et exige qu'il retombe sur son pixel —
+  en perspective, en plan, en plan tourné, sous trois formats d'image : une
+  jonction se croise, elle ne se relit pas.
+- **Coupée un bloc et demi au-dessus du niveau**, là où un plan d'architecte
+  coupe : à travers les murs, sous les toits. Le shader jette ce qui dépasse
+  et remplit d'un aplat hachuré — le POCHÉ — tout fragment vu DE DOS. La
+  surface du mailleur est fermée : sans coupe, une face de dos ne gagne
+  jamais le test de profondeur, donc elle ne se voit que là où la coupe a
+  OUVERT un solide. Pas un octet de plus dans le maillage, pas de couvercle à
+  calculer, pas de seconde passe. Vu d'en haut, les faces latérales sont de
+  chant : l'aplat vient du DESSOUS — le fond du solide, le plafond d'une cave.
+  Mesuré sur un pilier coupé : l'aplat couvre exactement les seize pixels de
+  sa case, et pas un de plus.
+- **Un bloc-modèle se coupe pareil** — une dalle à cheval sur la coupe se
+  remplit —, mais pas un bloc PLAT, rail ou tapis : il n'a pas d'intérieur,
+  et la face qu'on voit de dos est celle qu'on voit de face. Le shader des
+  modèles le sait par un bit de la face, et un test exige qu'un plat soit
+  dessiné sans un pixel d'aplat. Les fluides se coupent sans poché — une eau
+  tranchée n'est pas un mur. Les LIGNES ne se coupent jamais : un contour de
+  sélection plus haut que la coupe reste à l'écran, et c'est pour lui que le
+  plan proche de la vue en plan est au-dessus du monde et pas à l'œil.
+- **On y entre centré sur ce qu'on regardait**, au zoom qui montrait la même
+  chose — la distance au point visé fois la tangente du demi-champ, bornée
+  de 4 à 2 048 blocs. Changer de monde en sort : le plan regardait les
+  coordonnées de l'ancien.
+- **Les gestes gardent leur sens.** Molette roulée = zoomer VERS le curseur
+  (le point sous la souris ne bouge pas), enfoncée = pivoter le plan, + Maj
+  = glisser — le sol suit la main au pixel près —, ZQSD/WASD glissent dans le
+  sens de l'écran. Un test croise les axes de l'état (`VuePlan::axes`) avec
+  la base de la caméra, par le rayon qui touche le sol : ce que l'état
+  appelle « en haut » est en haut de l'image.
+- **Viser vise sous la coupe.** `relever_vise` ignore ce que la coupe a ôté —
+  un toit au-dessus du curseur ne cache plus le sol qu'on voit — et porte
+  jusqu'au fond du monde : la portée du vol, 64 blocs, ne descendrait pas de
+  l'œil au sol. Tracer un mur en plan est donc le geste de Revit, inférence
+  comprise. Le contre-témoin est dans le test : sans coupe, le même clic
+  touche le toit.
+- **Sans niveau**, c'est une vue de dessus sans coupe, centrée sous l'œil, et
+  le message le dit. **Couper la vue 3D au niveau** (Affichage) applique la
+  même coupe au vol : regarder dans un bâtiment sans lui ôter son toit.
+- **Un défaut ancien, sorti en écrivant ces tests** : le pas de côté du vol
+  était le côté GAUCHE depuis le début. `D` faisait aller à gauche, et le
+  panoramique tirait le monde à l'inverse de la main ; aucun test ne
+  regardait le SENS d'un pas de côté, seulement qu'il restait horizontal.
+  C'est « le panoramique suit la main dans les deux vues » qui l'a attrapé.
+  `cote_droit` (`controles.rs`) est la seule définition, et un test la croise
+  à la base de la caméra — ce que l'écran montre — sous quatre caps et quatre
+  pentes.
+- **Quarante-six mutations, toutes tuées** : la projection (aspect oublié,
+  profondeur inversée), l'œil orthogonal tourné vers la scène, le rayon à
+  rebours ou aux axes échangés, chaque ligne des trois shaders (coupe
+  inversée, jamais active, poché absent, normales inversées, le `w` de l'œil
+  ignoré, le bit du plat), et dans l'état le zoom vers le centre, le
+  panoramique à rebours dans chaque vue, le cap du vol au lieu du nord, le
+  plan proche à l'œil, la visée qui voit à travers la coupe ou part de l'œil,
+  le plan qui survit au changement de monde.
 
 ---
 

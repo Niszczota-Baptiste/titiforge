@@ -166,6 +166,7 @@ fn camera_pour(face: Face) -> Camera {
         fov: 0.9,
         proche: 0.05,
         loin: 100.0,
+        ..Default::default()
     }
 }
 

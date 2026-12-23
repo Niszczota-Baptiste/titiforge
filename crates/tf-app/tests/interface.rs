@@ -548,6 +548,7 @@ fn l_inspecteur_dit_la_hauteur_du_plan_vu_d_en_dessous() {
         fov: 1.0,
         proche: 0.1,
         loin: 1000.0,
+        ..Default::default()
     };
     e.relever_vise(&d_en_dessous, 1.0, Some([0.0, 0.0]), 256.0, &|_| false);
     assert!(e.vise.sur_le_plan);

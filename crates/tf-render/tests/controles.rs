@@ -13,6 +13,9 @@ const MODELE: Camera = Camera {
     fov: 1.0,
     proche: 0.1,
     loin: 1000.0,
+    haut: [0.0, 1.0, 0.0],
+    ortho: None,
+    coupe: None,
 };
 
 fn proche(a: [f32; 3], b: [f32; 3], eps: f32) -> bool {
@@ -188,6 +191,52 @@ fn le_pas_de_cote_reste_horizontal() {
         "un pas de côté ne change pas l'altitude : {:?}",
         v.position
     );
+}
+
+/// **Un pas à droite va à la droite de l'IMAGE**, et le panoramique aussi —
+/// croisé à la base de la caméra, qui est ce que l'écran montre. Le pas de
+/// côté était le côté GAUCHE depuis le début : `D` faisait aller à gauche,
+/// et seule son altitude était vérifiée.
+#[test]
+fn un_pas_a_droite_va_a_droite_de_l_image() {
+    for (cap, pente) in [(0.0, 0.0), (1.0, -0.6), (2.5, 0.4), (-2.0, 1.2)] {
+        let v = Vue::nouvelle([1.0, 2.0, 3.0], cap, pente);
+        let (_, droite, haut) = v.camera(&MODELE).base();
+        let mut d = v;
+        d.deplacer(0.0, 1.0, 0.0);
+        let pas = [
+            d.position[0] - v.position[0],
+            d.position[1] - v.position[1],
+            d.position[2] - v.position[2],
+        ];
+        // Horizontal : la droite de l'image, privée de sa composante
+        // verticale, puis normalisée.
+        let n = (droite[0] * droite[0] + droite[2] * droite[2]).sqrt();
+        let attendu = [droite[0] / n, 0.0, droite[2] / n];
+        assert!(
+            proche(pas, attendu, 1e-5),
+            "cap {cap}, pente {pente} : un pas à droite donne {pas:?}, l'image met la droite en {attendu:?}"
+        );
+        let mut g = v;
+        g.glisser(1.0, 0.0);
+        let glisse = [
+            g.position[0] - v.position[0],
+            g.position[1] - v.position[1],
+            g.position[2] - v.position[2],
+        ];
+        assert!(proche(glisse, attendu, 1e-5), "le panoramique, même sens");
+        let mut h = v;
+        h.glisser(0.0, 1.0);
+        let monte = [
+            h.position[0] - v.position[0],
+            h.position[1] - v.position[1],
+            h.position[2] - v.position[2],
+        ];
+        assert!(
+            proche(monte, haut, 1e-4),
+            "le haut du panoramique est celui de l'image"
+        );
+    }
 }
 
 /// **Le panoramique suit l'ÉCRAN, pas le monde.**

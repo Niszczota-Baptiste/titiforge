@@ -604,6 +604,8 @@ pub enum Touche {
     Retour,
     Suppr,
     Echap,
+    /// Une touche de FONCTION, F1 à F12 : F5 est la vue du jeu.
+    Fonction(u8),
 }
 
 impl Touche {
@@ -616,6 +618,7 @@ impl Touche {
             Touche::Retour => "Retour arrière".into(),
             Touche::Suppr => "Suppr".into(),
             Touche::Echap => "Échap".into(),
+            Touche::Fonction(n) => format!("F{n}"),
         }
     }
 }
@@ -647,6 +650,9 @@ pub enum Action {
     Selection(OutilSelection),
     /// Tracer par points ou par rectangle.
     BasculerTrace,
+    /// **Entrer dans la vue en plan, ou en sortir** — F5, la touche qui
+    /// change de vue dans le jeu.
+    VueEnPlan,
 }
 
 impl Action {
@@ -700,7 +706,7 @@ const fn r(touche: Touche, ctrl: bool, action: Action, texte: &'static str) -> R
 /// les deux claviers à la fois — un test le vérifie. Les lettres d'outils
 /// suivent SketchUp quand elles le peuvent (P pousser-tirer, E effacer,
 /// G composant, R rectangle), et le reste s'en déduit du nom.
-pub const RACCOURCIS: [Raccourci; 32] = [
+pub const RACCOURCIS: [Raccourci; 33] = [
     r(
         Touche::Lettre('f'),
         true,
@@ -877,6 +883,12 @@ pub const RACCOURCIS: [Raccourci; 32] = [
         false,
         Action::Case(8),
         "Case 9 de la barre",
+    ),
+    r(
+        Touche::Fonction(5),
+        false,
+        Action::VueEnPlan,
+        "Vue en plan, coupée au niveau — ou retour au vol",
     ),
 ];
 

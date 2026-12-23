@@ -1322,6 +1322,7 @@ fn une_arete_qui_passe_derriere_la_camera_reste_une_ligne() {
             fov: 50f32.to_radians(),
             proche: 0.1,
             loin: 16.0 * 512.0 + 512.0,
+            ..Default::default()
         };
         let image = rendre_lignes_vues_de(&app, &l, &camera, cote);
         let n = pixels_de(&image, ROUGE, 12);

@@ -111,6 +111,7 @@ fn camera(oeil: [f32; 3], cible: [f32; 3]) -> Camera {
         fov: 0.9,
         proche: 0.05,
         loin: 100.0,
+        ..Default::default()
     }
 }
 
@@ -311,6 +312,16 @@ fn section(y: i8, f: impl Fn(i32, i32, i32) -> StateId) -> Section {
 /// fond — maillés par les TROIS passes et rendus vus d'en haut. Le fond est
 /// de la couleur `sol`.
 fn bassin(app: &Appareil, fluide: StateId, sol: [u8; 4]) -> (Vec<u8>, tf_render::Compte) {
+    bassin_vu(app, fluide, sol, &camera([8.0, 14.0, 7.0], [8.0, 4.0, 8.0]))
+}
+
+/// Le même bassin, vu d'une caméra donnée.
+fn bassin_vu(
+    app: &Appareil,
+    fluide: StateId,
+    sol: [u8; 4],
+    cam: &Camera,
+) -> (Vec<u8>, tf_render::Compte) {
     let t = table();
     let mut g = Grille::new();
     g.poser(
@@ -334,10 +345,38 @@ fn bassin(app: &Appareil, fluide: StateId, sol: [u8; 4]) -> (Vec<u8>, tf_render:
     });
     let a = atlas(app, &[sol, [150, 150, 150, 180], [230, 110, 30, 255]]);
     let s = Scene::pour(app, &arene, &AreneModeles::default(), &fluides, &a, FORMAT);
-    s.rendre(
-        &Cible::nouvelle(app, COTE, COTE),
-        &camera([8.0, 14.0, 7.0], [8.0, 4.0, 8.0]),
-    )
+    s.rendre(&Cible::nouvelle(app, COTE, COTE), cam)
+}
+
+/// **La coupe retire aussi les fluides** — sans poché : une eau tranchée
+/// n'est pas un mur, et sa surface n'est pas fermée. Coupée sous sa surface,
+/// la nappe disparaît et le fond se voit comme à sec ; la lave aussi, par
+/// l'autre passe.
+#[test]
+fn la_coupe_retire_les_fluides() {
+    let Some(app) = app() else { return };
+    let rouge = [200, 30, 30, 255];
+    let cam = camera([8.0, 14.0, 7.0], [8.0, 4.0, 8.0]);
+    let coupee = Camera {
+        coupe: Some(4.5),
+        ..cam
+    };
+    let centre = (COTE / 2, COTE / 2);
+    let (sec, _) = bassin_vu(&app, AIR, rouge, &coupee);
+    for fluide in [EAU, LAVE] {
+        let (entier, _) = bassin_vu(&app, fluide, rouge, &cam);
+        let (coupe, _) = bassin_vu(&app, fluide, rouge, &coupee);
+        assert_ne!(
+            pixel(&entier, centre),
+            pixel(&sec, centre),
+            "témoin : le fluide {fluide} se voit"
+        );
+        assert_eq!(
+            pixel(&coupe, centre),
+            pixel(&sec, centre),
+            "coupé sous sa surface, le fluide {fluide} disparaît"
+        );
+    }
 }
 
 #[test]

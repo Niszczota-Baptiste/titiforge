@@ -50,6 +50,9 @@ fn main() {
     // qui décide et non la mémoire. `--zone` reste ce qu'on montre à
     // l'ouverture ; le rayon, ce que la caméra fait venir ensuite.
     let mut rayon = 8u32;
+    // La VUE de la capture : le vol (défaut), le plan (`--vue plan`), ou le
+    // vol coupé au niveau (`--vue coupe`).
+    let mut vue = VueDeCapture::Vol;
     while let Some(o) = args.next() {
         match o.as_str() {
             "--monde" => monde = args.next(),
@@ -62,6 +65,18 @@ fn main() {
                 }
             }
             "--capture" => capture = args.next(),
+            "--vue" => {
+                let v = args.next().unwrap_or_default();
+                vue = match v.as_str() {
+                    "plan" => VueDeCapture::Plan,
+                    "coupe" => VueDeCapture::Coupe,
+                    "vol" | "3d" => VueDeCapture::Vol,
+                    _ => {
+                        eprintln!("vue inconnue : « {v} » — « vol », « plan » ou « coupe »");
+                        VueDeCapture::Vol
+                    }
+                };
+            }
             // Le thème de l'interface : « graphite » (Apple, par défaut) ou
             // « nuit » (le site). Un mot inconnu se DIT et garde le défaut.
             "--theme" => {
@@ -286,6 +301,7 @@ fn main() {
                     curseur,
                     niveau,
                     theme,
+                    vue,
                 },
             )
         }
@@ -349,6 +365,16 @@ struct AMontrer {
     niveau: Option<tf_world::niveau::Niveau>,
     /// Le thème de l'interface.
     theme: tf_app::habit::Theme,
+    /// Le vol, le plan, ou le vol coupé au niveau.
+    vue: VueDeCapture,
+}
+
+/// Ce que la capture regarde.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum VueDeCapture {
+    Vol,
+    Plan,
+    Coupe,
 }
 
 /// Le presse-papiers qu'un fichier donnerait — lu par le MÊME lecteur que le
@@ -397,6 +423,7 @@ fn capturer(
         curseur,
         niveau,
         theme,
+        vue,
     } = montrer;
     let app = match Appareil::ouvrir() {
         Ok(a) => a,
@@ -499,7 +526,14 @@ fn capturer(
         tf_render::scene::FORMAT,
     );
 
-    let camera = etat.vue.camera(&modele_camera(m));
+    // Le plan se cadre sur ce que le VOL regardait, comme F5 dans la
+    // fenêtre : c'est la même fonction, pas une copie.
+    match vue {
+        VueDeCapture::Vol => {}
+        VueDeCapture::Plan => etat.basculer_plan(),
+        VueDeCapture::Coupe => etat.coupe_3d = true,
+    }
+    let camera = etat.camera(&modele_camera(m));
     let ndc = curseur.map_or([0.0, 0.0], |p| tf_render::ndc_du_pixel(p, [larg, haut]));
     etat.relever_vise(&camera, aspect, Some(ndc), 256.0, &m.solide());
     etat.nommer_vise(|c| m.etat_en(c.x, c.y, c.z));
@@ -550,6 +584,7 @@ fn modele_camera(m: &scene::Monde) -> tf_render::Camera {
         fov: 50f32.to_radians(),
         proche: 0.1,
         loin: d * 16.0 + 512.0,
+        ..Default::default()
     }
 }
 

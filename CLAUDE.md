@@ -209,7 +209,7 @@ contre 11 718 ms pour le moteur JS. Voir `docs/RESULTATS.md`.
 ## Commandes
 
 ```bash
-cargo test            # tous les crates (1481 tests aujourd’hui)
+cargo test            # tous les crates (1506 tests aujourd’hui)
 cargo clippy --all-targets
 cargo fmt
 
@@ -432,6 +432,10 @@ crates/
                viser ✅ : quel bloc, quelle FACE sous le curseur
                quadrillage ✅ : un calque de lignes, chunks et .mca,
                DÉCOUPÉ au champ de la caméra avant de partir au GPU
+               projection ORTHOGONALE et COUPE ✅ : ce que la coupe
+               tranche se remplit d'un aplat hachuré (les faces vues de
+               DOS), sans un octet de plus dans le maillage ; une base
+               (`Camera::base`) pour la matrice et le rayon d'un pixel
   tf-app/      coque winit + egui ✅ (fenêtre, vol, visée, sélection,
                accrochage, quadrillage) · formulaires ENGENDRÉS depuis les
                descripteurs ✅ · FIL MOTEUR ✅ (l'interface ne bloque jamais)
@@ -510,6 +514,12 @@ crates/
                  choisit forme, escaliers, faîtage, pignons, débord et sens ;
                  le FILAIRE montre le toit debout pendant le tracé, et le
                  pack dit ce qui est un escalier à cinq formes
+               · VUE EN PLAN ✅ (F5) : orthogonale, nord en haut, COUPÉE un
+                 bloc et demi au-dessus du niveau ; on y entre sur ce qu'on
+                 regardait, on en sort où l'on était ; les gestes gardent
+                 leur sens (rouler = zoomer vers le curseur, molette
+                 enfoncée = pivoter, + Maj = glisser), et viser vise SOUS
+                 la coupe. La même coupe s'applique au vol sur demande
                Elle sait se dessiner dans une TEXTURE (`--capture`) : ce
                n'est pas un mode dégradé, c'est ce qui la rend vérifiable
   tf-bench/    criterion + générateurs de fixtures  ✅ phase 0
@@ -565,6 +575,8 @@ couvriront le même terrain.
 | Une règle de TEXTURE (uv par défaut, sens d'une face, `uvlock`) | `tf-assets/src/uv.rs`, dans l'ordre du jeu — jamais une correction dans un shader. Ses propriétés dans `tf-assets/tests/uv.rs` (ce que la règle doit VOULOIR DIRE : projection, texture qui suit la géométrie, alignement sur le monde), et la jonction au pixel dans `tf-render/tests/orientation.rs`. Le rendu ne reçoit que les uv de deux coins et l'échange des axes |
 | Un statut de génération INACHEVÉE (une version du jeu en ajoute une étape) | `STATUTS_INCOMPLETS` (`tf-anvil/src/chunk.rs`) — et rien ailleurs : l'affichage, l'écriture, la copie, la garde du `//move` et les entités le lisent tous par `ChunkScan::incomplet`. Une fixture de chunk inachevé : `tf_bench::avec_statut` |
 | Un monde où l'on peut CRÉER des chunks (un autre préréglage vide, une autre dimension, un format d'avant 1.18) | `Niveau::monde_vide` (`tf-world/src/niveau.rs`) décide si le monde est vide, `Staging::monde_vide` pour quelle dimension, et `peut_creer` (`tf-ops/src/edition.rs`) est la SEULE règle que les opérations consultent — garde du `//move` comprise. Le chunk vient de `tf_anvil::chunk_vide`, relu par le décodeur gelé. Jamais un chunk créé ailleurs : dans un monde qui a du terrain, un chunk vide est un puits jusqu'au fond du monde |
+| Une VUE de plus (une élévation, une coupe verticale) | `Etat::camera` (`tf-app/src/etat.rs`), la SEULE qui fabrique la caméra : fenêtre, capture et visée la lisent, donc une vue neuve vise juste sans rien d'autre. Un rayon de pixel passe par `Camera::rayon`, jamais par l'œil — en orthogonale il ne part pas de l'œil |
+| Un geste qui DÉPLACE la vue (clavier, souris) | `Etat::voler`, `glisser_vue`, `tourner_vue`, `molette` — chacun a son bras pour le vol et pour le plan, et la coque ne fait que les appeler. Son SENS se croise à la base de la caméra (`tests/plan.rs`, `tf-render/tests/controles.rs`), jamais à une constante |
 | Ce que vise un rayon qui ne touche AUCUN bloc | `PlanDeReference` (`tf-app/src/etat.rs`) et `viser_plan` (`tf-render/src/viser.rs`). Un REPLI : un bloc gagne toujours. La touche a la forme d'une touche de bloc (`case`, `avant`, `face`), donc tout ce qui vise s'en sert sans le savoir ; ce qui ne doit pas agir sur le plan (casser, nommer) lit `SousLeCurseur::sur_le_plan` |
 | Un bloc plein d'eau SANS propriété qui le dise | `TOUJOURS_INONDES` (`tf-assets/src/fluides.rs`). Un bloc qui porte `waterlogged` — `minefield:*` compris — n'a rien à y faire : l'état le dit |
 | Une chose que la surface d'un fluide LIT (une case de plus, un voisin de plus) | d'abord la référence indépendante (`tf-mesh/tests/fluides.rs`, qui transcrit le jeu), puis la passe (`fluides.rs`) : c'est leur croisement qui tranche. Si elle lit à plus d'UN bloc, `voisines_fluides` (`chantier.rs`) doit s'élargir d'autant — les deux tests de remaillage avec de l'eau rougiront sinon |
@@ -2680,3 +2692,21 @@ propres à ce dépôt.
   d'espaces dans les littéraux n'en a pas trouvé d'autre. Une chaîne Rust
   écrite depuis Python passe par une chaîne BRUTE (`r'''…'''`) ou double sa
   barre.
+- **Un geste dont on vérifie la FORME et pas le SENS.** Le pas de côté du vol
+  était le côté GAUCHE depuis le premier jour : `D` allait à gauche, et le
+  panoramique tirait le monde à l'inverse de la main. Le test disait « un pas
+  de côté reste horizontal », ce qui était vrai. La faute est sortie en
+  écrivant la vue en plan, par un test qui exigeait que le panoramique suive
+  la main dans les DEUX vues. Un sens se croise à ce que l'écran montre — la
+  base de la caméra —, jamais à une constante recopiée : `cote_droit` est la
+  seule définition, et le test boucle sur quatre caps et quatre pentes.
+- **Une coupe n'a pas besoin de géométrie : la surface du mailleur est
+  FERMÉE.** La réponse attendue — calculer un couvercle pour chaque solide
+  tranché — est une passe de plus, par section, à tenir juste à chaque
+  remaillage et à chaque hauteur de coupe. Or sans coupe une
+  face vue de dos ne gagne jamais le test de profondeur ; avec, elle ne se
+  voit que là où la coupe a ouvert un solide. Peindre ces fragments-là donne
+  le poché exact, au pixel près (mesuré sur un pilier : seize pixels, pas un
+  de plus), pour quatre lignes de shader. Deux exceptions qui demandent leur
+  ligne : un bloc PLAT, qui n'a pas d'intérieur, et l'eau, qui n'est pas un
+  mur.

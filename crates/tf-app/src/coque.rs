@@ -449,11 +449,13 @@ impl ApplicationHandler for Coque {
                 if let (Some(a), true) = (g.souris, g.tourne && !pris) {
                     let (dx, dy) = ((p.0 - a.0) as f32, (p.1 - a.1) as f32);
                     if g.maj {
-                        // Panoramique : le PLAN de l'écran.
-                        g.etat.vue.glisser(-dx * 0.05, dy * 0.05);
+                        // Panoramique : le PLAN de l'écran — en plan, le sol
+                        // suit la main au pixel près.
+                        g.etat.glisser_vue(dx, dy, g.config.height as f32);
                     } else {
-                        // Tourner : le regard pivote, l'œil ne bouge pas.
-                        g.etat.vue.tourner(dx * SENSIBILITE, -dy * SENSIBILITE);
+                        // Tourner : le regard pivote, l'œil ne bouge pas. En
+                        // plan, seul le cap tourne.
+                        g.etat.tourner_vue(dx * SENSIBILITE, -dy * SENSIBILITE);
                     }
                 }
                 g.souris = Some(p);
@@ -467,7 +469,10 @@ impl ApplicationHandler for Coque {
                         MouseScrollDelta::LineDelta(_, y) => y,
                         MouseScrollDelta::PixelDelta(p) => p.y as f32 / 40.0,
                     };
-                    g.etat.vue.deplacer(n * PAS_AVANT, 0.0, 0.0);
+                    // Avancer en vol ; en plan, zoomer VERS le curseur.
+                    let ndc = ndc_de_la_souris(g);
+                    let aspect = g.config.width as f32 / g.config.height.max(1) as f32;
+                    g.etat.molette(n, PAS_AVANT, ndc, aspect);
                 }
             }
             WindowEvent::RedrawRequested => {
@@ -746,6 +751,18 @@ fn touche_de(ev: &winit::event::KeyEvent) -> Option<Touche> {
             KeyCode::Delete => return Some(Touche::Suppr),
             KeyCode::Escape => return Some(Touche::Echap),
             KeyCode::NumpadComma | KeyCode::NumpadDecimal => return Some(Touche::Virgule),
+            KeyCode::F1 => return Some(Touche::Fonction(1)),
+            KeyCode::F2 => return Some(Touche::Fonction(2)),
+            KeyCode::F3 => return Some(Touche::Fonction(3)),
+            KeyCode::F4 => return Some(Touche::Fonction(4)),
+            KeyCode::F5 => return Some(Touche::Fonction(5)),
+            KeyCode::F6 => return Some(Touche::Fonction(6)),
+            KeyCode::F7 => return Some(Touche::Fonction(7)),
+            KeyCode::F8 => return Some(Touche::Fonction(8)),
+            KeyCode::F9 => return Some(Touche::Fonction(9)),
+            KeyCode::F10 => return Some(Touche::Fonction(10)),
+            KeyCode::F11 => return Some(Touche::Fonction(11)),
+            KeyCode::F12 => return Some(Touche::Fonction(12)),
             _ => {}
         }
     }
@@ -795,12 +812,13 @@ fn curseur_sur_scene(g: &Gpu) -> Option<[f32; 2]> {
 /// selon le geste.
 fn vue_courante(g: &Gpu) -> (tf_render::Camera, f32) {
     let aspect = g.config.width as f32 / g.config.height as f32;
-    let cam = g.etat.vue.camera(&tf_render::Camera {
-        oeil: [0.0; 3],
-        cible: [0.0, 0.0, 1.0],
+    // Le vol ou le plan : c'est l'état qui le sait. Le modèle ne porte que
+    // le champ de vision et les plans du vol.
+    let cam = g.etat.camera(&tf_render::Camera {
         fov: 50f32.to_radians(),
         proche: 0.1,
         loin: 4096.0,
+        ..Default::default()
     });
     (cam, aspect)
 }
@@ -942,7 +960,7 @@ fn voler(g: &mut Gpu) {
     let descend = g.avance[5] && !g.tourne;
     let h = (g.avance[4] as i32 - descend as i32) as f32;
     if a != 0.0 || c != 0.0 || h != 0.0 {
-        g.etat.vue.deplacer(a * v, c * v, h * v);
+        g.etat.voler(a * v, c * v, h * v);
     }
 }
 

@@ -233,37 +233,5 @@ pub fn ndc_du_pixel(pixel: [f32; 2], taille: [u32; 2]) -> [f32; 2] {
 /// et en haut. Le centre de l'écran est `[0, 0]`. Depuis une souris, on les
 /// obtient par [`ndc_du_pixel`] — c'est lui qui retourne le sens vertical.
 pub fn rayon_ecran(camera: &crate::camera::Camera, ndc: [f32; 2], aspect: f32) -> [f32; 3] {
-    let avant = norm([
-        camera.cible[0] - camera.oeil[0],
-        camera.cible[1] - camera.oeil[1],
-        camera.cible[2] - camera.oeil[2],
-    ]);
-    let droite = norm(croix(avant, [0.0, 1.0, 0.0]));
-    let haut = croix(droite, avant);
-    // La demi-hauteur du plan à une unité : la même tangente que la matrice
-    // de projection. Un facteur différent ferait viser à côté du curseur, de
-    // plus en plus loin du centre — le défaut qu'on croit être un décalage de
-    // souris.
-    let t = (camera.fov * 0.5).tan();
-    let mut d = [0.0f32; 3];
-    for k in 0..3 {
-        d[k] = avant[k] + droite[k] * (ndc[0] * t * aspect) + haut[k] * (ndc[1] * t);
-    }
-    norm(d)
-}
-
-fn croix(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
-
-fn norm(v: [f32; 3]) -> [f32; 3] {
-    let n = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
-    if n < 1e-9 {
-        return [0.0, 0.0, 1.0];
-    }
-    [v[0] / n, v[1] / n, v[2] / n]
+    camera.rayon(ndc, aspect).1
 }

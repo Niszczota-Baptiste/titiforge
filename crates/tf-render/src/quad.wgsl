@@ -4,8 +4,11 @@
 
 struct Camera {
     vue_projection: mat4x4<f32>,
-    position: vec3<f32>,
-    _pad: f32,
+    // L'œil en coordonnées HOMOGÈNES : w = 1 pour une perspective (un point),
+    // w = 0 pour une projection orthogonale (la direction VERS l'observateur).
+    oeil: vec4<f32>,
+    // x : la hauteur de COUPE ; y : 1 si elle est active.
+    coupe: vec4<f32>,
 };
 
 struct Origine {
@@ -38,6 +41,8 @@ struct Sortie {
     @location(2) ombre: f32,
     @location(3) monde: vec3<f32>,
     @location(4) teinte: vec3<f32>,
+    // La face, pour la coupe : sa normale dit si on la voit de dos.
+    @location(5) @interpolate(flat) face: u32,
 };
 
 // L'ombrage par face, dans l'ORDRE DU MAILLEUR.
@@ -112,6 +117,7 @@ fn vs(inst: Instance, @builtin(vertex_index) i: u32) -> Sortie {
         vide.ombre = 0.0;
         vide.monde = vec3<f32>(0.0);
         vide.teinte = vec3<f32>(0.0);
+        vide.face = 0u;
         return vide;
     }
     // Blocs → seizièmes, l'unité du mailleur et des modèles.
@@ -147,12 +153,60 @@ fn vs(inst: Instance, @builtin(vertex_index) i: u32) -> Sortie {
     out.couche = inst.couche;
     out.ombre = ombre_de(face);
     out.teinte = inst.teinte.rgb;
+    out.face = face;
     return out;
+}
+
+
+// ── La COUPE ────────────────────────────────────────────────────────────────
+//
+// La vue en plan, ou la coupe au niveau : rien ne se dessine au-dessus de la
+// hauteur de coupe, et ce qu'elle TRANCHE se remplit d'un aplat — le poché
+// d'un plan d'architecte. Sans lui, on verrait par la tranche l'envers des
+// faces du fond, et un mur coupé se lirait comme un trou.
+//
+// Comment on reconnaît une tranche sans la calculer : la surface du mailleur
+// est FERMÉE — c'est la frontière entre l'opaque et le reste —, donc sans
+// coupe une face vue de DOS est toujours cachée par une face vue de face.
+// Une face vue de dos qui gagne le test de profondeur ne se voit donc qu'à
+// travers une coupe, et c'est exactement là que va le poché.
+
+// La normale SORTANTE d'une face, dans l'ordre du mailleur : la face
+// NÉGATIVE d'abord (−X +X −Y +Y −Z +Z), comme `ombre_de`.
+fn normale(face: u32) -> vec3<f32> {
+    let s = select(-1.0, 1.0, (face & 1u) == 1u);
+    switch (face >> 1u) {
+        case 0u:     { return vec3<f32>(s, 0.0, 0.0); }
+        case 1u:     { return vec3<f32>(0.0, s, 0.0); }
+        default:     { return vec3<f32>(0.0, 0.0, s); }
+    }
+}
+
+fn vue_de_dos(face: u32, monde: vec3<f32>) -> bool {
+    let vers_oeil = cam.oeil.xyz - monde * cam.oeil.w;
+    return dot(normale(face), vers_oeil) < 0.0;
+}
+
+// L'aplat d'une tranche : sombre, hachuré à 45° dans le plan horizontal —
+// sur un plan vu de dessus, les hachures d'une coupe de mur.
+fn poche(monde: vec3<f32>) -> vec4<f32> {
+    let h = fract((monde.x + monde.z) * 0.5);
+    return vec4<f32>(select(vec3<f32>(0.035), vec3<f32>(0.10), h < 0.14), 1.0);
 }
 
 @fragment
 fn fs(e: Sortie) -> @location(0) vec4<f32> {
+    // L'échantillonnage d'ABORD : ses dérivées implicites exigent un contrôle
+    // uniforme, et les branches de la coupe dépendent du fragment.
     let c = textureSample(atlas, echantillonneur, e.uv, i32(e.couche));
+    if (cam.coupe.y > 0.5) {
+        if (e.monde.y > cam.coupe.x) {
+            discard;
+        }
+        if (vue_de_dos(e.face, e.monde)) {
+            return poche(e.monde);
+        }
+    }
     if c.a < 0.5 {
         discard;
     }

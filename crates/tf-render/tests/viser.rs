@@ -249,6 +249,7 @@ fn cam(oeil: [f32; 3], cible: [f32; 3]) -> Camera {
         fov: 50f32.to_radians(),
         proche: 0.1,
         loin: 1000.0,
+        ..Default::default()
     }
 }
 
@@ -358,6 +359,7 @@ fn le_rayon_du_curseur_passe_par_ce_que_la_projection_y_dessine() {
         fov: 50f32.to_radians(),
         proche: 0.1,
         loin: 4096.0,
+        ..Default::default()
     };
     let points = [
         [40.0, 55.0, 18.0],
