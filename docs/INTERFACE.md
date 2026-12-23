@@ -78,7 +78,7 @@ d'appoint (historique, palette, presse-papiers, vues…).
 | Sélections *Box*, *Lasso* ; le *gizmo* qui déplace ; Ctrl+R, Ctrl+X, Ctrl+J | la boîte à deux coins, le pousser-tirer | à faire : lasso, gizmo de déplacement, ces raccourcis |
 | Pinceau *Paint* | l'outil **Peindre** de la Conception : repeint ce qui est bâti, jamais l'air ; un trait = UNE opération | ✅ |
 | Pinceaux *Sculpt*, *Smooth*, *Extrude* | les opérations sur une sélection | à faire, avec un aperçu local avant d'écrire |
-| Une lettre par outil (B, M, N, L…) | C, B, U en Édition ; P, O, E, I, M, N, G en Conception ; R bascule le tracé polyligne / rectangle | ✅ — une lettre prend l'outil ET passe dans son mode. Aucune lettre de vol sans Ctrl (ZQSD et WASD, lues par leur position physique) : une touche prise par un raccourci ne vole plus, et un test l'exige |
+| Une lettre par outil (B, M, N, L…) | C, B, U en Édition ; P, O, E, I, M, N, H, T, G en Conception ; R bascule le tracé polyligne / rectangle | ✅ — une lettre prend l'outil ET passe dans son mode. Aucune lettre de vol sans Ctrl (ZQSD et WASD, lues par leur position physique) : une touche prise par un raccourci ne vole plus, et un test l'exige |
 
 **Ce que les sélections d'Axiom deviennent dans le moteur.** Une sélection
 que la baguette ou le pinceau dessinent n'est pas une boîte : c'est un
@@ -157,8 +157,19 @@ TYPÉS, posés sur des NIVEAUX. Dans l'ordre :
    largeur, la hauteur et l'allège. Le PACK dit ce qui est une porte et ce
    qui se relie ; la fiche refuse une porte de pierre en le disant. Une
    ouverture suit son mur : changer le type du mur la redessine, le retirer
-   l'emporte, et un Ctrl+Z rend les deux. **Toits** depuis une emprise
-   (pignon, croupe, appentis) : à venir.
+   l'emporte, et un Ctrl+Z rend les deux.
+   **Toits** — ✅ depuis une EMPRISE tracée comme une dalle (T, en
+   polyligne ou en rectangle) : à deux pans, à croupe ou en appentis. Les
+   marches du contour se posent SUR le plan — sur le haut des murs —, et le
+   débord descend d'une marche par rangée, tout autour. La section « Type de
+   toit » choisit la forme, les escaliers, le bloc du faîtage, les pignons
+   (cochés : les triangles des bouts sont bouchés) et le débord ; « Sens »
+   oriente le faîtage, est-ouest ou nord-sud, ou laisse l'emprise décider —
+   le faîtage court dans la longueur. Pendant le tracé en rectangle, la vue
+   montre le toit DEBOUT : égouts, faîtage, arêtiers ou pignons, à la
+   hauteur où il montera. Chaque marche porte déjà la forme que le jeu lui
+   recalculerait — un arêtier en marches extérieures, une noue en marches
+   intérieures —, et le PACK refuse des « escaliers » qui n'en sont pas.
 7. **Les vues en plan** : une vue du dessus, orthographique, par niveau.
 
 ## 4. L'ordre proposé pour la suite
@@ -170,7 +181,8 @@ TYPÉS, posés sur des NIVEAUX. Dans l'ordre :
 4. **Pinceaux de sculpture** avec aperçu local.
 5. **Toits, ouvertures, vues en plan** — ~~les ouvertures~~ ✅ (une porte
    posée DANS un mur typé, qui le perce et le suit quand son type change) ;
-   restent les toits et les vues en plan.
+   ~~les toits~~ ✅ (deux pans, croupe, appentis, depuis une emprise) ; reste
+   la vue en plan.
 
 Les phases du rendu (`docs/ROADMAP.md`, phase 8) continuent à côté : elles ne
 touchent pas à la coque.

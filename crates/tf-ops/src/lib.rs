@@ -34,6 +34,7 @@ pub mod plan;
 pub mod poi;
 pub mod presse;
 pub mod relief;
+pub mod toit;
 pub mod trace;
 
 pub use baguette::{baguette, diffuser, Critere, Diffusion, Reglage, Voisinage};

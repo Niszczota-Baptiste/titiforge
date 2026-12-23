@@ -646,6 +646,7 @@ pub fn icone_outil(o: Outil) -> &'static str {
         Outil::Mur => icone::WALL,
         Outil::Dalle => icone::SQUARE_HALF_BOTTOM,
         Outil::Ouverture => icone::DOOR,
+        Outil::Toit => icone::HOUSE_SIMPLE,
         Outil::Composant => icone::PUZZLE_PIECE,
         Outil::Coller => icone::CLIPBOARD_TEXT,
     }
@@ -870,6 +871,7 @@ fn inspecteur(ui: &mut Ui, e: &mut Etat) {
                     Categorie::Mur => "Type de mur",
                     Categorie::Dalle => "Type de dalle",
                     Categorie::Ouverture => "Type d'ouverture",
+                    Categorie::Toit => "Type de toit",
                 };
                 section(ui, "type", icone::SWATCHES, titre, true, |ui| {
                     type_d_element(ui, e, c)
@@ -1394,7 +1396,7 @@ fn fiche_outil(ui: &mut Ui, e: &mut Etat) {
             bloc_en_main(ui, e);
             return;
         }
-        Outil::Mur | Outil::Dalle => {
+        Outil::Mur | Outil::Dalle | Outil::Toit => {
             fiche_trace(ui, e);
             return;
         }
@@ -1521,8 +1523,23 @@ fn fiche_ouverture(ui: &mut Ui, e: &mut Etat) {
 fn fiche_trace(ui: &mut Ui, e: &mut Etat) {
     let p = pal(ui);
     let mur = e.outil == Outil::Mur;
+    let (etiquette, explication) = match e.outil {
+        Outil::Mur => (
+            "pied du mur",
+            "le mur part DU plan et monte ; un point seul fait un poteau",
+        ),
+        Outil::Toit => (
+            "bas du toit",
+            "les marches du contour se posent SUR le plan — sur le haut des murs ; le débord \
+             descend en dessous",
+        ),
+        _ => (
+            "dalle sous",
+            "la dalle est juste SOUS le plan : on y marche à la hauteur du niveau",
+        ),
+    };
     ui.horizontal(|ui| {
-        ui.label(if mur { "pied du mur" } else { "dalle sous" });
+        ui.label(etiquette);
         ui.add(
             egui::DragValue::new(&mut e.plan.y)
                 .speed(0.25)
@@ -1533,15 +1550,10 @@ fn fiche_trace(ui: &mut Ui, e: &mut Etat) {
             pastille(ui, &p, &n.nom.clone());
         }
     });
-    ui.label(
-        RichText::new(if mur {
-            "le mur part DU plan et monte ; un point seul fait un poteau"
-        } else {
-            "la dalle est juste SOUS le plan : on y marche à la hauteur du niveau"
-        })
-        .small()
-        .color(p.texte_3),
-    );
+    ui.label(RichText::new(explication).small().color(p.texte_3));
+    if e.outil == Outil::Toit {
+        sens_du_toit(ui, e);
+    }
 
     ui.add_space(4.0);
     // **Par points ou par deux coins** : le choix se voit et se bascule ici,
@@ -1690,6 +1702,7 @@ fn type_d_element(ui: &mut Ui, e: &mut Etat, c: Categorie) {
         Categorie::Mur => ("mur", "murs"),
         Categorie::Dalle => ("dalle", "dalles"),
         Categorie::Ouverture => ("ouverture", "ouvertures"),
+        Categorie::Toit => ("toit", "toits"),
     };
     let compte = |n: usize| format!("{n} {}", if n > 1 { des } else { un });
 
@@ -1780,6 +1793,13 @@ fn type_d_element(ui: &mut Ui, e: &mut Etat, c: Categorie) {
                 vise: e.bloc_vise.as_deref(),
             },
         ),
+        Categorie::Toit => (
+            &mut e.type_toit,
+            Aide {
+                nuancier: &e.nuancier,
+                vise: e.bloc_vise.as_deref(),
+            },
+        ),
     };
     let familles = &e.familles;
     ui.horizontal(|ui| {
@@ -1791,6 +1811,15 @@ fn type_d_element(ui: &mut Ui, e: &mut Etat, c: Categorie) {
             e.bloc_d_ouverture_change();
         }
         if let Some(a) = e.avertissement_ouverture() {
+            ui.label(RichText::new(a).small().color(p.attention));
+        }
+        gestes_du_type(ui, e, c, &doc, actif, &etat, &compte);
+        element_sous_le_curseur(ui, e, &doc, actif);
+        return;
+    }
+    if c == Categorie::Toit {
+        proprietes_toit(ui, t, aide, largeur);
+        if let Some(a) = e.avertissement_toit() {
             ui.label(RichText::new(a).small().color(p.attention));
         }
         gestes_du_type(ui, e, c, &doc, actif, &etat, &compte);
@@ -1815,6 +1844,7 @@ fn type_d_element(ui: &mut Ui, e: &mut Etat, c: Categorie) {
         Gabarit::Mur(g) => g.cadre.is_some(),
         Gabarit::Dalle(g) => g.bordure.is_some(),
         Gabarit::Ouverture(g) => g.remplissage.is_some(),
+        Gabarit::Toit(g) => g.pignons.is_some(),
     };
     legende(ui, "remplissage");
     match &mut t.gabarit {
@@ -1826,7 +1856,7 @@ fn type_d_element(ui: &mut Ui, e: &mut Etat, c: Categorie) {
             let id = ui.make_persistent_id(("type-remplissage", c.nom()));
             champ_de_bloc(ui, id, &mut g.remplissage, aide, largeur);
         }
-        Gabarit::Ouverture(_) => {}
+        Gabarit::Ouverture(_) | Gabarit::Toit(_) => {}
     }
     if ui
         .checkbox(&mut avec, nom_cadre)
@@ -1879,10 +1909,146 @@ fn type_d_element(ui: &mut Ui, e: &mut Etat, c: Categorie) {
                     .suffix(" blocs"),
             );
         }
-        Gabarit::Ouverture(_) => {}
+        Gabarit::Ouverture(_) | Gabarit::Toit(_) => {}
     }
     gestes_du_type(ui, e, c, &doc, actif, &etat, &compte);
     element_sous_le_curseur(ui, e, &doc, actif);
+}
+
+/// **Les propriétés d'un type de TOIT** : sa forme, ses escaliers, son
+/// faîtage, ses pignons, son débord. Le SENS des pans n'en est pas : il est
+/// au toit posé, dans la fiche de l'outil — deux toits du même type se
+/// tournent le dos.
+fn proprietes_toit(ui: &mut Ui, t: &mut TypeEnMain, aide: Aide, largeur: f32) {
+    use elements::FormeToit;
+    let p = pal(ui);
+    let Gabarit::Toit(g) = &mut t.gabarit else {
+        return;
+    };
+    ui.horizontal(|ui| {
+        for f in FormeToit::TOUTES {
+            let (texte, survol) = match f {
+                FormeToit::DeuxPans => (
+                    "Deux pans",
+                    "Deux pans qui se rejoignent au faîtage, deux pignons aux bouts",
+                ),
+                FormeToit::Croupe => (
+                    "Croupe",
+                    "Tous les bords montent : arêtiers aux angles, noues aux angles rentrants",
+                ),
+                FormeToit::Appentis => ("Appentis", "Un seul pan, adossé à un mur haut"),
+            };
+            if ui
+                .selectable_label(g.forme == f, texte)
+                .on_hover_text(survol)
+                .clicked()
+            {
+                g.forme = f;
+            }
+        }
+    });
+    let legende = |ui: &mut Ui, texte: &str, survol: &str| {
+        ui.label(RichText::new(texte).small().color(p.texte_2))
+            .on_hover_text(survol);
+    };
+    legende(
+        ui,
+        "escaliers",
+        "Leur sens et leur forme — droite, intérieure, extérieure — sont posés par la règle \
+         du jeu : aucune mise à jour de bloc ne redessinera le toit",
+    );
+    let id = ui.make_persistent_id(("type-couverture", "toit"));
+    champ_de_bloc(ui, id, &mut g.couverture, aide, largeur);
+    legende(
+        ui,
+        "faîtage",
+        "Ce qui coiffe une arête d'une case de large et le sommet d'une croupe : une dalle \
+         prolonge la pente d'une demi-case, un bloc plein fait une poutre faîtière",
+    );
+    let id = ui.make_persistent_id(("type-faitage", "toit"));
+    champ_de_bloc(ui, id, &mut g.faitage, aide, largeur);
+    let mut avec = g.pignons.is_some();
+    if ui
+        .checkbox(&mut avec, "pignons")
+        .on_hover_text(
+            "Fermer sous le toit le contour de l'emprise, du niveau jusqu'aux marches : les \
+             triangles des bouts, le mur haut d'un appentis",
+        )
+        .changed()
+    {
+        t.basculer_cadre(avec);
+    }
+    let Gabarit::Toit(g) = &mut t.gabarit else {
+        return;
+    };
+    if let Some(b) = &mut g.pignons {
+        let id = ui.make_persistent_id(("type-pignons", "toit"));
+        champ_de_bloc(ui, id, b, aide, largeur);
+    }
+    ui.add(
+        egui::DragValue::new(&mut g.debord)
+            .speed(0.1)
+            .range(0..=tf_ops::toit::DEBORD_MAX)
+            .prefix("débord ")
+            .suffix(" bloc(s)"),
+    )
+    .on_hover_text("De combien le toit dépasse l'emprise — une marche plus bas par bloc");
+}
+
+/// **Vers où regardent les pans du prochain toit.** « Auto » met le faîtage
+/// dans la longueur de l'emprise, comme sur toute maison ; une croupe monte
+/// de tous ses bords et n'a pas de sens à choisir. À deux pans, nord et sud
+/// font le même toit : le choix se dit par l'axe du FAÎTAGE.
+fn sens_du_toit(ui: &mut Ui, e: &mut Etat) {
+    use elements::{FormeToit, Orientation};
+    let p = pal(ui);
+    let Gabarit::Toit(g) = &e.type_toit.gabarit else {
+        return;
+    };
+    let forme = g.forme;
+    if !forme.oriente() {
+        ui.label(
+            RichText::new("une croupe monte de tous ses bords : aucun sens à choisir")
+                .small()
+                .color(p.texte_3),
+        );
+        return;
+    }
+    let choix: &[(Option<Orientation>, &str)] = match forme {
+        FormeToit::DeuxPans => &[
+            (None, "Auto"),
+            (Some(Orientation::Sud), "faîtage est-ouest"),
+            (Some(Orientation::Est), "faîtage nord-sud"),
+        ],
+        _ => &[
+            (None, "Auto"),
+            (Some(Orientation::Nord), "bas au nord"),
+            (Some(Orientation::Est), "à l'est"),
+            (Some(Orientation::Sud), "au sud"),
+            (Some(Orientation::Ouest), "à l'ouest"),
+        ],
+    };
+    let nord_sud = |o: Orientation| matches!(o, Orientation::Nord | Orientation::Sud);
+    ui.horizontal_wrapped(|ui| {
+        ui.label("sens");
+        for &(o, texte) in choix {
+            let choisi = match (forme, e.pose_toit, o) {
+                (FormeToit::DeuxPans, Some(a), Some(b)) => nord_sud(a) == nord_sud(b),
+                (_, a, b) => a == b,
+            };
+            let survol = match o {
+                None => "Le long côté de l'emprise porte le faîtage",
+                Some(_) => "Pour ce toit et les suivants, jusqu'à « Auto »",
+            };
+            if ui
+                .selectable_label(choisi, texte)
+                .on_hover_text(survol)
+                .clicked()
+            {
+                e.pose_toit = o;
+            }
+        }
+    });
 }
 
 /// **Les propriétés d'un type d'OUVERTURE** : porte ou fenêtre, son bloc —

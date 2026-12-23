@@ -53,6 +53,14 @@
 //! le mur l'emporte. Posée APRÈS son mur, elle gagne sur lui dans le
 //! composite : c'est ce qui la rend visible sans rien soustraire au mur.
 //!
+//! ## Les toits : une emprise, une forme, des escaliers posés par la règle du jeu
+//!
+//! Un toit se trace comme une dalle — un polygone sur le niveau — et son type
+//! dit sa FORME (deux pans, croupe, appentis), ses escaliers, son faîtage, ses
+//! pignons et son débord. Le calcul est dans `toit.rs` : le rang de chaque
+//! colonne, le `facing` vers l'amont, et la forme de chaque marche par la
+//! règle du jeu — un toit qu'aucune mise à jour de bloc ne redessine.
+//!
 //! ## Où vit le document
 //!
 //! Comme celui des composants : un fichier du MONDE ([`FICHIER`]) dans la
@@ -78,6 +86,8 @@ use crate::forme::Forme;
 use crate::masque::Masque;
 use crate::motif::Motif;
 use crate::plan::Plan;
+pub use crate::toit::{FormeToit, Orientation};
+use crate::toit::{Piece, Toit, DEBORD_MAX};
 use crate::trace::{self, etalement, Refus, EPAISSEUR_MAX};
 
 /// Le fichier du monde qui porte le document : `titiforge-elements`, à la
@@ -89,13 +99,16 @@ const MAGIE: &[u8; 4] = b"TFE1";
 /// La version la plus récente qu'on lise. Un document d'une version PLUS
 /// RÉCENTE est refusé : le réécrire le tronquerait de ce qu'on n'en comprend
 /// pas.
-const VERSION: u16 = 2;
+const VERSION: u16 = 3;
 /// La version d'un document qui porte des OUVERTURES. Un lecteur de la
 /// version 1 ne connaît pas la catégorie : il doit dire « version plus
 /// récente », pas « document abîmé » — et surtout ne pas réécrire le document
 /// sans elles. Un document sans ouverture s'écrit toujours en version 1 :
 /// rien ne force à monter de version ce qu'un lecteur d'avant comprend.
 const VERSION_OUVERTURES: u16 = 2;
+/// La version d'un document qui porte des TOITS — même règle : un document
+/// sans toit s'écrit dans la version d'avant.
+const VERSION_TOITS: u16 = 3;
 
 /// La plus grande hauteur d'un type de mur : toute celle d'un monde 1.18.
 /// Au-delà, le rendu serrerait de toute façon au plafond.
@@ -125,16 +138,24 @@ pub enum Categorie {
     Dalle,
     /// Une porte ou une fenêtre, hébergée par un mur.
     Ouverture,
+    /// Un toit, sur une emprise tracée comme une dalle.
+    Toit,
 }
 
 impl Categorie {
-    pub const TOUTES: [Categorie; 3] = [Categorie::Mur, Categorie::Dalle, Categorie::Ouverture];
+    pub const TOUTES: [Categorie; 4] = [
+        Categorie::Mur,
+        Categorie::Dalle,
+        Categorie::Ouverture,
+        Categorie::Toit,
+    ];
 
     pub const fn nom(self) -> &'static str {
         match self {
             Categorie::Mur => "mur",
             Categorie::Dalle => "dalle",
             Categorie::Ouverture => "ouverture",
+            Categorie::Toit => "toit",
         }
     }
 
@@ -142,7 +163,7 @@ impl Categorie {
     /// phrase écrite par une machine.
     pub const fn article(self) -> &'static str {
         match self {
-            Categorie::Mur => "un",
+            Categorie::Mur | Categorie::Toit => "un",
             Categorie::Dalle | Categorie::Ouverture => "une",
         }
     }
@@ -154,6 +175,7 @@ impl Categorie {
             Categorie::Mur => 1,
             Categorie::Dalle => 2,
             Categorie::Ouverture => 3,
+            Categorie::Toit => 4,
         }
     }
 
@@ -162,6 +184,7 @@ impl Categorie {
             1 => Some(Categorie::Mur),
             2 => Some(Categorie::Dalle),
             3 => Some(Categorie::Ouverture),
+            4 => Some(Categorie::Toit),
             _ => None,
         }
     }
@@ -174,6 +197,7 @@ pub enum Gabarit {
     Mur(GabaritMur),
     Dalle(GabaritDalle),
     Ouverture(GabaritOuverture),
+    Toit(GabaritToit),
 }
 
 /// Un type de MUR.
@@ -262,12 +286,33 @@ pub struct GabaritOuverture {
     pub allege: u32,
 }
 
+/// Un type de TOIT.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GabaritToit {
+    pub forme: FormeToit,
+    /// Les ESCALIERS des pans. Leur `facing`, `half` et `shape` sont écrits
+    /// par le calcul — ce qu'on tape d'autre reste (une variante de bloc).
+    /// C'est la COQUE qui vérifie, d'après le pack, que le bloc en est un.
+    pub couverture: String,
+    /// Le FAÎTAGE : ce qui coiffe une arête d'une case de large et le sommet
+    /// d'une croupe — une dalle prolonge la pente d'une demi-case, un bloc
+    /// plein fait une poutre faîtière.
+    pub faitage: String,
+    /// Les PIGNONS, s'il y en a : sous le toit, sur le contour de l'emprise,
+    /// du niveau jusqu'aux escaliers — les triangles des bouts, le mur haut
+    /// d'un appentis.
+    pub pignons: Option<String>,
+    /// De combien le toit dépasse l'emprise, en blocs.
+    pub debord: u32,
+}
+
 impl Gabarit {
     pub fn categorie(&self) -> Categorie {
         match self {
             Gabarit::Mur(_) => Categorie::Mur,
             Gabarit::Dalle(_) => Categorie::Dalle,
             Gabarit::Ouverture(_) => Categorie::Ouverture,
+            Gabarit::Toit(_) => Categorie::Toit,
         }
     }
 
@@ -335,6 +380,17 @@ impl Gabarit {
                     allege,
                 })
             }
+            Gabarit::Toit(t) => Gabarit::Toit(GabaritToit {
+                forme: t.forme,
+                couverture: bloc("escaliers", &t.couverture)?,
+                faitage: bloc("faîtage", &t.faitage)?,
+                pignons: t
+                    .pignons
+                    .as_deref()
+                    .map(|b| bloc("pignons", b))
+                    .transpose()?,
+                debord: borne("débord", t.debord, 0, DEBORD_MAX)?,
+            }),
         })
     }
 }
@@ -368,6 +424,15 @@ pub fn modeles(c: Categorie) -> Vec<(&'static str, Gabarit)> {
             largeur,
             hauteur,
             allege,
+        })
+    };
+    let toit = |forme, couverture: &str, faitage: &str, pignons: Option<&str>, debord| {
+        Gabarit::Toit(GabaritToit {
+            forme,
+            couverture: couverture.into(),
+            faitage: faitage.into(),
+            pignons: pignons.map(Into::into),
+            debord,
         })
     };
     use GenreOuverture::{Fenetre, Porte};
@@ -419,6 +484,48 @@ pub fn modeles(c: Categorie) -> Vec<(&'static str, Gabarit)> {
             ),
             ("Passage", ouverture(Porte, None, 2, 3, 0)),
         ],
+        Categorie::Toit => vec![
+            (
+                "Toit à deux pans",
+                toit(
+                    FormeToit::DeuxPans,
+                    "minecraft:spruce_stairs",
+                    "minecraft:spruce_slab",
+                    Some("minecraft:spruce_planks"),
+                    1,
+                ),
+            ),
+            (
+                "Toit à croupe",
+                toit(
+                    FormeToit::Croupe,
+                    "minecraft:dark_oak_stairs",
+                    "minecraft:dark_oak_slab",
+                    None,
+                    1,
+                ),
+            ),
+            (
+                "Appentis",
+                toit(
+                    FormeToit::Appentis,
+                    "minecraft:oak_stairs",
+                    "minecraft:oak_slab",
+                    Some("minecraft:oak_planks"),
+                    1,
+                ),
+            ),
+            (
+                "Toit de pierre",
+                toit(
+                    FormeToit::DeuxPans,
+                    "minecraft:stone_brick_stairs",
+                    "minecraft:stone_brick_slab",
+                    Some("minecraft:stone_bricks"),
+                    0,
+                ),
+            ),
+        ],
     }
 }
 
@@ -457,6 +564,14 @@ pub enum Implantation {
         retourne: bool,
         miroir: bool,
     },
+    /// L'emprise d'un toit : un polygone, comme une dalle. `base` est la case
+    /// des escaliers posés SUR son contour — sur le haut des murs ;
+    /// `orientation` dit vers où regardent ses pans (`toit.rs`).
+    Toit {
+        points: Vec<[i32; 2]>,
+        base: i32,
+        orientation: Orientation,
+    },
 }
 
 impl Implantation {
@@ -465,6 +580,7 @@ impl Implantation {
             Implantation::Mur { .. } => Categorie::Mur,
             Implantation::Dalle { .. } => Categorie::Dalle,
             Implantation::Ouverture { .. } => Categorie::Ouverture,
+            Implantation::Toit { .. } => Categorie::Toit,
         }
     }
 
@@ -472,7 +588,9 @@ impl Implantation {
     /// son mur.
     pub fn points(&self) -> &[[i32; 2]] {
         match self {
-            Implantation::Mur { points, .. } | Implantation::Dalle { points, .. } => points,
+            Implantation::Mur { points, .. }
+            | Implantation::Dalle { points, .. }
+            | Implantation::Toit { points, .. } => points,
             Implantation::Ouverture { .. } => &[],
         }
     }
@@ -529,6 +647,34 @@ fn etage_dalle(haut: i32, epaisseur: u32, monde: Height) -> Option<(i32, i32)> {
     (lo <= hi).then_some((lo as i32, hi as i32))
 }
 
+/// **Les cases qu'un toit peut occuper en hauteur**, sans le calculer : du
+/// bord bas du débord jusqu'au plus haut rang que son emprise permet —
+/// la moitié de sa plus petite largeur à croupe, de sa largeur le long de la
+/// pente à deux pans, sa longueur entière en appentis. `etendue` est celle
+/// des POINTS, en x et en z.
+fn etage_toit(
+    g: &GabaritToit,
+    base: i32,
+    orientation: Orientation,
+    etendue: [i64; 2],
+    monde: Height,
+) -> Option<(i32, i32)> {
+    let d = g.debord.min(DEBORD_MAX) as i64;
+    // La largeur de l'emprise élargie, en colonnes, sur chaque axe.
+    let [lx, lz] = etendue.map(|e| e + 1 + 2 * d);
+    let selon_z = matches!(orientation, Orientation::Nord | Orientation::Sud);
+    let pente = if selon_z { lz } else { lx };
+    let rang_max = match g.forme {
+        FormeToit::Croupe => (lx.min(lz) - 1) / 2,
+        FormeToit::DeuxPans => (pente - 1) / 2,
+        FormeToit::Appentis => pente - 1,
+    };
+    let bas = base as i64 - d;
+    let lo = bas.max(monde.min_y as i64);
+    let hi = (bas + rang_max).min(monde.max_y as i64);
+    (lo <= hi).then_some((lo as i32, hi as i32))
+}
+
 impl Element {
     /// **Une boîte qui contient tout ce que l'élément dessine**, SANS le
     /// rendre : de quoi savoir quels voisins une modification concerne. Une
@@ -547,6 +693,16 @@ impl Element {
             ),
             (Implantation::Dalle { haut, .. }, Gabarit::Dalle(d)) => {
                 ((0, 0), etage_dalle(*haut, d.epaisseur, self.monde)?)
+            }
+            (
+                Implantation::Toit {
+                    base, orientation, ..
+                },
+                Gabarit::Toit(g),
+            ) => {
+                let d = g.debord.min(DEBORD_MAX) as i32;
+                let etage = etage_toit(g, *base, *orientation, [x1 - x0, z1 - z0], self.monde)?;
+                ((-d, d), etage)
             }
             _ => return None,
         };
@@ -617,6 +773,9 @@ pub fn rendre(t: &TypeElement, e: &Element) -> Result<Rendu, ErreurElement> {
         (Gabarit::Dalle(g), Implantation::Dalle { points, haut }) => {
             rendre_dalle(g, points, *haut, e.monde).map_err(ErreurElement::Refus)
         }
+        (Gabarit::Toit(g), Implantation::Toit { .. }) => {
+            rendre_toit(g, &toiture_de(g, e)?.unwrap_or_default())
+        }
         (Gabarit::Ouverture(_), Implantation::Ouverture { .. }) => Err(sans_hote()),
         _ => Err(ErreurElement::Categorie {
             type_: t.gabarit.categorie(),
@@ -672,20 +831,56 @@ fn trace_de(t: &TypeElement, e: &Element) -> Result<Option<trace::Trace>, Erreur
     Ok((!tr.est_vide()).then_some(tr))
 }
 
+/// **Le toit d'une instance, calculé** — sans rien construire : une grille
+/// de rangs et de pièces. `None` : rien à poser, hors du monde. Le refus
+/// vient AVANT toute réservation qui le dépasserait.
+fn toiture_de(g: &GabaritToit, e: &Element) -> Result<Option<crate::toit::Toiture>, ErreurElement> {
+    let Implantation::Toit {
+        points,
+        base,
+        orientation,
+    } = &e.implantation
+    else {
+        return Err(ErreurElement::Categorie {
+            type_: Categorie::Toit,
+            element: e.implantation.categorie(),
+        });
+    };
+    let t = Toit {
+        points,
+        forme: g.forme,
+        orientation: *orientation,
+        base: *base,
+        debord: g.debord,
+        pignons: g.pignons.is_some(),
+    }
+    .calculer(e.monde.min_y, e.monde.max_y)
+    .map_err(ErreurElement::Refus)?;
+    Ok((!t.est_vide()).then_some(t))
+}
+
 /// **La boîte que l'instance couvrira, sans la construire** — ou le refus.
 /// De quoi refuser AVANT d'envoyer : un tracé démesuré, ou tombé hors du
 /// monde, se dit tout de suite à qui le trace, et ses points restent.
 /// `None` : rien à dessiner.
 pub fn bornes(t: &TypeElement, e: &Element) -> Result<Option<BBox>, ErreurElement> {
+    if let (Gabarit::Toit(g), Implantation::Toit { .. }) = (&t.gabarit, &e.implantation) {
+        return Ok(toiture_de(g, e)?.and_then(|t| t.bornes()));
+    }
     Ok(trace_de(t, e)?.and_then(|tr| tr.bornes()))
 }
 
 /// **L'instance couvre-t-elle cette case ?** Sans la rendre : son emprise
-/// d'abord, ses rangées ensuite. Ce que la coque demande à chaque image pour
-/// dire quel mur est sous le curseur.
+/// d'abord, ses rangées — ou sa grille de toit — ensuite. Ce que la coque
+/// demande à chaque image pour dire quel mur est sous le curseur.
 pub fn contient(t: &TypeElement, e: &Element, p: BlockPos) -> bool {
-    e.emprise(t).is_some_and(|b| b.contains(p))
-        && matches!(trace_de(t, e), Ok(Some(tr)) if tr.contient(p))
+    if !e.emprise(t).is_some_and(|b| b.contains(p)) {
+        return false;
+    }
+    if let (Gabarit::Toit(g), Implantation::Toit { .. }) = (&t.gabarit, &e.implantation) {
+        return matches!(toiture_de(g, e), Ok(Some(toit)) if toit.contient(p));
+    }
+    matches!(trace_de(t, e), Ok(Some(tr)) if tr.contient(p))
 }
 
 fn rendre_mur(
@@ -738,6 +933,65 @@ fn rendre_dalle(
         r.pousser(bordure, c);
     }
     r.pousser(&g.remplissage, tout);
+    Ok(r)
+}
+
+/// **Le rendu d'un toit** : une couche par état d'escalier — `facing`,
+/// `half` et `shape` imposés, `waterlogged` comme le jeu l'écrit —, le
+/// faîtage, puis les pignons. Les clés se fabriquent une fois par état, pas
+/// une fois par colonne ; deux couches de même bloc se fondent en une.
+fn rendre_toit(g: &GabaritToit, t: &crate::toit::Toiture) -> Result<Rendu, ErreurElement> {
+    use crate::toit::{Marche, HORAIRE};
+    let mut par_etat: Vec<Ensemble> = vec![Ensemble::new(); 4 * Marche::TOUTES.len()];
+    let mut faitage = Ensemble::new();
+    for (p, piece) in t.pieces() {
+        match piece {
+            Piece::Escalier { facing, marche } => {
+                let m = Marche::TOUTES
+                    .iter()
+                    .position(|x| *x == marche)
+                    .unwrap_or(0);
+                par_etat[facing as usize % 4 * Marche::TOUTES.len() + m].inserer(p);
+            }
+            Piece::Faitage => {
+                faitage.inserer(p);
+            }
+        }
+    }
+    let mut blocs: BTreeMap<String, Ensemble> = BTreeMap::new();
+    let mut verser = |cle: String, e: Ensemble| {
+        if !e.is_empty() {
+            blocs.entry(cle).or_default().unir(&e);
+        }
+    };
+    for (k, e) in par_etat.into_iter().enumerate() {
+        let (f, m) = (k / Marche::TOUTES.len(), k % Marche::TOUTES.len());
+        if e.is_empty() {
+            continue;
+        }
+        let cle = avec_proprietes(
+            &g.couverture,
+            &[
+                ("facing", HORAIRE[f]),
+                ("half", "bottom"),
+                ("shape", Marche::TOUTES[m].etat()),
+            ],
+            &[("waterlogged", "false")],
+        );
+        verser(cle, e);
+    }
+    verser(g.faitage.clone(), faitage);
+    if let Some(bloc) = &g.pignons {
+        let mut e = Ensemble::new();
+        for &(z, x, y0, y1) in t.pignons() {
+            e.inserer_boite(&BBox::new(BlockPos::new(x, y0, z), BlockPos::new(x, y1, z)));
+        }
+        verser(bloc.clone(), e);
+    }
+    let mut r = Rendu::default();
+    for (cle, e) in blocs {
+        r.pousser(&cle, e);
+    }
     Ok(r)
 }
 
@@ -1530,7 +1784,16 @@ impl Document {
                 .elements
                 .iter()
                 .any(|e| e.implantation.categorie() == Categorie::Ouverture);
-        let version = if avec_ouvertures {
+        let avec = |c: Categorie| {
+            self.types.iter().any(|t| t.gabarit.categorie() == c)
+                || self
+                    .elements
+                    .iter()
+                    .any(|e| e.implantation.categorie() == c)
+        };
+        let version = if avec(Categorie::Toit) {
+            VERSION_TOITS
+        } else if avec_ouvertures {
             VERSION_OUVERTURES
         } else {
             1
@@ -1559,6 +1822,11 @@ impl Document {
                         .u32(o.largeur)
                         .u32(o.hauteur)
                         .u32(o.allege);
+                }
+                Gabarit::Toit(t) => {
+                    c.u8(t.forme.code()).texte(&t.couverture).texte(&t.faitage);
+                    opt(&mut c, &t.pignons);
+                    c.u32(t.debord);
                 }
             }
             w.blob(&c.0);
@@ -1597,6 +1865,14 @@ impl Document {
                         .u32(*debut)
                         .u8(*retourne as u8)
                         .u8(*miroir as u8);
+                }
+                Implantation::Toit {
+                    points,
+                    base,
+                    orientation,
+                } => {
+                    c.i32(*base).u8(orientation.code());
+                    ecrire_points(&mut c, points);
                 }
             }
             w.blob(&c.0);
@@ -1749,7 +2025,12 @@ fn lire_bool(r: &mut R) -> Option<bool> {
 /// d'aucun écrivain.
 fn lire_categorie(r: &mut R, version: u16) -> Option<Categorie> {
     let c = Categorie::depuis_code(r.u8()?)?;
-    (c != Categorie::Ouverture || version >= VERSION_OUVERTURES).then_some(c)
+    let depuis = match c {
+        Categorie::Mur | Categorie::Dalle => 1,
+        Categorie::Ouverture => VERSION_OUVERTURES,
+        Categorie::Toit => VERSION_TOITS,
+    };
+    (version >= depuis).then_some(c)
 }
 
 fn lire_type(corps: &[u8], version: u16) -> Option<TypeElement> {
@@ -1776,6 +2057,13 @@ fn lire_type(corps: &[u8], version: u16) -> Option<TypeElement> {
             largeur: r.u32()?,
             hauteur: r.u32()?,
             allege: r.u32()?,
+        }),
+        Categorie::Toit => Gabarit::Toit(GabaritToit {
+            forme: FormeToit::depuis_code(r.u8()?)?,
+            couverture: r.texte()?,
+            faitage: r.texte()?,
+            pignons: lire_option(&mut r)?,
+            debord: r.u32()?,
         }),
     };
     // Ce que l'écrivain écrit est canonique : un gabarit qui ne l'est pas ne
@@ -1823,6 +2111,15 @@ fn lire_element(corps: &[u8], version: u16) -> Option<Element> {
             retourne: lire_bool(&mut r)?,
             miroir: lire_bool(&mut r)?,
         },
+        Categorie::Toit => {
+            let base = r.i32()?;
+            let orientation = Orientation::depuis_code(r.u8()?)?;
+            Implantation::Toit {
+                points: lire_points(&mut r)?,
+                base,
+                orientation,
+            }
+        }
     };
     Some(Element {
         id,

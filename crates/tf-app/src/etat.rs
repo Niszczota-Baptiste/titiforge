@@ -323,10 +323,13 @@ pub enum Outil {
     /// La porte et la fenêtre de Revit : percées dans le MUR typé visé, à
     /// l'endroit du curseur — elles le suivent quand son type change.
     Ouverture,
+    /// Le toit de Revit : une emprise cliquée sur le niveau, comme une dalle,
+    /// et des escaliers posés comme le jeu les poserait.
+    Toit,
 }
 
 impl Outil {
-    pub const TOUS: [Outil; 9] = [
+    pub const TOUS: [Outil; 10] = [
         Outil::Tirer,
         Outil::Poser,
         Outil::Casser,
@@ -334,13 +337,14 @@ impl Outil {
         Outil::Mur,
         Outil::Dalle,
         Outil::Ouverture,
+        Outil::Toit,
         Outil::Composant,
         Outil::Coller,
     ];
 
     /// Un outil de TRACÉ : ses clics posent des points sur le niveau.
     pub const fn trace(self) -> bool {
-        matches!(self, Outil::Mur | Outil::Dalle)
+        matches!(self, Outil::Mur | Outil::Dalle | Outil::Toit)
     }
 
     pub const fn nom(self) -> &'static str {
@@ -354,6 +358,7 @@ impl Outil {
             Outil::Mur => "Mur",
             Outil::Dalle => "Dalle",
             Outil::Ouverture => "Porte ou fenêtre",
+            Outil::Toit => "Toit",
         }
     }
 
@@ -382,6 +387,9 @@ impl Outil {
             }
             Outil::Ouverture => {
                 "gauche : percer l'ouverture dans le mur visé · droit : la tourner vers l'autre côté"
+            }
+            Outil::Toit => {
+                "gauche : un sommet (le premier ou le dernier pose le toit) · droit : retirer un sommet"
             }
         }
     }
@@ -794,6 +802,12 @@ pub struct Etat {
     pub type_dalle: TypeEnMain,
     /// Le type d'ouverture en main — une porte, une fenêtre, un passage.
     pub type_ouverture: TypeEnMain,
+    /// Le type de toit en main.
+    pub type_toit: TypeEnMain,
+    /// Vers où regardent les pans du PROCHAIN toit — `None` : le long côté
+    /// de l'emprise porte le faîtage (`Orientation::naturelle`). Propre au
+    /// toit posé, pas à son type, comme le sens d'une ouverture.
+    pub pose_toit: Option<elements::Orientation>,
     /// Comment la PROCHAINE ouverture se pose : tournée de l'autre côté du
     /// mur, charnière de l'autre côté. Propre à chaque ouverture posée, pas à
     /// son type — deux portes du même type se font face.
@@ -924,6 +938,7 @@ impl TypeEnMain {
                 .remplissage
                 .clone()
                 .or_else(|| Some(PORTE_PAR_DEFAUT.into())),
+            Gabarit::Toit(g) => g.pignons.clone().or_else(|| Some(PIGNON_PAR_DEFAUT.into())),
         }
         .unwrap_or_else(|| CADRE_PAR_DEFAUT.into());
         TypeEnMain {
@@ -973,12 +988,13 @@ impl TypeEnMain {
 
     /// **Le cadre — ou la bordure — coché ou non.** Décoché, son bloc est
     /// gardé de côté ; recoché, il revient. Pour une ouverture, c'est son
-    /// BLOC : décochée, elle devient un passage.
+    /// BLOC : décochée, elle devient un passage. Pour un toit, ses PIGNONS.
     pub fn basculer_cadre(&mut self, avec: bool) {
         let cadre = match &mut self.gabarit {
             Gabarit::Mur(g) => &mut g.cadre,
             Gabarit::Dalle(g) => &mut g.bordure,
             Gabarit::Ouverture(g) => &mut g.remplissage,
+            Gabarit::Toit(g) => &mut g.pignons,
         };
         match (avec, cadre.take()) {
             (true, Some(b)) => *cadre = Some(b),
@@ -993,13 +1009,16 @@ impl TypeEnMain {
     pub fn hauteur(&self) -> Option<u32> {
         match &self.gabarit {
             Gabarit::Mur(g) => Some(g.hauteur),
-            Gabarit::Dalle(_) | Gabarit::Ouverture(_) => None,
+            Gabarit::Dalle(_) | Gabarit::Ouverture(_) | Gabarit::Toit(_) => None,
         }
     }
 }
 
 /// Le bloc qu'une ouverture rebouchée prend quand on n'en a jamais tapé.
 const PORTE_PAR_DEFAUT: &str = "minecraft:oak_door";
+
+/// Le bloc des pignons recochés quand on n'en a jamais tapé.
+const PIGNON_PAR_DEFAUT: &str = "minecraft:oak_planks";
 
 /// **Comment la prochaine ouverture se pose** — ce que le clic droit et la
 /// fiche règlent, et que l'ouverture posée garde.
@@ -1022,7 +1041,21 @@ pub struct Familles {
     pub relies: std::collections::BTreeSet<String>,
     /// Les PORTES : leur état porte `half` et `hinge`.
     pub portes: std::collections::BTreeSet<String>,
+    /// Les ESCALIERS d'un toit : leur état porte `facing`, `half`, et un
+    /// `shape` qui connaît les CINQ formes du jeu. Un escalier Minefield qui
+    /// n'en déclare qu'une partie (`outer` seul) recevrait un état qui
+    /// n'existe pas : il n'en est pas.
+    pub escaliers: std::collections::BTreeSet<String>,
 }
+
+/// Les formes qu'un escalier de toit doit connaître.
+const FORMES_D_ESCALIER: [&str; 5] = [
+    "straight",
+    "inner_left",
+    "inner_right",
+    "outer_left",
+    "outer_right",
+];
 
 /// Les connexions d'un bloc qui se relie.
 const CONNEXIONS: [&str; 4] = ["north", "south", "east", "west"];
@@ -1048,6 +1081,13 @@ impl Familles {
             }
             if v.contains_key("half") && v.contains_key("hinge") {
                 f.portes.insert(nom.to_string());
+            }
+            if v.contains_key("facing")
+                && v.contains_key("half")
+                && v.get("shape")
+                    .is_some_and(|s| FORMES_D_ESCALIER.iter().all(|f| s.contains(*f)))
+            {
+                f.escaliers.insert(nom.to_string());
             }
         }
         f
@@ -1076,6 +1116,11 @@ impl Familles {
     /// on ne sait pas, et on ne prétend pas savoir.
     pub fn est_une_porte(&self, cle: &str) -> Option<bool> {
         (!self.portes.is_empty()).then(|| self.portes.contains(&Familles::nom(cle)))
+    }
+
+    /// `None` : le pack n'a rien dit (aucun pack, ou aucun escalier dedans).
+    pub fn est_un_escalier(&self, cle: &str) -> Option<bool> {
+        (!self.escaliers.is_empty()).then(|| self.escaliers.contains(&Familles::nom(cle)))
     }
 }
 
@@ -1128,6 +1173,8 @@ impl Etat {
             type_mur: TypeEnMain::modele(Categorie::Mur, 0),
             type_dalle: TypeEnMain::modele(Categorie::Dalle, 0),
             type_ouverture: TypeEnMain::modele(Categorie::Ouverture, 0),
+            type_toit: TypeEnMain::modele(Categorie::Toit, 0),
+            pose_toit: None,
             pose_ouverture: PoseOuverture::default(),
             familles: Familles::default(),
             niveaux: Niveaux::default(),
@@ -1161,8 +1208,9 @@ impl Etat {
         // choix de l'utilisateur — mais plus de numéro. Le premier tracé le
         // crée dans le nouveau monde, ou y retrouve son identique.
         self.elements = crate::moteur::Elements::default();
-        self.type_mur.oublier_le_document();
-        self.type_dalle.oublier_le_document();
+        for c in Categorie::TOUTES {
+            self.type_en_main_mut(c).oublier_le_document();
+        }
         // Le presse-papiers vivait dans le moteur de l'ANCIEN monde : ses
         // états sont ceux de son interner, et il est parti avec lui.
         self.presse = crate::moteur::PressePapiers::default();
@@ -2429,6 +2477,7 @@ impl Etat {
             Outil::Mur => Some(Categorie::Mur),
             Outil::Dalle => Some(Categorie::Dalle),
             Outil::Ouverture => Some(Categorie::Ouverture),
+            Outil::Toit => Some(Categorie::Toit),
             _ => None,
         }
     }
@@ -2439,6 +2488,7 @@ impl Etat {
             Categorie::Mur => Outil::Mur,
             Categorie::Dalle => Outil::Dalle,
             Categorie::Ouverture => Outil::Ouverture,
+            Categorie::Toit => Outil::Toit,
         }
     }
 
@@ -2447,6 +2497,7 @@ impl Etat {
             Categorie::Mur => &self.type_mur,
             Categorie::Dalle => &self.type_dalle,
             Categorie::Ouverture => &self.type_ouverture,
+            Categorie::Toit => &self.type_toit,
         }
     }
 
@@ -2455,6 +2506,7 @@ impl Etat {
             Categorie::Mur => &mut self.type_mur,
             Categorie::Dalle => &mut self.type_dalle,
             Categorie::Ouverture => &mut self.type_ouverture,
+            Categorie::Toit => &mut self.type_toit,
         }
     }
 
@@ -2474,6 +2526,7 @@ impl Etat {
             &mut self.type_mur,
             &mut self.type_dalle,
             &mut self.type_ouverture,
+            &mut self.type_toit,
         ] {
             t.retrouver(&doc);
             let Some(id) = t.id else { continue };
@@ -2750,6 +2803,31 @@ impl Etat {
         None
     }
 
+    /// **Ce que le pack interdit au toit en main** : des escaliers qui n'en
+    /// sont pas. Leurs marches recevraient `facing`, `half` et `shape` — un
+    /// état qui n'existe pas. La fiche le dit, et le tracé le refuse.
+    pub fn avertissement_toit(&self) -> Option<String> {
+        let Ok(Gabarit::Toit(g)) = self.type_toit.gabarit.normaliser() else {
+            return None;
+        };
+        if self.familles.est_un_escalier(&g.couverture) == Some(false) {
+            let nom = tf_ops::catalogue::bloc_affiche(&g.couverture);
+            return Some(format!(
+                "« {nom} » n'est pas un escalier à cinq formes d'après le pack — en prendre \
+                 un (un escalier qui ne connaît pas inner_left, outer_right… prendrait un \
+                 état qui n'existe pas)"
+            ));
+        }
+        None
+    }
+
+    /// **Vers où regarderont les pans du toit tracé sur `points`** : le
+    /// choix de la fiche, sinon le long côté de l'emprise porte le faîtage.
+    pub fn orientation_du_toit(&self, points: &[[i32; 2]]) -> elements::Orientation {
+        self.pose_toit
+            .unwrap_or_else(|| elements::Orientation::naturelle(points))
+    }
+
     /// Le type avec lequel le prochain tracé partira, et son gabarit — ou
     /// pourquoi aucun.
     fn choix_de_trace(&mut self, c: Categorie) -> Result<(Choix, Gabarit), String> {
@@ -2817,6 +2895,20 @@ impl Etat {
                 points,
                 haut: y - 1,
             },
+            // Le toit pose ses premières marches SUR le plan — sur le haut
+            // des murs —, et son débord descend en dessous.
+            Categorie::Toit => {
+                if let Some(m) = self.avertissement_toit() {
+                    self.message = m;
+                    return None;
+                }
+                let orientation = self.orientation_du_toit(&points);
+                Implantation::Toit {
+                    points,
+                    base: y,
+                    orientation,
+                }
+            }
             // Une ouverture ne se trace pas : elle se perce d'un clic.
             Categorie::Ouverture => return None,
         };
@@ -2846,7 +2938,9 @@ impl Etat {
             }
             Ok(None) => {
                 self.message = match c {
-                    Categorie::Mur => format!("le plan est au plafond du monde (y = {y})"),
+                    Categorie::Mur | Categorie::Toit => {
+                        format!("le plan est au plafond du monde (y = {y})")
+                    }
                     _ => format!("le plan est au fond du monde (y = {y})"),
                 };
                 return None;

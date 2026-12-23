@@ -398,10 +398,10 @@ impl ApplicationHandler for Coque {
                                     let bloc = "minecraft:air".to_string();
                                     g.etat.commencer_trait(But::Peinture { bloc }, true);
                                 }
-                                (Outil::Mur | Outil::Dalle, MouseButton::Left) => {
+                                (Outil::Mur | Outil::Dalle | Outil::Toit, MouseButton::Left) => {
                                     g.etat.demande = g.etat.cliquer_trace();
                                 }
-                                (Outil::Mur | Outil::Dalle, MouseButton::Right) => {
+                                (Outil::Mur | Outil::Dalle | Outil::Toit, MouseButton::Right) => {
                                     g.etat.retirer_point();
                                 }
                                 (Outil::Ouverture, MouseButton::Left) => {

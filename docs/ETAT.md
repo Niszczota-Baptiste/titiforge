@@ -21,7 +21,7 @@ n'y valent rien, **les comptes si**.
 
 | | |
 |---|---:|
-| Tests | **1443**, zéro échec |
+| Tests | **1481**, zéro échec |
 | `cargo clippy --all-targets` | propre |
 | Crates finis | tf-nbt · tf-anvil · tf-world · tf-blocks · tf-ops · tf-formats · tf-mesh · tf-assets · tf-render |
 | Crates commencés | **tf-app** — la coque : fenêtre `winit`, interface `egui`, et le même rendu hors écran |
@@ -41,7 +41,7 @@ n'y valent rien, **les comptes si**.
 cargo test --workspace
 ```
 
-1443 tests, répartis par ce qu’ils PROUVENT :
+1481 tests, répartis par ce qu’ils PROUVENT :
 
 | Famille | Tests | Ce qu'elle tient |
 |---|---:|---|
@@ -78,6 +78,7 @@ cargo test --workspace
 | `tf-ops` trace | 24 | le PINCEAU, le MUR et la DALLE : chaque pointe suit sa définition case par case, une ligne 3D et une ligne au sol exactes et reliées par les faces, un trait qui relie ses positions mais pas les sauts et ne dépasse jamais son plafond ; l'emprise d'un mur est l'union de ses carrés, étanche en biais ; une dalle est l'intérieur EXACT du polygone plus son contour, et un mur se pose dessus sans fente ; le coût se dit AVANT de construire, et un tracé démesuré est refusé avant de réserver ; les POTEAUX d'un cadre tombent aux angles, aux bouts et tous les *n* blocs ; et « cette case est-elle dans le tracé ? » se répond sans rien construire, croisé à ce que la construction pose sur 120 tracés tirés au hasard |
 | `tf-ops` elements | 40 | les murs et dalles TYPÉS : un cadre et son remplissage pavent le mur sans se chevaucher ; changer le type redessine TOUTES ses instances, dans toutes les dimensions, en une entrée — et n'écrit que ce qui change, une fenêtre percée à la main survit ; deux murs qui se croisent montrent le dernier posé, et en retirer un rend à l'autre ce qu'il couvrait ; un Ctrl+Z rend les blocs ET le document ; le terrain jamais généré se vérifie AVANT la première écriture ; un échec en route défait ce qui était écrit, et un échec qu'on ne peut défaire se dit ; un type employé ne se supprime pas ; un modèle tracé deux fois ne fait qu'UN type ; les bornes et l'appartenance d'un élément se disent sans le rendre, et l'élément sous une case est le dernier posé ; et le document se relit à l'identique et refuse ce qu'il ne comprend pas |
 | `tf-ops` ouvertures | 27 | les OUVERTURES hébergées dans un mur typé : une porte perce l'épaisseur ENTIÈRE et se pose dans la rangée du milieu, ses deux moitiés ou rien ; `facing` et `hinge` suivent la règle du jeu, battant par battant, retournée et en miroir ; une vitre se relie selon l'axe du mur ; une épaisseur paire, un passage sans bloc ; la baie se compte depuis le PREMIER point du pan ; changer le type du mur, l'abaisser ou changer le type d'ouverture les redessine — serrées, jamais sur un jambage ; retirer le mur les emporte dans la même entrée, et un Ctrl+Z rend tout ; le curseur CENTRE la baie entre les jambages, et au croisement de deux murs c'est le dernier posé qu'on perce ; et le document passe en version 2 sans rien changer à la version 1, se relit à l'identique, et refuse ENTIER une ouverture qui ne désigne pas un vrai pan |
+| `tf-ops` toits | 26 | les TOITS depuis une emprise : deux pans pairs dos à dos, impairs sous un faîtage, nord et sud le même toit ; deux cases de profondeur dos à dos — c'est le dehors qui dit où descendre — et, à croupe, leurs bouts tournés ; le débord qui descend d'une marche par rangée et fait le tour des angles ; les pignons sous les pans, jamais sur le débord ; une croupe qui monte de tous ses bords, angles tournés, sommet pair en POINTE et impair sous le faîtage, arête impaire tout en faîtage ; une noue en marches intérieures sur sa diagonale ; un appentis qui regarde son bas, ferme son mur haut et monte vers ce qu'il regarde, dans les quatre sens ; que CHAQUE marche porte la forme que le jeu recalculerait, contre une transcription indépendante de `getStairsShape`, sur plus de 50 000 marches ; une pièce par colonne, des couches disjointes ; au plafond comme au fond du monde, ce qui tombe dehors n'est pas posé ; que l'emprise, les bornes et l'appartenance disent ce que dit le rendu, case par case ; le coût borné avant de construire, le trop large refusé avant toute réservation ; et le document en version 3, relu à l'identique, refusé dans une version d'avant |
 | `tf-ops` baguette | 9 | la BAGUETTE : la diffusion suit une référence lente dans les deux voisinages, une diffusion tronquée garde les cases les plus PROCHES, la question « ce bloc compte-t-il ? » se pose une fois par état ; et de bout en bout sur une copie de travail — le bloc, l'état exact, tout sauf l'air, la portée et la limite qui coupent et le DISENT, et le plancher du monde qui n'est pas une coupure |
 | `tf-ops` creuser | 12 | `//hollow` : le critère est TOPOLOGIQUE, et un coffre vidé ne revient pas en fantôme |
 | `tf-assets` climat | 12 | la couleur d'un biome, DÉRIVÉE : table × température |
@@ -109,7 +110,7 @@ cargo test --workspace
 | `tf-app` regles | 6 | qu'une rotation lancée DEPUIS LA COQUE tourne aussi les états — un pack écrit à la volée, des règles dérivées de lui, le fil moteur, la copie de travail relue ; que sans règles la case bouge, l'orientation non, et que la réponse le DIT ; qu'un bloc que le pack ne sait pas tourner se signale autrement ; qu'un `//set` n'attend pas une dérivation en cours quand une rotation, si ; et qu'une dérivation MORTE vaut « aucune règle » au lieu d'un moteur qui attend pour toujours — chaque scénario dans un fil témoin à attente bornée |
 | `tf-app` nuancier | 9 | le SÉLECTEUR DE BLOCS : le visé, puis les récents, puis le monde — pas le pack entier — quand rien n'est tapé ; la correspondance classe avant l'origine, et chaque mot d'une recherche compte ; les états que le JEU a écrits passent avant le nom nu ; la syntaxe du jeu tapée à la main trouve ses états ; un ordre TOTAL, le même quel que soit l'ordre d'entrée ; des récents canoniques, sans air ni doublon, bornés, qui survivent au fichier ; et un bloc inconnu du pack ET du monde qui se signale |
 | `tf-app` gestes | 26 | les GESTES purs, sans état ni écran : combiner deux sélections fait ce que dit le mode case par case, et retirer l'emporte sur ajouter ; une sélection vidée n'en est plus une ; une boîte ne se matérialise en cases que sous le plafond ; l'aperçu d'un trait ne se refait que quand il grandit ; un segment se couche sur l'axe en deçà de 22,5° et une longueur tapée compte les deux bouts ; un clic sur le dernier point ferme la dalle sur le premier ; les niveaux s'ajoutent un étage au-dessus du plus haut, le dernier reste et l'actif suit les retraits ; la barre porte neuf blocs lisibles sous un nom court qui garde ce qui les distingue ; une saisie de longueur se tape chiffre par chiffre sans dépasser le plafond ; et UNE table de raccourcis : aucune touche ne sert deux fois, chaque action a la sienne, un modificateur absent compte, et seuls annuler, refaire et retirer un point se rejouent touche tenue ; un rectangle se parcourt en TOURNANT, jamais en croix, et aplati il devient segment puis point ; un coin tapé compte les deux bouts et part du côté de la souris ; une saisie porte une ou deux dimensions (« 5,3 »), et le plafond vaut pour chacune ; et aucune lettre de VOL (ZQSD, WASD) n'est un raccourci sans Ctrl — une touche prise par un raccourci ne vole plus |
-| `tf-app` outils | 66 | ce que l'ÉTAT fait des gestes : une forme qui remplit sa boîte redevient une boîte, un coin repart d'une boîte, une boîte trop grande refuse de se combiner et le DIT — sans que le compte écrase le refus, à la baguette comme au pinceau ; la baguette part du bloc visé, jamais du plan, et dit ce qu'elle a fait et le total ; les cases vont aux opérations qui prennent une forme, et la hauteur du monde suit sa version ; un trait de sélection se combine au lâcher, un trait de peinture part en UNE opération et ne commence pas sur le plan, Échap l'abandonne ; un outil de tracé allume le plan, un mur monte depuis lui et une dalle pend dessous en se fermant sur son premier point, au plafond comme au fond du monde ; un tracé refusé garde ses points ; une longueur se tape pendant le tracé, nulle ou d'un bloc elle ne pose rien, Retour efface la saisie puis les points, Ctrl et un chiffre n'en tapent pas, Entrée finit ; Échap abandonne d'abord et quitte ensuite ; un niveau porte le plan ; la case active retient le bloc en main ; et l'historique ne se recopie qu'à version neuve ; et le TYPE en main : le premier tracé d'un modèle le crée et la publication lui donne son numéro, un nom pris part sous un nom libre, un modèle que le monde a déjà est retrouvé ; des modifications en attente refusent le tracé — un nom seul non —, « Annuler » les jette, « Dupliquer » fait un type neuf ; le document qui change sous le type fait suivre les champs, sauf modifications en attente, et ne réécrit pas sous les doigts ce qui ne change pas ; un document illisible refuse le tracé ; un type employé ne se supprime pas ; l'élément visé se retire et donne son type, l'outil suivant sa catégorie ; un autre monde oublie les numéros mais garde les champs ; et un cadre décoché garde son bloc ; et le RECTANGLE : le second coin pose un mur FERMÉ, sans que le coin se couche sur l'axe ; aplati, il part ouvert ; « 5,3 » puis Entrée pose une pièce de cinq sur trois depuis le premier coin, vers la souris ; une virgule hors rectangle ne sépare rien et le dit ; un rectangle refusé garde son premier coin ; la bascule refuse de jeter une polyligne commencée ; une lettre prend l'outil ET passe dans son mode, et changer d'outil abandonne le tracé |
+| `tf-app` outils | 78 | ce que l'ÉTAT fait des gestes : une forme qui remplit sa boîte redevient une boîte, un coin repart d'une boîte, une boîte trop grande refuse de se combiner et le DIT — sans que le compte écrase le refus, à la baguette comme au pinceau ; la baguette part du bloc visé, jamais du plan, et dit ce qu'elle a fait et le total ; les cases vont aux opérations qui prennent une forme, et la hauteur du monde suit sa version ; un trait de sélection se combine au lâcher, un trait de peinture part en UNE opération et ne commence pas sur le plan, Échap l'abandonne ; un outil de tracé allume le plan, un mur monte depuis lui et une dalle pend dessous en se fermant sur son premier point, au plafond comme au fond du monde ; un tracé refusé garde ses points ; une longueur se tape pendant le tracé, nulle ou d'un bloc elle ne pose rien, Retour efface la saisie puis les points, Ctrl et un chiffre n'en tapent pas, Entrée finit ; Échap abandonne d'abord et quitte ensuite ; un niveau porte le plan ; la case active retient le bloc en main ; et l'historique ne se recopie qu'à version neuve ; et le TYPE en main : le premier tracé d'un modèle le crée et la publication lui donne son numéro, un nom pris part sous un nom libre, un modèle que le monde a déjà est retrouvé ; des modifications en attente refusent le tracé — un nom seul non —, « Annuler » les jette, « Dupliquer » fait un type neuf ; le document qui change sous le type fait suivre les champs, sauf modifications en attente, et ne réécrit pas sous les doigts ce qui ne change pas ; un document illisible refuse le tracé ; un type employé ne se supprime pas ; l'élément visé se retire et donne son type, l'outil suivant sa catégorie ; un autre monde oublie les numéros mais garde les champs ; et un cadre décoché garde son bloc ; et le RECTANGLE : le second coin pose un mur FERMÉ, sans que le coin se couche sur l'axe ; aplati, il part ouvert ; « 5,3 » puis Entrée pose une pièce de cinq sur trois depuis le premier coin, vers la souris ; une virgule hors rectangle ne sépare rien et le dit ; un rectangle refusé garde son premier coin ; la bascule refuse de jeter une polyligne commencée ; une lettre prend l'outil ET passe dans son mode, et changer d'outil abandonne le tracé ; et les OUVERTURES et les TOITS : une porte se pose centrée sur la case visée, le pack refuse une porte qui n'en est pas une et coche « relier » pour une vitre, et le type en main suit le document ; un toit pose ses marches sur le plan et son débord dessous, son sens suit l'emprise — le faîtage dans la longueur — sauf choix, des « escaliers » que le pack ne connaît pas à cinq formes sont refusés en gardant le premier coin, ses pignons décochés gardent leur bloc ; un autre monde oublie les numéros de TOUS les types en main ; et le FILAIRE du toit, debout pendant le tracé, monte exactement à la hauteur du rendu du moteur, son emprise se montre fermée, et le bord haut d'un appentis est à l'opposé de son bas |
 | `tf-ops` executer | 13 | la boucle complète depuis un NOM : chaque opération du catalogue s'exécute vraiment, la source reste intacte, annuler rend le monde d'avant OCTET pour octet — et un `//move` qui se chevauche s'annule dans le bon ORDRE ; et peindre ne touche que ce qui est BÂTI — une poche d'air reste de l'air, tout le reste prend le bloc, case par case contre la lecture d'avant |
 | `tf-ops` catalogue | 23 | que la description et l'opération ne peuvent pas diverger : chaque descripteur se construit, construit CE qu'il nomme, et passe par un normaliseur idempotent que personne ne peut sauter ; et qu'un bloc TAPÉ — `stone`, `Minecraft:Stone`, `oak_stairs[half=top,facing=east]` — arrive au moteur sous la clé que le décodeur rend pour le même bloc, pour CHAQUE paramètre de bloc du catalogue et chaque entrée de mélange, qu'un bloc illisible est refusé en nommant l'opération et le paramètre, et qu'un mélange tapé ne se coupe pas entre crochets |
 | `tf-world` demande | 25 | ce que la caméra demande et dans quel ORDRE : un disque et pas un carré, devant avant le dos, l'appartenance décidée sur la GRILLE et l'urgence sur la position réelle — et qu'un regard vertical classe à la distance plutôt qu'en `NaN` ; plus le groupement en LECTURES de région, qui partitionne la demande sans jamais réordonner ce que la caméra a classé |
@@ -242,6 +243,19 @@ Trois propriétés valent d'être nommées :
   document — et une ÉQUIVALENTE, dont la ligne est partie : la fiche
   décochait « relier » pour une porte, ce que le normaliseur du moteur fait
   déjà. Deux règles pour la même chose finissent par diverger.
+- **Les toits : trente-huit mutations sur le moteur, seize sur la coque, toutes
+  tuées.** Deux du moteur ont survécu au premier tour. « Plusieurs amonts :
+  le premier » disait une branche qu'aucune donnée n'atteint — une distance
+  de Tchebychev ne croît pas des deux côtés d'une case, une distance le long
+  d'un axe monte puis redescend —, et sa logique est partie, la branche
+  restant totale. « Le plan de l'appentis est à l'envers » passait parce que
+  les tests de l'appentis regardaient le SENS de ses marches et jamais leur
+  HAUTEUR : un appentis qui descend vers ce qu'il regarde a des marches
+  juste tournées et un toit faux ; le test vérifie maintenant le bord haut
+  et le bord bas, dans les quatre sens. Côté coque, une survivante : cocher
+  les pignons d'un toit qui n'en avait pas donnait « un bloc » — le test ne
+  disait pas lequel, et la mutation donnait une BÛCHE, le défaut d'un cadre
+  de mur. Il dit maintenant des planches.
 - **Les tests de la coque aussi.** Cinq mutations, cinq tests rouges : le
   verrou d'axe retiré, la conversion `Face → Direction` décalée d'un axe, la
   pose qui ignore l'accroche, la visée qui n'est pas remise à zéro quand on
@@ -1491,6 +1505,99 @@ Vérifié sur le monde vide aux murs typés : la fiche lit « mur n° 2, pan
 n° 1 · 1 × 2 bloc(s) », la baie ambre tombe au pied du mur sous le curseur,
 et la flèche sort perpendiculaire au mur. Trente-six mutations sur le moteur
 et onze sur la coque (§ 1).
+
+### Les toits : une emprise, et des marches que le jeu ne recalcule pas
+
+```bash
+cargo test -p tf-ops --test toits
+cargo test -p tf-app --test outils
+cargo run --release -p tf-app -- <assets> --monde <save> --mode conception --outil toit --capture toit.png
+```
+
+Un TOIT est la quatrième catégorie d'élément typé (`Categorie::Toit`,
+`tf-ops/src/toit.rs` pour le calcul, `elements.rs` pour le type et le
+document). Son type dit la FORME — à deux pans, à croupe, en appentis —, les
+escaliers qui le couvrent, le bloc du faîtage (une dalle, d'ordinaire), celui
+des pignons (aucun : ouverts) et le débord, de 0 à 4. L'élément ne garde que
+son EMPRISE, la hauteur de son plan et son sens.
+
+- **Une emprise se trace comme une dalle**, et couvre les mêmes colonnes :
+  un toit et une dalle tracés sur les mêmes points se superposent exactement.
+  Le débord l'élargit en TCHEBYCHEV — chaque rangée s'étale de chaque côté et
+  sur autant de rangées —, donc il fait le tour des angles au lieu de
+  s'arrêter à leurs deux côtés.
+- **Le rang d'une colonne dit combien de marches la séparent du bord**, et
+  chaque forme a SA distance : la croupe prend la distance de Tchebychev au
+  dehors — exacte en deux passes de masque (Rosenfeld et Pfaltz), aucune
+  approximation de chanfrein —, les deux pans la distance le long d'UN axe,
+  course par course, l'appentis un plan qui part de son bord bas. Une marche
+  monte d'une case par rangée : la pente est celle du dessin d'un escalier,
+  45°. C'est ce qui oblige Tchebychev pour la croupe : en distance de
+  Manhattan, l'arêtier et la noue sortiraient en marches de deux cases au lieu
+  d'une diagonale.
+- **Le `facing` regarde l'amont, et un départage se fait EN TOURNANT.** Une
+  colonne qui a un seul voisin plus haut le regarde ; deux voisins
+  perpendiculaires plus hauts — une noue — donnent le premier dans le sens
+  horaire de la paire ; sans amont, la marche tourne le dos à la pente, et
+  deux pentes perpendiculaires — un angle, un sommet — se départagent de même.
+  Un départage dans l'ORDRE d'une liste n'est pas invariant par rotation : sur
+  le sommet d'une croupe carrée, prendre la première direction de
+  « nord, est, sud, ouest » tournerait deux marches de la même façon, d'où
+  deux marches droites et deux en coin — un sommet bancal. En tournant, les
+  quatre regardent chacune sa voisine horaire et prennent toutes la forme
+  extérieure : une POINTE. Les quatre angles d'une croupe sortent pareils, et
+  tourner l'emprise d'un quart de tour tourne le toit, sans rien d'autre.
+- **Chaque marche porte déjà la forme que le jeu lui recalculerait.** Un
+  escalier prend `straight`, `inner_*` ou `outer_*` selon ses voisins
+  (`StairBlock.getStairsShape`), et le jeu la RECALCULE au premier voisin qui
+  change : une forme posée autrement que la sienne sauterait au premier bloc
+  touché à côté. La forme s'applique donc par la règle du jeu, sur les seuls
+  escaliers du toit, et le test la vérifie contre une transcription
+  INDÉPENDANTE de `getStairsShape`, écrite depuis le code du jeu et non depuis
+  `toit.rs` — dix emprises faites à la main et quarante polygones tirés d'une
+  graine, sous les trois formes, les quatre orientations et trois débords :
+  **plus de 50 000 marches**, chacune stable. Un arêtier porte des marches
+  extérieures, une noue des marches intérieures, sans qu'aucune règle ne le
+  dise : c'est ce que la règle du jeu fait d'un toit bien tourné.
+- **Une rangée impaire au sommet prend le faîtage** — une case qui descend des
+  deux côtés n'a pas de sens à regarder —, une rangée paire se rejoint dos à
+  dos. Un toit de deux cases de profondeur n'a AUCUN amont : c'est le dehors
+  qui dit où descendre, un voisin absent comptant comme plus bas.
+- **Les pignons bouchent sous les pans**, sur le CONTOUR de l'emprise — pas
+  sur le débord, qui reste en l'air —, du plan jusqu'à la case sous la
+  marche : les deux triangles d'un toit à deux pans, le mur haut d'un
+  appentis en plus, rien sur une croupe, dont tout le contour est au pied des
+  pans. Au plafond comme au fond du monde, ce qui tombe dehors n'est pas posé
+  et ne compte pas pour la forme des voisines — le jeu n'y verrait rien non
+  plus.
+- **Le coût se dit avant de construire.** Plus de 2 097 152 colonnes dans la
+  boîte de l'emprise : refusé AVANT la moindre réservation, en disant qu'un
+  toit couvre un bâtiment et qu'un sol se fait en dalle. Puis la borne en
+  octets, par colonne de sections, comme le reste du moteur. L'EMPRISE de
+  l'élément — la boîte qui contient tout ce qu'il pose — se calcule sans rien
+  construire, depuis la seule boîte du tracé : le plus haut rang possible se
+  lit sur elle — la moitié du plus petit côté pour une croupe, la moitié de
+  la pente pour deux pans, la pente entière pour un appentis. Et
+  « l'élément couvre-t-il cette case ? » répond par une lecture de colonne et
+  une dichotomie sur les pignons, sans rendre le toit.
+- **Le document passe en version 3 dès qu'il porte un toit**, ou un seul type
+  de toit (`VERSION_TOITS`) ; sans, il s'écrit dans la version d'avant, donc
+  un éditeur d'avant relit tout ce qu'il comprend. Une forme ou un sens
+  inconnus font refuser le document entier.
+- **Dans la coque**, l'outil « Toit » (T) trace l'emprise en polyligne ou en
+  rectangle sur le plan, dont la hauteur est celle des marches du contour —
+  le haut des murs. La section « Type de toit » choisit la forme, les
+  escaliers, le faîtage, les pignons et le débord ; « Sens » met le faîtage
+  est-ouest ou nord-sud, ou laisse l'emprise décider — il court alors dans la
+  longueur, est-ouest à égalité. En rectangle, la vue montre le toit DEBOUT
+  pendant le tracé : égouts, faîtage, arêtiers, pignons ou bord haut, à la
+  hauteur où il montera, et un test croise ce filaire avec le rendu du moteur
+  sur les trois formes, les deux parités et du débord.
+- **Le pack dit ce qui est un escalier**, et il faut les CINQ formes du jeu.
+  Le serveur a des escaliers à lui qui ne connaissent qu'un `shape=outer`
+  (une écriture par coin, piège des règles de rotation) : leur donner
+  `outer_right` écrirait un état qui n'existe pas. La fiche refuse en le
+  disant, et sans pack elle ne prétend rien savoir.
 
 ---
 

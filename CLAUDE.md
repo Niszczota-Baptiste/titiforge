@@ -209,7 +209,7 @@ contre 11 718 ms pour le moteur JS. Voir `docs/RESULTATS.md`.
 ## Commandes
 
 ```bash
-cargo test            # tous les crates (1443 tests aujourd’hui)
+cargo test            # tous les crates (1481 tests aujourd’hui)
 cargo clippy --all-targets
 cargo fmt
 
@@ -408,6 +408,11 @@ crates/
                mur typé — ils percent son rendu, le suivent quand son type
                change et partent avec lui ; `facing`/`hinge` par la règle
                du jeu ; jamais sur un jambage (document en version 2)
+               TOITS ✅ (`toit.rs`) : à deux pans, à croupe, en appentis,
+               depuis une EMPRISE tracée comme une dalle ; débord, pignons,
+               faîtage ; chaque marche porte la forme que le jeu lui
+               recalculerait — croisé à une transcription indépendante de
+               `getStairsShape` (document en version 3)
   tf-formats/  .schem (Sponge v1–v3) ✅ · .litematic (v4–v7) ✅ · .nbt de
                structure ✅ — entre un fichier et le presse-papiers ; le
                .schematic d'avant 1.13 est refusé et NOMMÉ
@@ -501,6 +506,10 @@ crates/
                  typé et CENTRE la baie entre les jambages, le clic droit la
                  tourne ; le PACK dit ce qui est une porte et ce qui se relie
                  (`Familles`, depuis `Blockstate::valeurs`)
+               · TOITS ✅ : l'outil « Toit » (T) trace une emprise ; la fiche
+                 choisit forme, escaliers, faîtage, pignons, débord et sens ;
+                 le FILAIRE montre le toit debout pendant le tracé, et le
+                 pack dit ce qui est un escalier à cinq formes
                Elle sait se dessiner dans une TEXTURE (`--capture`) : ce
                n'est pas un mode dégradé, c'est ce qui la rend vérifiable
   tf-bench/    criterion + générateurs de fixtures  ✅ phase 0
@@ -549,7 +558,7 @@ couvriront le même terrain.
 | Une ACTION sur les composants | sa fonction dans `tf-ops/src/composant.rs`, qui rend une `Action` sans rien pousser au journal — c'est `composant::faire` qui lit le document, l'appelle et en fait UNE entrée. Si elle écrit en plusieurs fois, une erreur en route passe par `abandonner` ; si elle écrit sous une instance, le terrain se vérifie AVANT la première écriture. Côté coque : sa variante d'`ActionComposant` et son bras dans `Chantier::composant` (`moteur.rs`), sa `demande_*` dans `Etat`, son bouton dans la fiche (`interface::composants`) |
 | Un champ au document des composants | `Projet::encoder` / `lire_definition` / `lire_instance`, À LA FIN du blob de la définition ou de l'instance — c'est ce que l'enveloppe permet. Un champ qui change le SENS du document demande une version de plus : `decoder` refuse ce qui est plus récent que lui |
 | Un champ de GABARIT (un mur ou une dalle typés) | son champ dans `GabaritMur` / `GabaritDalle` (`tf-ops/src/elements.rs`), sa règle dans `Gabarit::normaliser` — qui REFUSE ce qu'il ne sait pas tenir, en le nommant —, son encodage À LA FIN du blob du type (même règle que les composants), son effet dans `rendre`, et ses valeurs dans `modeles`. Côté coque, son champ dans la fiche (`interface::type_d_element`) et rien d'autre : `etat_du_type` compare des gabarits NORMALISÉS, il le verra sans une ligne |
-| Une CATÉGORIE d'élément typé (toit, poteau…) | `Categorie` — sa variante, son `code` écrit À LA MAIN, `depuis_code`, `TOUTES`, `nom` et `article` —, son `Gabarit` et son `Implantation`, son rendu dans `rendre` et `contient` (croisés l'un à l'autre dans `tests/elements.rs`). Une catégorie HÉBERGÉE (comme `Ouverture`) ne se rend pas seule : son hôte la rend, donc on passe par `Document::rendu`, `emprise` et `contient`, jamais `rendre` sur l'élément ; et le décodeur vérifie que l'hôte existe, est posé AVANT elle, dans la même dimension. Un document qui la porte monte de version (`VERSION_OUVERTURES`) — sans elle, il s'écrit dans l'ancienne. Côté coque : son outil (`Etat::outil_de`), et son `TypeEnMain` dans `Etat` (`type_en_main`) |
+| Une CATÉGORIE d'élément typé (poteau, escalier…) | `Categorie` — sa variante, son `code` écrit À LA MAIN, `depuis_code`, `TOUTES`, `nom` et `article` —, son `Gabarit` et son `Implantation`, son rendu dans `rendre` et `contient` (croisés l'un à l'autre dans `tests/elements.rs`). Une catégorie HÉBERGÉE (comme `Ouverture`) ne se rend pas seule : son hôte la rend, donc on passe par `Document::rendu`, `emprise` et `contient`, jamais `rendre` sur l'élément ; et le décodeur vérifie que l'hôte existe, est posé AVANT elle, dans la même dimension. Un document qui la porte monte de version (`VERSION_OUVERTURES`, `VERSION_TOITS`) — sans elle, il s'écrit dans l'ancienne. Ce qui doit valoir pour CHAQUE catégorie — oublier les numéros à un changement de monde, suivre le document — se boucle sur `Categorie::TOUTES`, jamais sur une liste recopiée. Côté coque : son outil (`Etat::outil_de`), et son `TypeEnMain` dans `Etat` (`type_en_main`) |
 | Une ACTION sur les éléments typés | sa fonction dans `elements.rs`, qui rend une `Action` sans rien pousser au journal — `elements::faire` en fait UNE entrée —, puis sa variante d'`ActionElement` et son bras dans `Chantier::element` (`moteur.rs`), son libellé dans `label_element` et son compte rendu dans `resume_element`, sa `demande_*` dans `Etat` (c'est l'état qui CONSTRUIT la commande, jamais un bouton), et son bouton dans `interface::type_d_element` |
 | Une ENTRÉE de dessin à la scène (une cible autre que la fenêtre et la capture) | elle passe par `Scene::dessiner` (`tf-render/src/scene.rs`) : c'est lui qui écrit la caméra et DÉCOUPE les lignes pour elle. Une entrée qui appellerait `passe` directement enverrait au rastériseur des lignes qui sortent de l'écran — et seule la capture est vérifiée au pixel |
 | Un format d'échange | son module dans `tf-formats/src/` (lire + écrire), sa variante de `Format`, et sa détection dans `lire` (`lib.rs`) — par le CONTENU, jamais l'extension. Ses tests : un aller-retour (`aller_retour.rs`), un fichier tel que l'OUTIL D'ORIGINE l'écrit, construit par l'écrivain d'arbre indépendant (`outils.rs`), et la troncature à chaque longueur (`robustesse.rs`). Un lecteur ne réserve jamais une grille que le fichier ne remplit pas. Côté coque, son dossier dans `dossier_par_defaut` (`tf-app/src/etat.rs`, le compilateur l'exige) : là où l'outil qui le lit le CHERCHE. Son extension, l'export et la liste d'import la tirent de `Format::extension` |
@@ -2643,3 +2652,31 @@ propres à ce dépôt.
   déjà de mordre sur un jambage ; le rendu suit maintenant la même borne, et
   les vitres aussi : la boîte seule ne le prouvait pas, il a fallu regarder
   les BLOCS du jambage.
+- **Une liste de catégories recopiée à la main oublie la dernière venue.**
+  Changer de monde faisait oublier au type de MUR et de DALLE en main leur
+  numéro dans l'ancien document — et pas au type d'OUVERTURE, ajouté après :
+  dans le nouveau monde, il désignait toujours le type n° 3 de l'ancien,
+  c'est-à-dire n'importe quoi. Trouvé en ajoutant les toits, en cherchant
+  tous les endroits qui énuméraient les catégories. La boucle porte
+  maintenant sur `Categorie::TOUTES`, et un test vérifie que les QUATRE
+  types en main oublient leur numéro.
+- **Une branche qu'aucune donnée ne peut atteindre fait survivre sa
+  mutation, et c'est la mutation qui a raison.** Le `facing` d'un toit
+  départageait « plusieurs amonts » en cherchant celui dont l'opposé
+  descend. Aucun test ne le voyait — parce que ça n'arrive JAMAIS : une
+  distance de Tchebychev ne croît pas des deux côtés d'une case (son dehors
+  le plus proche serait à la fois à l'est et à l'ouest), et une distance le
+  long d'un axe monte puis redescend, sans creux. La logique est partie, la
+  branche reste TOTALE — un repli, pas une panique. Même leçon que les
+  verrous d'axe du pousser-tirer : la première question est « qu'est-ce que
+  cette ligne achète ? ».
+- **Une ligne de texte coupée par `\` dans un script Python perd sa barre.**
+  J'écris les modifications de code par des scripts ; dans une chaîne Python
+  ordinaire, `\` en fin de ligne est une continuation de PYTHON, consommée
+  avant d'atteindre le fichier Rust. Le message d'avertissement des toits est
+  sorti avec dix-huit espaces au milieu d'une phrase, sans erreur nulle part
+  — le compilateur n'avait aucune raison de se plaindre d'une chaîne valide.
+  Trouvé en relisant le texte affiché ; une recherche de longues suites
+  d'espaces dans les littéraux n'en a pas trouvé d'autre. Une chaîne Rust
+  écrite depuis Python passe par une chaîne BRUTE (`r'''…'''`) ou double sa
+  barre.

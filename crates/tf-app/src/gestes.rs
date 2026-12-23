@@ -700,7 +700,7 @@ const fn r(touche: Touche, ctrl: bool, action: Action, texte: &'static str) -> R
 /// les deux claviers à la fois — un test le vérifie. Les lettres d'outils
 /// suivent SketchUp quand elles le peuvent (P pousser-tirer, E effacer,
 /// G composant, R rectangle), et le reste s'en déduit du nom.
-pub const RACCOURCIS: [Raccourci; 31] = [
+pub const RACCOURCIS: [Raccourci; 32] = [
     r(
         Touche::Lettre('f'),
         true,
@@ -805,6 +805,12 @@ pub const RACCOURCIS: [Raccourci; 31] = [
         false,
         Action::Outil(crate::etat::Outil::Ouverture),
         "Conception · porte ou fenêtre dans un mur",
+    ),
+    r(
+        Touche::Lettre('t'),
+        false,
+        Action::Outil(crate::etat::Outil::Toit),
+        "Conception · toit",
     ),
     r(
         Touche::Lettre('g'),

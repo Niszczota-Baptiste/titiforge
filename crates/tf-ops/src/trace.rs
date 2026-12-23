@@ -40,6 +40,9 @@ pub enum Refus {
     TropLong { longueur: u64, plafond: u64 },
     /// L'ensemble construit passerait le plafond de mémoire.
     TropGros { octets: u64, plafond: u64 },
+    /// Un TOIT dont la boîte passerait le plafond de colonnes : sa grille de
+    /// rangs se réserve avant tout le reste (`toit.rs`).
+    TropLarge { colonnes: u64, plafond: u64 },
 }
 
 impl std::fmt::Display for Refus {
@@ -57,6 +60,11 @@ impl std::fmt::Display for Refus {
                  Pour un rectangle, une sélection en boîte ne coûte rien",
                 octets as f64 / 1e6,
                 plafond as f64 / 1e6
+            ),
+            Refus::TropLarge { colonnes, plafond } => write!(
+                f,
+                "toit trop large : {colonnes} colonnes dans sa boîte pour un plafond \
+                 de {plafond} — un toit couvre un bâtiment ; pour un sol, une dalle"
             ),
         }
     }

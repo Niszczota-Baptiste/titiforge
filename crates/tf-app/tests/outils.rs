@@ -757,7 +757,9 @@ fn points_du_trace(c: &Commande) -> (Vec<[i32; 2]>, Option<bool>) {
     match c {
         Commande::Element(ActionElement::Tracer { implantation, .. }) => match implantation {
             Implantation::Mur { points, ferme, .. } => (points.clone(), Some(*ferme)),
-            Implantation::Dalle { points, .. } => (points.clone(), None),
+            Implantation::Dalle { points, .. } | Implantation::Toit { points, .. } => {
+                (points.clone(), None)
+            }
             Implantation::Ouverture { .. } => panic!("une ouverture n'a pas de points"),
         },
         _ => panic!("pas un tracé : {c:?}"),
@@ -1605,6 +1607,32 @@ fn familles() -> Familles {
                 ("hinge", &["left", "right"]),
             ]),
         ),
+        (
+            "minecraft:oak_stairs",
+            v(&[
+                ("facing", &["north", "east", "south", "west"]),
+                ("half", &["bottom", "top"]),
+                (
+                    "shape",
+                    &[
+                        "straight",
+                        "inner_left",
+                        "inner_right",
+                        "outer_left",
+                        "outer_right",
+                    ],
+                ),
+            ]),
+        ),
+        // Un escalier Minefield à UNE forme de coin : pas un escalier de toit.
+        (
+            "minefield:vieil_escalier",
+            v(&[
+                ("facing", &["north", "east", "south", "west"]),
+                ("half", &["bottom", "top"]),
+                ("shape", &["straight", "outer"]),
+            ]),
+        ),
         ("minecraft:stone", v(&[])),
     ])
 }
@@ -1897,4 +1925,390 @@ fn le_type_d_ouverture_suit_le_document() {
         panic!()
     };
     assert_eq!(g.largeur, 2, "les champs suivent le document");
+}
+
+// ── les toits ───────────────────────────────────────────────────────────────
+
+use tf_app::scene::filaire_toit;
+use tf_ops::elements::{FormeToit, GabaritToit, Orientation};
+
+/// L'implantation d'un toit envoyé.
+fn toit_du_trace(c: &Commande) -> (Vec<[i32; 2]>, i32, Orientation) {
+    match c {
+        Commande::Element(ActionElement::Tracer {
+            implantation:
+                Implantation::Toit {
+                    points,
+                    base,
+                    orientation,
+                },
+            ..
+        }) => (points.clone(), *base, *orientation),
+        _ => panic!("pas un toit : {c:?}"),
+    }
+}
+
+fn toit_de(forme: FormeToit, couverture: &str, debord: u32) -> Gabarit {
+    Gabarit::Toit(GabaritToit {
+        forme,
+        couverture: couverture.into(),
+        faitage: "minecraft:oak_slab".into(),
+        pignons: None,
+        debord,
+    })
+}
+
+/// **Un toit se trace comme une dalle** et pose ses marches du contour SUR
+/// le plan — sur le haut des murs ; son débord descend en dessous. Ce qui est
+/// vérifié est ce que le monde RECEVRA, par le rendu du moteur.
+#[test]
+fn un_toit_pose_ses_marches_sur_le_plan_et_son_debord_en_dessous() {
+    let mut e = conception(Outil::Toit);
+    assert!(e.plan.actif, "le toit est un outil de tracé");
+    e.agir(Action::BasculerTrace);
+    assert!(cliquer(&mut e, 0, 0).is_none());
+    let c = cliquer(&mut e, 9, 5).expect("le second coin pose le toit");
+    let (points, base, o) = toit_du_trace(&c);
+    assert_eq!(points, vec![[0, 0], [9, 0], [9, 5], [0, 5]]);
+    assert_eq!(base, 64);
+    assert_eq!(o, Orientation::Sud, "le long côté porte le faîtage");
+    // Le premier modèle : deux pans d'épicéa, un bloc de débord.
+    let (bornes, r) = rendu_du_trace(&e, &c);
+    assert_eq!(
+        bornes.min.y, 63,
+        "le débord descend d'une marche sous le plan"
+    );
+    assert_eq!((bornes.min.x, bornes.max.x), (-1, 10));
+    assert_eq!(
+        r.bloc(BlockPos::new(4, 64, 0)),
+        Some("minecraft:spruce_stairs|facing=south,half=bottom,shape=straight,waterlogged=false"),
+        "la marche du contour est sur le plan, tournée vers le haut du toit"
+    );
+}
+
+/// **Le faîtage court dans la longueur** : une emprise plus profonde que
+/// large tourne ses pans vers l'est et l'ouest — sauf si la fiche a choisi.
+#[test]
+fn le_sens_d_un_toit_suit_l_emprise_sauf_choix() {
+    let mut e = conception(Outil::Toit);
+    e.mode_de_trace = ModeDeTrace::Rectangle;
+    cliquer(&mut e, 0, 0);
+    let c = cliquer(&mut e, 3, 9).unwrap();
+    assert_eq!(toit_du_trace(&c).2, Orientation::Est);
+    e.pose_toit = Some(Orientation::Nord);
+    cliquer(&mut e, 0, 0);
+    let c = cliquer(&mut e, 3, 9).unwrap();
+    assert_eq!(toit_du_trace(&c).2, Orientation::Nord, "le choix l'emporte");
+    // Par points aussi : l'emprise se mesure sur ses sommets.
+    e.pose_toit = None;
+    e.mode_de_trace = ModeDeTrace::Polyligne;
+    for [x, z] in [[0, 0], [12, 0], [12, 4]] {
+        cliquer(&mut e, x, z);
+    }
+    let c = e.finir_trace(true).unwrap();
+    assert_eq!(toit_du_trace(&c).2, Orientation::Sud);
+}
+
+/// **Des escaliers qui n'en sont pas ne partent pas** : leurs marches
+/// recevraient `facing`, `half` et `shape`, un état qui n'existe pas. Un
+/// escalier Minefield qui ne connaît qu'`outer` n'en est pas un non plus. La
+/// fiche le dit, le tracé le refuse et garde son premier coin.
+#[test]
+fn le_pack_refuse_des_escaliers_qui_n_en_sont_pas() {
+    let mut e = conception(Outil::Toit);
+    e.familles = familles();
+    e.mode_de_trace = ModeDeTrace::Rectangle;
+    for (couverture, refuse) in [
+        ("stone", true),
+        ("minefield:vieil_escalier", true),
+        ("Oak_Stairs", false),
+    ] {
+        e.type_toit.gabarit = toit_de(FormeToit::Croupe, couverture, 0);
+        let a = e.avertissement_toit();
+        assert_eq!(a.is_some(), refuse, "{couverture} : {a:?}");
+        cliquer(&mut e, 0, 0);
+        let c = cliquer(&mut e, 5, 5);
+        assert_eq!(c.is_none(), refuse, "{couverture}");
+        if let Some(a) = a {
+            assert!(a.contains("n'est pas un escalier"), "{a}");
+            assert_eq!(e.message, a);
+            assert_eq!(e.polyligne.points, vec![[0, 0]], "le premier coin reste");
+            e.polyligne.points.clear();
+        }
+    }
+    // Sans pack, on ne sait pas : rien n'est refusé.
+    e.familles = Familles::default();
+    e.type_toit.gabarit = toit_de(FormeToit::Croupe, "stone", 0);
+    assert_eq!(e.avertissement_toit(), None);
+}
+
+#[test]
+fn les_escaliers_se_lisent_dans_ce_que_le_pack_declare() {
+    let f = familles();
+    assert_eq!(f.est_un_escalier("minecraft:oak_stairs"), Some(true));
+    assert_eq!(
+        f.est_un_escalier("oak_stairs|facing=east,shape=straight"),
+        Some(true)
+    );
+    assert_eq!(f.est_un_escalier("minefield:vieil_escalier"), Some(false));
+    assert_eq!(f.est_un_escalier("minecraft:oak_door"), Some(false));
+    assert_eq!(
+        Familles::default().est_un_escalier("minecraft:oak_stairs"),
+        None
+    );
+}
+
+/// **Le type de toit suit le document**, comme les autres : le modèle posé
+/// une première fois y trouve son numéro, puis suit ce qui change sous lui.
+#[test]
+fn le_type_de_toit_suit_le_document() {
+    let mut e = conception(Outil::Toit);
+    let modele = TypeEnMain::modele(Categorie::Toit, 0);
+    publier(
+        &mut e,
+        1,
+        vec![un_type(3, &modele.nom, modele.gabarit.clone())],
+        vec![],
+    );
+    assert_eq!(e.type_toit.id, Some(3), "le premier posé est retrouvé");
+    assert_eq!(e.etat_du_type(Categorie::Toit), EtatDuType::AJour);
+    publier(
+        &mut e,
+        2,
+        vec![un_type(
+            3,
+            &modele.nom,
+            toit_de(FormeToit::Appentis, "oak_stairs", 2),
+        )],
+        vec![],
+    );
+    let Gabarit::Toit(g) = &e.type_toit.gabarit else {
+        panic!()
+    };
+    assert_eq!((g.forme, g.debord), (FormeToit::Appentis, 2));
+}
+
+/// **Un autre monde oublie les numéros de TOUS les types en main** — mur,
+/// dalle, ouverture et toit. (Première écriture : seuls le mur et la dalle
+/// étaient oubliés, et une ouverture désignait dans le nouveau monde le type
+/// n° 3 de l'ancien.)
+#[test]
+fn changer_de_monde_oublie_tous_les_types_en_main() {
+    let mut e = conception(Outil::Toit);
+    let types: Vec<TypeElement> = Categorie::TOUTES
+        .into_iter()
+        .enumerate()
+        .map(|(i, c)| {
+            let m = TypeEnMain::modele(c, 0);
+            un_type(i as u64 + 1, &m.nom, m.gabarit)
+        })
+        .collect();
+    publier(&mut e, 1, types, vec![]);
+    for c in Categorie::TOUTES {
+        assert!(e.type_en_main(c).id.is_some(), "{} retrouvé", c.nom());
+    }
+    e.recadrer([0.0; 3], [8.0; 3], 1.0);
+    for c in Categorie::TOUTES {
+        assert_eq!(e.type_en_main(c).id, None, "{} oublié", c.nom());
+    }
+}
+
+/// Décocher les pignons garde leur bloc ; les recocher le rend.
+#[test]
+fn les_pignons_decoches_gardent_leur_bloc() {
+    let mut e = conception(Outil::Toit);
+    let pignons = |e: &Etat| match &e.type_toit.gabarit {
+        Gabarit::Toit(g) => g.pignons.clone(),
+        _ => unreachable!(),
+    };
+    assert!(pignons(&e).is_some(), "le premier modèle a des pignons");
+    if let Gabarit::Toit(g) = &mut e.type_toit.gabarit {
+        g.pignons = Some("minecraft:bricks".into());
+    }
+    e.type_toit.basculer_cadre(false);
+    assert_eq!(pignons(&e), None);
+    e.type_toit.basculer_cadre(true);
+    assert_eq!(pignons(&e).as_deref(), Some("minecraft:bricks"));
+    // Un modèle SANS pignons : les cocher donne le bloc par défaut d'un
+    // PIGNON — des planches —, pas celui d'un cadre de mur (une bûche).
+    e.choisir_modele(Categorie::Toit, 1);
+    assert_eq!(pignons(&e), None);
+    e.type_toit.basculer_cadre(true);
+    assert_eq!(pignons(&e).as_deref(), Some("minecraft:oak_planks"));
+}
+
+// ── le filaire du toit ──────────────────────────────────────────────────────
+
+fn segment_present(v: &[([f32; 3], [f32; 3])], a: [f32; 3], b: [f32; 3]) -> bool {
+    v.iter()
+        .any(|&(p, q)| (p == a && q == b) || (p == b && q == a))
+}
+
+/// Les segments d'un calque de lignes.
+fn segments_de(l: &tf_render::Lignes) -> Vec<([f32; 3], [f32; 3])> {
+    l.sommets
+        .chunks(2)
+        .map(|s| (s[0].position, s[1].position))
+        .collect()
+}
+
+/// **Le toit se voit DEBOUT pendant qu'on le trace** : au second coin visé,
+/// la vue montre son faîtage à la hauteur où il montera — ce que la scène
+/// dessine est la fonction testée ci-dessous, branchée.
+#[test]
+fn le_filaire_du_toit_se_montre_pendant_le_trace() {
+    let mut e = conception(Outil::Toit);
+    e.mode_de_trace = ModeDeTrace::Rectangle;
+    cliquer(&mut e, 0, 0);
+    e.vise.au_niveau = Some([9, 5]);
+    let v = segments_de(&tf_app::scene::geste_en_cours(&e));
+    // Deux pans d'épicéa, un bloc de débord : égouts à 63, faîtage à 67.
+    assert!(
+        segment_present(&v, [-1.0, 67.0, 3.0], [11.0, 67.0, 3.0]),
+        "{v:?}"
+    );
+    // Une dalle tracée de même ne monte rien au-dessus du plan.
+    let mut e = conception(Outil::Dalle);
+    e.mode_de_trace = ModeDeTrace::Rectangle;
+    cliquer(&mut e, 0, 0);
+    e.vise.au_niveau = Some([9, 5]);
+    let v = segments_de(&tf_app::scene::geste_en_cours(&e));
+    assert!(v.iter().all(|&(p, q)| p[1] < 65.0 && q[1] < 65.0));
+}
+
+/// **L'emprise d'un toit est fermée, comme une dalle** : sa fermeture se
+/// montre pendant le tracé. Un mur, lui, reste ouvert tant qu'on ne le ferme
+/// pas.
+#[test]
+fn l_emprise_d_un_toit_se_montre_fermee() {
+    for (outil, ferme) in [
+        (Outil::Toit, true),
+        (Outil::Dalle, true),
+        (Outil::Mur, false),
+    ] {
+        let mut e = conception(outil);
+        for [x, z] in [[0, 0], [8, 0], [8, 6]] {
+            cliquer(&mut e, x, z);
+        }
+        e.vise.au_niveau = Some([0, 6]);
+        let v = segments_de(&tf_app::scene::geste_en_cours(&e));
+        let y = 64.0_f32 + 0.03;
+        assert_eq!(
+            segment_present(&v, [8.5, y, 6.5], [0.5, y, 0.5]),
+            ferme,
+            "{}",
+            outil.nom()
+        );
+    }
+}
+
+/// **Le bord HAUT d'un appentis est à l'opposé de celui qu'il regarde**, sur
+/// les quatre orientations : un seul trait court au sommet, et il est du bon
+/// côté.
+#[test]
+fn le_bord_haut_d_un_appentis_est_a_l_oppose_de_son_bas() {
+    // (orientation, hauteur du bord haut, axe qui le porte, sa coordonnée)
+    let cotes = [
+        (Orientation::Sud, 74.0, 2, 0.0),
+        (Orientation::Nord, 74.0, 2, 4.0),
+        (Orientation::Est, 76.0, 0, 0.0),
+        (Orientation::Ouest, 76.0, 0, 6.0),
+    ];
+    for (o, haut, axe, valeur) in cotes {
+        let v = filaire_toit([0, 0], [5, 3], FormeToit::Appentis, o, 0, 70);
+        let au_sommet: Vec<_> = v
+            .iter()
+            .filter(|&&(p, q)| p[1] == haut && q[1] == haut)
+            .collect();
+        assert_eq!(au_sommet.len(), 1, "{o:?} : {v:?}");
+        let (p, q) = *au_sommet[0];
+        assert!(p[axe] == valeur && q[axe] == valeur, "{o:?} : {p:?} {q:?}");
+    }
+}
+
+#[test]
+fn le_filaire_dit_le_faitage_les_aretiers_et_le_bord_haut() {
+    // 10 × 6 à deux pans : faîtage est-ouest, à mi-profondeur, trois blocs
+    // au-dessus du plan.
+    let v = filaire_toit([0, 0], [9, 5], FormeToit::DeuxPans, Orientation::Sud, 0, 70);
+    assert!(segment_present(&v, [0.0, 73.0, 3.0], [10.0, 73.0, 3.0]));
+    assert!(
+        segment_present(&v, [0.0, 70.0, 0.0], [0.0, 73.0, 3.0]),
+        "pignon"
+    );
+    let v = filaire_toit(
+        [0, 0],
+        [9, 5],
+        FormeToit::DeuxPans,
+        Orientation::Ouest,
+        0,
+        70,
+    );
+    assert!(
+        segment_present(&v, [5.0, 75.0, 0.0], [5.0, 75.0, 6.0]),
+        "nord-sud"
+    );
+    // À croupe : un faîtage raccourci des deux croupes, quatre arêtiers.
+    let v = filaire_toit([9, 5], [0, 0], FormeToit::Croupe, Orientation::Sud, 0, 70);
+    assert!(segment_present(&v, [3.0, 73.0, 3.0], [7.0, 73.0, 3.0]));
+    assert!(segment_present(&v, [0.0, 70.0, 0.0], [3.0, 73.0, 3.0]));
+    assert!(segment_present(&v, [10.0, 70.0, 6.0], [7.0, 73.0, 3.0]));
+    // Un carré à croupe est une pointe : pas de faîtage.
+    let v = filaire_toit([0, 0], [3, 3], FormeToit::Croupe, Orientation::Sud, 0, 70);
+    assert_eq!(v.len(), 4 + 4, "les égouts et quatre arêtiers");
+    assert!(v[4..].iter().all(|&(_, q)| q == [2.0, 72.0, 2.0]));
+    // Un appentis regarde le sud : son bord haut est au nord.
+    let v = filaire_toit([0, 0], [5, 3], FormeToit::Appentis, Orientation::Sud, 0, 70);
+    assert!(segment_present(&v, [0.0, 74.0, 0.0], [6.0, 74.0, 0.0]));
+    // Le débord élargit les égouts et les abaisse.
+    let v = filaire_toit([0, 0], [5, 3], FormeToit::Appentis, Orientation::Sud, 1, 70);
+    assert!(segment_present(&v, [-1.0, 69.0, -1.0], [7.0, 69.0, -1.0]));
+}
+
+/// **Le filaire monte à la hauteur du toit qu'il annonce** — par le rendu du
+/// MOTEUR, sur les trois formes, les deux parités et avec du débord : la
+/// marche la plus haute (ou la dalle de faîtage, une demi-case) arrive au
+/// ras du plus haut trait. Deux moitiés justes chacune ne disent rien de
+/// leur jonction.
+#[test]
+fn le_filaire_monte_a_la_hauteur_du_rendu() {
+    for forme in FormeToit::TOUTES {
+        for o in [Orientation::Sud, Orientation::Est] {
+            for (b, debord) in [([9, 5], 0), ([8, 4], 0), ([6, 11], 1), ([7, 7], 2)] {
+                let v = filaire_toit([0, 0], b, forme, o, debord, 70);
+                let haut = v
+                    .iter()
+                    .flat_map(|&(p, q)| [p[1], q[1]])
+                    .fold(f32::MIN, f32::max);
+                let t = TypeElement {
+                    id: 1,
+                    nom: "t".into(),
+                    gabarit: toit_de(forme, "oak_stairs", debord).normaliser().unwrap(),
+                };
+                let el = Element {
+                    id: 2,
+                    type_id: 1,
+                    dim: Dimension::Overworld,
+                    monde: Height::MODERNE,
+                    implantation: Implantation::Toit {
+                        points: tf_app::gestes::rectangle([0, 0], b),
+                        base: 70,
+                        orientation: o,
+                    },
+                };
+                let r = elements::rendre(&t, &el).unwrap();
+                let max = r.tout().bornes().unwrap().max.y as f32;
+                // Le dessus de la pièce la plus haute : une marche monte d'une
+                // case entière, une dalle de faîtage d'une demie.
+                let dessus = if r.couches.iter().any(|(cle, e)| {
+                    cle == "minecraft:oak_slab" && e.bornes().unwrap().max.y as f32 == max
+                }) {
+                    max + 0.5
+                } else {
+                    max + 1.0
+                };
+                assert_eq!(haut, dessus, "{} {o:?} {b:?} débord {debord}", forme.nom());
+            }
+        }
+    }
 }

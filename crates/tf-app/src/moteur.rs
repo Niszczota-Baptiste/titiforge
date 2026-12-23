@@ -848,6 +848,7 @@ impl<S: RegionSource, O: RegionStore> Chantier<S, O> {
             Categorie::Mur => "Mur",
             Categorie::Dalle => "Dalle",
             Categorie::Ouverture => "Ouverture",
+            Categorie::Toit => "Toit",
         };
         match a {
             ActionElement::Tracer {
@@ -886,6 +887,7 @@ impl<S: RegionSource, O: RegionStore> Chantier<S, O> {
                         Categorie::Mur => "le mur",
                         Categorie::Dalle => "la dalle",
                         Categorie::Ouverture => "l'ouverture",
+                        Categorie::Toit => "le toit",
                     },
                     el.nom(e.type_id)
                 ),
