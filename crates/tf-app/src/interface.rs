@@ -17,10 +17,11 @@ use tf_ops::catalogue::{self, Param, Saisie, Valeur};
 use tf_render::controles::Mode;
 use tf_world::selection::DIRECTIONS;
 
-use crate::etat::{Etat, Note, Outil, PLAN_Y};
+use crate::etat::{Etat, EtatDuType, Note, Outil, PLAN_Y};
 use crate::gestes::{self, Action, OutilSelection};
 use crate::habit::{self, Allure, Palette, Sections, Theme, Titres};
 use crate::nuancier::Nuancier;
+use tf_ops::elements::{self, Categorie, Gabarit};
 
 /// **Ce qu'un champ de bloc propose** : le nuancier, et le bloc visé — la
 /// première proposition, puisqu'on regarde en général ce qu'on veut prendre.
@@ -845,6 +846,15 @@ fn inspecteur(ui: &mut Ui, e: &mut Etat) {
             section(ui, "outil", icone_outil(e.outil), &titre, true, |ui| {
                 fiche_outil(ui, e)
             });
+            if let Some(c) = e.categorie_de_l_outil() {
+                let titre = match c {
+                    Categorie::Mur => "Type de mur",
+                    Categorie::Dalle => "Type de dalle",
+                };
+                section(ui, "type", icone::SWATCHES, titre, true, |ui| {
+                    type_d_element(ui, e, c)
+                });
+            }
             let ouverte = e.outil.trace();
             section(ui, "niveaux", icone::BUILDINGS, "Niveaux", ouverte, |ui| {
                 niveaux(ui, e)
@@ -1446,38 +1456,13 @@ fn fiche_outil(ui: &mut Ui, e: &mut Etat) {
     );
 }
 
-/// **La fiche d'un TRACÉ** — mur ou dalle : ses dimensions, la hauteur où il
-/// se pose, ses points, et la longueur qu'on tape. Le geste se DIT pendant
-/// qu'on le fait : un segment de « 12 blocs » se vérifie avant le clic.
+/// **La fiche d'un TRACÉ** — mur ou dalle : la hauteur où il se pose, ses
+/// points, et la longueur qu'on tape. Le geste se DIT pendant qu'on le fait :
+/// un segment de « 12 blocs » se vérifie avant le clic. Ce qu'il dessine est
+/// à son TYPE, dans la section d'à côté.
 fn fiche_trace(ui: &mut Ui, e: &mut Etat) {
     let p = pal(ui);
     let mur = e.outil == Outil::Mur;
-    let epaisseur = tf_ops::trace::EPAISSEUR_MAX;
-    ui.horizontal(|ui| {
-        if mur {
-            ui.add(
-                egui::DragValue::new(&mut e.mur.hauteur)
-                    .speed(0.25)
-                    .range(1..=384)
-                    .prefix("hauteur ")
-                    .suffix(" blocs"),
-            );
-            ui.add(
-                egui::DragValue::new(&mut e.mur.epaisseur)
-                    .speed(0.1)
-                    .range(1..=epaisseur)
-                    .prefix("épaisseur "),
-            );
-        } else {
-            ui.add(
-                egui::DragValue::new(&mut e.dalle.epaisseur)
-                    .speed(0.1)
-                    .range(1..=epaisseur)
-                    .prefix("épaisseur ")
-                    .suffix(" blocs"),
-            );
-        }
-    });
     ui.horizontal(|ui| {
         ui.label(if mur { "pied du mur" } else { "dalle sous" });
         ui.add(
@@ -1569,7 +1554,292 @@ fn fiche_trace(ui: &mut Ui, e: &mut Etat) {
             });
         }
     }
-    bloc_en_main(ui, e);
+}
+
+/// **Le type du mur ou de la dalle** — le sélecteur de type et les propriétés
+/// de type de Revit, en une fiche. Les champs se modifient librement ; rien
+/// ne part au moteur avant un bouton : une modification redessine TOUS les
+/// éléments du type et laisse une entrée de journal, pas une par frappe.
+///
+/// Rien n'est décidé ici : l'état dit où en est le type (`etat_du_type`) et
+/// construit chaque commande.
+fn type_d_element(ui: &mut Ui, e: &mut Etat, c: Categorie) {
+    let p = pal(ui);
+    if let Some(err) = &e.elements.erreur {
+        ui.colored_label(p.erreur, format!("{err} — rien n'y sera écrit"));
+    }
+    let actif = e.editable && !e.occupe && e.elements.erreur.is_none();
+    let doc = std::sync::Arc::clone(&e.elements.doc);
+    let (un, des) = match c {
+        Categorie::Mur => ("mur", "murs"),
+        Categorie::Dalle => ("dalle", "dalles"),
+    };
+    let compte = |n: usize| format!("{n} {}", if n > 1 { des } else { un });
+
+    // ── le sélecteur : les types du monde, puis les modèles
+    let t = e.type_en_main(c);
+    let affiche = match t.id.and_then(|id| doc.type_(id)) {
+        Some(d) => format!("{} · {}", d.nom, compte(doc.elements_de(d.id).count())),
+        None => format!("{} · pas encore posé", t.nom.trim()),
+    };
+    egui::ComboBox::from_id_salt(("type", c.nom()))
+        .selected_text(affiche)
+        .width(ui.available_width())
+        .show_ui(ui, |ui| {
+            let mut aucun = true;
+            for d in doc.types_de(c) {
+                aucun = false;
+                let n = doc.elements_de(d.id).count();
+                let choisi = e.type_en_main(c).id == Some(d.id);
+                let texte = format!("{} — {}", d.nom, compte(n));
+                if ui.selectable_label(choisi, texte).clicked() {
+                    e.choisir_type(d.id);
+                }
+            }
+            if aucun {
+                ui.label(
+                    RichText::new(format!("aucun type de {un} dans ce monde"))
+                        .small()
+                        .color(p.texte_3),
+                );
+            }
+            ui.separator();
+            ui.label(RichText::new("Modèles").small().color(p.texte_3));
+            for (i, (nom, _)) in elements::modeles(c).into_iter().enumerate() {
+                if ui.selectable_label(false, nom).clicked() {
+                    e.choisir_modele(c, i);
+                }
+            }
+        });
+
+    // ── où il en est
+    let etat = e.etat_du_type(c);
+    let (texte, couleur) = match &etat {
+        EtatDuType::Neuf => (
+            "pas encore dans ce monde : le premier tracé le crée".to_string(),
+            p.texte_3,
+        ),
+        EtatDuType::AJour => (
+            "changer ses propriétés redessine TOUS ses éléments, en un seul Ctrl+Z".into(),
+            p.texte_3,
+        ),
+        EtatDuType::Renomme => ("nom modifié — pas encore appliqué".into(), p.attention),
+        EtatDuType::Modifie { elements } => (
+            format!(
+                "modifié — pas encore appliqué : {} à redessiner",
+                compte(*elements)
+            ),
+            p.attention,
+        ),
+        EtatDuType::Invalide(m) => (m.clone(), p.erreur),
+    };
+    ui.label(RichText::new(texte).small().color(couleur));
+
+    // ── ses propriétés
+    let largeur = ui.available_width();
+    let (t, aide) = match c {
+        Categorie::Mur => (
+            &mut e.type_mur,
+            Aide {
+                nuancier: &e.nuancier,
+                vise: e.bloc_vise.as_deref(),
+            },
+        ),
+        Categorie::Dalle => (
+            &mut e.type_dalle,
+            Aide {
+                nuancier: &e.nuancier,
+                vise: e.bloc_vise.as_deref(),
+            },
+        ),
+    };
+    ui.horizontal(|ui| {
+        ui.label("nom");
+        ui.add(egui::TextEdit::singleline(&mut t.nom).desired_width(f32::INFINITY));
+    });
+    let legende = |ui: &mut Ui, texte: &str| {
+        ui.label(RichText::new(texte).small().color(p.texte_2));
+    };
+    let (nom_cadre, aide_cadre) = match c {
+        Categorie::Mur => (
+            "cadre",
+            "Un poteau à chaque angle, à chaque bout et tous les « entraxe » blocs, \
+             une lisse en bas et une en haut — les rondins d'un colombage.",
+        ),
+        Categorie::Dalle => (
+            "bordure",
+            "Le contour de la dalle, sur toute son épaisseur.",
+        ),
+    };
+    let mut avec = match &t.gabarit {
+        Gabarit::Mur(g) => g.cadre.is_some(),
+        Gabarit::Dalle(g) => g.bordure.is_some(),
+    };
+    legende(ui, "remplissage");
+    match &mut t.gabarit {
+        Gabarit::Mur(g) => {
+            let id = ui.make_persistent_id(("type-remplissage", c.nom()));
+            champ_de_bloc(ui, id, &mut g.remplissage, aide, largeur);
+        }
+        Gabarit::Dalle(g) => {
+            let id = ui.make_persistent_id(("type-remplissage", c.nom()));
+            champ_de_bloc(ui, id, &mut g.remplissage, aide, largeur);
+        }
+    }
+    if ui
+        .checkbox(&mut avec, nom_cadre)
+        .on_hover_text(aide_cadre)
+        .changed()
+    {
+        t.basculer_cadre(avec);
+    }
+    let epaisseur_max = tf_ops::trace::EPAISSEUR_MAX;
+    match &mut t.gabarit {
+        Gabarit::Mur(g) => {
+            if let Some(cadre) = &mut g.cadre {
+                let id = ui.make_persistent_id(("type-cadre", c.nom()));
+                champ_de_bloc(ui, id, cadre, aide, largeur);
+                ui.add(
+                    egui::DragValue::new(&mut g.entraxe)
+                        .speed(0.1)
+                        .range(0..=elements::ENTRAXE_MAX)
+                        .prefix("poteaux tous les ")
+                        .suffix(" blocs"),
+                )
+                .on_hover_text("0 : aux angles et aux bouts seulement");
+            }
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::DragValue::new(&mut g.hauteur)
+                        .speed(0.25)
+                        .range(1..=elements::HAUTEUR_MAX)
+                        .prefix("hauteur ")
+                        .suffix(" blocs"),
+                );
+                ui.add(
+                    egui::DragValue::new(&mut g.epaisseur)
+                        .speed(0.1)
+                        .range(1..=epaisseur_max)
+                        .prefix("épaisseur "),
+                );
+            });
+        }
+        Gabarit::Dalle(g) => {
+            if let Some(bordure) = &mut g.bordure {
+                let id = ui.make_persistent_id(("type-cadre", c.nom()));
+                champ_de_bloc(ui, id, bordure, aide, largeur);
+            }
+            ui.add(
+                egui::DragValue::new(&mut g.epaisseur)
+                    .speed(0.1)
+                    .range(1..=epaisseur_max)
+                    .prefix("épaisseur ")
+                    .suffix(" blocs"),
+            );
+        }
+    }
+
+    // ── les gestes du type
+    let maj = e.demande_mettre_a_jour_type(c);
+    let supprimer = e.demande_supprimer_type(c);
+    let attend = matches!(etat, EtatDuType::Renomme | EtatDuType::Modifie { .. });
+    ui.horizontal_wrapped(|ui| {
+        let texte = match etat {
+            EtatDuType::Modifie { elements } => format!("Mettre à jour · {}", compte(elements)),
+            EtatDuType::Renomme => "Renommer".into(),
+            _ => "Mettre à jour".into(),
+        };
+        if ui
+            .add_enabled(actif && maj.is_some(), bouton_principal(&p, &texte))
+            .on_hover_text(
+                "Le type prend ces propriétés, et TOUS ses éléments sont \
+                 redessinés — dans toutes les dimensions. Une fenêtre percée à la \
+                 main survit : seul ce qui change est réécrit. Un Ctrl+Z défait le tout.",
+            )
+            .clicked()
+        {
+            e.demande = maj;
+        }
+        if ui
+            .add_enabled(attend, egui::Button::new("Annuler"))
+            .on_hover_text("Les champs reprennent les valeurs du type")
+            .clicked()
+        {
+            e.annuler_modifications(c);
+        }
+        if ui
+            .add_enabled(actif, egui::Button::new("Dupliquer"))
+            .on_hover_text(
+                "Un type NEUF depuis ces champs — les éléments du type d'origine ne \
+                 bougent pas. C'est ainsi qu'on change quelques murs sans changer \
+                 tous les autres.",
+            )
+            .clicked()
+        {
+            e.dupliquer_type(c);
+        }
+        let employe = e
+            .type_en_main(c)
+            .id
+            .map_or(0, |id| doc.elements_de(id).count());
+        let r = ui.add_enabled(actif && supprimer.is_some(), bouton_icone(icone::TRASH));
+        let r = if employe > 0 {
+            r.on_disabled_hover_text(format!(
+                "{} de ce type dans le monde : un type employé ne se supprime pas",
+                compte(employe)
+            ))
+        } else {
+            r.on_hover_text("Supprimer ce type du monde")
+        };
+        if r.clicked() {
+            e.demande = supprimer;
+        }
+    });
+
+    // ── l'élément sous le curseur
+    ui.add_space(4.0);
+    let vise = e.element_vise().map(|el| {
+        let nom = doc
+            .type_(el.type_id)
+            .map_or_else(|| "?".to_string(), |t| t.nom.clone());
+        let genre = match el.implantation.categorie() {
+            Categorie::Mur => "mur",
+            Categorie::Dalle => "dalle",
+        };
+        format!("sous le curseur : {genre} n° {} « {nom} »", el.id)
+    });
+    match vise {
+        None => {
+            ui.label(
+                RichText::new("sous le curseur : aucun mur ni dalle typés")
+                    .small()
+                    .color(p.texte_3),
+            );
+        }
+        Some(texte) => {
+            ui.label(texte);
+            let retirer = e.demande_retirer_vise();
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .button("Prendre son type")
+                    .on_hover_text("Son type devient le type en main — pour en tracer d'autres, ou le modifier")
+                    .clicked()
+                {
+                    e.prendre_type_vise();
+                }
+                if ui
+                    .add_enabled(actif, egui::Button::new("Retirer"))
+                    .on_hover_text(
+                        "Ses cases rendent ce que les autres éléments y montrent — un \
+                         mur en coin garde son coin —, ou de l'air",
+                    )
+                    .clicked()
+                {
+                    e.demande = retirer;
+                }
+            });
+        }
+    }
 }
 
 /// **La fiche de l'outil Composant** : les définitions du monde, la création

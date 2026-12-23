@@ -478,6 +478,7 @@ impl ApplicationHandler for Coque {
                 // recopié seulement quand sa version a bougé.
                 if let Some(m) = &self.moteur {
                     g.etat.suivre_composants(m.composants());
+                    g.etat.suivre_elements(m.elements());
                     g.etat.suivre_presse(m.presse_papiers());
                     g.etat.suivre_historique(m.historique());
                 }

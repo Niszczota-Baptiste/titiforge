@@ -209,7 +209,7 @@ contre 11 718 ms pour le moteur JS. Voir `docs/RESULTATS.md`.
 ## Commandes
 
 ```bash
-cargo test            # tous les crates (1322 tests aujourd’hui)
+cargo test            # tous les crates (1382 tests aujourd’hui)
 cargo clippy --all-targets
 cargo fmt
 
@@ -398,6 +398,12 @@ crates/
                pure ; tronquée ou coupée, elle le DIT
                PINCEAU, MUR, DALLE ✅ (`trace.rs`) : remplis par RANGÉES, et
                leur coût se dit AVANT de construire (`Refus`)
+               ÉLÉMENTS TYPÉS ✅ (`elements.rs`) : un TYPE de mur ou de dalle
+               (remplissage, cadre ou bordure, épaisseur, hauteur) et ses N
+               éléments, qui gardent leur tracé ; changer le type les
+               redessine TOUS en une entrée de journal, n'écrit que ce qui
+               change — une fenêtre percée à la main survit — et le document
+               `titiforge-elements` du monde suit les blocs
   tf-formats/  .schem (Sponge v1–v3) ✅ · .litematic (v4–v7) ✅ · .nbt de
                structure ✅ — entre un fichier et le presse-papiers ; le
                .schematic d'avant 1.13 est refusé et NOMMÉ
@@ -479,7 +485,12 @@ crates/
                  1 … 9, et UNE table de raccourcis que menus et aide lisent
                · OUTILS DE REVIT ✅ : niveaux nommés qui portent le plan,
                  mur et dalle tracés en polyligne sur le plan, saisie
-                 chiffrée pendant un tracé ; le TYPE de mur reste à faire
+                 chiffrée pendant un tracé
+               · TYPE DE MUR ✅ : la fiche « Type de mur » / « Type de dalle »
+                 — un type EN MAIN (`TypeEnMain` : du monde, ou un modèle que
+                 le premier tracé crée), des champs qui ne partent qu'à
+                 « Mettre à jour », « Dupliquer » pour un type neuf, et
+                 l'élément sous le curseur qui se retire ou donne son type
                Elle sait se dessiner dans une TEXTURE (`--capture`) : ce
                n'est pas un mode dégradé, c'est ce qui la rend vérifiable
   tf-bench/    criterion + générateurs de fixtures  ✅ phase 0
@@ -527,6 +538,9 @@ couvriront le même terrain.
 | Une opération à PLUSIEURS passes (ou une passe de plus à une opération) | chaque passe après la première se branche par `match … Err(e) => return Err(echouer(staging, &total, e))` (`edition.rs`) — jamais un `?` nu : ce que les passes d'avant ont écrit resterait hors de tout journal. Un test la fait échouer À CETTE PASSE (`MemorySource::tomber_en_panne`, avec son dossier) |
 | Une ACTION sur les composants | sa fonction dans `tf-ops/src/composant.rs`, qui rend une `Action` sans rien pousser au journal — c'est `composant::faire` qui lit le document, l'appelle et en fait UNE entrée. Si elle écrit en plusieurs fois, une erreur en route passe par `abandonner` ; si elle écrit sous une instance, le terrain se vérifie AVANT la première écriture. Côté coque : sa variante d'`ActionComposant` et son bras dans `Chantier::composant` (`moteur.rs`), sa `demande_*` dans `Etat`, son bouton dans la fiche (`interface::composants`) |
 | Un champ au document des composants | `Projet::encoder` / `lire_definition` / `lire_instance`, À LA FIN du blob de la définition ou de l'instance — c'est ce que l'enveloppe permet. Un champ qui change le SENS du document demande une version de plus : `decoder` refuse ce qui est plus récent que lui |
+| Un champ de GABARIT (un mur ou une dalle typés) | son champ dans `GabaritMur` / `GabaritDalle` (`tf-ops/src/elements.rs`), sa règle dans `Gabarit::normaliser` — qui REFUSE ce qu'il ne sait pas tenir, en le nommant —, son encodage À LA FIN du blob du type (même règle que les composants), son effet dans `rendre`, et ses valeurs dans `modeles`. Côté coque, son champ dans la fiche (`interface::type_d_element`) et rien d'autre : `etat_du_type` compare des gabarits NORMALISÉS, il le verra sans une ligne |
+| Une CATÉGORIE d'élément typé (toit, poteau…) | `Categorie` — sa variante, son `code` écrit À LA MAIN, `depuis_code`, `TOUTES` —, son `Gabarit` et son `Implantation`, son rendu dans `rendre` et `contient` (croisés l'un à l'autre dans `tests/elements.rs`). Côté coque : son outil, et son `TypeEnMain` dans `Etat` (`type_en_main`) |
+| Une ACTION sur les éléments typés | sa fonction dans `elements.rs`, qui rend une `Action` sans rien pousser au journal — `elements::faire` en fait UNE entrée —, puis sa variante d'`ActionElement` et son bras dans `Chantier::element` (`moteur.rs`), son libellé dans `label_element` et son compte rendu dans `resume_element`, sa `demande_*` dans `Etat` (c'est l'état qui CONSTRUIT la commande, jamais un bouton), et son bouton dans `interface::type_d_element` |
 | Une ENTRÉE de dessin à la scène (une cible autre que la fenêtre et la capture) | elle passe par `Scene::dessiner` (`tf-render/src/scene.rs`) : c'est lui qui écrit la caméra et DÉCOUPE les lignes pour elle. Une entrée qui appellerait `passe` directement enverrait au rastériseur des lignes qui sortent de l'écran — et seule la capture est vérifiée au pixel |
 | Un format d'échange | son module dans `tf-formats/src/` (lire + écrire), sa variante de `Format`, et sa détection dans `lire` (`lib.rs`) — par le CONTENU, jamais l'extension. Ses tests : un aller-retour (`aller_retour.rs`), un fichier tel que l'OUTIL D'ORIGINE l'écrit, construit par l'écrivain d'arbre indépendant (`outils.rs`), et la troncature à chaque longueur (`robustesse.rs`). Un lecteur ne réserve jamais une grille que le fichier ne remplit pas. Côté coque, son dossier dans `dossier_par_defaut` (`tf-app/src/etat.rs`, le compilateur l'exige) : là où l'outil qui le lit le CHERCHE. Son extension, l'export et la liste d'import la tirent de `Format::extension` |
 | Une règle de TEXTURE (uv par défaut, sens d'une face, `uvlock`) | `tf-assets/src/uv.rs`, dans l'ordre du jeu — jamais une correction dans un shader. Ses propriétés dans `tf-assets/tests/uv.rs` (ce que la règle doit VOULOIR DIRE : projection, texture qui suit la géométrie, alignement sur le monde), et la jonction au pixel dans `tf-render/tests/orientation.rs`. Le rendu ne reçoit que les uv de deux coins et l'échange des axes |
@@ -2589,3 +2603,15 @@ propres à ce dépôt.
   manquait lit la couleur dans l'image FAITE (`tests/interface.rs`) et la
   mesure sur le fond composé ; remettre l'accent le fait rougir avec le
   chiffre exact.
+- **Une comparaison CANONIQUE ne voit pas ce que l'utilisateur LIT.** La
+  fiche du type de mur décide « modifié ou pas » sur des gabarits NORMALISÉS
+  — c'est juste, « oak_log » et « minecraft:oak_log » sont le même bloc. Les
+  tests comparaient de la même façon, et trois mutations ont survécu : ne
+  plus sauter une publication qui ne change pas le type, ne plus adopter la
+  mise à jour revenue, un cadre décoché qui revenait au DÉFAUT au lieu du
+  bloc choisi. La première réécrivait sous les doigts ce que l'utilisateur
+  avait tapé, la deuxième laissait le champ dire autre chose que le
+  document ; aucune ne changeait un VERDICT, donc aucune comparaison
+  canonique ne pouvait les voir. Les tests qui les tuent lisent le TEXTE du
+  champ. Ce qu'on décide se compare sous sa forme canonique ; ce qu'on
+  affiche, tel qu'il s'affiche.

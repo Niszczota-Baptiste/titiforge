@@ -136,7 +136,7 @@ impl ChunkPatch {
 }
 
 /// **Un correctif sur un FICHIER du monde qui n'est pas une région** — le
-/// document des composants. Même principe qu'un chunk : les octets de la
+/// document des composants, celui des murs et dalles typés. Même principe qu'un chunk : les octets de la
 /// plage qui change, dans les deux sens, et l'empreinte de l'état attendu.
 ///
 /// Une seule plage, resserrée sur ce qui diffère — préfixe et suffixe communs

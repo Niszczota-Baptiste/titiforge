@@ -687,7 +687,8 @@ impl<S: RegionSource, O: RegionStore> Staging<S, O> {
             }
         }
 
-        // 4 bis. Les fichiers du monde — le document des composants. Le jeu
+        // 4 bis. Les fichiers du monde — les documents des composants et des
+        // murs et dalles typés. Le jeu
         // n'y touche pas, donc ils n'ont pas de conflit à craindre ; un
         // document VIDE se retire de la save plutôt que de s'y écrire vide.
         for nom in self.fichiers_en_attente()? {

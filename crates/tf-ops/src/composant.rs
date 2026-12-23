@@ -64,6 +64,7 @@ use tf_world::journal::{Correction, FichierPatch, Genre, Journal, Record};
 use tf_world::source::{Dimension, Folder, RegionSource, SourceError};
 use tf_world::staging::{RegionStore, Staging};
 
+use crate::codec::{R, W};
 use crate::edition::{chunks_absents, coller, copier, defaire_rapport, Erreur, Pas, RapportRegion};
 use crate::executer::Regle;
 use crate::presse::{Collage, Presse, TransfoBoite};
@@ -500,7 +501,7 @@ fn lire_instance(corps: &[u8]) -> Option<Instance> {
     Some(Instance {
         id: r.u64()?,
         definition: r.u64()?,
-        dim: dimension_de(&r.texte()?),
+        dim: Dimension::depuis_id(&r.texte()?),
         coin: BlockPos::new(r.i32()?, r.i32()?, r.i32()?),
         transfo: transfo_de(r.u8()?)?,
     })
@@ -529,21 +530,6 @@ fn transfo_de(c: u8) -> Option<Option<Transfo>> {
         5 => Some(Transfo::MiroirZ),
         _ => return None,
     })
-}
-
-fn dimension_de(id: &str) -> Dimension {
-    match id {
-        "minecraft:overworld" => Dimension::Overworld,
-        "minecraft:the_nether" => Dimension::Nether,
-        "minecraft:the_end" => Dimension::End,
-        autre => {
-            let (ns, chemin) = autre.split_once(':').unwrap_or(("minecraft", autre));
-            Dimension::Custom {
-                namespace: ns.to_string(),
-                path: chemin.to_string(),
-            }
-        }
-    }
 }
 
 // ── les actions ─────────────────────────────────────────────────────────────
@@ -1201,75 +1187,4 @@ fn enregistrer<S: RegionSource, O: RegionStore>(
         return Ok(None);
     }
     Ok(Some(journal.pousser(label, horodatage, genre)))
-}
-
-// ── le codec ────────────────────────────────────────────────────────────────
-
-struct W(Vec<u8>);
-
-impl W {
-    fn octets(&mut self, b: &[u8]) -> &mut Self {
-        self.0.extend_from_slice(b);
-        self
-    }
-    fn u8(&mut self, v: u8) -> &mut Self {
-        self.0.push(v);
-        self
-    }
-    fn u16(&mut self, v: u16) -> &mut Self {
-        self.octets(&v.to_le_bytes())
-    }
-    fn u32(&mut self, v: u32) -> &mut Self {
-        self.octets(&v.to_le_bytes())
-    }
-    fn u64(&mut self, v: u64) -> &mut Self {
-        self.octets(&v.to_le_bytes())
-    }
-    fn i32(&mut self, v: i32) -> &mut Self {
-        self.octets(&v.to_le_bytes())
-    }
-    fn texte(&mut self, s: &str) -> &mut Self {
-        self.blob(s.as_bytes())
-    }
-    fn blob(&mut self, b: &[u8]) -> &mut Self {
-        self.u32(b.len() as u32).octets(b)
-    }
-}
-
-struct R<'a> {
-    b: &'a [u8],
-    p: usize,
-}
-
-impl<'a> R<'a> {
-    /// Des octets, ou `None` s'il n'y en a pas assez — vérifié AVANT de
-    /// prendre, jamais après.
-    fn octets(&mut self, n: usize) -> Option<&'a [u8]> {
-        let fin = self.p.checked_add(n)?;
-        let s = self.b.get(self.p..fin)?;
-        self.p = fin;
-        Some(s)
-    }
-    fn u8(&mut self) -> Option<u8> {
-        Some(self.octets(1)?[0])
-    }
-    fn u16(&mut self) -> Option<u16> {
-        Some(u16::from_le_bytes(self.octets(2)?.try_into().ok()?))
-    }
-    fn u32(&mut self) -> Option<u32> {
-        Some(u32::from_le_bytes(self.octets(4)?.try_into().ok()?))
-    }
-    fn u64(&mut self) -> Option<u64> {
-        Some(u64::from_le_bytes(self.octets(8)?.try_into().ok()?))
-    }
-    fn i32(&mut self) -> Option<i32> {
-        Some(i32::from_le_bytes(self.octets(4)?.try_into().ok()?))
-    }
-    fn blob(&mut self) -> Option<&'a [u8]> {
-        let n = self.u32()? as usize;
-        self.octets(n)
-    }
-    fn texte(&mut self) -> Option<String> {
-        String::from_utf8(self.blob()?.to_vec()).ok()
-    }
 }

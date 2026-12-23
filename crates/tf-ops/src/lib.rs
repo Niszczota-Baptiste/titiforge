@@ -16,10 +16,12 @@
 pub mod baguette;
 pub mod biome;
 pub mod catalogue;
+mod codec;
 pub mod colonnes;
 pub mod composant;
 pub mod creuser;
 pub mod edition;
+pub mod elements;
 pub mod ensemble;
 pub mod executer;
 pub mod forme;
@@ -54,4 +56,4 @@ pub use naturaliser::Naturaliser;
 pub use plan::{Etage, Operation, Plan, Rapport};
 pub use presse::{Collage, Presse, TransfoBoite, Transforme};
 pub use relief::{relever, Carte, Lissage, SANS_SOL};
-pub use trace::{dalle, mur, pinceau, Pointe, Refus, Trace, Trait};
+pub use trace::{colonnes_de_poteaux, dalle, mur, pinceau, poteaux, Pointe, Refus, Trace, Trait};

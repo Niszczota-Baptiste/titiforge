@@ -629,6 +629,26 @@ fn une_variable_d_environnement_vide_vaut_absente() {
     );
 }
 
+/// **Les documents du monde se COMPTENT** : depuis les murs typés, il y en a
+/// deux — dire « le document des composants » nommerait l'autre à tort.
+#[test]
+fn la_reprise_compte_les_documents_du_monde() {
+    let r = |fichiers| {
+        Reprise::Reprise {
+            actions: 0,
+            regions: 1,
+            fichiers,
+            rafraichies: 0,
+            interrompue: None,
+        }
+        .texte()
+        .unwrap()
+    };
+    assert!(!r(0).contains("document"), "{}", r(0));
+    assert!(r(1).contains("un document du monde"), "{}", r(1));
+    assert!(r(2).contains("2 documents du monde"), "{}", r(2));
+}
+
 /// **Le document des composants est du travail.** Une séance qui n'a que
 /// lui en attente ne s'efface pas en se fermant — elle perdrait des
 /// définitions que la save n'a jamais reçues — et la reprise le DIT.
@@ -656,7 +676,7 @@ fn une_seance_qui_n_a_que_son_document_se_garde() {
         "{reprise:?}"
     );
     assert!(
-        reprise.texte().unwrap().contains("document des composants"),
+        reprise.texte().unwrap().contains("un document du monde"),
         "{reprise:?}"
     );
     assert_eq!(

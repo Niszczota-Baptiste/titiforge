@@ -2302,7 +2302,7 @@ fn trace_en_cours(e: &crate::etat::Etat, l: &mut Lignes) {
     let elastique = tf_render::rgba(255, 220, 140, 170);
     let y0 = e.plan.y as f32 + CHEVEU;
     let haut = match e.outil {
-        Outil::Mur => Some(e.plan.y as f32 + e.mur.hauteur as f32),
+        Outil::Mur => e.type_mur.hauteur().map(|h| e.plan.y as f32 + h as f32),
         _ => None,
     };
     let centre = |p: [i32; 2], y: f32| [p[0] as f32 + 0.5, y, p[1] as f32 + 0.5];

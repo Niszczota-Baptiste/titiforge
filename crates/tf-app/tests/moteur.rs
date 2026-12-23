@@ -8,7 +8,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use tf_app::moteur::{ActionComposant, Carnet, Commande, Moteur, Reponse};
+use tf_app::moteur::{ActionComposant, ActionElement, Carnet, Commande, Moteur, Reponse};
 use tf_bench::{region, Terrain};
 use tf_ops::catalogue::{Params, Valeur};
 use tf_ops::Forme;
@@ -677,6 +677,318 @@ fn le_document_est_publie_des_le_lancement_et_jamais_ecrase_s_il_est_illisible()
         r.texte()
     );
     assert_eq!(st.lire_fichier("projet").unwrap(), b"TFP1 abime");
+}
+
+// ── les murs et dalles typés ────────────────────────────────────────────────
+
+type St = Staging<MemorySource, MemorySource>;
+
+fn moteur_et_copie() -> (Moteur, Arc<St>) {
+    let src = MemorySource::new();
+    src.put_region(SURFACE, Folder::Region, ZERO, region(&Terrain::petite()));
+    let st = Arc::new(Staging::new(src, MemorySource::new()));
+    (
+        Moteur::lancer(st.clone(), SURFACE, Journal::new(), None),
+        st,
+    )
+}
+
+/// L'état posé en `p`, relu dans la COPIE DE TRAVAIL.
+fn etat_en(st: &St, p: BlockPos) -> String {
+    let mut i = tf_anvil::Interner::new();
+    let pr =
+        tf_ops::edition::copier(st, &SURFACE, Folder::Region, &BBox::single(p), &mut i).unwrap();
+    i.resolve(pr.blocs[0]).unwrap().to_string()
+}
+
+fn colombage(remplissage: &str) -> tf_ops::elements::Gabarit {
+    tf_ops::elements::Gabarit::Mur(tf_ops::elements::GabaritMur {
+        remplissage: remplissage.into(),
+        cadre: Some("minecraft:oak_log".into()),
+        entraxe: 4,
+        epaisseur: 1,
+        hauteur: 4,
+    })
+}
+
+/// **Le monde porte exactement ce que le document publié dit** : chaque case
+/// du rendu de chaque élément, relue dans la copie de travail. Le rendu est
+/// celui du MOTEUR, refait depuis le document que la coque voit.
+fn le_monde_suit_le_document(m: &Moteur, st: &St) -> u64 {
+    let el = m.elements();
+    let mut n = 0;
+    for e in &el.doc.elements {
+        let t = el.doc.type_(e.type_id).unwrap();
+        let r = tf_ops::elements::rendre(t, e).unwrap();
+        for (bloc, cases) in &r.couches {
+            for p in cases.cases() {
+                assert_eq!(&etat_en(st, p), bloc, "en {p:?}");
+                n += 1;
+            }
+        }
+    }
+    n
+}
+
+/// **Les murs typés passent par le fil, et leur document suit chaque pas** —
+/// tracer, modifier le type (tous ses murs suivent), annuler, refaire,
+/// retirer. L'interface ne décode rien : elle lit le document PUBLIÉ, et une
+/// annulation doit s'y voir comme une action.
+#[test]
+fn les_murs_types_passent_par_le_fil_et_leur_document_suit() {
+    use tf_ops::elements::{Choix, Implantation};
+    let (mut m, st) = moteur_et_copie();
+    let el = m.elements();
+    assert!(el.doc.types.is_empty() && el.erreur.is_none());
+    let v0 = el.version;
+
+    let tracer = |choix: Choix, x: i32| {
+        Commande::Element(ActionElement::Tracer {
+            choix,
+            implantation: Implantation::Mur {
+                points: vec![[x, 0], [x + 8, 0]],
+                ferme: false,
+                base: -40,
+            },
+            monde: tf_world::coords::Height::MODERNE,
+        })
+    };
+    let r = faire(
+        &mut m,
+        tracer(
+            Choix::Nouveau {
+                nom: "Colombage".into(),
+                gabarit: colombage("oak_planks"),
+            },
+            0,
+        ),
+    );
+    assert!(matches!(r, Reponse::Fait { .. }), "{r:?}");
+    for attendu in [
+        "Mur « Colombage »",
+        "n° 2 · 36 bloc(s)",
+        "type « Colombage » créé",
+    ] {
+        assert!(r.texte().contains(attendu), "{}", r.texte());
+    }
+    assert!(!r.zones().is_empty(), "un tracé écrit : la coque remaille");
+    let el = m.elements();
+    assert!(el.version > v0, "le document publié a suivi");
+    let type_id = el.doc.types[0].id;
+    assert_eq!(le_monde_suit_le_document(&m, &st), 36);
+
+    // Un second mur du MÊME type, plus loin.
+    let r = faire(&mut m, tracer(Choix::Existant(type_id), 20));
+    assert!(!r.texte().contains("créé"), "{}", r.texte());
+    assert_eq!(m.elements().doc.elements.len(), 2);
+
+    // **Le type change, ses DEUX murs suivent**, en une entrée.
+    let modifier = |remplissage: &str| {
+        Commande::Element(ActionElement::ModifierType {
+            id: type_id,
+            nom: String::new(),
+            gabarit: colombage(remplissage),
+        })
+    };
+    let r = faire(&mut m, modifier("spruce_planks"));
+    for attendu in [
+        "Modifier le type « Colombage »",
+        "2 élément(s) redessiné(s)",
+    ] {
+        assert!(r.texte().contains(attendu), "{}", r.texte());
+    }
+    assert_eq!(le_monde_suit_le_document(&m, &st), 72);
+    assert_eq!(
+        etat_en(&st, BlockPos::new(22, -39, 0)),
+        "minecraft:spruce_planks"
+    );
+    // Les mêmes valeurs : rien, et surtout pas une entrée qui ne défait rien.
+    // Le nom vide GARDE le nom — ce n'est pas un renommage en « ».
+    let r = faire(&mut m, modifier("minecraft:spruce_planks"));
+    assert!(matches!(r, Reponse::Rien(_)), "{r:?}");
+    assert!(
+        r.texte().starts_with("Modifier le type « Colombage »"),
+        "{}",
+        r.texte()
+    );
+
+    // UN Ctrl+Z : les deux murs ET le document publié reviennent.
+    let r = faire(&mut m, Commande::Annuler);
+    assert!(matches!(r, Reponse::Defait { .. }), "{r:?}");
+    assert!(!r.zones().is_empty());
+    assert_eq!(
+        m.elements().doc.types[0].gabarit,
+        colombage("minecraft:oak_planks")
+    );
+    assert_eq!(le_monde_suit_le_document(&m, &st), 72);
+    assert_eq!(
+        etat_en(&st, BlockPos::new(22, -39, 0)),
+        "minecraft:oak_planks"
+    );
+    let r = faire(&mut m, Commande::Refaire);
+    assert!(matches!(r, Reponse::Refait { .. }), "{r:?}");
+    assert_eq!(
+        etat_en(&st, BlockPos::new(2, -39, 0)),
+        "minecraft:spruce_planks"
+    );
+
+    // Un type employé ne se supprime pas — refusé, et le fil continue.
+    let r = faire(
+        &mut m,
+        Commande::Element(ActionElement::SupprimerType { id: type_id }),
+    );
+    assert!(
+        r.echoue() && r.texte().contains("porte encore 2"),
+        "{}",
+        r.texte()
+    );
+
+    // Retirer : ses cases rendent de l'air (le terrain n'est pas un élément).
+    let premier = m.elements().doc.elements[0].id;
+    let r = faire(
+        &mut m,
+        Commande::Element(ActionElement::Supprimer { id: premier }),
+    );
+    assert!(
+        r.texte().contains("Retirer le mur « Colombage »"),
+        "{}",
+        r.texte()
+    );
+    assert!(r.texte().contains("36 case(s) rendue(s)"), "{}", r.texte());
+    assert_eq!(etat_en(&st, BlockPos::new(2, -39, 0)), "minecraft:air");
+    assert_eq!(m.elements().doc.elements.len(), 1);
+    assert_eq!(le_monde_suit_le_document(&m, &st), 36);
+
+    // Renommer : aucun bloc ne change, et le résumé le dit.
+    let r = faire(
+        &mut m,
+        Commande::Element(ActionElement::ModifierType {
+            id: type_id,
+            nom: "Pan de bois".into(),
+            gabarit: colombage("spruce_planks"),
+        }),
+    );
+    for attendu in [
+        "Renommer le type « Colombage » en « Pan de bois »",
+        "aucun bloc ne change",
+    ] {
+        assert!(r.texte().contains(attendu), "{}", r.texte());
+    }
+    // Plus aucun élément : modifier le type ne redessine rien, et le dit ;
+    // le type se supprime, le monde n'est pas touché.
+    let second = m.elements().doc.elements[0].id;
+    faire(
+        &mut m,
+        Commande::Element(ActionElement::Supprimer { id: second }),
+    );
+    let r = faire(
+        &mut m,
+        Commande::Element(ActionElement::ModifierType {
+            id: type_id,
+            nom: String::new(),
+            gabarit: colombage("birch_planks"),
+        }),
+    );
+    for attendu in [
+        "Modifier le type « Pan de bois »",
+        "aucun élément de ce type : seul le type change",
+    ] {
+        assert!(r.texte().contains(attendu), "{}", r.texte());
+    }
+    let r = faire(
+        &mut m,
+        Commande::Element(ActionElement::SupprimerType { id: type_id }),
+    );
+    for attendu in [
+        "Supprimer le type « Pan de bois »",
+        "le monde n'est pas touché",
+    ] {
+        assert!(r.texte().contains(attendu), "{}", r.texte());
+    }
+    assert!(m.elements().doc.types.is_empty());
+
+    // Une action refusée revient en échec, nommée.
+    let r = faire(&mut m, tracer(Choix::Existant(999), 40));
+    assert!(r.echoue() && r.texte().contains("999"), "{}", r.texte());
+    let r = faire(
+        &mut m,
+        Commande::Element(ActionElement::CreerType {
+            nom: "Mur".into(),
+            gabarit: tf_ops::elements::Gabarit::Mur(tf_ops::elements::GabaritMur {
+                remplissage: "stone".into(),
+                cadre: None,
+                entraxe: 0,
+                epaisseur: 0,
+                hauteur: 4,
+            }),
+        }),
+    );
+    assert!(
+        r.echoue() && r.texte().contains("épaisseur"),
+        "{}",
+        r.texte()
+    );
+    assert!(!faire(&mut m, une_case(BlockPos::new(2, -60, 2), "minecraft:dirt")).echoue());
+}
+
+/// Un monde qui porte DÉJÀ des murs typés les montre dès le lancement — et un
+/// document illisible est dit, et jamais réécrit.
+#[test]
+fn le_document_des_elements_est_publie_des_le_lancement_et_jamais_ecrase() {
+    use tf_world::source::RegionSink;
+    let monde = |doc: &[u8]| {
+        let src = MemorySource::new();
+        src.put_region(SURFACE, Folder::Region, ZERO, region(&Terrain::petite()));
+        src.write_meta(tf_ops::elements::FICHIER, doc).unwrap();
+        let st = Arc::new(Staging::new(src, MemorySource::new()));
+        (
+            Moteur::lancer(st.clone(), SURFACE, Journal::new(), None),
+            st,
+        )
+    };
+    let (mut m, _) = moteur_et_copie();
+    let r = faire(
+        &mut m,
+        Commande::Element(ActionElement::CreerType {
+            nom: "Colombage".into(),
+            gabarit: colombage("oak_planks"),
+        }),
+    );
+    for attendu in [
+        "Créer le type « Colombage »",
+        "type n° 1 « Colombage » · rien n'est posé",
+    ] {
+        assert!(r.texte().contains(attendu), "{}", r.texte());
+    }
+    let doc = m.elements().doc.encoder();
+    let (m2, _) = monde(&doc);
+    let el = m2.elements();
+    assert_eq!(
+        el.doc.types.len(),
+        1,
+        "le document du monde n'est pas publié"
+    );
+    assert_eq!(el.version, 1);
+
+    let (mut m3, st) = monde(b"TFE1 abime");
+    let erreur = m3.elements().erreur.unwrap_or_default();
+    assert!(erreur.contains("murs et dalles"), "{erreur}");
+    let r = faire(
+        &mut m3,
+        Commande::Element(ActionElement::CreerType {
+            nom: "Colombage".into(),
+            gabarit: colombage("oak_planks"),
+        }),
+    );
+    assert!(
+        r.echoue() && r.texte().contains("rien n'a été écrit"),
+        "{}",
+        r.texte()
+    );
+    assert_eq!(
+        st.lire_fichier(tf_ops::elements::FICHIER).unwrap(),
+        b"TFE1 abime"
+    );
 }
 
 // ── les échanges ────────────────────────────────────────────────────────────

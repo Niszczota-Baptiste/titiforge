@@ -92,8 +92,9 @@ pub enum Reprise {
         actions: usize,
         /// Régions dont la copie porte du travail que la save n'a pas.
         regions: usize,
-        /// Fichiers du monde qui ne sont pas des régions — le document des
-        /// composants — que la copie porte autrement que la save.
+        /// Fichiers du monde qui ne sont pas des régions — les documents des
+        /// composants, des murs et dalles typés — que la copie porte
+        /// autrement que la save.
         fichiers: usize,
         /// Régions périmées, relues depuis la save.
         rafraichies: usize,
@@ -122,8 +123,16 @@ impl Reprise {
                     "séance reprise : {regions} région(s) modifiée(s) pas encore écrites \
                      dans la save, {actions} action(s) dans l'historique"
                 );
-                if *fichiers > 0 {
-                    t.push_str(" · le document des composants attend aussi d'être écrit");
+                match *fichiers {
+                    0 => {}
+                    1 => t.push_str(
+                        " · un document du monde (les composants, ou les murs et dalles \
+                         typés) attend aussi d'être écrit",
+                    ),
+                    n => t.push_str(&format!(
+                        " · {n} documents du monde (composants, murs et dalles typés) \
+                         attendent aussi d'être écrits"
+                    )),
                 }
                 if *rafraichies > 0 {
                     t.push_str(&format!(
@@ -164,7 +173,8 @@ pub enum Fermeture {
     /// La save porte tout : la séance est effacée.
     Effacee,
     /// Du travail attend d'être écrit : la séance reste, et se reprendra.
-    /// `fichiers` : le document des composants, quand c'est lui qui attend.
+    /// `fichiers` : les documents du monde qui attendent — composants, murs et
+    /// dalles typés.
     Gardee { regions: usize, fichiers: usize },
 }
 
@@ -373,8 +383,9 @@ impl Seance {
     pub fn fermer(mut self) -> Result<Fermeture, ErreurSeance> {
         let etats = self.staging.etats()?;
         let regions = etats.iter().filter(|(_, e)| e.porte_du_travail()).count();
-        // Le document des composants est du travail, au même titre qu'une
-        // région : une séance qui n'aurait que lui en attente ne s'efface pas.
+        // Les documents du monde — composants, murs et dalles typés — sont du
+        // travail, au même titre qu'une région : une séance qui n'aurait
+        // qu'eux en attente ne s'efface pas.
         self.staging.alleger_fichiers()?;
         let fichiers = self.staging.fichiers_en_attente()?.len();
         if regions > 0 || fichiers > 0 {

@@ -118,17 +118,28 @@ TYPÉS, posés sur des NIVEAUX. Dans l'ordre :
    tracé : taper « 12 » puis Entrée pose le point suivant à douze blocs, bouts
    compris, dans la direction que montre la souris. Retour arrière efface la
    saisie, puis les points. Reste à faire : pendant un tirage.
-3. **Les murs et les dalles** (Revit) — ✅ tracés, pas encore TYPÉS. Le mur se
-   trace en polyligne sur le plan (un clic sur le premier point le ferme, sur
-   le dernier il part), monte depuis le plan, d'une hauteur et d'une épaisseur
-   réglables ; la dalle pend SOUS le plan, contour compris, donc un mur et une
-   dalle tracés sur les mêmes points se rejoignent sans fente. Un segment se
-   couche sur l'axe en deçà de 22,5°. Le coût se dit AVANT de construire : un
-   tracé refusé garde ses points. Reste à faire : le TYPE — un motif de blocs
-   (rondins en cadre, planches en remplissage), une épaisseur, une hauteur —
-   dont l'instance garde ses paramètres, donc changer le type redessine tous
-   les murs de ce type. C'est exactement ce que la couture `params` du journal
-   a été posée pour permettre.
+3. **Les murs et les dalles** (Revit) — ✅ tracés ET TYPÉS. Le mur se trace en
+   polyligne sur le plan (un clic sur le premier point le ferme, sur le
+   dernier il part) et monte depuis le plan ; la dalle pend SOUS le plan,
+   contour compris, donc un mur et une dalle tracés sur les mêmes points se
+   rejoignent sans fente. Un segment se couche sur l'axe en deçà de 22,5°. Le
+   coût se dit AVANT de construire : un tracé refusé garde ses points.
+   Ce qu'il dessine est à son **TYPE**, dans la section « Type de mur » /
+   « Type de dalle » : un remplissage, un CADRE (poteaux aux angles, aux bouts
+   et tous les *n* blocs, lisses en bas et en haut — les rondins d'un
+   colombage) ou une BORDURE, une épaisseur, une hauteur. Le sélecteur liste
+   les types du monde (avec leur nombre d'éléments) puis des modèles ; le
+   premier tracé d'un modèle le crée. Changer les champs ne fait RIEN partir :
+   « Mettre à jour · 2 murs » redessine TOUS les éléments du type — dans
+   toutes les dimensions, en un seul Ctrl+Z, sans toucher à une fenêtre percée
+   à la main —, « Annuler » jette, « Dupliquer » en fait un type neuf (pour
+   changer quelques murs sans changer les autres). Tant que des modifications
+   attendent, le tracé est refusé : un mur partirait avec un type que le
+   document ne connaît pas encore. L'élément sous le curseur se nomme, se
+   retire, et donne son type d'un clic (« Prendre son type »). Moteur :
+   `tf-ops/src/elements.rs` — le document `elements` du monde, chaque élément
+   gardant ses paramètres, ce que la couture `params` du journal a été posée
+   pour permettre.
 4. **Lignes et rectangles** (SketchUp) sur le niveau, que le pousser-tirer
    transforme en volumes.
 5. **Propriétés de TYPE et d'INSTANCE**, et un **navigateur de projet** (les
@@ -139,11 +150,12 @@ TYPÉS, posés sur des NIVEAUX. Dans l'ordre :
 
 ## 4. L'ordre proposé pour la suite
 
-1. **Murs et dalles TYPÉS**, rejouables depuis leurs paramètres.
+1. ~~**Murs et dalles TYPÉS**, rejouables depuis leurs paramètres.~~ ✅
 2. **La saisie chiffrée pendant un tirage**, et les lettres d'outil.
 3. **Lasso et gizmo de déplacement** (Axiom).
 4. **Pinceaux de sculpture** avec aperçu local.
-5. **Toits, ouvertures, vues en plan.**
+5. **Toits, ouvertures, vues en plan** — les ouvertures d'abord : une porte
+   posée DANS un mur typé, qui le perce et le suit quand son type change.
 
 Les phases du rendu (`docs/ROADMAP.md`, phase 8) continuent à côté : elles ne
 touchent pas à la coque.

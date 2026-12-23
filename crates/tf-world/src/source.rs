@@ -124,6 +124,25 @@ impl Dimension {
             Dimension::Custom { namespace, path } => format!("{namespace}:{path}"),
         }
     }
+
+    /// **L'inverse de [`Dimension::id`]** — à côté de lui, pour qu'il n'y ait
+    /// qu'une table dans les deux sens. Sans espace de noms, c'est
+    /// `minecraft:`, comme dans le jeu ; un identifiant inconnu est une
+    /// dimension de datapack, jamais une erreur.
+    pub fn depuis_id(id: &str) -> Dimension {
+        match id {
+            "minecraft:overworld" => Dimension::Overworld,
+            "minecraft:the_nether" => Dimension::Nether,
+            "minecraft:the_end" => Dimension::End,
+            autre => {
+                let (ns, chemin) = autre.split_once(':').unwrap_or(("minecraft", autre));
+                Dimension::Custom {
+                    namespace: ns.to_string(),
+                    path: chemin.to_string(),
+                }
+            }
+        }
+    }
 }
 
 impl fmt::Display for Dimension {
@@ -259,7 +278,7 @@ pub trait RegionSource: Send + Sync {
     fn external_names(&self, dim: &Dimension, folder: Folder) -> Result<Vec<String>>;
 
     /// Relit un petit fichier du monde qui n'est PAS une région — une
-    /// métadonnée de la copie de travail, le document des composants — ou
+    /// métadonnée de la copie de travail, un document du monde — ou
     /// `NotFound`.
     ///
     /// **Sur la lecture, et non sur l'écriture** : la copie de travail doit

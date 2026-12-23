@@ -7,11 +7,13 @@
 
 use tf_app::etat::{Etat, Note, Outil, Reaction, PLAN_Y};
 use tf_app::gestes::{Action, But, Combinaison, Touche};
-use tf_app::moteur::{Commande, Historique, LigneHistorique};
+use tf_app::moteur::{ActionElement, Commande, Historique, LigneHistorique};
 use tf_ops::catalogue::Valeur;
+use tf_ops::elements::{self, Choix, Element, Gabarit, GabaritMur, Implantation, TypeElement};
 use tf_ops::{Ensemble, Forme};
 use tf_render::controles::Mode;
 use tf_world::coords::{BBox, BlockPos, Height};
+use tf_world::source::Dimension;
 
 fn b(min: [i32; 3], max: [i32; 3]) -> BBox {
     BBox::new(
@@ -454,6 +456,48 @@ fn cliquer(e: &mut Etat, x: i32, z: i32) -> Option<Commande> {
     e.cliquer_trace()
 }
 
+/// **Ce qu'un tracé envoyé dessinera** — par le rendu du MOTEUR : le type
+/// vient du choix s'il est neuf, du document publié sinon. Ce que l'état
+/// envoie se juge sur ce que le monde recevra, pas sur la forme du message.
+fn rendu_du_trace(e: &Etat, c: &Commande) -> (BBox, elements::Rendu) {
+    let Commande::Element(ActionElement::Tracer {
+        choix,
+        implantation,
+        monde,
+    }) = c
+    else {
+        panic!("pas un tracé : {c:?}")
+    };
+    let gabarit = match choix {
+        Choix::Nouveau { gabarit, .. } => gabarit.normaliser().unwrap(),
+        Choix::Existant(id) => e.elements.doc.type_(*id).unwrap().gabarit.clone(),
+    };
+    let t = TypeElement {
+        id: 1,
+        nom: "t".into(),
+        gabarit,
+    };
+    let el = Element {
+        id: 2,
+        type_id: 1,
+        dim: Dimension::Overworld,
+        monde: *monde,
+        implantation: implantation.clone(),
+    };
+    let r = elements::rendre(&t, &el).unwrap();
+    (r.tout().bornes().unwrap(), r)
+}
+
+fn mur_de(remplissage: &str, epaisseur: u32, hauteur: u32) -> Gabarit {
+    Gabarit::Mur(GabaritMur {
+        remplissage: remplissage.into(),
+        cadre: None,
+        entraxe: 0,
+        epaisseur,
+        hauteur,
+    })
+}
+
 #[test]
 fn un_outil_de_trace_allume_le_plan_et_repart_a_zero() {
     let mut e = etat();
@@ -490,11 +534,13 @@ fn un_clic_de_trace_sans_plan_dit_pourquoi() {
 }
 
 /// **Le mur commence SUR le plan** : `y = 64` sépare la case 63 de la 64, et
-/// la première rangée du mur est en 64. Un clic sur le dernier point finit.
+/// la première rangée du mur est en 64. Un clic sur le dernier point finit —
+/// et le mur est celui du TYPE en main, pas du bloc en main.
 #[test]
 fn un_mur_monte_depuis_le_plan() {
     let mut e = conception(Outil::Mur);
-    e.bloc_tirage = "minecraft:bricks".into();
+    e.bloc_tirage = "minecraft:dirt".into();
+    e.type_mur.gabarit = mur_de("bricks", 1, 4);
     assert!(cliquer(&mut e, 0, 0).is_none());
     // Un peu de travers : le segment se couche sur l'axe.
     assert!(cliquer(&mut e, 7, 1).is_none());
@@ -502,18 +548,38 @@ fn un_mur_monte_depuis_le_plan() {
     let Some(c) = cliquer(&mut e, 7, 0) else {
         panic!("{}", e.message)
     };
-    assert_eq!(bloc_de(&c), Some(&Valeur::texte("minecraft:bricks")));
-    let Commande::Appliquer { op, sel, forme, .. } = c else {
-        panic!()
+    let Commande::Element(ActionElement::Tracer {
+        choix,
+        implantation,
+        ..
+    }) = &c
+    else {
+        panic!("{c:?}")
     };
-    assert_eq!(op, "poser");
-    assert_eq!(sel, b([0, 64, 0], [7, 67, 0]));
-    let Forme::Cases(cases) = forme else { panic!() };
     assert_eq!(
-        cases.len(),
+        choix,
+        &Choix::Nouveau {
+            nom: "Mur de pierre".into(),
+            gabarit: mur_de("minecraft:bricks", 1, 4),
+        },
+        "un modèle part en type NEUF, gabarit normalisé"
+    );
+    assert_eq!(
+        implantation,
+        &Implantation::Mur {
+            points: vec![[0, 0], [7, 0]],
+            ferme: false,
+            base: 64
+        }
+    );
+    let (bornes, r) = rendu_du_trace(&e, &c);
+    assert_eq!(bornes, b([0, 64, 0], [7, 67, 0]));
+    assert_eq!(
+        r.cases(),
         8 * 4,
         "huit de long, quatre de haut, un d'épaisseur"
     );
+    assert_eq!(r.couches[0].0, "minecraft:bricks", "le remplissage du type");
     assert!(e.polyligne.points.is_empty(), "le tracé est parti");
 }
 
@@ -525,12 +591,12 @@ fn une_dalle_pend_sous_le_plan_et_se_ferme_sur_le_premier_point() {
     for [x, z] in [[0, 0], [4, 0], [4, 3], [0, 3]] {
         assert!(cliquer(&mut e, x, z).is_none(), "{}", e.message);
     }
-    let Some(Commande::Appliquer { sel, forme, .. }) = cliquer(&mut e, 0, 0) else {
+    let Some(c) = cliquer(&mut e, 0, 0) else {
         panic!("{}", e.message)
     };
-    assert_eq!(sel, b([0, 63, 0], [4, 63, 3]));
-    let Forme::Cases(c) = forme else { panic!() };
-    assert_eq!(c.len(), 5 * 4, "le contour est compris");
+    let (bornes, r) = rendu_du_trace(&e, &c);
+    assert_eq!(bornes, b([0, 63, 0], [4, 63, 3]));
+    assert_eq!(r.cases(), 5 * 4, "le contour est compris");
 }
 
 /// Refusé, le tracé RESTE : on corrige le dernier point au lieu de tout
@@ -549,9 +615,10 @@ fn au_plafond_le_mur_s_arrete_au_plafond() {
     let mut e = conception(Outil::Mur);
     e.plan.y = 318;
     e.polyligne.points = vec![[0, 0]];
-    let Some(Commande::Appliquer { sel, .. }) = e.finir_trace(false) else {
+    let Some(c) = e.finir_trace(false) else {
         panic!("{}", e.message)
     };
+    let (sel, _) = rendu_du_trace(&e, &c);
     assert_eq!((sel.min.y, sel.max.y), (318, 319), "deux rangées tiennent");
     e.plan.y = PLAN_Y.1;
     e.polyligne.points = vec![[0, 0]];
@@ -563,12 +630,15 @@ fn au_plafond_le_mur_s_arrete_au_plafond() {
 #[test]
 fn au_fond_la_dalle_s_arrete_au_fond() {
     let mut e = conception(Outil::Dalle);
-    e.dalle.epaisseur = 5;
+    if let Gabarit::Dalle(g) = &mut e.type_dalle.gabarit {
+        g.epaisseur = 5;
+    }
     e.plan.y = -62;
     e.polyligne.points = vec![[0, 0]];
-    let Some(Commande::Appliquer { sel, .. }) = e.finir_trace(false) else {
+    let Some(c) = e.finir_trace(false) else {
         panic!("{}", e.message)
     };
+    let (sel, _) = rendu_du_trace(&e, &c);
     assert_eq!((sel.min.y, sel.max.y), (-64, -63));
     e.plan.y = PLAN_Y.0;
     e.polyligne.points = vec![[0, 0]];
@@ -676,7 +746,7 @@ fn entree_finit_le_trace() {
     assert_eq!(e.touche(Touche::Entree, false, false), Reaction::Prise);
     assert!(matches!(
         e.demande,
-        Some(Commande::Appliquer { op: "poser", .. })
+        Some(Commande::Element(ActionElement::Tracer { .. }))
     ));
 }
 
@@ -814,4 +884,468 @@ fn l_historique_ne_se_recopie_qu_a_version_neuve() {
         e.demande_remonter(Some(1)),
         Commande::Remonter { apres: Some(1) }
     ));
+}
+
+// ── le type de mur ──────────────────────────────────────────────────────────
+
+use std::sync::Arc;
+use tf_app::etat::{EtatDuType, TypeEnMain};
+use tf_app::moteur::Elements;
+use tf_ops::elements::{Categorie, Document, GabaritDalle};
+
+fn colombage(remplissage: &str) -> Gabarit {
+    Gabarit::Mur(GabaritMur {
+        remplissage: remplissage.into(),
+        cadre: Some("minecraft:oak_log".into()),
+        entraxe: 4,
+        epaisseur: 1,
+        hauteur: 4,
+    })
+}
+
+fn un_type(id: u64, nom: &str, gabarit: Gabarit) -> TypeElement {
+    TypeElement {
+        id,
+        nom: nom.into(),
+        gabarit: gabarit.normaliser().unwrap(),
+    }
+}
+
+fn un_mur(id: u64, type_id: u64, points: Vec<[i32; 2]>) -> Element {
+    Element {
+        id,
+        type_id,
+        dim: Dimension::Overworld,
+        monde: Height::MODERNE,
+        implantation: Implantation::Mur {
+            points,
+            ferme: false,
+            base: 64,
+        },
+    }
+}
+
+/// Ce que le fil publierait : un document et sa version.
+fn publier(e: &mut Etat, version: u64, types: Vec<TypeElement>, elements: Vec<Element>) {
+    let prochain = types
+        .iter()
+        .map(|t| t.id)
+        .chain(elements.iter().map(|e| e.id))
+        .max()
+        .unwrap_or(0)
+        + 1;
+    e.suivre_elements(Elements {
+        doc: Arc::new(Document {
+            prochain,
+            types,
+            elements,
+        }),
+        erreur: None,
+        version,
+    });
+}
+
+fn tracer_un_segment(e: &mut Etat) -> Option<Commande> {
+    e.polyligne.points = vec![[0, 0], [5, 0]];
+    e.finir_trace(false)
+}
+
+/// L'action sur les éléments qu'une commande porte — `Commande` ne se
+/// compare pas, `ActionElement` si.
+fn action(c: Option<Commande>) -> Option<ActionElement> {
+    match c? {
+        Commande::Element(a) => Some(a),
+        c => panic!("pas une action sur les éléments : {c:?}"),
+    }
+}
+
+fn choix_de(c: &Commande) -> &Choix {
+    match c {
+        Commande::Element(ActionElement::Tracer { choix, .. }) => choix,
+        _ => panic!("pas un tracé : {c:?}"),
+    }
+}
+
+/// **Le premier tracé crée le type ; la publication lui donne son numéro** —
+/// par la règle même du moteur (`type_identique`). Le tracé suivant le
+/// désigne : il ne crée pas un second « Mur de pierre ».
+#[test]
+fn le_premier_trace_cree_le_type_et_la_publication_lui_donne_son_numero() {
+    let mut e = conception(Outil::Mur);
+    assert_eq!(e.type_mur.id, None);
+    assert_eq!(e.etat_du_type(Categorie::Mur), EtatDuType::Neuf);
+    let c = tracer_un_segment(&mut e).expect("un modèle se trace");
+    let Choix::Nouveau { nom, gabarit } = choix_de(&c) else {
+        panic!("{c:?}")
+    };
+    assert_eq!(nom, "Mur de pierre");
+    let t = un_type(1, nom, gabarit.clone());
+    publier(&mut e, 1, vec![t], vec![un_mur(2, 1, vec![[0, 0], [5, 0]])]);
+    assert_eq!(e.type_mur.id, Some(1), "la publication le retrouve");
+    assert_eq!(e.etat_du_type(Categorie::Mur), EtatDuType::AJour);
+    let c = tracer_un_segment(&mut e).unwrap();
+    assert_eq!(choix_de(&c), &Choix::Existant(1));
+    // La dalle n'a pas pris le type du mur : chacun garde le sien.
+    assert_eq!(e.type_dalle.id, None);
+}
+
+/// Un modèle dont le NOM est pris par un type différent part sous un nom
+/// libre — celui que le moteur lui donnera, donc celui sous lequel la
+/// publication le retrouvera.
+#[test]
+fn un_nom_pris_par_un_autre_type_part_sous_un_nom_libre() {
+    let mut e = conception(Outil::Mur);
+    publier(
+        &mut e,
+        1,
+        vec![un_type(1, "Mur de pierre", colombage("oak_planks"))],
+        vec![],
+    );
+    assert_eq!(e.type_mur.id, None, "même nom, autre gabarit : pas lui");
+    let c = tracer_un_segment(&mut e).unwrap();
+    let Choix::Nouveau { nom, .. } = choix_de(&c) else {
+        panic!("{c:?}")
+    };
+    assert_eq!(nom, "Mur de pierre (2)");
+    assert_eq!(e.type_mur.nom, "Mur de pierre (2)");
+}
+
+/// **Des modifications en attente refusent le tracé** — sinon un mur partirait
+/// avec un type que le document ne connaît pas encore, ou avec l'ancien sans
+/// le dire. Le tracé reste ; « Mettre à jour » applique, « Annuler » jette.
+/// Un nom seul ne change aucun bloc : il ne bloque rien.
+#[test]
+fn un_type_modifie_refuse_le_trace_jusqu_a_la_mise_a_jour() {
+    let mut e = conception(Outil::Mur);
+    publier(
+        &mut e,
+        1,
+        vec![un_type(1, "Colombage", colombage("oak_planks"))],
+        vec![
+            un_mur(2, 1, vec![[0, 0], [5, 0]]),
+            un_mur(3, 1, vec![[0, 9], [5, 9]]),
+        ],
+    );
+    e.choisir_type(1);
+    assert_eq!(e.etat_du_type(Categorie::Mur), EtatDuType::AJour);
+    assert_eq!(action(e.demande_mettre_a_jour_type(Categorie::Mur)), None);
+
+    // « oak_planks » tapé vaut le « minecraft:oak_planks » du document.
+    if let Gabarit::Mur(g) = &mut e.type_mur.gabarit {
+        g.remplissage = "oak_planks".into();
+    }
+    assert_eq!(e.etat_du_type(Categorie::Mur), EtatDuType::AJour);
+
+    if let Gabarit::Mur(g) = &mut e.type_mur.gabarit {
+        g.remplissage = "spruce_planks".into();
+    }
+    assert_eq!(
+        e.etat_du_type(Categorie::Mur),
+        EtatDuType::Modifie { elements: 2 }
+    );
+    assert!(tracer_un_segment(&mut e).is_none());
+    assert!(e.message.contains("Mettre à jour"), "{}", e.message);
+    assert_eq!(e.polyligne.points.len(), 2, "le tracé reste");
+    assert_eq!(
+        action(e.demande_mettre_a_jour_type(Categorie::Mur)),
+        Some(ActionElement::ModifierType {
+            id: 1,
+            nom: "Colombage".into(),
+            gabarit: colombage("spruce_planks"),
+        })
+    );
+
+    e.annuler_modifications(Categorie::Mur);
+    assert_eq!(e.etat_du_type(Categorie::Mur), EtatDuType::AJour);
+
+    // Un nom effacé GARDE le nom — la règle de la mise à jour : rien à
+    // appliquer.
+    e.type_mur.nom = "  ".into();
+    assert_eq!(e.etat_du_type(Categorie::Mur), EtatDuType::AJour);
+    e.type_mur.nom = "Pan de bois".into();
+    assert_eq!(e.etat_du_type(Categorie::Mur), EtatDuType::Renomme);
+    let c = tracer_un_segment(&mut e).expect("un nom ne bloque pas");
+    assert_eq!(choix_de(&c), &Choix::Existant(1));
+    assert!(e.demande_mettre_a_jour_type(Categorie::Mur).is_some());
+
+    // Un champ qui ne se lit pas le dit, et refuse.
+    if let Gabarit::Mur(g) = &mut e.type_mur.gabarit {
+        g.epaisseur = 0;
+    }
+    assert!(matches!(
+        e.etat_du_type(Categorie::Mur),
+        EtatDuType::Invalide(_)
+    ));
+    assert!(tracer_un_segment(&mut e).is_none());
+    assert!(e.message.contains("épaisseur"), "{}", e.message);
+    e.dupliquer_type(Categorie::Mur);
+    assert!(e.demande.is_none(), "un type illisible ne se duplique pas");
+    assert!(e.message.starts_with("dupliquer"), "{}", e.message);
+}
+
+/// **Un document illisible refuse tout tracé** : le moteur n'écrirait rien
+/// par-dessus, et un mur posé que le document ne connaîtrait pas ne suivrait
+/// jamais son type.
+#[test]
+fn un_document_illisible_refuse_le_trace() {
+    let mut e = conception(Outil::Mur);
+    e.suivre_elements(Elements {
+        doc: Arc::default(),
+        erreur: Some("document des murs et dalles illisible : abîmé".into()),
+        version: 1,
+    });
+    assert!(tracer_un_segment(&mut e).is_none());
+    assert!(e.message.contains("rien n'y sera écrit"), "{}", e.message);
+    assert_eq!(e.polyligne.points.len(), 2, "le tracé reste");
+}
+
+/// **Un modèle que le monde a déjà, c'est LUI** — choisi dans la liste, il
+/// montre ses éléments ; rendu identique à la main, le tracé le désigne au
+/// lieu d'en créer un second.
+#[test]
+fn un_modele_que_le_monde_a_deja_est_retrouve() {
+    let mut e = conception(Outil::Mur);
+    let pierre = TypeEnMain::modele(Categorie::Mur, 0);
+    publier(
+        &mut e,
+        1,
+        vec![un_type(1, &pierre.nom, pierre.gabarit.clone())],
+        vec![un_mur(2, 1, vec![[0, 0], [5, 0]])],
+    );
+    e.choisir_modele(Categorie::Mur, 1);
+    assert_eq!(e.type_mur.id, None, "le colombage n'y est pas");
+    e.choisir_modele(Categorie::Mur, 0);
+    assert_eq!(e.type_mur.id, Some(1));
+    assert_eq!(e.etat_du_type(Categorie::Mur), EtatDuType::AJour);
+
+    // Rendu identique à la main, sans publication entre-temps.
+    e.choisir_modele(Categorie::Mur, 1);
+    e.type_mur.nom = pierre.nom.clone();
+    e.type_mur.gabarit = pierre.gabarit.clone();
+    let c = tracer_un_segment(&mut e).unwrap();
+    assert_eq!(choix_de(&c), &Choix::Existant(1));
+}
+
+/// **Le document change sous le type : les champs le suivent** — un Ctrl+Z,
+/// une mise à jour qui revient. Sauf si des modifications de l'utilisateur
+/// attendaient : elles ne sont pas écrasées en silence.
+#[test]
+fn le_type_suit_le_document_sauf_modifications_en_attente() {
+    let mut e = conception(Outil::Mur);
+    let doc = |e: &mut Etat, v: u64, remplissage: &str| {
+        publier(
+            e,
+            v,
+            vec![un_type(1, "Colombage", colombage(remplissage))],
+            vec![un_mur(2, 1, vec![[0, 0], [5, 0]])],
+        )
+    };
+    doc(&mut e, 1, "oak_planks");
+    e.choisir_type(1);
+
+    doc(&mut e, 2, "spruce_planks");
+    assert_eq!(e.etat_du_type(Categorie::Mur), EtatDuType::AJour);
+    assert_eq!(e.type_mur.gabarit, colombage("minecraft:spruce_planks"));
+
+    // Une version déjà vue ne se relit pas.
+    doc(&mut e, 2, "birch_planks");
+    assert_eq!(e.type_mur.gabarit, colombage("minecraft:spruce_planks"));
+    // Un second changement, toujours sans modification : suivi aussi — ce
+    // qu'on a vu en dernier est le document d'AVANT, pas celui du choix.
+    doc(&mut e, 3, "birch_planks");
+    assert_eq!(e.type_mur.gabarit, colombage("minecraft:birch_planks"));
+
+    // Des modifications attendent : un document qui change ne les écrase pas.
+    if let Gabarit::Mur(g) = &mut e.type_mur.gabarit {
+        g.remplissage = "dark_oak_planks".into();
+    }
+    doc(&mut e, 4, "acacia_planks");
+    assert_eq!(
+        e.etat_du_type(Categorie::Mur),
+        EtatDuType::Modifie { elements: 1 }
+    );
+    if let Gabarit::Mur(g) = &e.type_mur.gabarit {
+        assert_eq!(g.remplissage, "dark_oak_planks");
+    }
+    // La mise à jour demandée revient : à jour, sans rien perdre — et le
+    // champ montre ce que le document a retenu, sous sa forme canonique.
+    doc(&mut e, 5, "dark_oak_planks");
+    assert_eq!(e.etat_du_type(Categorie::Mur), EtatDuType::AJour);
+    assert_eq!(e.type_mur.gabarit, colombage("minecraft:dark_oak_planks"));
+
+    // Une publication qui ne change pas CE type ne touche pas aux champs :
+    // « oak_log » tapé reste « oak_log » sous les doigts de l'utilisateur.
+    if let Gabarit::Mur(g) = &mut e.type_mur.gabarit {
+        g.cadre = Some("oak_log".into());
+    }
+    doc(&mut e, 6, "dark_oak_planks");
+    if let Gabarit::Mur(g) = &e.type_mur.gabarit {
+        assert_eq!(g.cadre.as_deref(), Some("oak_log"));
+    }
+
+    // Un Ctrl+Z défait la création du type : plus de numéro, les champs
+    // restent — le prochain tracé le recrée.
+    publier(&mut e, 7, vec![], vec![]);
+    assert_eq!(e.type_mur.id, None);
+    assert_eq!(e.type_mur.nom, "Colombage");
+    assert_eq!(e.etat_du_type(Categorie::Mur), EtatDuType::Neuf);
+}
+
+/// **Dupliquer fait un type NEUF depuis les champs** — c'est ainsi qu'on
+/// change quelques murs sans changer tous les autres. L'original ne reçoit
+/// rien.
+#[test]
+fn dupliquer_cree_un_type_neuf_depuis_les_champs() {
+    let mut e = conception(Outil::Mur);
+    publier(
+        &mut e,
+        1,
+        vec![un_type(1, "Colombage", colombage("oak_planks"))],
+        vec![un_mur(2, 1, vec![[0, 0], [5, 0]])],
+    );
+    e.choisir_type(1);
+    if let Gabarit::Mur(g) = &mut e.type_mur.gabarit {
+        g.remplissage = "spruce_planks".into();
+    }
+    e.dupliquer_type(Categorie::Mur);
+    assert_eq!(
+        action(e.demande.take()),
+        Some(ActionElement::CreerType {
+            nom: "Colombage (2)".into(),
+            gabarit: colombage("minecraft:spruce_planks"),
+        })
+    );
+    assert_eq!(e.type_mur.id, None);
+    assert_eq!(e.type_mur.nom, "Colombage (2)");
+    publier(
+        &mut e,
+        2,
+        vec![
+            un_type(1, "Colombage", colombage("oak_planks")),
+            un_type(3, "Colombage (2)", colombage("spruce_planks")),
+        ],
+        vec![un_mur(2, 1, vec![[0, 0], [5, 0]])],
+    );
+    assert_eq!(e.type_mur.id, Some(3));
+    assert_eq!(e.etat_du_type(Categorie::Mur), EtatDuType::AJour);
+}
+
+/// Un type ne se supprime que si plus rien ne l'emploie — la fiche grise le
+/// bouton, et l'état ne construit pas la commande.
+#[test]
+fn un_type_ne_se_supprime_que_s_il_n_est_plus_employe() {
+    let mut e = conception(Outil::Mur);
+    let types = vec![un_type(1, "Colombage", colombage("oak_planks"))];
+    publier(
+        &mut e,
+        1,
+        types.clone(),
+        vec![un_mur(2, 1, vec![[0, 0], [5, 0]])],
+    );
+    e.choisir_type(1);
+    assert_eq!(action(e.demande_supprimer_type(Categorie::Mur)), None);
+    publier(&mut e, 2, types, vec![]);
+    assert_eq!(
+        action(e.demande_supprimer_type(Categorie::Mur)),
+        Some(ActionElement::SupprimerType { id: 1 })
+    );
+}
+
+/// **L'élément sous le curseur** se retire, et donne son type — l'outil suit
+/// sa catégorie. Le dernier posé gagne là où deux se croisent ; sur le plan,
+/// il n'y a que de l'air.
+#[test]
+fn l_element_vise_se_retire_et_donne_son_type() {
+    let mut e = conception(Outil::Mur);
+    let dalle = Element {
+        id: 4,
+        type_id: 3,
+        dim: Dimension::Overworld,
+        monde: Height::MODERNE,
+        implantation: Implantation::Dalle {
+            points: vec![[20, 0], [24, 0], [24, 4], [20, 4]],
+            haut: 63,
+        },
+    };
+    publier(
+        &mut e,
+        1,
+        vec![
+            un_type(1, "Colombage", colombage("oak_planks")),
+            un_type(
+                3,
+                "Plancher",
+                Gabarit::Dalle(GabaritDalle {
+                    remplissage: "oak_planks".into(),
+                    bordure: None,
+                    epaisseur: 1,
+                }),
+            ),
+        ],
+        vec![un_mur(2, 1, vec![[0, 0], [10, 0]]), dalle],
+    );
+    viser(&mut e, 5, 65, 0);
+    assert_eq!(e.element_vise().map(|el| el.id), Some(2));
+    assert_eq!(
+        action(e.demande_retirer_vise()),
+        Some(ActionElement::Supprimer { id: 2 })
+    );
+    viser(&mut e, 5, 69, 0);
+    assert!(e.element_vise().is_none(), "au-dessus du mur");
+    viser(&mut e, 5, 65, 0);
+    e.vise.sur_le_plan = true;
+    assert!(e.element_vise().is_none(), "le plan n'est pas un mur");
+
+    viser(&mut e, 21, 63, 1);
+    e.prendre_type_vise();
+    assert_eq!(e.outil, Outil::Dalle, "l'outil suit la catégorie");
+    assert_eq!(e.type_dalle.id, Some(3));
+    assert_eq!(e.type_dalle.nom, "Plancher");
+    assert!(e.message.contains("Plancher"), "{}", e.message);
+}
+
+/// Un autre monde : ses numéros ne sont plus les nôtres, mais le type en main
+/// garde ses champs — un choix de l'utilisateur.
+#[test]
+fn changer_de_monde_oublie_les_numeros_mais_garde_les_champs() {
+    let mut e = conception(Outil::Mur);
+    publier(
+        &mut e,
+        1,
+        vec![un_type(1, "Colombage", colombage("oak_planks"))],
+        vec![],
+    );
+    e.choisir_type(1);
+    e.recadrer([0.0; 3], [8.0; 3], 1.0);
+    assert_eq!(e.type_mur.id, None);
+    assert_eq!(e.type_mur.nom, "Colombage");
+    assert!(e.elements.doc.types.is_empty());
+    // Le nouveau monde a SON « Colombage » identique : il est retrouvé.
+    publier(
+        &mut e,
+        1,
+        vec![un_type(7, "Colombage", colombage("oak_planks"))],
+        vec![],
+    );
+    assert_eq!(e.type_mur.id, Some(7));
+}
+
+/// Décocher le cadre garde son bloc de côté ; le recocher le rend.
+#[test]
+fn le_cadre_decoche_garde_son_bloc() {
+    let mut e = conception(Outil::Mur);
+    e.choisir_modele(Categorie::Mur, 1);
+    let cadre = |e: &Etat| match &e.type_mur.gabarit {
+        Gabarit::Mur(g) => g.cadre.clone(),
+        _ => unreachable!(),
+    };
+    assert!(cadre(&e).is_some(), "le colombage a un cadre");
+    // Un cadre CHANGÉ, puis décoché : c'est lui qui revient, pas le défaut.
+    if let Gabarit::Mur(g) = &mut e.type_mur.gabarit {
+        g.cadre = Some("minecraft:stripped_spruce_log".into());
+    }
+    e.type_mur.basculer_cadre(false);
+    assert_eq!(cadre(&e), None);
+    e.type_mur.basculer_cadre(true);
+    assert_eq!(cadre(&e).as_deref(), Some("minecraft:stripped_spruce_log"));
 }

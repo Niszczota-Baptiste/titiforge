@@ -31,6 +31,7 @@ use tf_formats::{Format, Meta};
 use tf_ops::catalogue::{construire, Params};
 use tf_ops::composant::{self, Projet};
 use tf_ops::edition::{coller, copier, rejouer, Pas, Sens};
+use tf_ops::elements::{self, Categorie, Choix, Gabarit, Implantation};
 use tf_ops::executer::{executer, Options};
 use tf_ops::{Forme, Presse};
 use tf_world::coords::{BBox, BlockPos, Height};
@@ -78,7 +79,7 @@ impl Carnet for Seance {
                 "séance gardée : {regions} région(s) modifiée(s){} pas encore écrites dans \
                  la save — elles seront là à la prochaine ouverture de ce monde",
                 if fichiers > 0 {
-                    " et le document des composants"
+                    " et les documents du monde (composants, murs et dalles typés)"
                 } else {
                     ""
                 }
@@ -121,6 +122,10 @@ pub enum Commande {
     /// une opération : un Ctrl+Z défait la mise à jour d'une définition ET ses
     /// réestampages.
     Composant(ActionComposant),
+    /// Une action sur les ÉLÉMENTS TYPÉS — murs et dalles. Une entrée de
+    /// journal : un Ctrl+Z défait la modification d'un type ET tous les murs
+    /// qu'elle a redessinés.
+    Element(ActionElement),
     /// **Copie la sélection dans un fichier d'échange.** Ni le monde ni le
     /// journal ne sont touchés. Le fichier n'est JAMAIS écrasé : un nom déjà
     /// pris devient « nom (2) » — l'export d'hier est peut-être celui qu'on
@@ -237,6 +242,50 @@ pub enum ActionComposant {
         definition: u64,
         nom: String,
     },
+}
+
+/// Ce qu'on fait aux murs et aux dalles typés. Les identifiants sont ceux du
+/// document que le fil PUBLIE (`Moteur::elements`) : l'interface ne les
+/// invente pas.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ActionElement {
+    /// Trace un mur ou une dalle d'un type — du document, ou neuf : le
+    /// premier tracé avec un modèle le crée, les suivants le reprennent.
+    Tracer {
+        choix: Choix,
+        implantation: Implantation,
+        /// Les bornes verticales du monde : le rendu ne les dépasse jamais.
+        monde: Height,
+    },
+    /// Le type prend ce nom et ce gabarit, et TOUS ses éléments suivent —
+    /// dans toutes les dimensions. Un nom seul ne redessine rien.
+    ModifierType {
+        id: u64,
+        nom: String,
+        gabarit: Gabarit,
+    },
+    /// Un type de plus, sans rien poser — « Dupliquer ».
+    CreerType { nom: String, gabarit: Gabarit },
+    /// Un type que plus rien n'emploie.
+    SupprimerType { id: u64 },
+    /// Retire un élément : ses cases rendent ce que les autres y montrent, ou
+    /// de l'air.
+    Supprimer { id: u64 },
+}
+
+/// **Le document des murs et dalles typés, tel que le fil l'a lu** — publié
+/// comme celui des composants, et pour les mêmes raisons : la coque ne
+/// décode rien, et n'a qu'une règle pour « le mur sous le curseur », celle
+/// du document.
+#[derive(Debug, Clone, Default)]
+pub struct Elements {
+    pub doc: std::sync::Arc<elements::Document>,
+    /// Le document ne se lit pas : ce qu'il faut en dire. Les actions sur les
+    /// éléments sont alors refusées par le moteur — rien n'est écrit
+    /// par-dessus.
+    pub erreur: Option<String>,
+    /// Change à chaque publication : la coque ne recopie que ce qui a changé.
+    pub version: u64,
 }
 
 /// **Le document des composants, tel que le fil l'a lu** — publié après chaque
@@ -402,6 +451,8 @@ pub struct Moteur {
     regles: std::sync::Arc<std::sync::Mutex<crate::regles::Regles>>,
     /// Le document des composants, publié par le fil.
     composants: std::sync::Arc<std::sync::Mutex<Composants>>,
+    /// Le document des murs et dalles typés, publié par le fil.
+    elements: std::sync::Arc<std::sync::Mutex<Elements>>,
     /// Le presse-papiers, publié par le fil.
     presse: std::sync::Arc<std::sync::Mutex<PressePapiers>>,
     /// L'historique, publié par le fil.
@@ -467,6 +518,9 @@ impl Moteur {
         let (doc_vu, lu) = lire_document(staging.as_ref());
         let composants = std::sync::Arc::new(std::sync::Mutex::new(Composants::depuis(lu, 1)));
         let composants_du_fil = composants.clone();
+        let (elements_vus, lus) = lire_elements(staging.as_ref());
+        let elements = std::sync::Arc::new(std::sync::Mutex::new(Elements::depuis(lus, 1)));
+        let elements_du_fil = elements.clone();
         let presse = std::sync::Arc::new(std::sync::Mutex::new(PressePapiers::default()));
         let presse_du_fil = presse.clone();
         // L'historique aussi, AVANT le fil : une séance reprise montre ses
@@ -487,6 +541,8 @@ impl Moteur {
                     regles: regles_du_fil,
                     composants: composants_du_fil,
                     doc_vu,
+                    elements: elements_du_fil,
+                    elements_vus,
                     presse: None,
                     presse_publiee: presse_du_fil,
                     historique: historique_du_fil,
@@ -521,6 +577,7 @@ impl Moteur {
             fil: Some(fil),
             regles,
             composants,
+            elements,
             presse,
             historique,
         }
@@ -546,6 +603,12 @@ impl Moteur {
             .lock()
             .map(|g| g.clone())
             .unwrap_or_default()
+    }
+
+    /// **Le document des murs et dalles typés**, tel que le fil l'a publié en
+    /// dernier. Ne bloque pas, comme celui des composants.
+    pub fn elements(&self) -> Elements {
+        self.elements.lock().map(|g| g.clone()).unwrap_or_default()
     }
 
     /// **Donne au fil les règles de rotation des états.** Sans elles, une
@@ -652,6 +715,10 @@ struct Chantier<S: RegionSource, O: RegionStore> {
     /// Ses octets à la dernière publication : on ne décode que ce qui a
     /// changé. `None` : illisible la dernière fois, à relire.
     doc_vu: Option<Vec<u8>>,
+    /// Le document des murs et dalles typés publié pour la coque, et ses
+    /// octets à la dernière publication.
+    elements: std::sync::Arc<std::sync::Mutex<Elements>>,
+    elements_vus: Option<Vec<u8>>,
     /// Le presse-papiers : un fichier importé, ou la sélection copiée — ses
     /// états dans l'interner de CE fil, et sa provenance.
     presse: Option<(Presse, String)>,
@@ -687,6 +754,52 @@ impl Composants {
     }
 }
 
+impl Elements {
+    fn depuis(lu: Result<elements::Document, String>, version: u64) -> Elements {
+        match lu {
+            Ok(d) => Elements {
+                doc: std::sync::Arc::new(d),
+                erreur: None,
+                version,
+            },
+            Err(e) => Elements {
+                doc: std::sync::Arc::default(),
+                erreur: Some(e),
+                version,
+            },
+        }
+    }
+
+    /// Le nom d'un type, pour les messages.
+    fn nom(&self, id: u64) -> String {
+        self.doc
+            .type_(id)
+            .map(|t| t.nom.clone())
+            .unwrap_or_else(|| format!("type n° {id}"))
+    }
+}
+
+/// Le document des murs et dalles typés de la copie de travail : ses octets,
+/// et ce qu'ils disent — comme [`lire_document`].
+fn lire_elements<S: RegionSource, O: RegionStore>(
+    st: &Staging<S, O>,
+) -> (Option<Vec<u8>>, Result<elements::Document, String>) {
+    match st.lire_fichier(elements::FICHIER) {
+        Ok(b) => {
+            let lu = elements::Document::decoder(&b)
+                .map_err(|e| format!("document des murs et dalles illisible : {e}"));
+            (Some(b), lu)
+        }
+        Err(tf_world::source::SourceError::NotFound) => {
+            (Some(Vec::new()), Ok(elements::Document::default()))
+        }
+        Err(e) => (
+            None,
+            Err(format!("document des murs et dalles illisible : {e}")),
+        ),
+    }
+}
+
 /// Le document des composants de la copie de travail : ses octets, et ce
 /// qu'ils disent. Des octets `None` quand on n'a pas pu les lire du tout.
 fn lire_document<S: RegionSource, O: RegionStore>(
@@ -710,13 +823,72 @@ impl<S: RegionSource, O: RegionStore> Chantier<S, O> {
     /// fois — après une action sur eux, une annulation, un rétablissement.
     fn publier(&mut self) {
         let (octets, lu) = lire_document(self.staging.as_ref());
-        if octets.is_some() && octets == self.doc_vu {
-            return;
+        if octets.is_none() || octets != self.doc_vu {
+            self.doc_vu = octets;
+            if let Ok(mut g) = self.composants.lock() {
+                let version = g.version + 1;
+                *g = Composants::depuis(lu, version);
+            }
         }
-        self.doc_vu = octets;
-        if let Ok(mut g) = self.composants.lock() {
-            let version = g.version + 1;
-            *g = Composants::depuis(lu, version);
+        let (octets, lu) = lire_elements(self.staging.as_ref());
+        if octets.is_none() || octets != self.elements_vus {
+            self.elements_vus = octets;
+            if let Ok(mut g) = self.elements.lock() {
+                let version = g.version + 1;
+                *g = Elements::depuis(lu, version);
+            }
+        }
+    }
+
+    /// L'étiquette d'une action sur les éléments — son entrée de journal et
+    /// ce que la réponse dit.
+    fn label_element(&self, a: &ActionElement) -> String {
+        let el = self.elements.lock().map(|g| g.clone()).unwrap_or_default();
+        let categorie = |c: Categorie| match c {
+            Categorie::Mur => "Mur",
+            Categorie::Dalle => "Dalle",
+        };
+        match a {
+            ActionElement::Tracer {
+                choix,
+                implantation,
+                ..
+            } => {
+                let nom = match choix {
+                    Choix::Existant(id) => el.nom(*id),
+                    Choix::Nouveau { nom, .. } => nom.trim().to_string(),
+                };
+                format!("{} « {nom} »", categorie(implantation.categorie()))
+            }
+            ActionElement::ModifierType { id, nom, gabarit } => {
+                // Un nom seul ne redessine rien, et l'historique le dit.
+                // Un nom vide GARDE le nom : ce n'est pas un renommage.
+                let renomme = el.doc.type_(*id).is_some_and(|t| {
+                    gabarit.normaliser().as_ref() == Ok(&t.gabarit)
+                        && !nom.trim().is_empty()
+                        && t.nom != nom.trim()
+                });
+                if renomme {
+                    format!("Renommer le type « {} » en « {} »", el.nom(*id), nom.trim())
+                } else {
+                    format!("Modifier le type « {} »", el.nom(*id))
+                }
+            }
+            ActionElement::CreerType { nom, .. } => format!("Créer le type « {} »", nom.trim()),
+            ActionElement::SupprimerType { id } => {
+                format!("Supprimer le type « {} »", el.nom(*id))
+            }
+            ActionElement::Supprimer { id } => match el.doc.element(*id) {
+                Some(e) => format!(
+                    "Retirer {} « {} »",
+                    match e.implantation.categorie() {
+                        Categorie::Mur => "le mur",
+                        Categorie::Dalle => "la dalle",
+                    },
+                    el.nom(e.type_id)
+                ),
+                None => format!("Retirer l'élément n° {id}"),
+            },
         }
     }
 
@@ -757,6 +929,7 @@ impl<S: RegionSource, O: RegionStore> Chantier<S, O> {
             Commande::Refaire => "Refaire".into(),
             Commande::Ecrire { .. } => "Écrire dans la save".into(),
             Commande::Composant(a) => self.label_composant(a),
+            Commande::Element(a) => self.label_element(a),
             Commande::Exporter { format, .. } => format!("Exporter en {}", format.nom()),
             Commande::Importer { chemin } => format!("Importer « {} »", nom_de(chemin)),
             Commande::Copier { .. } => "Copier la sélection".into(),
@@ -765,11 +938,13 @@ impl<S: RegionSource, O: RegionStore> Chantier<S, O> {
             Commande::Remonter { .. } => "Remonter l'historique".into(),
             Commande::Arreter => "Arrêter".into(),
         };
-        // Ce qui a pu changer le document des composants : une action sur
-        // eux, et le journal qu'on rejoue — il porte leurs correctifs aussi.
+        // Ce qui a pu changer les documents du monde : une action sur les
+        // composants ou les éléments, et le journal qu'on rejoue — il porte
+        // leurs correctifs aussi.
         let doc = matches!(
             c,
             Commande::Composant(_)
+                | Commande::Element(_)
                 | Commande::Annuler
                 | Commande::Refaire
                 | Commande::Remonter { .. }
@@ -852,6 +1027,7 @@ impl<S: RegionSource, O: RegionStore> Chantier<S, O> {
                 confirme_sans_verrou,
             } => self.ecrire(confirme_sans_verrou),
             Commande::Composant(a) => self.composant(a),
+            Commande::Element(a) => self.element(a),
             Commande::Exporter {
                 sel,
                 format,
@@ -1179,6 +1355,66 @@ impl<S: RegionSource, O: RegionStore> Chantier<S, O> {
             resume: s,
             bornes: rap.bornes,
             zones: zones_de(rap.patches.iter().map(|p| &p.cible), rap.bornes, &self.dim),
+        }
+    }
+
+    /// **Une action sur les murs et dalles typés**, par la seule porte qui en
+    /// fait UNE entrée de journal (`elements::faire`).
+    fn element(&mut self, a: ActionElement) -> Reponse {
+        let label = self.label_element(&a);
+        // Un document illisible n'est pas réécrit : `faire` le relit, et le
+        // refuse avant la moindre écriture.
+        let staging = self.staging.as_ref();
+        let dim = self.dim.clone();
+        let interner = &mut self.interner;
+        let fait = elements::faire(
+            staging,
+            &mut self.journal,
+            &label,
+            horodatage(),
+            |d| match &a {
+                ActionElement::Tracer {
+                    choix,
+                    implantation,
+                    monde,
+                } => elements::tracer(
+                    staging,
+                    &dim,
+                    d,
+                    choix.clone(),
+                    implantation.clone(),
+                    *monde,
+                    interner,
+                ),
+                ActionElement::ModifierType { id, nom, gabarit } => {
+                    elements::modifier_type(staging, &dim, d, *id, nom, gabarit, interner)
+                }
+                ActionElement::CreerType { nom, gabarit } => elements::creer_type(d, nom, gabarit),
+                ActionElement::SupprimerType { id } => elements::supprimer_type(d, *id),
+                ActionElement::Supprimer { id } => elements::supprimer(staging, d, *id, interner),
+            },
+        );
+        let (action, records) = match fait {
+            Ok(x) => x,
+            Err(e) => return Reponse::Echec(format!("{label} : {e}")),
+        };
+        let Some(records) = records else {
+            return Reponse::Rien(label);
+        };
+        let mut resume = resume_element(&a, &action);
+        let r = &action.rapport;
+        resume.push_str(&non_generes(
+            r.chunks_absents,
+            r.chunks_crees,
+            self.staging.monde_vide(&self.dim).is_some(),
+        ));
+        resume.push_str(&self.noter(&records));
+        let r = &action.rapport;
+        Reponse::Fait {
+            op: label,
+            resume,
+            bornes: r.bornes,
+            zones: zones_de(r.patches.iter().map(|p| &p.cible), r.bornes, &self.dim),
         }
     }
 
@@ -1556,6 +1792,54 @@ pub fn ecrire_sans_ecraser(voulu: &Path, octets: &[u8]) -> std::io::Result<PathB
     Err(std::io::Error::other(
         "dix mille fichiers de ce nom déjà là",
     ))
+}
+
+/// Ce qu'une action sur les murs et dalles typés a fait, en une phrase.
+fn resume_element(a: &ActionElement, act: &elements::Action) -> String {
+    let nom = act
+        .doc
+        .type_(act.type_id)
+        .map(|t| t.nom.clone())
+        .unwrap_or_default();
+    match a {
+        ActionElement::Tracer { .. } => {
+            let mut s = format!("n° {} · {} bloc(s)", act.element.unwrap_or(0), act.cases);
+            if act.type_cree {
+                s.push_str(&format!(" · type « {nom} » créé"));
+            }
+            s
+        }
+        ActionElement::ModifierType { .. } if act.redessines == 0 => {
+            if act.doc.elements_de(act.type_id).next().is_none() {
+                "aucun élément de ce type : seul le type change".into()
+            } else {
+                "aucun bloc ne change".into()
+            }
+        }
+        ActionElement::ModifierType { .. } => {
+            let mut s = format!(
+                "{} élément(s) redessiné(s) · {} case(s) réécrite(s)",
+                act.redessines, act.cases
+            );
+            // Ce qui change hors de la vue se DIT : rien à l'écran ne le
+            // montrerait.
+            if act.ailleurs > 0 {
+                s.push_str(&format!(
+                    " · dont {} dans une autre dimension",
+                    act.ailleurs
+                ));
+            }
+            s
+        }
+        ActionElement::CreerType { .. } => {
+            format!("type n° {} « {nom} » · rien n'est posé", act.type_id)
+        }
+        ActionElement::SupprimerType { .. } => "le monde n'est pas touché".into(),
+        ActionElement::Supprimer { .. } => format!(
+            "{} case(s) rendue(s) aux éléments voisins ou à l'air",
+            act.cases
+        ),
+    }
 }
 
 /// Ce qu'une action sur les composants a fait, en une phrase.

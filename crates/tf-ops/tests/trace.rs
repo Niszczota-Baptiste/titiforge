@@ -11,8 +11,8 @@ use std::collections::BTreeSet;
 
 use tf_ops::ensemble::Ensemble;
 use tf_ops::trace::{
-    dalle, etalement, ligne3, ligne_sol, mur, pinceau, Pointe, Refus, Trace, Trait, EPAISSEUR_MAX,
-    LONGUEUR_MAX, SAUT_MAX,
+    colonnes_de_poteaux, dalle, etalement, ligne3, ligne_sol, mur, pinceau, poteaux, Pointe, Refus,
+    Trace, Trait, EPAISSEUR_MAX, LONGUEUR_MAX, SAUT_MAX,
 };
 use tf_world::coords::{BBox, BlockPos};
 
@@ -622,4 +622,147 @@ fn un_mur_pose_sur_sa_dalle_sans_fente() {
         );
     }
     assert!(d.cases().all(|c| c.y == niveau - 1));
+}
+
+// ── les poteaux ─────────────────────────────────────────────────────────────
+
+/// Les colonnes d'un rectangle à entraxe 4, écrites à la main : les angles,
+/// puis un poteau tous les quatre blocs depuis le début de chaque côté — et
+/// pas au-delà de son extrémité, qui en porte déjà un.
+#[test]
+fn les_colonnes_d_un_rectangle_a_la_main() {
+    let pts = [[0, 0], [8, 0], [8, 6], [0, 6]];
+    assert_eq!(
+        colonnes_de_poteaux(&pts, true, 4),
+        vec![
+            [0, 0],
+            [0, 2],
+            [0, 6],
+            [4, 0],
+            [4, 6],
+            [8, 0],
+            [8, 4],
+            [8, 6]
+        ]
+    );
+    // Ouvert : le côté de fermeture ne porte rien.
+    assert_eq!(
+        colonnes_de_poteaux(&pts, false, 4),
+        vec![[0, 0], [0, 6], [4, 0], [4, 6], [8, 0], [8, 4], [8, 6]]
+    );
+    // Entraxe nul : les angles et les extrémités, rien d'autre.
+    assert_eq!(
+        colonnes_de_poteaux(&pts, true, 0),
+        vec![[0, 0], [0, 6], [8, 0], [8, 6]]
+    );
+    assert_eq!(colonnes_de_poteaux(&[[3, -2]], true, 4), vec![[3, -2]]);
+}
+
+/// **Sur une diagonale, un poteau tombe sur la LIGNE, à un multiple EXACT de
+/// l'entraxe** — en distance de Tchebychev depuis le début du côté. La ligne
+/// reliée par les faces avance d'au plus un par pas, donc chaque multiple est
+/// atteint ; la référence le dit ainsi (« la première case à exactement k ×
+/// entraxe »), le générateur autrement (« la première au-delà du prochain
+/// seuil »). Elles ne s'accordent que si la ligne ne saute jamais.
+#[test]
+fn sur_une_diagonale_les_poteaux_tombent_aux_multiples_de_l_entraxe() {
+    let mut g = Graine(0x9e37_79b9_7f4a_7c15);
+    for _ in 0..300 {
+        let a = [g.entre(-30, 30), g.entre(-30, 30)];
+        let b = [g.entre(-30, 30), g.entre(-30, 30)];
+        let e = g.entre(1, 7);
+        let d = |c: [i32; 2]| (c[0] - a[0]).abs().max((c[1] - a[1]).abs());
+        let ligne = ligne_sol(a, b);
+        let mut attendu: BTreeSet<[i32; 2]> = [a, b].into_iter().collect();
+        for k in 1..=(d(b) / e) {
+            let c = ligne
+                .iter()
+                .find(|&&c| d(c) == k * e)
+                .expect("multiple sauté");
+            attendu.insert(*c);
+        }
+        let obtenu: BTreeSet<[i32; 2]> = colonnes_de_poteaux(&[a, b], false, e as u32)
+            .into_iter()
+            .collect();
+        assert_eq!(obtenu, attendu, "{a:?} → {b:?}, entraxe {e}");
+    }
+}
+
+/// **Les poteaux sont DANS le mur** — un poteau est le carré du mur sous une
+/// case de son axe —, sur des polylignes tirées au hasard, ouvertes et
+/// fermées, à toutes les épaisseurs. Un poteau qui dépasserait du mur
+/// mordrait sur ce qu'il y a à côté, et le cadre d'un type de mur ne
+/// paverait plus le mur.
+#[test]
+fn les_poteaux_sont_dans_le_mur() {
+    let mut g = Graine(0x5eed_cafe);
+    for _ in 0..150 {
+        let n = g.entre(1, 5) as usize;
+        let pts: Vec<[i32; 2]> = (0..n)
+            .map(|_| [g.entre(-20, 20), g.entre(-20, 20)])
+            .collect();
+        let ferme = g.entre(0, 1) == 1;
+        let ep = g.entre(1, 5) as u32;
+        let entraxe = g.entre(0, 6) as u32;
+        let m = mur(&pts, ferme, 0, 3, ep).unwrap().construire();
+        let cols = colonnes_de_poteaux(&pts, ferme, entraxe);
+        let mut hors = poteaux(&cols, 0, 3, ep).unwrap().construire();
+        hors.retrancher(&m);
+        assert!(hors.is_empty(), "{pts:?} fermé {ferme}, e{ep}, x{entraxe}");
+    }
+}
+
+/// Un poteau est le CARRÉ de l'épaisseur sur toute la hauteur — étalé comme
+/// le mur, une case de plus vers + quand l'épaisseur est paire.
+#[test]
+fn un_poteau_est_un_carre_sur_toute_la_hauteur() {
+    let (lo, hi) = etalement(2);
+    let e = poteaux(&[[0, 0], [10, 0]], 5, 3, 2).unwrap().construire();
+    assert_eq!(e.len(), 2 * (2 * 2) * 3);
+    for x0 in [0, 10] {
+        for x in x0 + lo..=x0 + hi {
+            for z in lo..=hi {
+                for y in 5..=7 {
+                    assert!(e.contient(BlockPos::new(x, y, z)), "({x}, {y}, {z})");
+                }
+            }
+        }
+    }
+    assert!(poteaux(&[], 0, 3, 1).unwrap().construire().is_empty());
+    assert!(poteaux(&[[0, 0]], 0, 0, 1).unwrap().construire().is_empty());
+    let trop = vec![[0, 0]; LONGUEUR_MAX as usize + 1];
+    assert!(matches!(
+        poteaux(&trop, 0, 1, 1),
+        Err(Refus::TropLong { .. })
+    ));
+}
+
+/// **`contient` dit exactement ce que `construire` pose** — sans construire.
+/// Croisé case par case sur la boîte élargie d'un bloc : une rangée oubliée
+/// par la dichotomie ferait dire « pas de mur ici » sous le curseur.
+#[test]
+fn contient_dit_exactement_ce_que_construire_pose() {
+    let mut g = Graine(0x0c0f_fee5);
+    for _ in 0..120 {
+        let n = g.entre(1, 6) as usize;
+        let pts: Vec<[i32; 2]> = (0..n)
+            .map(|_| [g.entre(-15, 15), g.entre(-15, 15)])
+            .collect();
+        let t = if g.entre(0, 1) == 0 {
+            mur(&pts, g.entre(0, 1) == 1, -3, 3, g.entre(1, 4) as u32).unwrap()
+        } else {
+            dalle(&pts, 2, 2).unwrap()
+        };
+        let e = t.construire();
+        let b = t.bornes().unwrap();
+        for x in b.min.x - 1..=b.max.x + 1 {
+            for y in b.min.y - 1..=b.max.y + 1 {
+                for z in b.min.z - 1..=b.max.z + 1 {
+                    let q = p(x, y, z);
+                    assert_eq!(t.contient(q), e.contient(q), "{pts:?} en {q:?}");
+                }
+            }
+        }
+    }
+    assert!(!Trace::default().contient(p(0, 0, 0)), "un tracé vide");
 }

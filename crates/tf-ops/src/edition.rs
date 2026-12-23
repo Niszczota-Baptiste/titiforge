@@ -253,7 +253,7 @@ pub enum Erreur {
         chunk: u16,
     },
     /// Même garde, sur un fichier du monde qui n'est pas une région — le
-    /// document des composants.
+    /// document des composants, celui des murs et dalles typés.
     DivergenceFichier {
         nom: String,
     },

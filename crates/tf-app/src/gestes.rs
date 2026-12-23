@@ -265,36 +265,6 @@ pub fn a_distance(depuis: [i32; 2], vers: [i32; 2], longueur: u32) -> Option<[i3
     })
 }
 
-/// Les réglages du MUR — hauteur et épaisseur, comme le type de mur de Revit.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ReglageMur {
-    pub hauteur: u32,
-    pub epaisseur: u32,
-}
-
-impl Default for ReglageMur {
-    fn default() -> Self {
-        // Quatre de haut : un étage de Minecraft, plafond compris dans le
-        // niveau du dessus.
-        ReglageMur {
-            hauteur: 4,
-            epaisseur: 1,
-        }
-    }
-}
-
-/// Les réglages de la DALLE.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ReglageDalle {
-    pub epaisseur: u32,
-}
-
-impl Default for ReglageDalle {
-    fn default() -> Self {
-        ReglageDalle { epaisseur: 1 }
-    }
-}
-
 /// **Une polyligne en cours** — les points cliqués sur le niveau, en
 /// colonnes `(x, z)`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

@@ -242,6 +242,22 @@ fn main() {
                 },
                 None => tf_app::moteur::Composants::default(),
             };
+            // Les murs et dalles typés, de même.
+            let elements = match ouvert.staging.as_deref() {
+                Some(st) => match tf_ops::elements::Document::lire(st) {
+                    Ok((_, d)) => tf_app::moteur::Elements {
+                        doc: std::sync::Arc::new(d),
+                        erreur: None,
+                        version: 1,
+                    },
+                    Err(e) => tf_app::moteur::Elements {
+                        erreur: Some(e.to_string()),
+                        version: 1,
+                        ..Default::default()
+                    },
+                },
+                None => tf_app::moteur::Elements::default(),
+            };
             capturer(
                 &ouvert.monde,
                 &png,
@@ -254,6 +270,7 @@ fn main() {
                     bloc: bloc_tape,
                     outil,
                     composants,
+                    elements,
                     presse: a_importer.map(|f| presse_de(&f)),
                     curseur,
                     niveau,
@@ -311,6 +328,7 @@ struct AMontrer {
     bloc: Option<String>,
     outil: Option<tf_app::etat::Outil>,
     composants: tf_app::moteur::Composants,
+    elements: tf_app::moteur::Elements,
     presse: Option<tf_app::moteur::PressePapiers>,
     /// Le curseur, en pixels ; `None` = le centre de l'image.
     curseur: Option<[f32; 2]>,
@@ -361,6 +379,7 @@ fn capturer(
         bloc,
         outil,
         composants,
+        elements,
         presse,
         curseur,
         niveau,
@@ -433,6 +452,13 @@ fn capturer(
     // Le premier composant du monde est choisi : ses instances s'éclairent.
     etat.composant_choisi = composants.projet.definitions.first().map(|d| d.id);
     etat.suivre_composants(composants);
+    // Le premier type de mur du monde est en main, comme une coque qui
+    // viendrait d'en tracer un.
+    let premier = elements.doc.types.first().map(|t| t.id);
+    etat.suivre_elements(elements);
+    if let Some(id) = premier {
+        etat.choisir_type(id);
+    }
     if let Some(p) = presse {
         etat.suivre_presse(p);
     }

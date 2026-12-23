@@ -19,9 +19,10 @@ use tf_world::coords::{BBox, BlockPos, Height};
 
 use crate::gestes::{
     self, Action, Barre, But, Clic, Combinaison, Niveaux, OutilSelection, Pinceau, Polyligne,
-    ReglageDalle, ReglageMur, Touche, TraitEnCours,
+    Touche, TraitEnCours,
 };
-use crate::moteur::Commande;
+use crate::moteur::{ActionElement, Commande};
+use tf_ops::elements::{self, Categorie, Choix, Gabarit, Implantation, TypeElement};
 use tf_world::decoupe::Niveau;
 use tf_world::inference::{accrocher, Accroche, Raison, TOLERANCE};
 use tf_world::selection::{glissement, tranche, Direction, Selection};
@@ -774,8 +775,12 @@ pub struct Etat {
     pub trait_en_cours: Option<TraitEnCours>,
     /// La polyligne en cours du mur ou de la dalle.
     pub polyligne: Polyligne,
-    pub mur: ReglageMur,
-    pub dalle: ReglageDalle,
+    /// Le document des murs et dalles typés, tel que le fil l'a PUBLIÉ.
+    pub elements: crate::moteur::Elements,
+    /// Le type de mur en main, et celui de dalle — un par outil, comme le
+    /// sélecteur de type de Revit garde le sien.
+    pub type_mur: TypeEnMain,
+    pub type_dalle: TypeEnMain,
     /// Les niveaux nommés : des hauteurs du PLAN de référence qu'on retrouve
     /// d'un clic. Le plan reste la seule hauteur en service.
     pub niveaux: Niveaux,
@@ -819,6 +824,151 @@ pub enum Reaction {
 /// d'écriture.
 pub fn direction(f: tf_mesh::forme::Face) -> tf_world::selection::Direction {
     tf_world::selection::Direction::depuis(f.axe(), f.positif())
+}
+
+// ── les types de murs et de dalles ──────────────────────────────────────────
+
+/// **Le type en main d'un outil de tracé** — ce que la fiche montre et
+/// modifie, à la manière du sélecteur de type de Revit.
+///
+/// `id` désigne un type du DOCUMENT ; `None` : pas encore dedans — un modèle
+/// qu'aucun tracé n'a posé, ou un type tout juste demandé. Le premier tracé
+/// le crée, et la publication qui suit lui donne son numéro
+/// ([`Etat::suivre_elements`], par la règle même du moteur :
+/// `Document::type_identique`).
+///
+/// `nom` et `gabarit` sont les CHAMPS. Quand ils diffèrent du type du
+/// document, des modifications ATTENDENT : on les applique d'un bouton (et
+/// tous les murs du type suivent), on les jette d'un autre. Jamais à chaque
+/// frappe — une modification redessine des murs et laisse une entrée de
+/// journal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TypeEnMain {
+    pub id: Option<u64>,
+    pub nom: String,
+    pub gabarit: Gabarit,
+    /// Le type du document tel qu'on l'a vu en dernier. C'est ce qui sépare
+    /// « le document a changé sous nous » — un Ctrl+Z, une mise à jour qui
+    /// arrive : les champs le suivent — de « l'utilisateur a modifié les
+    /// champs » : ils restent.
+    vu: Option<(String, Gabarit)>,
+    /// Le bloc du cadre ou de la bordure quand on le décoche : le recocher le
+    /// rend, au lieu d'un bloc par défaut.
+    cadre_memo: String,
+}
+
+/// Où en est le type en main, comparé au document.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EtatDuType {
+    /// Pas dans le document : le premier tracé le créera.
+    Neuf,
+    /// Les champs sont ceux du document.
+    AJour,
+    /// Seul le nom diffère : l'appliquer ne redessine rien.
+    Renomme,
+    /// Le gabarit diffère : l'appliquer redessine ses `elements` éléments.
+    Modifie { elements: usize },
+    /// Un champ ne se lit pas — ce qu'il faut en dire.
+    Invalide(String),
+}
+
+/// Le bloc qu'un cadre recoché prend quand on n'en a jamais tapé : les
+/// rondins d'un colombage.
+const CADRE_PAR_DEFAUT: &str = "minecraft:oak_log";
+
+impl TypeEnMain {
+    /// Le `i`-ième modèle de la catégorie — le premier si `i` déborde.
+    pub fn modele(c: Categorie, i: usize) -> TypeEnMain {
+        let mut m = elements::modeles(c);
+        let (nom, gabarit) = if i < m.len() {
+            m.swap_remove(i)
+        } else {
+            m.swap_remove(0)
+        };
+        TypeEnMain::avec(None, nom.to_string(), gabarit)
+    }
+
+    /// Un type du document, champs à jour.
+    pub fn du_document(t: &TypeElement) -> TypeEnMain {
+        let mut m = TypeEnMain::avec(Some(t.id), t.nom.clone(), t.gabarit.clone());
+        m.vu = Some((t.nom.clone(), t.gabarit.clone()));
+        m
+    }
+
+    fn avec(id: Option<u64>, nom: String, gabarit: Gabarit) -> TypeEnMain {
+        let cadre_memo = match &gabarit {
+            Gabarit::Mur(g) => g.cadre.clone(),
+            Gabarit::Dalle(g) => g.bordure.clone(),
+        }
+        .unwrap_or_else(|| CADRE_PAR_DEFAUT.into());
+        TypeEnMain {
+            id,
+            nom,
+            gabarit,
+            vu: None,
+            cadre_memo,
+        }
+    }
+
+    pub fn categorie(&self) -> Categorie {
+        self.gabarit.categorie()
+    }
+
+    /// Sans numéro, le type cherche son IDENTIQUE dans le document — même
+    /// nom, même gabarit : la règle même du moteur (`type_identique`), donc
+    /// celle par laquelle un premier tracé crée ou reprend son type. Un
+    /// gabarit égal est de la même catégorie : il n'y a rien d'autre à
+    /// vérifier.
+    fn retrouver(&mut self, doc: &elements::Document) {
+        if self.id.is_some() {
+            return;
+        }
+        let Ok(g) = self.gabarit.normaliser() else {
+            return;
+        };
+        if let Some(d) = doc.type_identique(&self.nom, &g) {
+            self.id = Some(d.id);
+        }
+    }
+
+    /// Le monde change : les numéros de l'ancien document ne désignent plus
+    /// rien. Les champs restent.
+    fn oublier_le_document(&mut self) {
+        self.id = None;
+        self.vu = None;
+    }
+
+    /// Les champs disent-ils ce type-là ? Comparés sous forme CANONIQUE :
+    /// « oak_planks » tapé vaut le « minecraft:oak_planks » du document. Un
+    /// nom vide garde le nom — c'est la règle de la mise à jour.
+    fn dit(&self, nom: &str, gabarit: &Gabarit) -> bool {
+        let n = self.nom.trim();
+        (n.is_empty() || n == nom) && self.gabarit.normaliser().as_ref() == Ok(gabarit)
+    }
+
+    /// **Le cadre — ou la bordure — coché ou non.** Décoché, son bloc est
+    /// gardé de côté ; recoché, il revient.
+    pub fn basculer_cadre(&mut self, avec: bool) {
+        let cadre = match &mut self.gabarit {
+            Gabarit::Mur(g) => &mut g.cadre,
+            Gabarit::Dalle(g) => &mut g.bordure,
+        };
+        match (avec, cadre.take()) {
+            (true, Some(b)) => *cadre = Some(b),
+            (true, None) => *cadre = Some(self.cadre_memo.clone()),
+            (false, Some(b)) => self.cadre_memo = b,
+            (false, None) => {}
+        }
+    }
+
+    /// La hauteur qu'un mur de ce type montera — celle des CHAMPS, celle que
+    /// la vue montre pendant qu'on trace.
+    pub fn hauteur(&self) -> Option<u32> {
+        match &self.gabarit {
+            Gabarit::Mur(g) => Some(g.hauteur),
+            Gabarit::Dalle(_) => None,
+        }
+    }
 }
 
 impl Etat {
@@ -865,8 +1015,9 @@ impl Etat {
             pinceau: Pinceau::default(),
             trait_en_cours: None,
             polyligne: Polyligne::default(),
-            mur: ReglageMur::default(),
-            dalle: ReglageDalle::default(),
+            elements: crate::moteur::Elements::default(),
+            type_mur: TypeEnMain::modele(Categorie::Mur, 0),
+            type_dalle: TypeEnMain::modele(Categorie::Dalle, 0),
             niveaux: Niveaux::default(),
             barre: Barre::default(),
             saisie: gestes::Saisie::default(),
@@ -894,6 +1045,12 @@ impl Etat {
         // l'ancien monde désigneraient, dans le nouveau, autre chose ou rien.
         self.composants = crate::moteur::Composants::default();
         self.composant_choisi = None;
+        // Même chose pour les types : le type en main garde ses champs — un
+        // choix de l'utilisateur — mais plus de numéro. Le premier tracé le
+        // crée dans le nouveau monde, ou y retrouve son identique.
+        self.elements = crate::moteur::Elements::default();
+        self.type_mur.oublier_le_document();
+        self.type_dalle.oublier_le_document();
         // Le presse-papiers vivait dans le moteur de l'ANCIEN monde : ses
         // états sont ceux de son interner, et il est parti avec lui.
         self.presse = crate::moteur::PressePapiers::default();
@@ -1972,68 +2129,298 @@ impl Etat {
         self.poser_point(p)
     }
 
-    /// **Le tracé part** : le mur ou la dalle, en cases, posé du bloc en main.
+    // ── les types de murs et de dalles ───────────────────────────────────────
+
+    /// La catégorie que l'outil trace — `None` hors du mur et de la dalle.
+    pub fn categorie_de_l_outil(&self) -> Option<Categorie> {
+        match self.outil {
+            Outil::Mur => Some(Categorie::Mur),
+            Outil::Dalle => Some(Categorie::Dalle),
+            _ => None,
+        }
+    }
+
+    pub fn type_en_main(&self, c: Categorie) -> &TypeEnMain {
+        match c {
+            Categorie::Mur => &self.type_mur,
+            Categorie::Dalle => &self.type_dalle,
+        }
+    }
+
+    pub fn type_en_main_mut(&mut self, c: Categorie) -> &mut TypeEnMain {
+        match c {
+            Categorie::Mur => &mut self.type_mur,
+            Categorie::Dalle => &mut self.type_dalle,
+        }
+    }
+
+    /// **Le fil a publié le document des éléments.** Le type en main le
+    /// suit : il y trouve son numéro s'il n'en avait pas (le premier tracé
+    /// vient de le créer), le perd si son type a disparu (un Ctrl+Z a défait
+    /// sa création — les champs restent, le prochain tracé le recrée), et
+    /// prend les valeurs du document quand elles ont changé sous lui, sauf si
+    /// des modifications à lui attendaient.
+    pub fn suivre_elements(&mut self, el: crate::moteur::Elements) {
+        if el.version == self.elements.version {
+            return;
+        }
+        self.elements = el;
+        let doc = Arc::clone(&self.elements.doc);
+        for t in [&mut self.type_mur, &mut self.type_dalle] {
+            t.retrouver(&doc);
+            let Some(id) = t.id else { continue };
+            let Some(d) = doc.type_(id) else {
+                t.oublier_le_document();
+                continue;
+            };
+            let neuf = (d.nom.clone(), d.gabarit.clone());
+            if t.vu.as_ref() == Some(&neuf) {
+                continue;
+            }
+            let attendait = t.vu.as_ref().is_some_and(|(n, g)| !t.dit(n, g));
+            if !attendait || t.dit(&neuf.0, &neuf.1) {
+                t.nom = neuf.0.clone();
+                t.gabarit = neuf.1.clone();
+            }
+            t.vu = Some(neuf);
+        }
+    }
+
+    /// Où en est le type en main de `c`, comparé au document.
+    pub fn etat_du_type(&self, c: Categorie) -> EtatDuType {
+        let t = self.type_en_main(c);
+        let g = match t.gabarit.normaliser() {
+            Ok(g) => g,
+            Err(e) => return EtatDuType::Invalide(e),
+        };
+        let Some(d) = t.id.and_then(|id| self.elements.doc.type_(id)) else {
+            return EtatDuType::Neuf;
+        };
+        if g != d.gabarit {
+            EtatDuType::Modifie {
+                elements: self.elements.doc.elements_de(d.id).count(),
+            }
+        } else if t.dit(&d.nom, &d.gabarit) {
+            EtatDuType::AJour
+        } else {
+            EtatDuType::Renomme
+        }
+    }
+
+    /// Un type du document devient le type en main de sa catégorie.
+    pub fn choisir_type(&mut self, id: u64) {
+        let Some(t) = self.elements.doc.type_(id) else {
+            return;
+        };
+        let m = TypeEnMain::du_document(t);
+        let c = m.categorie();
+        *self.type_en_main_mut(c) = m;
+    }
+
+    /// Un modèle devient le type en main. Si le monde a déjà son identique —
+    /// un premier tracé l'y a créé —, c'est lui : la fiche montre ses
+    /// éléments, et le tracé suivant le désigne.
+    pub fn choisir_modele(&mut self, c: Categorie, i: usize) {
+        let mut t = TypeEnMain::modele(c, i);
+        t.retrouver(&self.elements.doc);
+        if let Some(d) = t.id.and_then(|id| self.elements.doc.type_(id)) {
+            t = TypeEnMain::du_document(d);
+        }
+        *self.type_en_main_mut(c) = t;
+    }
+
+    /// Les champs reprennent les valeurs du document.
+    pub fn annuler_modifications(&mut self, c: Categorie) {
+        if let Some(id) = self.type_en_main(c).id {
+            self.choisir_type(id);
+        }
+    }
+
+    /// **Applique les modifications du type en main** — tous ses éléments
+    /// suivent, dans toutes les dimensions, en une entrée de journal.
+    pub fn demande_mettre_a_jour_type(&self, c: Categorie) -> Option<Commande> {
+        let t = self.type_en_main(c);
+        let id = t.id?;
+        match self.etat_du_type(c) {
+            EtatDuType::Renomme | EtatDuType::Modifie { .. } => {
+                Some(Commande::Element(ActionElement::ModifierType {
+                    id,
+                    nom: t.nom.clone(),
+                    gabarit: t.gabarit.clone(),
+                }))
+            }
+            _ => None,
+        }
+    }
+
+    /// **Un type de plus, depuis les champs** — « Dupliquer ». Le type en main
+    /// devient le neuf, sans numéro jusqu'à ce que le document le publie :
+    /// son nom est celui que le moteur lui donnera, donc la publication le
+    /// retrouve.
+    pub fn dupliquer_type(&mut self, c: Categorie) {
+        let gabarit = match self.type_en_main(c).gabarit.normaliser() {
+            Ok(g) => g,
+            Err(e) => {
+                self.message = format!("dupliquer : {e}");
+                return;
+            }
+        };
+        let nom = self.elements.doc.nom_libre(&self.type_en_main(c).nom);
+        let t = self.type_en_main_mut(c);
+        *t = TypeEnMain::avec(None, nom.clone(), gabarit.clone());
+        self.demande = Some(Commande::Element(ActionElement::CreerType { nom, gabarit }));
+    }
+
+    /// Supprime le type en main — seulement si plus rien ne l'emploie.
+    pub fn demande_supprimer_type(&self, c: Categorie) -> Option<Commande> {
+        let id = self.type_en_main(c).id?;
+        if self.elements.doc.elements_de(id).next().is_some() {
+            return None;
+        }
+        Some(Commande::Element(ActionElement::SupprimerType { id }))
+    }
+
+    /// **L'élément sous le curseur** — le dernier posé qui couvre la case
+    /// visée, par la règle du document. Jamais sur le plan : de l'air n'est
+    /// pas un mur.
+    pub fn element_vise(&self) -> Option<&elements::Element> {
+        if self.vise.sur_le_plan {
+            return None;
+        }
+        let c = self.vise.case?;
+        self.elements.doc.element_en(&DIMENSION_VUE, c)
+    }
+
+    /// **Le type du mur visé devient le type en main** — la pipette de Revit
+    /// (« sélectionner les occurrences »), dans l'autre sens. L'outil suit la
+    /// catégorie : viser une dalle depuis le mur prend l'outil Dalle.
+    pub fn prendre_type_vise(&mut self) {
+        let Some(e) = self.element_vise() else {
+            return;
+        };
+        let (id, c) = (e.type_id, e.implantation.categorie());
+        self.choisir_type(id);
+        self.choisir_outil(match c {
+            Categorie::Mur => Outil::Mur,
+            Categorie::Dalle => Outil::Dalle,
+        });
+        self.message = format!("en main : le type « {} »", self.type_en_main(c).nom);
+    }
+
+    /// Retire l'élément visé.
+    pub fn demande_retirer_vise(&self) -> Option<Commande> {
+        let id = self.element_vise()?.id;
+        Some(Commande::Element(ActionElement::Supprimer { id }))
+    }
+
+    /// Le type avec lequel le prochain tracé partira, et son gabarit — ou
+    /// pourquoi aucun.
+    fn choix_de_trace(&mut self, c: Categorie) -> Result<(Choix, Gabarit), String> {
+        if let Some(e) = &self.elements.erreur {
+            return Err(format!("{e} — rien n'y sera écrit"));
+        }
+        let t = self.type_en_main(c);
+        let gabarit = t
+            .gabarit
+            .normaliser()
+            .map_err(|e| format!("type « {} » : {e}", t.nom.trim()))?;
+        let doc = Arc::clone(&self.elements.doc);
+        if let Some(d) = t.id.and_then(|id| doc.type_(id)) {
+            // Un nom en attente ne change pas un bloc ; un gabarit, si.
+            if gabarit != d.gabarit {
+                return Err(format!(
+                    "le type « {} » a des modifications en attente — « Mettre à jour » les \
+                     applique à ses {} élément(s), « Annuler » les jette, « Dupliquer » en \
+                     fait un type neuf",
+                    d.nom,
+                    doc.elements_de(d.id).count()
+                ));
+            }
+            return Ok((Choix::Existant(d.id), gabarit));
+        }
+        if let Some(d) = doc.type_identique(&t.nom, &gabarit) {
+            return Ok((Choix::Existant(d.id), gabarit));
+        }
+        // Neuf : il prend le nom que le moteur lui donnera — c'est par lui
+        // que la publication le retrouvera.
+        let nom = doc.nom_libre(&t.nom);
+        self.type_en_main_mut(c).nom = nom.clone();
+        Ok((
+            Choix::Nouveau {
+                nom,
+                gabarit: gabarit.clone(),
+            },
+            gabarit,
+        ))
+    }
+
+    /// **Le tracé part** : un mur ou une dalle du type en main.
     ///
-    /// Le coût se dit AVANT de construire (`Refus`) — une faute de frappe dans
-    /// une longueur ne fige pas la fenêtre. Refusé, le tracé RESTE : on
-    /// corrige le dernier point au lieu de tout recliquer.
+    /// Tout ce qui se refuse sans le monde se refuse ICI, avant d'envoyer —
+    /// un tracé démesuré, hors du monde, un type en attente de mise à jour :
+    /// refusé, le tracé RESTE, et l'on corrige le dernier point au lieu de
+    /// tout recliquer. Le coût se dit sans rien construire (`bornes`).
     pub fn finir_trace(&mut self, ferme: bool) -> Option<Commande> {
         if self.polyligne.points.is_empty() {
             return None;
         }
-        let h = self.hauteur_du_monde();
+        let c = self.categorie_de_l_outil()?;
+        let monde = self.hauteur_du_monde();
         let y = self.plan.y.clamp(PLAN_Y.0, PLAN_Y.1);
-        let r = match self.outil {
-            Outil::Mur => {
-                // Le mur commence SUR le plan et s'arrête au plafond du monde.
-                let place = (h.max_y as i64 - y as i64 + 1).max(0) as u32;
-                let hauteur = self.mur.hauteur.min(place);
-                if hauteur == 0 {
-                    self.message = format!("le plan est au plafond du monde (y = {y})");
-                    return None;
-                }
-                tf_ops::trace::mur(
-                    &self.polyligne.points,
-                    ferme,
-                    y,
-                    hauteur,
-                    self.mur.epaisseur,
-                )
-            }
-            Outil::Dalle => {
-                let place = (y as i64 - h.min_y as i64).max(0) as u32;
-                let epaisseur = self.dalle.epaisseur.min(place);
-                if epaisseur == 0 {
-                    self.message = format!("le plan est au fond du monde (y = {y})");
-                    return None;
-                }
-                tf_ops::trace::dalle(&self.polyligne.points, y - 1, epaisseur)
-            }
-            _ => return None,
+        let points = self.polyligne.points.clone();
+        let implantation = match c {
+            // Le mur commence SUR le plan ; la dalle pend juste dessous — on
+            // y marche à la hauteur du niveau.
+            Categorie::Mur => Implantation::Mur {
+                points,
+                ferme,
+                base: y,
+            },
+            Categorie::Dalle => Implantation::Dalle {
+                points,
+                haut: y - 1,
+            },
         };
-        let t = match r {
-            Ok(t) => t,
+        let (choix, gabarit) = match self.choix_de_trace(c) {
+            Ok(x) => x,
+            Err(m) => {
+                self.message = m;
+                return None;
+            }
+        };
+        let essai = elements::Element {
+            id: 0,
+            type_id: 0,
+            dim: DIMENSION_VUE,
+            monde,
+            implantation: implantation.clone(),
+        };
+        let t = TypeElement {
+            id: 0,
+            nom: String::new(),
+            gabarit,
+        };
+        match elements::bornes(&t, &essai) {
             Err(e) => {
                 self.message = e.to_string();
                 return None;
             }
-        };
-        let Some(sel) = t.bornes() else {
-            self.message = "tracé vide".into();
-            return None;
-        };
+            Ok(None) => {
+                self.message = match c {
+                    Categorie::Mur => format!("le plan est au plafond du monde (y = {y})"),
+                    Categorie::Dalle => format!("le plan est au fond du monde (y = {y})"),
+                };
+                return None;
+            }
+            Ok(Some(_)) => {}
+        }
         self.polyligne = Polyligne::default();
         self.saisie = gestes::Saisie::default();
-        let mut params = Params::new();
-        params.poser("bloc", Valeur::Texte(self.bloc_tirage.clone()));
-        Some(Commande::Appliquer {
-            op: "poser",
-            params,
-            sel,
-            forme: Forme::cases(t.construire()),
-            compter: self.compter,
-            seed: self.seed,
-        })
+        Some(Commande::Element(ActionElement::Tracer {
+            choix,
+            implantation,
+            monde,
+        }))
     }
 
     /// Le clic droit d'un tracé : le dernier point s'en va.

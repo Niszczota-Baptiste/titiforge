@@ -452,6 +452,23 @@ impl Trace {
             .saturating_mul(OCTETS_PAR_SECTION as u64)
     }
 
+    /// **La case est-elle dans le tracé ?** Sans rien construire : les
+    /// rangées sont canoniques — triées, disjointes, jamais contiguës sur une
+    /// même `z` —, donc la seule candidate est la dernière qui commence avant
+    /// la case, et une dichotomie la trouve.
+    pub fn contient(&self, p: BlockPos) -> bool {
+        if p.y < self.y0 || p.y > self.y1 {
+            return false;
+        }
+        let i = self
+            .rangees
+            .partition_point(|&(z, x0, _)| (z, x0) <= (p.z, p.x));
+        i > 0 && {
+            let (z, _, x1) = self.rangees[i - 1];
+            z == p.z && p.x <= x1
+        }
+    }
+
     /// La boîte englobante des cases, ou `None` si le tracé est vide.
     pub fn bornes(&self) -> Option<BBox> {
         let (z0, z1) = (self.rangees.first()?.0, self.rangees.last()?.0);
@@ -591,6 +608,71 @@ pub fn mur(
     }
     let haut = (base as i64 + hauteur as i64 - 1).min(i32::MAX as i64) as i32;
     Trace::finir(rangees, base, haut)
+}
+
+/// **Des POTEAUX** : sous chaque colonne, le carré d'`épaisseur` de côté que
+/// le mur y aurait, extrudé sur la hauteur — le cadre d'un mur, à ses angles
+/// et à ses entraxes.
+///
+/// Un seul tracé pour tous : leurs rangées fusionnent, et le coût se dit
+/// avant de construire, comme pour un mur. Un poteau par appel à [`mur`]
+/// aurait fait autant d'ensembles que de poteaux — un million sur une
+/// muraille à entraxe d'un bloc.
+pub fn poteaux(
+    colonnes: &[[i32; 2]],
+    base: i32,
+    hauteur: u32,
+    epaisseur: u32,
+) -> Result<Trace, Refus> {
+    if hauteur == 0 || colonnes.is_empty() {
+        return Ok(Trace::default());
+    }
+    let n = colonnes.len() as u64;
+    if n > LONGUEUR_MAX {
+        return Err(Refus::TropLong {
+            longueur: n,
+            plafond: LONGUEUR_MAX,
+        });
+    }
+    let mut rangees = Vec::new();
+    for &c in colonnes {
+        emprise_segment(c, c, epaisseur, &mut rangees);
+    }
+    let haut = (base as i64 + hauteur as i64 - 1).min(i32::MAX as i64) as i32;
+    Trace::finir(rangees, base, haut)
+}
+
+/// **Les colonnes des poteaux d'un cadre** : chaque point du tracé — ses
+/// angles et ses extrémités —, puis, si `entraxe` n'est pas nul, tous les
+/// `entraxe` blocs le long de chaque segment, comptés depuis son début.
+///
+/// La distance se compte en TCHEBYCHEV — le plus grand des deux écarts —, et
+/// sur la première case qui l'atteint : un segment en biais relié par les
+/// faces passe deux fois par chaque distance, et compter ses cases aurait
+/// serré ses poteaux deux fois plus que sur un segment droit.
+///
+/// Triées et sans doublon : un poteau d'entraxe qui tombe sur un angle n'en
+/// fait pas deux.
+pub fn colonnes_de_poteaux(points: &[[i32; 2]], ferme: bool, entraxe: u32) -> Vec<[i32; 2]> {
+    let mut v: Vec<[i32; 2]> = points.to_vec();
+    if entraxe > 0 {
+        let pas = entraxe as i64;
+        for (a, b) in segments(points, ferme) {
+            let mut prochain = pas;
+            for c in ligne_sol(a, b) {
+                let d = (c[0] as i64 - a[0] as i64)
+                    .abs()
+                    .max((c[1] as i64 - a[1] as i64).abs());
+                if d >= prochain {
+                    v.push(c);
+                    prochain = (d / pas + 1) * pas;
+                }
+            }
+        }
+    }
+    v.sort_unstable();
+    v.dedup();
+    v
 }
 
 /// Les rangées des cases dont le CENTRE est dans le polygone — balayage,

@@ -421,6 +421,96 @@ fn les_echanges_et_la_fiche_coller_se_dessinent() {
     }
 }
 
+/// **La fiche du type de mur se dessine, et DIT où en est le type** — sans
+/// document, avec des types et un mur sous le curseur, avec des modifications
+/// en attente, avec un document illisible. Dessiner n'envoie jamais rien.
+#[test]
+fn la_fiche_du_type_de_mur_se_dessine_et_dit_ou_en_est_le_type() {
+    use tf_app::etat::Outil;
+    use tf_ops::elements::{Document, Element, Gabarit, GabaritMur, Implantation, TypeElement};
+    let colombage = Gabarit::Mur(GabaritMur {
+        remplissage: "minecraft:oak_planks".into(),
+        cadre: Some("minecraft:oak_log".into()),
+        entraxe: 4,
+        epaisseur: 1,
+        hauteur: 4,
+    });
+    let mur = |id: u64, z: i32| Element {
+        id,
+        type_id: 1,
+        dim: tf_world::source::Dimension::Overworld,
+        monde: tf_world::coords::Height::MODERNE,
+        implantation: Implantation::Mur {
+            points: vec![[0, z], [10, z]],
+            ferme: false,
+            base: 64,
+        },
+    };
+    let doc = Document {
+        prochain: 4,
+        types: vec![TypeElement {
+            id: 1,
+            nom: "Colombage".into(),
+            gabarit: colombage.clone(),
+        }],
+        elements: vec![mur(2, 0), mur(3, 9)],
+    };
+    let neuf = || {
+        let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
+        e.mode = tf_render::controles::Mode::Conception;
+        e.choisir_outil(Outil::Mur);
+        e.editable = true;
+        e
+    };
+
+    let mut e = neuf();
+    let t = texte_affiche(&mut e);
+    for attendu in [
+        "Type de mur",
+        "Mur de pierre · pas encore posé",
+        "le premier tracé le crée",
+        "aucun mur ni dalle typés",
+    ] {
+        assert!(t.contains(attendu), "« {attendu} » manque : {t}");
+    }
+    assert!(e.demande.is_none(), "dessiner n'envoie rien tout seul");
+
+    let mut e = neuf();
+    e.suivre_elements(tf_app::moteur::Elements {
+        doc: std::sync::Arc::new(doc.clone()),
+        erreur: None,
+        version: 1,
+    });
+    e.choisir_type(1);
+    e.vise.case = Some(BlockPos::new(5, 65, 0));
+    let t = texte_affiche(&mut e);
+    for attendu in [
+        "Colombage · 2 murs",
+        "sous le curseur : mur n° 2 « Colombage »",
+        "Prendre son type",
+        "Dupliquer",
+    ] {
+        assert!(t.contains(attendu), "« {attendu} » manque : {t}");
+    }
+    if let Gabarit::Mur(g) = &mut e.type_mur.gabarit {
+        g.hauteur = 6;
+    }
+    let t = texte_affiche(&mut e);
+    for attendu in ["Mettre à jour · 2 murs", "2 murs à redessiner"] {
+        assert!(t.contains(attendu), "« {attendu} » manque : {t}");
+    }
+    assert!(e.demande.is_none(), "dessiner n'envoie rien tout seul");
+
+    let mut e = neuf();
+    e.suivre_elements(tf_app::moteur::Elements {
+        doc: std::sync::Arc::default(),
+        erreur: Some("document des murs et dalles illisible : abîmé".into()),
+        version: 1,
+    });
+    let t = texte_affiche(&mut e);
+    assert!(t.contains("rien n'y sera écrit"), "{t}");
+}
+
 /// Le TEXTE que l'interface affiche, image faite — ce que l'œil lirait.
 fn texte_affiche(e: &mut Etat) -> String {
     fn recueillir(s: &egui::Shape, t: &mut String) {
