@@ -865,3 +865,52 @@ fn uni(cote: u32, c: [u8; 4]) -> Vec<u8> {
     }
     out
 }
+
+// ── ce que le pack DÉCLARE des propriétés d'un bloc ─────────────────────────
+
+/// Une vitre déclare ses quatre connexions dans les conditions de son
+/// `multipart`, une porte sa charnière dans les clés de ses `variants` : les
+/// deux se lisent, et rien de ce qui n'est pas écrit n'est inventé.
+#[test]
+fn les_valeurs_declarees_se_lisent_dans_les_variants_et_les_multipart() {
+    let vitre: serde_json::Value = serde_json::from_str(
+        r#"{"multipart": [
+            {"apply": {"model": "block/glass_pane_post"}},
+            {"when": {"north": "true"}, "apply": {"model": "block/glass_pane_side"}},
+            {"when": {"east": true}, "apply": {"model": "block/glass_pane_side", "y": 90}},
+            {"when": {"OR": [{"south": "true"}, {"west": "true|false"}]},
+             "apply": {"model": "block/glass_pane_side_alt"}}
+        ]}"#,
+    )
+    .unwrap();
+    let v = Blockstate::depuis_json(&vitre).unwrap().valeurs();
+    let cles: Vec<&str> = v.keys().map(String::as_str).collect();
+    assert_eq!(cles, ["east", "north", "south", "west"]);
+    assert!(
+        v["east"].contains("true"),
+        "un booléen JSON se lit « true »"
+    );
+    assert_eq!(v["west"].len(), 2, "« true|false » donne deux valeurs");
+
+    let porte: serde_json::Value = serde_json::from_str(
+        r#"{"variants": {
+            "facing=east,half=lower,hinge=left,open=false": {"model": "block/oak_door_bottom"},
+            "facing=east,half=upper,hinge=right,open=true": {"model": "block/oak_door_top"}
+        }}"#,
+    )
+    .unwrap();
+    let p = Blockstate::depuis_json(&porte).unwrap().valeurs();
+    assert_eq!(p["hinge"].len(), 2);
+    assert_eq!(p["half"].iter().collect::<Vec<_>>(), ["lower", "upper"]);
+    assert!(
+        !p.contains_key("powered"),
+        "ce qui n'est pas déclaré n'existe pas"
+    );
+
+    let pierre: serde_json::Value =
+        serde_json::from_str(r#"{"variants": {"": {"model": "block/stone"}}}"#).unwrap();
+    assert!(Blockstate::depuis_json(&pierre)
+        .unwrap()
+        .valeurs()
+        .is_empty());
+}

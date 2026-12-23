@@ -209,7 +209,7 @@ contre 11 718 ms pour le moteur JS. Voir `docs/RESULTATS.md`.
 ## Commandes
 
 ```bash
-cargo test            # tous les crates (1404 tests aujourd’hui)
+cargo test            # tous les crates (1443 tests aujourd’hui)
 cargo clippy --all-targets
 cargo fmt
 
@@ -404,6 +404,10 @@ crates/
                redessine TOUS en une entrée de journal, n'écrit que ce qui
                change — une fenêtre percée à la main survit — et le document
                `titiforge-elements` du monde suit les blocs
+               OUVERTURES ✅ : portes, fenêtres, passages HÉBERGÉS dans un
+               mur typé — ils percent son rendu, le suivent quand son type
+               change et partent avec lui ; `facing`/`hinge` par la règle
+               du jeu ; jamais sur un jambage (document en version 2)
   tf-formats/  .schem (Sponge v1–v3) ✅ · .litematic (v4–v7) ✅ · .nbt de
                structure ✅ — entre un fichier et le presse-papiers ; le
                .schematic d'avant 1.13 est refusé et NOMMÉ
@@ -493,6 +497,10 @@ crates/
                  le premier tracé crée), des champs qui ne partent qu'à
                  « Mettre à jour », « Dupliquer » pour un type neuf, et
                  l'élément sous le curseur qui se retire ou donne son type
+               · OUVERTURES ✅ : l'outil « Porte ou fenêtre » (H) vise un mur
+                 typé et CENTRE la baie entre les jambages, le clic droit la
+                 tourne ; le PACK dit ce qui est une porte et ce qui se relie
+                 (`Familles`, depuis `Blockstate::valeurs`)
                Elle sait se dessiner dans une TEXTURE (`--capture`) : ce
                n'est pas un mode dégradé, c'est ce qui la rend vérifiable
   tf-bench/    criterion + générateurs de fixtures  ✅ phase 0
@@ -541,7 +549,7 @@ couvriront le même terrain.
 | Une ACTION sur les composants | sa fonction dans `tf-ops/src/composant.rs`, qui rend une `Action` sans rien pousser au journal — c'est `composant::faire` qui lit le document, l'appelle et en fait UNE entrée. Si elle écrit en plusieurs fois, une erreur en route passe par `abandonner` ; si elle écrit sous une instance, le terrain se vérifie AVANT la première écriture. Côté coque : sa variante d'`ActionComposant` et son bras dans `Chantier::composant` (`moteur.rs`), sa `demande_*` dans `Etat`, son bouton dans la fiche (`interface::composants`) |
 | Un champ au document des composants | `Projet::encoder` / `lire_definition` / `lire_instance`, À LA FIN du blob de la définition ou de l'instance — c'est ce que l'enveloppe permet. Un champ qui change le SENS du document demande une version de plus : `decoder` refuse ce qui est plus récent que lui |
 | Un champ de GABARIT (un mur ou une dalle typés) | son champ dans `GabaritMur` / `GabaritDalle` (`tf-ops/src/elements.rs`), sa règle dans `Gabarit::normaliser` — qui REFUSE ce qu'il ne sait pas tenir, en le nommant —, son encodage À LA FIN du blob du type (même règle que les composants), son effet dans `rendre`, et ses valeurs dans `modeles`. Côté coque, son champ dans la fiche (`interface::type_d_element`) et rien d'autre : `etat_du_type` compare des gabarits NORMALISÉS, il le verra sans une ligne |
-| Une CATÉGORIE d'élément typé (toit, poteau…) | `Categorie` — sa variante, son `code` écrit À LA MAIN, `depuis_code`, `TOUTES` —, son `Gabarit` et son `Implantation`, son rendu dans `rendre` et `contient` (croisés l'un à l'autre dans `tests/elements.rs`). Côté coque : son outil, et son `TypeEnMain` dans `Etat` (`type_en_main`) |
+| Une CATÉGORIE d'élément typé (toit, poteau…) | `Categorie` — sa variante, son `code` écrit À LA MAIN, `depuis_code`, `TOUTES`, `nom` et `article` —, son `Gabarit` et son `Implantation`, son rendu dans `rendre` et `contient` (croisés l'un à l'autre dans `tests/elements.rs`). Une catégorie HÉBERGÉE (comme `Ouverture`) ne se rend pas seule : son hôte la rend, donc on passe par `Document::rendu`, `emprise` et `contient`, jamais `rendre` sur l'élément ; et le décodeur vérifie que l'hôte existe, est posé AVANT elle, dans la même dimension. Un document qui la porte monte de version (`VERSION_OUVERTURES`) — sans elle, il s'écrit dans l'ancienne. Côté coque : son outil (`Etat::outil_de`), et son `TypeEnMain` dans `Etat` (`type_en_main`) |
 | Une ACTION sur les éléments typés | sa fonction dans `elements.rs`, qui rend une `Action` sans rien pousser au journal — `elements::faire` en fait UNE entrée —, puis sa variante d'`ActionElement` et son bras dans `Chantier::element` (`moteur.rs`), son libellé dans `label_element` et son compte rendu dans `resume_element`, sa `demande_*` dans `Etat` (c'est l'état qui CONSTRUIT la commande, jamais un bouton), et son bouton dans `interface::type_d_element` |
 | Une ENTRÉE de dessin à la scène (une cible autre que la fenêtre et la capture) | elle passe par `Scene::dessiner` (`tf-render/src/scene.rs`) : c'est lui qui écrit la caméra et DÉCOUPE les lignes pour elle. Une entrée qui appellerait `passe` directement enverrait au rastériseur des lignes qui sortent de l'écran — et seule la capture est vérifiée au pixel |
 | Un format d'échange | son module dans `tf-formats/src/` (lire + écrire), sa variante de `Format`, et sa détection dans `lire` (`lib.rs`) — par le CONTENU, jamais l'extension. Ses tests : un aller-retour (`aller_retour.rs`), un fichier tel que l'OUTIL D'ORIGINE l'écrit, construit par l'écrivain d'arbre indépendant (`outils.rs`), et la troncature à chaque longueur (`robustesse.rs`). Un lecteur ne réserve jamais une grille que le fichier ne remplit pas. Côté coque, son dossier dans `dossier_par_defaut` (`tf-app/src/etat.rs`, le compilateur l'exige) : là où l'outil qui le lit le CHERCHE. Son extension, l'export et la liste d'import la tirent de `Format::extension` |
@@ -2617,3 +2625,21 @@ propres à ce dépôt.
   canonique ne pouvait les voir. Les tests qui les tuent lisent le TEXTE du
   champ. Ce qu'on décide se compare sous sa forme canonique ; ce qu'on
   affiche, tel qu'il s'affiche.
+- **Un nom TAPÉ n'est pas une clé, même pour une simple recherche.** La fiche
+  d'ouverture demande au pack si le bloc choisi se relie à ses voisins. Elle
+  cherchait le texte du champ tel quel : « glass_pane », tapé sans espace de
+  noms comme tout le monde le tape, n'était pas trouvé dans une table rangée
+  sous `minecraft:glass_pane`, et la vitre se serait posée en POTEAU. Le
+  moteur normalise par `cle_de_bloc` — la règle unique du dépôt — et c'était
+  la recherche d'à côté qui ne le faisait pas. Attrapé par le premier test qui
+  tapait le nom comme un utilisateur. Toute question posée au pack à propos
+  d'un champ passe d'abord par `cle_de_bloc`.
+- **Serrer au PAN n'est pas serrer au MUR.** Une ouverture déjà posée dont le
+  type s'élargit se serre à ce que le mur offre — j'avais écrit « au pan »,
+  ses deux bouts compris. Or les bouts d'un pan sont le carré d'un COIN,
+  partagé avec le mur d'à côté : la fenêtre élargie aurait percé le voisin.
+  C'est une mutation qui l'a montré — « ne pas serrer du tout » passait tous
+  les tests, aucun ne faisant jamais déborder une ouverture. La pose refusait
+  déjà de mordre sur un jambage ; le rendu suit maintenant la même borne, et
+  les vitres aussi : la boîte seule ne le prouvait pas, il a fallu regarder
+  les BLOCS du jambage.

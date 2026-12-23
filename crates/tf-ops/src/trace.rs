@@ -511,7 +511,11 @@ pub fn etalement(epaisseur: u32) -> (i32, i32) {
 
 /// Les segments d'un tracé, bout à bout, et le retour au premier point si
 /// `ferme`. Un point seul est un segment de longueur nulle.
-fn segments(points: &[[i32; 2]], ferme: bool) -> Vec<([i32; 2], [i32; 2])> {
+///
+/// C'est aussi la numérotation des PANS d'un mur : une ouverture désigne le
+/// sien par son rang ici (`elements.rs`) — une seule règle, donc un seul
+/// sens pour « le pan n° 2 ».
+pub fn segments(points: &[[i32; 2]], ferme: bool) -> Vec<([i32; 2], [i32; 2])> {
     let mut v: Vec<([i32; 2], [i32; 2])> = points.windows(2).map(|p| (p[0], p[1])).collect();
     match points {
         [] => {}

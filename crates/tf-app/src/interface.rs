@@ -17,7 +17,7 @@ use tf_ops::catalogue::{self, Param, Saisie, Valeur};
 use tf_render::controles::Mode;
 use tf_world::selection::DIRECTIONS;
 
-use crate::etat::{Etat, EtatDuType, Note, Outil, PLAN_Y};
+use crate::etat::{Etat, EtatDuType, Note, Outil, TypeEnMain, PLAN_Y};
 use crate::gestes::{self, Action, OutilSelection};
 use crate::habit::{self, Allure, Palette, Sections, Theme, Titres};
 use crate::nuancier::Nuancier;
@@ -645,6 +645,7 @@ pub fn icone_outil(o: Outil) -> &'static str {
         Outil::Peindre => icone::PAINT_BRUSH_BROAD,
         Outil::Mur => icone::WALL,
         Outil::Dalle => icone::SQUARE_HALF_BOTTOM,
+        Outil::Ouverture => icone::DOOR,
         Outil::Composant => icone::PUZZLE_PIECE,
         Outil::Coller => icone::CLIPBOARD_TEXT,
     }
@@ -868,6 +869,7 @@ fn inspecteur(ui: &mut Ui, e: &mut Etat) {
                 let titre = match c {
                     Categorie::Mur => "Type de mur",
                     Categorie::Dalle => "Type de dalle",
+                    Categorie::Ouverture => "Type d'ouverture",
                 };
                 section(ui, "type", icone::SWATCHES, titre, true, |ui| {
                     type_d_element(ui, e, c)
@@ -1396,6 +1398,10 @@ fn fiche_outil(ui: &mut Ui, e: &mut Etat) {
             fiche_trace(ui, e);
             return;
         }
+        Outil::Ouverture => {
+            fiche_ouverture(ui, e);
+            return;
+        }
         Outil::Poser | Outil::Casser => {
             ui.label(
                 RichText::new(
@@ -1471,6 +1477,40 @@ fn fiche_outil(ui: &mut Ui, e: &mut Etat) {
         RichText::new("0 éteint. La tolérance est en BLOCS, pas en pixels.")
             .small()
             .color(p.texte_3),
+    );
+}
+
+/// **La fiche de l'outil Ouverture** : où elle tomberait sous le curseur,
+/// et comment elle se pose — tournée, charnière de l'autre côté. Ce qu'elle
+/// EST appartient à son type, dans la section d'à côté.
+fn fiche_ouverture(ui: &mut Ui, e: &mut Etat) {
+    let p = pal(ui);
+    match e.ouverture_visee() {
+        Ok((elements::Implantation::Ouverture { hote, segment, .. }, b)) => {
+            let largeur = 1 + (b.max.x - b.min.x).max(b.max.z - b.min.z);
+            ui.label(format!(
+                "mur n° {hote}, pan n° {} · {largeur} × {} bloc(s)",
+                segment + 1,
+                b.max.y - b.min.y + 1
+            ));
+        }
+        Ok(_) => {}
+        Err(m) => {
+            ui.label(RichText::new(m).small().color(p.texte_3));
+        }
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.checkbox(&mut e.pose_ouverture.retourne, "tournée de l'autre côté")
+            .on_hover_text("Le clic droit bascule aussi : une porte qui s'ouvre vers le dehors");
+        ui.checkbox(&mut e.pose_ouverture.miroir, "charnière de l'autre côté");
+    });
+    ui.label(
+        RichText::new(
+            "Une ouverture vit DANS son mur : changer le type du mur la redessine, \
+             retirer le mur l'emporte, et un Ctrl+Z les rend ensemble.",
+        )
+        .small()
+        .color(p.texte_3),
     );
 }
 
@@ -1649,6 +1689,7 @@ fn type_d_element(ui: &mut Ui, e: &mut Etat, c: Categorie) {
     let (un, des) = match c {
         Categorie::Mur => ("mur", "murs"),
         Categorie::Dalle => ("dalle", "dalles"),
+        Categorie::Ouverture => ("ouverture", "ouvertures"),
     };
     let compte = |n: usize| format!("{n} {}", if n > 1 { des } else { un });
 
@@ -1692,7 +1733,11 @@ fn type_d_element(ui: &mut Ui, e: &mut Etat, c: Categorie) {
     let etat = e.etat_du_type(c);
     let (texte, couleur) = match &etat {
         EtatDuType::Neuf => (
-            "pas encore dans ce monde : le premier tracé le crée".to_string(),
+            match c {
+                Categorie::Ouverture => "pas encore dans ce monde : la première posée le crée",
+                _ => "pas encore dans ce monde : le premier tracé le crée",
+            }
+            .to_string(),
             p.texte_3,
         ),
         EtatDuType::AJour => (
@@ -1728,11 +1773,30 @@ fn type_d_element(ui: &mut Ui, e: &mut Etat, c: Categorie) {
                 vise: e.bloc_vise.as_deref(),
             },
         ),
+        Categorie::Ouverture => (
+            &mut e.type_ouverture,
+            Aide {
+                nuancier: &e.nuancier,
+                vise: e.bloc_vise.as_deref(),
+            },
+        ),
     };
+    let familles = &e.familles;
     ui.horizontal(|ui| {
         ui.label("nom");
         ui.add(egui::TextEdit::singleline(&mut t.nom).desired_width(f32::INFINITY));
     });
+    if c == Categorie::Ouverture {
+        if proprietes_ouverture(ui, t, aide, familles, largeur) {
+            e.bloc_d_ouverture_change();
+        }
+        if let Some(a) = e.avertissement_ouverture() {
+            ui.label(RichText::new(a).small().color(p.attention));
+        }
+        gestes_du_type(ui, e, c, &doc, actif, &etat, &compte);
+        element_sous_le_curseur(ui, e, &doc, actif);
+        return;
+    }
     let legende = |ui: &mut Ui, texte: &str| {
         ui.label(RichText::new(texte).small().color(p.texte_2));
     };
@@ -1742,7 +1806,7 @@ fn type_d_element(ui: &mut Ui, e: &mut Etat, c: Categorie) {
             "Un poteau à chaque angle, à chaque bout et tous les « entraxe » blocs, \
              une lisse en bas et une en haut — les rondins d'un colombage.",
         ),
-        Categorie::Dalle => (
+        _ => (
             "bordure",
             "Le contour de la dalle, sur toute son épaisseur.",
         ),
@@ -1750,6 +1814,7 @@ fn type_d_element(ui: &mut Ui, e: &mut Etat, c: Categorie) {
     let mut avec = match &t.gabarit {
         Gabarit::Mur(g) => g.cadre.is_some(),
         Gabarit::Dalle(g) => g.bordure.is_some(),
+        Gabarit::Ouverture(g) => g.remplissage.is_some(),
     };
     legende(ui, "remplissage");
     match &mut t.gabarit {
@@ -1761,6 +1826,7 @@ fn type_d_element(ui: &mut Ui, e: &mut Etat, c: Categorie) {
             let id = ui.make_persistent_id(("type-remplissage", c.nom()));
             champ_de_bloc(ui, id, &mut g.remplissage, aide, largeur);
         }
+        Gabarit::Ouverture(_) => {}
     }
     if ui
         .checkbox(&mut avec, nom_cadre)
@@ -1813,15 +1879,135 @@ fn type_d_element(ui: &mut Ui, e: &mut Etat, c: Categorie) {
                     .suffix(" blocs"),
             );
         }
+        Gabarit::Ouverture(_) => {}
     }
+    gestes_du_type(ui, e, c, &doc, actif, &etat, &compte);
+    element_sous_le_curseur(ui, e, &doc, actif);
+}
 
-    // ── les gestes du type
+/// **Les propriétés d'un type d'OUVERTURE** : porte ou fenêtre, son bloc —
+/// ou aucun, un passage —, ses dimensions. Rend vrai si ce qui décide du
+/// raccord d'une vitre a changé (le bloc, le genre) : c'est à l'état de le
+/// redécider, d'après le pack.
+fn proprietes_ouverture(
+    ui: &mut Ui,
+    t: &mut TypeEnMain,
+    aide: Aide,
+    familles: &crate::etat::Familles,
+    largeur: f32,
+) -> bool {
+    use elements::GenreOuverture;
+    let p = pal(ui);
+    let mut change = false;
+    let Gabarit::Ouverture(g) = &mut t.gabarit else {
+        return false;
+    };
+    ui.horizontal(|ui| {
+        for genre in GenreOuverture::TOUS {
+            let texte = match genre {
+                GenreOuverture::Porte => "Porte",
+                GenreOuverture::Fenetre => "Fenêtre",
+            };
+            if ui.selectable_label(g.genre == genre, texte).clicked() && g.genre != genre {
+                g.genre = genre;
+                if genre == GenreOuverture::Porte {
+                    g.largeur = g.largeur.min(elements::BATTANTS_MAX);
+                }
+                change = true;
+            }
+        }
+    });
+    let mut avec = g.remplissage.is_some();
+    if ui
+        .checkbox(&mut avec, "bouchée par un bloc")
+        .on_hover_text("Décochée : un passage, une baie, une meurtrière — de l'air")
+        .changed()
+    {
+        t.basculer_cadre(avec);
+        change = true;
+    }
+    let Gabarit::Ouverture(g) = &mut t.gabarit else {
+        return change;
+    };
+    let porte = g.genre == GenreOuverture::Porte;
+    if let Some(b) = &mut g.remplissage {
+        let id = ui.make_persistent_id(("type-remplissage", "ouverture"));
+        let avant = b.clone();
+        champ_de_bloc(ui, id, b, aide, largeur);
+        change |= *b != avant;
+        if !porte {
+            let possible = familles.peut_se_relier(b) != Some(false);
+            ui.add_enabled(
+                possible || g.relier,
+                egui::Checkbox::new(&mut g.relier, "relier aux voisins"),
+            )
+            .on_hover_text(
+                "Une vitre posée hors du jeu ne se relie à rien tant qu'aucun voisin \
+                 ne change : elle resterait un poteau. Cochée d'office quand le pack \
+                 dit que le bloc se relie.",
+            )
+            .on_disabled_hover_text("Ce bloc ne se relie pas à ses voisins, d'après le pack");
+        }
+    }
+    let largeur_max = if porte {
+        elements::BATTANTS_MAX
+    } else {
+        elements::LARGEUR_MAX
+    };
+    ui.horizontal(|ui| {
+        ui.add(
+            egui::DragValue::new(&mut g.largeur)
+                .speed(0.1)
+                .range(1..=largeur_max)
+                .prefix("largeur "),
+        )
+        .on_hover_text(if porte {
+            "un battant, ou deux qui s'ouvrent par le milieu"
+        } else {
+            "le long du mur, en blocs"
+        });
+        ui.add(
+            egui::DragValue::new(&mut g.hauteur)
+                .speed(0.1)
+                .range(1..=elements::HAUTEUR_MAX)
+                .prefix("hauteur "),
+        );
+    });
+    ui.add(
+        egui::DragValue::new(&mut g.allege)
+            .speed(0.1)
+            .range(0..=elements::HAUTEUR_MAX - 1)
+            .prefix("allège ")
+            .suffix(" au-dessus du pied du mur"),
+    );
+    ui.label(
+        RichText::new(
+            "L'ouverture perce le mur sur toute son épaisseur ; la porte ou la vitre \
+             va dans la rangée du milieu. Changer le type du MUR la redessine avec lui.",
+        )
+        .small()
+        .color(p.texte_3),
+    );
+    change
+}
+
+/// Les boutons d'un type : mettre à jour, annuler, dupliquer, supprimer.
+fn gestes_du_type(
+    ui: &mut Ui,
+    e: &mut Etat,
+    c: Categorie,
+    doc: &elements::Document,
+    actif: bool,
+    etat: &EtatDuType,
+    compte: &dyn Fn(usize) -> String,
+) {
+    let p = pal(ui);
     let maj = e.demande_mettre_a_jour_type(c);
     let supprimer = e.demande_supprimer_type(c);
     let attend = matches!(etat, EtatDuType::Renomme | EtatDuType::Modifie { .. });
     ui.horizontal_wrapped(|ui| {
         let texte = match etat {
-            EtatDuType::Modifie { elements } => format!("Mettre à jour · {}", compte(elements)),
+            EtatDuType::Modifie { elements } => format!("Mettre à jour · {}", compte(*elements)),
             EtatDuType::Renomme => "Renommer".into(),
             _ => "Mettre à jour".into(),
         };
@@ -1871,23 +2057,32 @@ fn type_d_element(ui: &mut Ui, e: &mut Etat, c: Categorie) {
             e.demande = supprimer;
         }
     });
+}
 
-    // ── l'élément sous le curseur
+/// **L'élément typé sous le curseur** — ce qu'il est, et deux gestes : en
+/// prendre le type, le retirer.
+fn element_sous_le_curseur(ui: &mut Ui, e: &mut Etat, doc: &elements::Document, actif: bool) {
+    let p = pal(ui);
     ui.add_space(4.0);
     let vise = e.element_vise().map(|el| {
         let nom = doc
             .type_(el.type_id)
             .map_or_else(|| "?".to_string(), |t| t.nom.clone());
-        let genre = match el.implantation.categorie() {
-            Categorie::Mur => "mur",
-            Categorie::Dalle => "dalle",
-        };
-        format!("sous le curseur : {genre} n° {} « {nom} »", el.id)
+        let genre = el.implantation.categorie().nom();
+        let mut texte = format!("sous le curseur : {genre} n° {} « {nom} »", el.id);
+        if let Some(h) = el.implantation.hote() {
+            texte.push_str(&format!(" — dans le mur n° {h}"));
+        }
+        let percees = doc.ouvertures_de(el.id).count();
+        if percees > 0 {
+            texte.push_str(&format!(" — {percees} ouverture(s)"));
+        }
+        texte
     });
     match vise {
         None => {
             ui.label(
-                RichText::new("sous le curseur : aucun mur ni dalle typés")
+                RichText::new("sous le curseur : aucun élément typé")
                     .small()
                     .color(p.texte_3),
             );
@@ -1907,7 +2102,8 @@ fn type_d_element(ui: &mut Ui, e: &mut Etat, c: Categorie) {
                     .add_enabled(actif, egui::Button::new("Retirer"))
                     .on_hover_text(
                         "Ses cases rendent ce que les autres éléments y montrent — un \
-                         mur en coin garde son coin —, ou de l'air",
+                         mur en coin garde son coin —, ou de l'air. Un mur emporte ses \
+                         portes et fenêtres ; une ouverture retirée rend son mur plein.",
                     )
                     .clicked()
                 {

@@ -148,8 +148,17 @@ TYPÉS, posés sur des NIVEAUX. Dans l'ordre :
    Reste : des lignes libres que le pousser-tirer transforme en volumes.
 5. **Propriétés de TYPE et d'INSTANCE**, et un **navigateur de projet** (les
    niveaux, les vues, les composants — les *familles* de Revit).
-6. **Toits** depuis une emprise (pignon, croupe) et **ouvertures** — portes et
-   fenêtres posées DANS un mur, qui le percent.
+6. **Ouvertures** — ✅ portes, fenêtres et passages posés DANS un mur typé,
+   qui le percent : l'outil « Porte ou fenêtre » (H) vise un mur, CENTRE la
+   baie sur le curseur entre les jambages, et le clic droit tourne la porte
+   vers l'autre côté. La section « Type d'ouverture » est celle des murs —
+   sélecteur, « Mettre à jour », « Dupliquer » — avec le genre, le bloc qui
+   bouche (décoché : un passage), « relier aux voisins » pour une vitre, la
+   largeur, la hauteur et l'allège. Le PACK dit ce qui est une porte et ce
+   qui se relie ; la fiche refuse une porte de pierre en le disant. Une
+   ouverture suit son mur : changer le type du mur la redessine, le retirer
+   l'emporte, et un Ctrl+Z rend les deux. **Toits** depuis une emprise
+   (pignon, croupe, appentis) : à venir.
 7. **Les vues en plan** : une vue du dessus, orthographique, par niveau.
 
 ## 4. L'ordre proposé pour la suite
@@ -159,8 +168,9 @@ TYPÉS, posés sur des NIVEAUX. Dans l'ordre :
    (avec le tracé en rectangle)
 3. **Lasso et gizmo de déplacement** (Axiom).
 4. **Pinceaux de sculpture** avec aperçu local.
-5. **Toits, ouvertures, vues en plan** — les ouvertures d'abord : une porte
-   posée DANS un mur typé, qui le perce et le suit quand son type change.
+5. **Toits, ouvertures, vues en plan** — ~~les ouvertures~~ ✅ (une porte
+   posée DANS un mur typé, qui le perce et le suit quand son type change) ;
+   restent les toits et les vues en plan.
 
 Les phases du rendu (`docs/ROADMAP.md`, phase 8) continuent à côté : elles ne
 touchent pas à la coque.

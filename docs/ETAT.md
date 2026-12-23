@@ -21,7 +21,7 @@ n'y valent rien, **les comptes si**.
 
 | | |
 |---|---:|
-| Tests | **1404**, zéro échec |
+| Tests | **1443**, zéro échec |
 | `cargo clippy --all-targets` | propre |
 | Crates finis | tf-nbt · tf-anvil · tf-world · tf-blocks · tf-ops · tf-formats · tf-mesh · tf-assets · tf-render |
 | Crates commencés | **tf-app** — la coque : fenêtre `winit`, interface `egui`, et le même rendu hors écran |
@@ -41,7 +41,7 @@ n'y valent rien, **les comptes si**.
 cargo test --workspace
 ```
 
-1404 tests, répartis par ce qu’ils PROUVENT :
+1443 tests, répartis par ce qu’ils PROUVENT :
 
 | Famille | Tests | Ce qu'elle tient |
 |---|---:|---|
@@ -77,10 +77,11 @@ cargo test --workspace
 | `tf-ops` ensemble | 16 | les ENSEMBLES de cases : appartenance, compte, union, différence et intersection contre une référence ; la couverture croisée aux 4 096 cases, et une section pleine À UNE CASE PRÈS qui reste partielle ; les bornes des cases et non des sections ; le contour — arêtes fusionnées, jugées une fois, plafonnées — contre l'énumération brute ; et un plan qui n'écrit que ses cases, relu |
 | `tf-ops` trace | 24 | le PINCEAU, le MUR et la DALLE : chaque pointe suit sa définition case par case, une ligne 3D et une ligne au sol exactes et reliées par les faces, un trait qui relie ses positions mais pas les sauts et ne dépasse jamais son plafond ; l'emprise d'un mur est l'union de ses carrés, étanche en biais ; une dalle est l'intérieur EXACT du polygone plus son contour, et un mur se pose dessus sans fente ; le coût se dit AVANT de construire, et un tracé démesuré est refusé avant de réserver ; les POTEAUX d'un cadre tombent aux angles, aux bouts et tous les *n* blocs ; et « cette case est-elle dans le tracé ? » se répond sans rien construire, croisé à ce que la construction pose sur 120 tracés tirés au hasard |
 | `tf-ops` elements | 40 | les murs et dalles TYPÉS : un cadre et son remplissage pavent le mur sans se chevaucher ; changer le type redessine TOUTES ses instances, dans toutes les dimensions, en une entrée — et n'écrit que ce qui change, une fenêtre percée à la main survit ; deux murs qui se croisent montrent le dernier posé, et en retirer un rend à l'autre ce qu'il couvrait ; un Ctrl+Z rend les blocs ET le document ; le terrain jamais généré se vérifie AVANT la première écriture ; un échec en route défait ce qui était écrit, et un échec qu'on ne peut défaire se dit ; un type employé ne se supprime pas ; un modèle tracé deux fois ne fait qu'UN type ; les bornes et l'appartenance d'un élément se disent sans le rendre, et l'élément sous une case est le dernier posé ; et le document se relit à l'identique et refuse ce qu'il ne comprend pas |
+| `tf-ops` ouvertures | 27 | les OUVERTURES hébergées dans un mur typé : une porte perce l'épaisseur ENTIÈRE et se pose dans la rangée du milieu, ses deux moitiés ou rien ; `facing` et `hinge` suivent la règle du jeu, battant par battant, retournée et en miroir ; une vitre se relie selon l'axe du mur ; une épaisseur paire, un passage sans bloc ; la baie se compte depuis le PREMIER point du pan ; changer le type du mur, l'abaisser ou changer le type d'ouverture les redessine — serrées, jamais sur un jambage ; retirer le mur les emporte dans la même entrée, et un Ctrl+Z rend tout ; le curseur CENTRE la baie entre les jambages, et au croisement de deux murs c'est le dernier posé qu'on perce ; et le document passe en version 2 sans rien changer à la version 1, se relit à l'identique, et refuse ENTIER une ouverture qui ne désigne pas un vrai pan |
 | `tf-ops` baguette | 9 | la BAGUETTE : la diffusion suit une référence lente dans les deux voisinages, une diffusion tronquée garde les cases les plus PROCHES, la question « ce bloc compte-t-il ? » se pose une fois par état ; et de bout en bout sur une copie de travail — le bloc, l'état exact, tout sauf l'air, la portée et la limite qui coupent et le DISENT, et le plancher du monde qui n'est pas une coupure |
 | `tf-ops` creuser | 12 | `//hollow` : le critère est TOPOLOGIQUE, et un coffre vidé ne revient pas en fantôme |
 | `tf-assets` climat | 12 | la couleur d'un biome, DÉRIVÉE : table × température |
-| `tf-assets` pack/textures/rotation/jeu/codex_reel | 70 | parents, uv, atlas, `.jar`, détection d'installation ; et qu'étendre l'atlas par une texture plus GRANDE donne, couche par couche, les pixels d'un bâti direct — plafond compris ; sur le codex RÉEL, que l'eau et la lave n'ont aucun cube qui double leur surface et que leurs textures se trouvent sans repli — et qu'un `TF_PACK` relatif se lit depuis la racine du dépôt, au lieu de faire sauter le test en disant « non défini » ; et, compté sur le vrai pack, ce que le rendu ne pose pas encore — aucune portion de tuile sur un cube plein, 299 blocs à élément penché |
+| `tf-assets` pack/textures/rotation/jeu/codex_reel | 72 | parents, uv, atlas, `.jar`, détection d'installation ; et qu'étendre l'atlas par une texture plus GRANDE donne, couche par couche, les pixels d'un bâti direct — plafond compris ; sur le codex RÉEL, que l'eau et la lave n'ont aucun cube qui double leur surface et que leurs textures se trouvent sans repli — et qu'un `TF_PACK` relatif se lit depuis la racine du dépôt, au lieu de faire sauter le test en disant « non défini » ; et, compté sur le vrai pack, ce que le rendu ne pose pas encore — aucune portion de tuile sur un cube plein, 299 blocs à élément penché |
 | `tf-assets` uv | 7 | le SENS d'une texture, éprouvé par ce qu'il doit vouloir dire : les uv par défaut sont la projection de l'élément sur sa face ; sans `uvlock` la texture suit la géométrie, sommet par sommet, sur 400 éléments tirés au hasard dans toutes les rotations ; avec, elle reste alignée sur le monde ; une bûche couchée garde ses fibres le long de son axe ; et le catalogue donne à chaque face la rotation ET l'`uvlock` de SA variante |
 | `tf-assets` fluides | 4 | quel état porte un fluide — `level`, `waterlogged=true` sur n'importe quel bloc, `minefield:*` compris, et les cinq blocs pleins d'eau EN DUR — quand le pack n'en dit rien ; que l'eau reste de l'AIR pour les passes de blocs, qu'un escalier inondé est un modèle ET de l'eau, qu'une croix de varech n'arrête pas un fluide ; et que chaque face trouve sa couche, le voile se repliant sur le courant |
 | `tf-mesh` biomes | 7 | le biome traverse jusqu'au quad, et ne coupe QUE les teintés |
@@ -102,13 +103,13 @@ cargo test --workspace
 | `tf-app` vide | 3 | un monde VIDE de l'ouverture à l'écran : une save sans une région s'ouvre, un « Remplir » y crée ses chunks par le fil moteur, le remaillage les MONTRE et l'annulation les retire de l'écran ; la même chose dans une cellule arrivée VIDE en volant ; au-delà du plafond de création, la réponse le dit en termes de monde vide ; et le découpage se pose sur le plan |
 | `tf-app` accueil | 7 | l'ACCUEIL sans fenêtre : les saves des installations se proposent et le travail pas encore écrit se SIGNALE ; ce qui n'est pas une save est refusé en le disant ; un `level.dat` glissé désigne son dossier ; un chemin collé avec ses guillemets se comprend ; les récents montent en tête, sans doublon, bornés, et un récent qui n'est plus une save ne se propose pas ; un monde s'ouvre là où l'on joue ; et les assets viennent de l'installation du monde — jamais d'un launcher sans version téléchargée |
 | `tf-app` changer | 2 | changer de monde dans la même fenêtre donne EXACTEMENT la scène d'une ouverture directe, sans rien de l'ancien monde inscrit à la fenêtre de résidence ; la copie jetable de l'ancien part avec lui, celle d'une séance non |
-| `tf-app` interface | 17 | que CHAQUE genre de paramètre a son champ — le formulaire se génère, il ne s'écrit pas ; qu'une valeur du mauvais genre est refusée au lieu d'être convertie ; en pilotant egui sans fenêtre (focus, puis Entrée), que le champ de bloc COMPLÈTE ce qui n'est pas encore un bloc sans remplacer un identifiant exact par un voisin ; et que la fiche des composants se dessine, document lisible ou non, sans rien envoyer d'elle-même ; et que la section ÉCHANGES et la fiche « Coller » se dessinent, presse-papiers vide ou plein, fichier plus récent que le monde compris, sans rien envoyer d'elles-mêmes ; et, en lisant le TEXTE de l'image faite, que sur le plan de référence l'inspecteur dit la hauteur du plan, même vu d'en dessous, et ne propose pas de casser ; que les titres de section suivent l'ALLURE du thème — « Sélection » chez Apple, « SÉLECTION » sur le site, d'une même source en casse de phrase ; qu'un clic sur la rangée du titre DÉPLIE puis REPLIE sa section, sans rien envoyer au moteur ; et que la case active de la barre de blocs se lit à 4,5:1 sur chaque thème — mesuré sur la couleur que l'image DESSINE, pas sur une paire choisie d'avance ; et que la fiche du TYPE DE MUR dit où en est le type — pas encore posé, « Colombage · 2 murs », « Mettre à jour · 2 murs » quand un champ change, le mur sous le curseur, un document illisible — sans rien envoyer d'elle-même |
+| `tf-app` interface | 18 | que CHAQUE genre de paramètre a son champ — le formulaire se génère, il ne s'écrit pas ; qu'une valeur du mauvais genre est refusée au lieu d'être convertie ; en pilotant egui sans fenêtre (focus, puis Entrée), que le champ de bloc COMPLÈTE ce qui n'est pas encore un bloc sans remplacer un identifiant exact par un voisin ; et que la fiche des composants se dessine, document lisible ou non, sans rien envoyer d'elle-même ; et que la section ÉCHANGES et la fiche « Coller » se dessinent, presse-papiers vide ou plein, fichier plus récent que le monde compris, sans rien envoyer d'elles-mêmes ; et, en lisant le TEXTE de l'image faite, que sur le plan de référence l'inspecteur dit la hauteur du plan, même vu d'en dessous, et ne propose pas de casser ; que les titres de section suivent l'ALLURE du thème — « Sélection » chez Apple, « SÉLECTION » sur le site, d'une même source en casse de phrase ; qu'un clic sur la rangée du titre DÉPLIE puis REPLIE sa section, sans rien envoyer au moteur ; et que la case active de la barre de blocs se lit à 4,5:1 sur chaque thème — mesuré sur la couleur que l'image DESSINE, pas sur une paire choisie d'avance ; et que la fiche du TYPE DE MUR dit où en est le type — pas encore posé, « Colombage · 2 murs », « Mettre à jour · 2 murs » quand un champ change, le mur sous le curseur, un document illisible — sans rien envoyer d'elle-même |
 | `tf-app` habit | 10 | que chaque texte de chaque thème — Nuit (le site), Graphite (Apple) — tient 4,5:1 sur le fond qu'on VOIT : un panneau translucide devant une scène blanche ou noire, une carte, un élément choisi ; que le bouton principal se lit sur son accent plein ; que les couleurs de sens ne se confondent pas ; que les icônes passent devant le texte dans chaque famille ; que le style suit le thème sans toucher aux animations que l'hôte a réglées ; et qu'un contexte sans nos polices ne panique pas — elles s'y posent, et prennent la main à l'image suivante ; que GRAPHITE est le défaut et le premier du menu, jusque sur un contexte nu ; qu'un thème se nomme (« apple », « site » compris) et qu'un mot inconnu se refuse au lieu d'être deviné ; et que l'ALLURE tient ses règles — un contrôle jamais plus rond que ce qui le contient, un texte qui TIENT dans son contrôle, mesuré avec nos polices, et un style qui recopie l'allure |
 | `tf-app` glyphes | 1 | que chaque caractère non ASCII que la coque ÉCRIT — lu dans les sources, entre guillemets, hors terminal — existe dans la police d'egui : sans, il s'affiche en carré, sans erreur ni avertissement |
 | `tf-app` regles | 6 | qu'une rotation lancée DEPUIS LA COQUE tourne aussi les états — un pack écrit à la volée, des règles dérivées de lui, le fil moteur, la copie de travail relue ; que sans règles la case bouge, l'orientation non, et que la réponse le DIT ; qu'un bloc que le pack ne sait pas tourner se signale autrement ; qu'un `//set` n'attend pas une dérivation en cours quand une rotation, si ; et qu'une dérivation MORTE vaut « aucune règle » au lieu d'un moteur qui attend pour toujours — chaque scénario dans un fil témoin à attente bornée |
 | `tf-app` nuancier | 9 | le SÉLECTEUR DE BLOCS : le visé, puis les récents, puis le monde — pas le pack entier — quand rien n'est tapé ; la correspondance classe avant l'origine, et chaque mot d'une recherche compte ; les états que le JEU a écrits passent avant le nom nu ; la syntaxe du jeu tapée à la main trouve ses états ; un ordre TOTAL, le même quel que soit l'ordre d'entrée ; des récents canoniques, sans air ni doublon, bornés, qui survivent au fichier ; et un bloc inconnu du pack ET du monde qui se signale |
 | `tf-app` gestes | 26 | les GESTES purs, sans état ni écran : combiner deux sélections fait ce que dit le mode case par case, et retirer l'emporte sur ajouter ; une sélection vidée n'en est plus une ; une boîte ne se matérialise en cases que sous le plafond ; l'aperçu d'un trait ne se refait que quand il grandit ; un segment se couche sur l'axe en deçà de 22,5° et une longueur tapée compte les deux bouts ; un clic sur le dernier point ferme la dalle sur le premier ; les niveaux s'ajoutent un étage au-dessus du plus haut, le dernier reste et l'actif suit les retraits ; la barre porte neuf blocs lisibles sous un nom court qui garde ce qui les distingue ; une saisie de longueur se tape chiffre par chiffre sans dépasser le plafond ; et UNE table de raccourcis : aucune touche ne sert deux fois, chaque action a la sienne, un modificateur absent compte, et seuls annuler, refaire et retirer un point se rejouent touche tenue ; un rectangle se parcourt en TOURNANT, jamais en croix, et aplati il devient segment puis point ; un coin tapé compte les deux bouts et part du côté de la souris ; une saisie porte une ou deux dimensions (« 5,3 »), et le plafond vaut pour chacune ; et aucune lettre de VOL (ZQSD, WASD) n'est un raccourci sans Ctrl — une touche prise par un raccourci ne vole plus |
-| `tf-app` outils | 56 | ce que l'ÉTAT fait des gestes : une forme qui remplit sa boîte redevient une boîte, un coin repart d'une boîte, une boîte trop grande refuse de se combiner et le DIT — sans que le compte écrase le refus, à la baguette comme au pinceau ; la baguette part du bloc visé, jamais du plan, et dit ce qu'elle a fait et le total ; les cases vont aux opérations qui prennent une forme, et la hauteur du monde suit sa version ; un trait de sélection se combine au lâcher, un trait de peinture part en UNE opération et ne commence pas sur le plan, Échap l'abandonne ; un outil de tracé allume le plan, un mur monte depuis lui et une dalle pend dessous en se fermant sur son premier point, au plafond comme au fond du monde ; un tracé refusé garde ses points ; une longueur se tape pendant le tracé, nulle ou d'un bloc elle ne pose rien, Retour efface la saisie puis les points, Ctrl et un chiffre n'en tapent pas, Entrée finit ; Échap abandonne d'abord et quitte ensuite ; un niveau porte le plan ; la case active retient le bloc en main ; et l'historique ne se recopie qu'à version neuve ; et le TYPE en main : le premier tracé d'un modèle le crée et la publication lui donne son numéro, un nom pris part sous un nom libre, un modèle que le monde a déjà est retrouvé ; des modifications en attente refusent le tracé — un nom seul non —, « Annuler » les jette, « Dupliquer » fait un type neuf ; le document qui change sous le type fait suivre les champs, sauf modifications en attente, et ne réécrit pas sous les doigts ce qui ne change pas ; un document illisible refuse le tracé ; un type employé ne se supprime pas ; l'élément visé se retire et donne son type, l'outil suivant sa catégorie ; un autre monde oublie les numéros mais garde les champs ; et un cadre décoché garde son bloc ; et le RECTANGLE : le second coin pose un mur FERMÉ, sans que le coin se couche sur l'axe ; aplati, il part ouvert ; « 5,3 » puis Entrée pose une pièce de cinq sur trois depuis le premier coin, vers la souris ; une virgule hors rectangle ne sépare rien et le dit ; un rectangle refusé garde son premier coin ; la bascule refuse de jeter une polyligne commencée ; une lettre prend l'outil ET passe dans son mode, et changer d'outil abandonne le tracé |
+| `tf-app` outils | 66 | ce que l'ÉTAT fait des gestes : une forme qui remplit sa boîte redevient une boîte, un coin repart d'une boîte, une boîte trop grande refuse de se combiner et le DIT — sans que le compte écrase le refus, à la baguette comme au pinceau ; la baguette part du bloc visé, jamais du plan, et dit ce qu'elle a fait et le total ; les cases vont aux opérations qui prennent une forme, et la hauteur du monde suit sa version ; un trait de sélection se combine au lâcher, un trait de peinture part en UNE opération et ne commence pas sur le plan, Échap l'abandonne ; un outil de tracé allume le plan, un mur monte depuis lui et une dalle pend dessous en se fermant sur son premier point, au plafond comme au fond du monde ; un tracé refusé garde ses points ; une longueur se tape pendant le tracé, nulle ou d'un bloc elle ne pose rien, Retour efface la saisie puis les points, Ctrl et un chiffre n'en tapent pas, Entrée finit ; Échap abandonne d'abord et quitte ensuite ; un niveau porte le plan ; la case active retient le bloc en main ; et l'historique ne se recopie qu'à version neuve ; et le TYPE en main : le premier tracé d'un modèle le crée et la publication lui donne son numéro, un nom pris part sous un nom libre, un modèle que le monde a déjà est retrouvé ; des modifications en attente refusent le tracé — un nom seul non —, « Annuler » les jette, « Dupliquer » fait un type neuf ; le document qui change sous le type fait suivre les champs, sauf modifications en attente, et ne réécrit pas sous les doigts ce qui ne change pas ; un document illisible refuse le tracé ; un type employé ne se supprime pas ; l'élément visé se retire et donne son type, l'outil suivant sa catégorie ; un autre monde oublie les numéros mais garde les champs ; et un cadre décoché garde son bloc ; et le RECTANGLE : le second coin pose un mur FERMÉ, sans que le coin se couche sur l'axe ; aplati, il part ouvert ; « 5,3 » puis Entrée pose une pièce de cinq sur trois depuis le premier coin, vers la souris ; une virgule hors rectangle ne sépare rien et le dit ; un rectangle refusé garde son premier coin ; la bascule refuse de jeter une polyligne commencée ; une lettre prend l'outil ET passe dans son mode, et changer d'outil abandonne le tracé |
 | `tf-ops` executer | 13 | la boucle complète depuis un NOM : chaque opération du catalogue s'exécute vraiment, la source reste intacte, annuler rend le monde d'avant OCTET pour octet — et un `//move` qui se chevauche s'annule dans le bon ORDRE ; et peindre ne touche que ce qui est BÂTI — une poche d'air reste de l'air, tout le reste prend le bloc, case par case contre la lecture d'avant |
 | `tf-ops` catalogue | 23 | que la description et l'opération ne peuvent pas diverger : chaque descripteur se construit, construit CE qu'il nomme, et passe par un normaliseur idempotent que personne ne peut sauter ; et qu'un bloc TAPÉ — `stone`, `Minecraft:Stone`, `oak_stairs[half=top,facing=east]` — arrive au moteur sous la clé que le décodeur rend pour le même bloc, pour CHAQUE paramètre de bloc du catalogue et chaque entrée de mélange, qu'un bloc illisible est refusé en nommant l'opération et le paramètre, et qu'un mélange tapé ne se coupe pas entre crochets |
 | `tf-world` demande | 25 | ce que la caméra demande et dans quel ORDRE : un disque et pas un carré, devant avant le dos, l'appartenance décidée sur la GRILLE et l'urgence sur la position réelle — et qu'un regard vertical classe à la distance plutôt qu'en `NaN` ; plus le groupement en LECTURES de région, qui partitionne la demande sans jamais réordonner ce que la caméra a classé |
@@ -224,6 +225,23 @@ Trois propriétés valent d'être nommées :
   la saisie avant de lâcher le tirage, un changement d'outil ou de mode qui
   garde un tirage orphelin ; et une lettre qui prend l'outil sans passer
   dans son mode. Aucune ne compilait pas, aucune n'a survécu.
+- **Les ouvertures : trente-six mutations sur le moteur, toutes tuées, et
+  onze sur la coque.** Trois du moteur ont survécu au premier tour, chacune
+  pour une raison différente. « Ne pas serrer la baie au pan » passait tout :
+  aucun test ne faisait déborder une ouverture — et en l'écrivant, il est
+  apparu que serrer au PAN était faux aussi, puisque ses bouts sont des
+  coins partagés avec le mur d'à côté ; la baie se serre maintenant aux
+  JAMBAGES, et une quatrième mutation (le jambage du début oublié par les
+  vitres) a exigé qu'on regarde les blocs posés et pas seulement la boîte.
+  « Le décodeur accepte un mur posé après son ouverture » passait parce que
+  le test, après avoir échangé les deux éléments, modifiait le MUR avec son
+  aide : l'ouverture gardait un hôte disparu et se faisait refuser pour
+  cette raison-là — une prémisse fausse, donc un test muet. « Le premier mur
+  posé gagne » passait faute de deux murs qui se croisent. Côté coque, dix
+  tuées — une au second tour : le type d'ouverture en main ne suivait pas le
+  document — et une ÉQUIVALENTE, dont la ligne est partie : la fiche
+  décochait « relier » pour une porte, ce que le normaliseur du moteur fait
+  déjà. Deux règles pour la même chose finissent par diverger.
 - **Les tests de la coque aussi.** Cinq mutations, cinq tests rouges : le
   verrou d'axe retiré, la conversion `Face → Direction` décalée d'un axe, la
   pose qui ignore l'accroche, la visée qui n'est pas remise à zéro quand on
@@ -1408,6 +1426,71 @@ mur fermé de quatre points, comme si on les avait cliqués.
   Échap lâche le tirage AVANT d'effacer la saisie, et changer d'outil ou de
   mode le lâche aussi, la sélection de départ rendue : un tirage orphelin
   pousserait une face au clic suivant, sur un autre outil.
+
+### Les ouvertures : une porte vit DANS son mur
+
+```bash
+cargo test -p tf-ops --test ouvertures --test elements
+cargo test -p tf-app --test outils --test interface
+cargo run --release -p tf-app -- <assets> --monde <save> --mode conception --outil porte --capture porte.png
+```
+
+Une OUVERTURE est la troisième catégorie d'élément typé
+(`Categorie::Ouverture`, `elements.rs`). Son type dit le genre — porte ou
+fenêtre —, le bloc qui la bouche (aucun : un passage), si une vitre se relie
+à ses voisines, la largeur, la hauteur et l'allège. L'élément ne garde que
+son mur HÔTE, le pan, le rang de sa première case le long du pan, et deux
+bascules : tournée de l'autre côté, charnière de l'autre côté.
+
+- **Elle n'a pas de blocs à elle : elle perce ceux de son mur.** Le rendu
+  d'un mur passe par ses ouvertures dans l'ordre où elles ont été posées :
+  l'épaisseur entière devient de l'air, puis la porte ou la vitre se pose
+  dans la rangée du milieu — une porte avec ses DEUX moitiés, ou pas du
+  tout. Changer le type du MUR redessine donc ses ouvertures avec lui ; le
+  retirer les emporte, dans la même entrée, et le compte rendu le dit
+  (« 2 ouverture(s) emportée(s) avec le mur ») ; un seul Ctrl+Z rend le
+  mur, ses portes et le document.
+- **La porte suit la règle du jeu, pas une règle à nous.** `facing` est le
+  côté vers lequel elle s'ouvre — à droite du sens du pan, vu du dessus, à
+  gauche si elle est tournée. Deux battants prennent `hinge=left` et
+  `hinge=right` pour que les charnières tombent aux BORDS, comme le jeu les
+  pose quand on place une porte contre une autre (`DoorBlock::getHinge`,
+  relu pour l'occasion) ; « charnière de l'autre côté » les échange. Une
+  vitre se relie selon l'axe du mur : posée seule, elle s'afficherait en
+  poteau tant qu'aucun voisin ne change.
+- **Elle ne mord jamais sur un jambage.** Le carré d'un mur en coin déborde
+  d'une demi-épaisseur : une ouverture qui y mordrait percerait le mur d'à
+  côté. À la pose c'est un refus qui dit la place qu'il faut — « il faut un
+  pan DROIT d'au moins 12 case(s) — 1 de jambage à chaque bout », pour une
+  fenêtre de dix ; une ouverture DÉJÀ posée dont le type s'élargit, ou dont
+  le mur s'épaissit, se serre entre les jambages et ne perce plus que ce
+  qui reste.
+- **Le curseur désigne le pan et CENTRE l'ouverture**, serrée entre les
+  jambages ; une largeur paire penche dans le sens du pan. Au croisement de
+  deux murs, on perce le DERNIER posé — celui qu'on voit. La vue montre la
+  baie qui partirait, en ambre, et pour une porte une flèche qui sort du
+  seuil du côté où elle s'ouvre ; le clic droit la tourne.
+- **Le pack décide de ce qui est une porte et de ce qui se relie.** Les
+  valeurs que `blockstates.json` déclare (`Blockstate::valeurs`, lues dans
+  les `variants` comme dans les `multipart`) disent qu'un bloc est une porte
+  — il a `half` et `hinge` — et qu'une vitre se relie : ses quatre
+  connexions acceptent `true`, ce qui écarte un muret, dont les côtés
+  prennent `low` ou `tall`. La fiche refuse une « porte » de pierre en le
+  disant, coche ou décoche « relier » d'office quand le bloc change, et
+  grise la case pour un bloc qui ne se relie pas. Sans pack, elle ne
+  prétend rien savoir.
+- **Le document passe en version 2 dès qu'il porte une ouverture**, ou un
+  seul type d'ouverture. Sans, il s'écrit toujours en version 1 : un éditeur
+  d'avant relit tout ce qu'il comprend, et refuse en disant « plus récent »
+  ce qu'il ne comprend pas. Une ouverture qui ne désigne pas un vrai pan —
+  mur absent ou posé APRÈS elle, autre dimension, pan en biais, dalle pour
+  hôte, début au-delà du pan — fait refuser le document ENTIER : la lire
+  ferait percer des murs que personne n'a visés.
+
+Vérifié sur le monde vide aux murs typés : la fiche lit « mur n° 2, pan
+n° 1 · 1 × 2 bloc(s) », la baie ambre tombe au pied du mur sous le curseur,
+et la flèche sort perpendiculaire au mur. Trente-six mutations sur le moteur
+et onze sur la coque (§ 1).
 
 ---
 

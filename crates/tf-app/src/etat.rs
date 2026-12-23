@@ -320,16 +320,20 @@ pub enum Outil {
     Mur,
     /// La dalle de Revit : un polygone cliqué sur le niveau.
     Dalle,
+    /// La porte et la fenêtre de Revit : percées dans le MUR typé visé, à
+    /// l'endroit du curseur — elles le suivent quand son type change.
+    Ouverture,
 }
 
 impl Outil {
-    pub const TOUS: [Outil; 8] = [
+    pub const TOUS: [Outil; 9] = [
         Outil::Tirer,
         Outil::Poser,
         Outil::Casser,
         Outil::Peindre,
         Outil::Mur,
         Outil::Dalle,
+        Outil::Ouverture,
         Outil::Composant,
         Outil::Coller,
     ];
@@ -349,6 +353,7 @@ impl Outil {
             Outil::Peindre => "Peindre",
             Outil::Mur => "Mur",
             Outil::Dalle => "Dalle",
+            Outil::Ouverture => "Porte ou fenêtre",
         }
     }
 
@@ -374,6 +379,9 @@ impl Outil {
             }
             Outil::Dalle => {
                 "gauche : un sommet (le premier ou le dernier pose la dalle) · droit : retirer un sommet"
+            }
+            Outil::Ouverture => {
+                "gauche : percer l'ouverture dans le mur visé · droit : la tourner vers l'autre côté"
             }
         }
     }
@@ -784,6 +792,16 @@ pub struct Etat {
     /// sélecteur de type de Revit garde le sien.
     pub type_mur: TypeEnMain,
     pub type_dalle: TypeEnMain,
+    /// Le type d'ouverture en main — une porte, une fenêtre, un passage.
+    pub type_ouverture: TypeEnMain,
+    /// Comment la PROCHAINE ouverture se pose : tournée de l'autre côté du
+    /// mur, charnière de l'autre côté. Propre à chaque ouverture posée, pas à
+    /// son type — deux portes du même type se font face.
+    pub pose_ouverture: PoseOuverture,
+    /// Ce que le PACK dit des blocs : lesquels se relient à leurs voisins
+    /// (une vitre, une grille), lesquels sont des portes. Jamais deviné sur
+    /// un nom : `minefield:*` en a des centaines que rien n'annonce.
+    pub familles: Familles,
     /// Les niveaux nommés : des hauteurs du PLAN de référence qu'on retrouve
     /// d'un clic. Le plan reste la seule hauteur en service.
     pub niveaux: Niveaux,
@@ -902,6 +920,10 @@ impl TypeEnMain {
         let cadre_memo = match &gabarit {
             Gabarit::Mur(g) => g.cadre.clone(),
             Gabarit::Dalle(g) => g.bordure.clone(),
+            Gabarit::Ouverture(g) => g
+                .remplissage
+                .clone()
+                .or_else(|| Some(PORTE_PAR_DEFAUT.into())),
         }
         .unwrap_or_else(|| CADRE_PAR_DEFAUT.into());
         TypeEnMain {
@@ -950,11 +972,13 @@ impl TypeEnMain {
     }
 
     /// **Le cadre — ou la bordure — coché ou non.** Décoché, son bloc est
-    /// gardé de côté ; recoché, il revient.
+    /// gardé de côté ; recoché, il revient. Pour une ouverture, c'est son
+    /// BLOC : décochée, elle devient un passage.
     pub fn basculer_cadre(&mut self, avec: bool) {
         let cadre = match &mut self.gabarit {
             Gabarit::Mur(g) => &mut g.cadre,
             Gabarit::Dalle(g) => &mut g.bordure,
+            Gabarit::Ouverture(g) => &mut g.remplissage,
         };
         match (avec, cadre.take()) {
             (true, Some(b)) => *cadre = Some(b),
@@ -969,8 +993,89 @@ impl TypeEnMain {
     pub fn hauteur(&self) -> Option<u32> {
         match &self.gabarit {
             Gabarit::Mur(g) => Some(g.hauteur),
-            Gabarit::Dalle(_) => None,
+            Gabarit::Dalle(_) | Gabarit::Ouverture(_) => None,
         }
+    }
+}
+
+/// Le bloc qu'une ouverture rebouchée prend quand on n'en a jamais tapé.
+const PORTE_PAR_DEFAUT: &str = "minecraft:oak_door";
+
+/// **Comment la prochaine ouverture se pose** — ce que le clic droit et la
+/// fiche règlent, et que l'ouverture posée garde.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PoseOuverture {
+    /// Tournée vers l'autre côté du mur.
+    pub retourne: bool,
+    /// Charnière de l'autre côté.
+    pub miroir: bool,
+}
+
+/// **Ce que le pack dit des blocs**, relevé une fois à l'ouverture du pack.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Familles {
+    /// Les blocs qui se RELIENT à leurs voisins : leur état porte `north`,
+    /// `south`, `east` et `west`, et chacune connaît la valeur `true` — une
+    /// vitre, une grille, une clôture. Un mur de pierre se relie aussi, mais
+    /// en `low` / `tall` : écrire `true` lui donnerait un état qui n'existe
+    /// pas, donc il n'en est pas.
+    pub relies: std::collections::BTreeSet<String>,
+    /// Les PORTES : leur état porte `half` et `hinge`.
+    pub portes: std::collections::BTreeSet<String>,
+}
+
+/// Les connexions d'un bloc qui se relie.
+const CONNEXIONS: [&str; 4] = ["north", "south", "east", "west"];
+
+impl Familles {
+    /// **Les familles d'un pack**, depuis ce que chaque blockstate déclare.
+    pub fn depuis<'a, I>(blocs: I) -> Familles
+    where
+        I: IntoIterator<
+            Item = (
+                &'a str,
+                std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
+            ),
+        >,
+    {
+        let mut f = Familles::default();
+        for (nom, v) in blocs {
+            if CONNEXIONS
+                .iter()
+                .all(|c| v.get(*c).is_some_and(|vals| vals.contains("true")))
+            {
+                f.relies.insert(nom.to_string());
+            }
+            if v.contains_key("half") && v.contains_key("hinge") {
+                f.portes.insert(nom.to_string());
+            }
+        }
+        f
+    }
+
+    /// `None` : le pack n'a rien dit des connexions (aucun pack, ou aucun
+    /// bloc qui se relie dedans).
+    pub fn peut_se_relier(&self, cle: &str) -> Option<bool> {
+        (!self.relies.is_empty()).then(|| self.se_relie(cle))
+    }
+
+    /// Le nom d'un bloc TAPÉ, sans ses propriétés, sous la forme du pack :
+    /// « Glass_Pane » est `minecraft:glass_pane`. La règle est celle du moteur
+    /// (`cle_de_bloc`) — une seconde règle ici dirait « ne se relie pas » d'une
+    /// vitre que le moteur, lui, écrirait.
+    fn nom(cle: &str) -> String {
+        let c = tf_ops::catalogue::cle_de_bloc(cle).unwrap_or_else(|_| cle.to_string());
+        c.split('|').next().unwrap_or(&c).to_string()
+    }
+
+    pub fn se_relie(&self, cle: &str) -> bool {
+        self.relies.contains(&Familles::nom(cle))
+    }
+
+    /// `None` : le pack n'a rien dit (aucun pack, ou aucune porte dedans) —
+    /// on ne sait pas, et on ne prétend pas savoir.
+    pub fn est_une_porte(&self, cle: &str) -> Option<bool> {
+        (!self.portes.is_empty()).then(|| self.portes.contains(&Familles::nom(cle)))
     }
 }
 
@@ -1022,6 +1127,9 @@ impl Etat {
             elements: crate::moteur::Elements::default(),
             type_mur: TypeEnMain::modele(Categorie::Mur, 0),
             type_dalle: TypeEnMain::modele(Categorie::Dalle, 0),
+            type_ouverture: TypeEnMain::modele(Categorie::Ouverture, 0),
+            pose_ouverture: PoseOuverture::default(),
+            familles: Familles::default(),
             niveaux: Niveaux::default(),
             barre: Barre::default(),
             saisie: gestes::Saisie::default(),
@@ -2320,7 +2428,17 @@ impl Etat {
         match self.outil {
             Outil::Mur => Some(Categorie::Mur),
             Outil::Dalle => Some(Categorie::Dalle),
+            Outil::Ouverture => Some(Categorie::Ouverture),
             _ => None,
+        }
+    }
+
+    /// L'outil qui pose une catégorie — l'inverse du précédent.
+    pub fn outil_de(c: Categorie) -> Outil {
+        match c {
+            Categorie::Mur => Outil::Mur,
+            Categorie::Dalle => Outil::Dalle,
+            Categorie::Ouverture => Outil::Ouverture,
         }
     }
 
@@ -2328,6 +2446,7 @@ impl Etat {
         match c {
             Categorie::Mur => &self.type_mur,
             Categorie::Dalle => &self.type_dalle,
+            Categorie::Ouverture => &self.type_ouverture,
         }
     }
 
@@ -2335,6 +2454,7 @@ impl Etat {
         match c {
             Categorie::Mur => &mut self.type_mur,
             Categorie::Dalle => &mut self.type_dalle,
+            Categorie::Ouverture => &mut self.type_ouverture,
         }
     }
 
@@ -2350,7 +2470,11 @@ impl Etat {
         }
         self.elements = el;
         let doc = Arc::clone(&self.elements.doc);
-        for t in [&mut self.type_mur, &mut self.type_dalle] {
+        for t in [
+            &mut self.type_mur,
+            &mut self.type_dalle,
+            &mut self.type_ouverture,
+        ] {
             t.retrouver(&doc);
             let Some(id) = t.id else { continue };
             let Some(d) = doc.type_(id) else {
@@ -2484,10 +2608,7 @@ impl Etat {
         };
         let (id, c) = (e.type_id, e.implantation.categorie());
         self.choisir_type(id);
-        self.choisir_outil(match c {
-            Categorie::Mur => Outil::Mur,
-            Categorie::Dalle => Outil::Dalle,
-        });
+        self.choisir_outil(Etat::outil_de(c));
         self.message = format!("en main : le type « {} »", self.type_en_main(c).nom);
     }
 
@@ -2495,6 +2616,138 @@ impl Etat {
     pub fn demande_retirer_vise(&self) -> Option<Commande> {
         let id = self.element_vise()?.id;
         Some(Commande::Element(ActionElement::Supprimer { id }))
+    }
+
+    // ── les ouvertures ──────────────────────────────────────────────────────
+
+    /// **Où l'ouverture en main tomberait sous le curseur** : le MUR typé
+    /// visé — une porte déjà posée devant lui ne le cache pas —, le pan qui
+    /// passe sous le curseur et la position qui y centre l'ouverture, serrée
+    /// entre les jambages. Rend l'implantation et la boîte percée, ou ce qui
+    /// empêche : c'est ce que la vue dessine et ce que le clic enverra, donc
+    /// les deux ne peuvent pas se contredire.
+    pub fn ouverture_visee(&self) -> Result<(Implantation, tf_world::coords::BBox), String> {
+        let c = match (self.vise.case, self.vise.sur_le_plan) {
+            (Some(c), false) => c,
+            _ => return Err("viser un mur typé".into()),
+        };
+        let doc = &self.elements.doc;
+        let hote = doc
+            .mur_en(&DIMENSION_VUE, c)
+            .ok_or("ici, pas de mur typé — une ouverture se perce dans un mur tracé")?;
+        let Some(Gabarit::Mur(m)) = doc.type_(hote.type_id).map(|t| &t.gabarit) else {
+            return Err("le type de ce mur manque au document".into());
+        };
+        let t = self.type_en_main(Categorie::Ouverture);
+        let g = match t.gabarit.normaliser() {
+            Ok(Gabarit::Ouverture(g)) => g,
+            Ok(_) => return Err("le type en main n'est pas une ouverture".into()),
+            Err(e) => return Err(format!("type « {} » : {e}", t.nom.trim())),
+        };
+        let (segment, debut) =
+            elements::placer_ouverture(m, hote, &g, [c.x, c.z]).ok_or_else(|| {
+                format!(
+                "pas la place ici : il faut un pan DROIT d'au moins {} case(s) — {} de jambage à \
+                 chaque bout",
+                g.largeur + 2 * elements::jambage(m.epaisseur),
+                elements::jambage(m.epaisseur)
+            )
+            })?;
+        let implantation = Implantation::Ouverture {
+            hote: hote.id,
+            segment,
+            debut,
+            retourne: self.pose_ouverture.retourne,
+            miroir: self.pose_ouverture.miroir,
+        };
+        let boite = doc
+            .verifier_ouverture(&DIMENSION_VUE, &g, &implantation)
+            .map_err(|e| e.to_string())?;
+        Ok((implantation, boite))
+    }
+
+    /// **Le clic gauche de l'outil Ouverture** : l'ouverture en main, percée
+    /// là où la vue la montre. Refusée, elle le dit et rien ne part.
+    pub fn demande_ouverture(&mut self) -> Option<Commande> {
+        if let Some(m) = self.avertissement_ouverture() {
+            self.message = m;
+            return None;
+        }
+        let (implantation, _) = match self.ouverture_visee() {
+            Ok(x) => x,
+            Err(m) => {
+                self.message = m;
+                return None;
+            }
+        };
+        let (choix, _) = match self.choix_de_trace(Categorie::Ouverture) {
+            Ok(x) => x,
+            Err(m) => {
+                self.message = m;
+                return None;
+            }
+        };
+        let monde = self.hauteur_du_monde();
+        Some(Commande::Element(ActionElement::Tracer {
+            choix,
+            implantation,
+            monde,
+        }))
+    }
+
+    /// **Le clic droit de l'outil Ouverture** : la prochaine se tourne vers
+    /// l'autre côté du mur.
+    pub fn retourner_ouverture(&mut self) {
+        self.pose_ouverture.retourne = !self.pose_ouverture.retourne;
+        self.message = if self.pose_ouverture.retourne {
+            "l'ouverture se tourne vers l'autre côté du mur".into()
+        } else {
+            "l'ouverture se tourne de son côté habituel".into()
+        };
+    }
+
+    /// **Le bloc de l'ouverture en main vient de changer** : relier ou non
+    /// ses connexions, c'est le PACK qui le dit — une vitre, oui ; un bloc
+    /// de verre, non. Une porte n'a rien à en faire, et le normaliseur le
+    /// sait déjà (`relier` n'y survit pas) : pas de seconde règle ici.
+    pub fn bloc_d_ouverture_change(&mut self) {
+        let relie = match &self.type_ouverture.gabarit {
+            Gabarit::Ouverture(g) => g
+                .remplissage
+                .as_deref()
+                .is_some_and(|b| self.familles.se_relie(b)),
+            _ => return,
+        };
+        if let Gabarit::Ouverture(g) = &mut self.type_ouverture.gabarit {
+            g.relier = relie;
+        }
+    }
+
+    /// **Ce que le pack interdit à l'ouverture en main** — une porte dont le
+    /// bloc n'en est pas une, une vitre reliée dont le bloc ne se relie pas.
+    /// Les deux écriraient des propriétés que le bloc n'a pas : un état qui
+    /// n'existe pas, que le jeu lit à moitié et que la vue ne sait pas
+    /// dessiner. La fiche le dit, et le clic le refuse.
+    pub fn avertissement_ouverture(&self) -> Option<String> {
+        let Ok(Gabarit::Ouverture(g)) = self.type_ouverture.gabarit.normaliser() else {
+            return None;
+        };
+        let b = g.remplissage.as_deref()?;
+        let nom = tf_ops::catalogue::bloc_affiche(b);
+        if g.genre == elements::GenreOuverture::Porte
+            && self.familles.est_une_porte(b) == Some(false)
+        {
+            return Some(format!(
+                "« {nom} » n'est pas une porte d'après le pack — en prendre une, ou passer en \
+                 « Fenêtre » pour boucher l'ouverture avec ce bloc"
+            ));
+        }
+        if g.relier && self.familles.peut_se_relier(b) == Some(false) {
+            return Some(format!(
+                "« {nom} » ne se relie pas à ses voisins d'après le pack — décocher « relier »"
+            ));
+        }
+        None
     }
 
     /// Le type avec lequel le prochain tracé partira, et son gabarit — ou
@@ -2564,6 +2817,8 @@ impl Etat {
                 points,
                 haut: y - 1,
             },
+            // Une ouverture ne se trace pas : elle se perce d'un clic.
+            Categorie::Ouverture => return None,
         };
         let (choix, gabarit) = match self.choix_de_trace(c) {
             Ok(x) => x,
@@ -2592,7 +2847,7 @@ impl Etat {
             Ok(None) => {
                 self.message = match c {
                     Categorie::Mur => format!("le plan est au plafond du monde (y = {y})"),
-                    Categorie::Dalle => format!("le plan est au fond du monde (y = {y})"),
+                    _ => format!("le plan est au fond du monde (y = {y})"),
                 };
                 return None;
             }

@@ -42,6 +42,17 @@
 //! dernier, donc il gagne partout où il passe — c'est ce qu'on attend d'un
 //! mur qu'on vient de tracer.
 //!
+//! ## Les ouvertures : des éléments HÉBERGÉS
+//!
+//! Une porte ou une fenêtre n'a pas de tracé à elle : elle désigne un MUR
+//! (son hôte), un pan de ce mur et une position le long du pan. Elle perce
+//! le mur sur toute son épaisseur — de l'AIR, et dans la rangée médiane une
+//! porte en deux moitiés ou une vitre reliée —, et son rendu se calcule
+//! depuis celui de son mur : changer le type du mur (une épaisseur, une
+//! hauteur) la redessine avec lui, dans la même entrée de journal, et retirer
+//! le mur l'emporte. Posée APRÈS son mur, elle gagne sur lui dans le
+//! composite : c'est ce qui la rend visible sans rien soustraire au mur.
+//!
 //! ## Où vit le document
 //!
 //! Comme celui des composants : un fichier du MONDE ([`FICHIER`]) dans la
@@ -75,9 +86,16 @@ pub const FICHIER: &str = "elements";
 
 /// Magie du format. Un format se reconnaît à ses OCTETS.
 const MAGIE: &[u8; 4] = b"TFE1";
-/// La version écrite. Un document d'une version PLUS RÉCENTE est refusé : le
-/// réécrire le tronquerait de ce qu'on n'en comprend pas.
-const VERSION: u16 = 1;
+/// La version la plus récente qu'on lise. Un document d'une version PLUS
+/// RÉCENTE est refusé : le réécrire le tronquerait de ce qu'on n'en comprend
+/// pas.
+const VERSION: u16 = 2;
+/// La version d'un document qui porte des OUVERTURES. Un lecteur de la
+/// version 1 ne connaît pas la catégorie : il doit dire « version plus
+/// récente », pas « document abîmé » — et surtout ne pas réécrire le document
+/// sans elles. Un document sans ouverture s'écrit toujours en version 1 :
+/// rien ne force à monter de version ce qu'un lecteur d'avant comprend.
+const VERSION_OUVERTURES: u16 = 2;
 
 /// La plus grande hauteur d'un type de mur : toute celle d'un monde 1.18.
 /// Au-delà, le rendu serrerait de toute façon au plafond.
@@ -85,6 +103,10 @@ pub const HAUTEUR_MAX: u32 = 384;
 /// Le plus grand entraxe de poteaux. Au-delà, un poteau intermédiaire ne
 /// tombe sur aucun mur raisonnable.
 pub const ENTRAXE_MAX: u32 = 1024;
+/// La plus grande largeur d'une ouverture : une baie de quatre chunks.
+pub const LARGEUR_MAX: u32 = 64;
+/// Les battants d'une porte : un, ou deux qui s'ouvrent depuis le milieu.
+pub const BATTANTS_MAX: u32 = 2;
 /// Les points d'un tracé, au plus. Une polyligne cliquée en a une poignée ;
 /// un document forgé en annoncerait des milliards, et `vec![]` n'échoue pas
 /// gentiment.
@@ -101,15 +123,27 @@ const AIR: &str = "minecraft:air";
 pub enum Categorie {
     Mur,
     Dalle,
+    /// Une porte ou une fenêtre, hébergée par un mur.
+    Ouverture,
 }
 
 impl Categorie {
-    pub const TOUTES: [Categorie; 2] = [Categorie::Mur, Categorie::Dalle];
+    pub const TOUTES: [Categorie; 3] = [Categorie::Mur, Categorie::Dalle, Categorie::Ouverture];
 
     pub const fn nom(self) -> &'static str {
         match self {
             Categorie::Mur => "mur",
             Categorie::Dalle => "dalle",
+            Categorie::Ouverture => "ouverture",
+        }
+    }
+
+    /// « un » mur, « une » dalle : une phrase qui accorde mal se lit comme une
+    /// phrase écrite par une machine.
+    pub const fn article(self) -> &'static str {
+        match self {
+            Categorie::Mur => "un",
+            Categorie::Dalle | Categorie::Ouverture => "une",
         }
     }
 
@@ -119,6 +153,7 @@ impl Categorie {
         match self {
             Categorie::Mur => 1,
             Categorie::Dalle => 2,
+            Categorie::Ouverture => 3,
         }
     }
 
@@ -126,6 +161,7 @@ impl Categorie {
         match c {
             1 => Some(Categorie::Mur),
             2 => Some(Categorie::Dalle),
+            3 => Some(Categorie::Ouverture),
             _ => None,
         }
     }
@@ -137,6 +173,7 @@ impl Categorie {
 pub enum Gabarit {
     Mur(GabaritMur),
     Dalle(GabaritDalle),
+    Ouverture(GabaritOuverture),
 }
 
 /// Un type de MUR.
@@ -165,11 +202,72 @@ pub struct GabaritDalle {
     pub epaisseur: u32,
 }
 
+/// Ce qui bouche une ouverture — et donc comment son bloc s'écrit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum GenreOuverture {
+    /// Une PORTE : son bloc s'écrit en deux moitiés (`half`), tournées vers
+    /// l'un des côtés du mur (`facing`), un battant par case de large — deux
+    /// battants s'ouvrent depuis le milieu (`hinge`).
+    Porte,
+    /// Une FENÊTRE : son bloc remplit l'ouverture dans la rangée médiane du
+    /// mur ; reliée, une vitre porte ses connexions le long du mur.
+    Fenetre,
+}
+
+impl GenreOuverture {
+    pub const TOUS: [GenreOuverture; 2] = [GenreOuverture::Porte, GenreOuverture::Fenetre];
+
+    pub const fn nom(self) -> &'static str {
+        match self {
+            GenreOuverture::Porte => "porte",
+            GenreOuverture::Fenetre => "fenêtre",
+        }
+    }
+
+    /// Écrit À LA MAIN, comme celui des catégories.
+    const fn code(self) -> u8 {
+        match self {
+            GenreOuverture::Porte => 1,
+            GenreOuverture::Fenetre => 2,
+        }
+    }
+
+    fn depuis_code(c: u8) -> Option<GenreOuverture> {
+        match c {
+            1 => Some(GenreOuverture::Porte),
+            2 => Some(GenreOuverture::Fenetre),
+            _ => None,
+        }
+    }
+}
+
+/// Un type d'OUVERTURE : une porte ou une fenêtre, et ses dimensions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GabaritOuverture {
+    pub genre: GenreOuverture,
+    /// Ce qui bouche l'ouverture — la porte, la vitre — ou rien : une baie,
+    /// un passage, une meurtrière.
+    pub remplissage: Option<String>,
+    /// La vitre porte-t-elle ses connexions (`east`/`west` le long d'un mur
+    /// nord-sud… ) ? Posée hors du jeu, une vitre ne se relie à rien tant
+    /// qu'aucun voisin ne change : elle resterait un poteau. C'est la COQUE
+    /// qui le décide, d'après ce que le PACK déclare du bloc — jamais d'après
+    /// son nom. Toujours faux pour une porte ou une baie.
+    pub relier: bool,
+    /// Le long du mur, en blocs.
+    pub largeur: u32,
+    pub hauteur: u32,
+    /// La hauteur du bas de l'ouverture au-dessus du pied du mur : 0 pour une
+    /// porte, souvent 1 pour une fenêtre.
+    pub allege: u32,
+}
+
 impl Gabarit {
     pub fn categorie(&self) -> Categorie {
         match self {
             Gabarit::Mur(_) => Categorie::Mur,
             Gabarit::Dalle(_) => Categorie::Dalle,
+            Gabarit::Ouverture(_) => Categorie::Ouverture,
         }
     }
 
@@ -206,6 +304,37 @@ impl Gabarit {
                     .transpose()?,
                 epaisseur: borne("épaisseur", d.epaisseur, 1, EPAISSEUR_MAX)?,
             }),
+            Gabarit::Ouverture(o) => {
+                let remplissage = o
+                    .remplissage
+                    .as_deref()
+                    .map(|b| bloc("remplissage", b))
+                    .transpose()?;
+                let porte = o.genre == GenreOuverture::Porte;
+                let largeur = if porte && o.largeur > BATTANTS_MAX {
+                    return Err(format!(
+                        "largeur : {} — une porte a un battant ou deux ({BATTANTS_MAX} au plus) ; \
+                         au-delà, c'est une baie",
+                        o.largeur
+                    ));
+                } else {
+                    borne("largeur", o.largeur, 1, LARGEUR_MAX)?
+                };
+                // Une porte tient sur DEUX cases : sur une seule, sa moitié
+                // haute manquerait et le jeu la casserait au premier voisin
+                // qui change.
+                let h_min = if porte && remplissage.is_some() { 2 } else { 1 };
+                let hauteur = borne("hauteur", o.hauteur, h_min, HAUTEUR_MAX)?;
+                let allege = borne("allège", o.allege, 0, HAUTEUR_MAX - 1)?;
+                Gabarit::Ouverture(GabaritOuverture {
+                    genre: o.genre,
+                    relier: o.relier && !porte && remplissage.is_some(),
+                    remplissage,
+                    largeur,
+                    hauteur,
+                    allege,
+                })
+            }
         })
     }
 }
@@ -231,6 +360,17 @@ pub fn modeles(c: Categorie) -> Vec<(&'static str, Gabarit)> {
             epaisseur,
         })
     };
+    let ouverture = |genre, remplissage: Option<&str>, largeur, hauteur, allege| {
+        Gabarit::Ouverture(GabaritOuverture {
+            genre,
+            remplissage: remplissage.map(Into::into),
+            relier: genre == GenreOuverture::Fenetre && remplissage.is_some(),
+            largeur,
+            hauteur,
+            allege,
+        })
+    };
+    use GenreOuverture::{Fenetre, Porte};
     match c {
         Categorie::Mur => vec![
             (
@@ -259,6 +399,26 @@ pub fn modeles(c: Categorie) -> Vec<(&'static str, Gabarit)> {
                 dalle("minecraft:oak_planks", Some("minecraft:oak_log"), 1),
             ),
         ],
+        // Toutes tiennent dans le mur le plus bas des modèles (quatre blocs).
+        Categorie::Ouverture => vec![
+            (
+                "Porte de chêne",
+                ouverture(Porte, Some("minecraft:oak_door"), 1, 2, 0),
+            ),
+            (
+                "Porte double",
+                ouverture(Porte, Some("minecraft:spruce_door"), 2, 2, 0),
+            ),
+            (
+                "Fenêtre",
+                ouverture(Fenetre, Some("minecraft:glass_pane"), 1, 2, 1),
+            ),
+            (
+                "Grande fenêtre",
+                ouverture(Fenetre, Some("minecraft:glass_pane"), 3, 2, 1),
+            ),
+            ("Passage", ouverture(Porte, None, 2, 3, 0)),
+        ],
     }
 }
 
@@ -285,6 +445,18 @@ pub enum Implantation {
     },
     /// `haut` est la case du DESSUS ; l'épaisseur du type descend.
     Dalle { points: Vec<[i32; 2]>, haut: i32 },
+    /// Hébergée par le mur n° `hote` : dans son pan n° `segment` (le rang
+    /// des segments de son tracé, `trace::segments`), à partir de la case
+    /// d'axe n° `debut` comptée depuis le premier point du pan. `retourne`
+    /// tourne la porte vers l'autre côté du mur ; `miroir` met sa charnière
+    /// de l'autre côté.
+    Ouverture {
+        hote: u64,
+        segment: u32,
+        debut: u32,
+        retourne: bool,
+        miroir: bool,
+    },
 }
 
 impl Implantation {
@@ -292,16 +464,32 @@ impl Implantation {
         match self {
             Implantation::Mur { .. } => Categorie::Mur,
             Implantation::Dalle { .. } => Categorie::Dalle,
+            Implantation::Ouverture { .. } => Categorie::Ouverture,
         }
     }
 
+    /// Les points cliqués — aucun pour une ouverture, qui tient sa place de
+    /// son mur.
     pub fn points(&self) -> &[[i32; 2]] {
         match self {
             Implantation::Mur { points, .. } | Implantation::Dalle { points, .. } => points,
+            Implantation::Ouverture { .. } => &[],
+        }
+    }
+
+    /// Le mur qui héberge, pour une ouverture.
+    pub fn hote(&self) -> Option<u64> {
+        match self {
+            Implantation::Ouverture { hote, .. } => Some(*hote),
+            _ => None,
         }
     }
 
     fn valider(&self) -> Result<(), String> {
+        if let Implantation::Ouverture { .. } = self {
+            // Sa place se vérifie contre son mur (`verifier_pose`).
+            return Ok(());
+        }
         let n = self.points().len();
         if n == 0 {
             return Err("aucun point".into());
@@ -429,11 +617,20 @@ pub fn rendre(t: &TypeElement, e: &Element) -> Result<Rendu, ErreurElement> {
         (Gabarit::Dalle(g), Implantation::Dalle { points, haut }) => {
             rendre_dalle(g, points, *haut, e.monde).map_err(ErreurElement::Refus)
         }
+        (Gabarit::Ouverture(_), Implantation::Ouverture { .. }) => Err(sans_hote()),
         _ => Err(ErreurElement::Categorie {
             type_: t.gabarit.categorie(),
             element: e.implantation.categorie(),
         }),
     }
+}
+
+/// Une ouverture se calcule avec son mur : [`Document::rendu`],
+/// [`Document::emprise`], [`Document::contient`].
+fn sans_hote() -> ErreurElement {
+    ErreurElement::Ouverture(
+        "une ouverture se calcule avec son mur — passer par le document".into(),
+    )
 }
 
 /// **Toutes les cases d'une instance, en rangées** — sans les construire :
@@ -463,6 +660,7 @@ fn trace_de(t: &TypeElement, e: &Element) -> Result<Option<trace::Trace>, Erreur
             let ep = (hi as i64 - lo as i64 + 1) as u32;
             trace::dalle(points, hi, ep)
         }
+        (Gabarit::Ouverture(_), Implantation::Ouverture { .. }) => return Err(sans_hote()),
         _ => {
             return Err(ErreurElement::Categorie {
                 type_: t.gabarit.categorie(),
@@ -541,6 +739,381 @@ fn rendre_dalle(
     }
     r.pousser(&g.remplissage, tout);
     Ok(r)
+}
+
+// ── les ouvertures ──────────────────────────────────────────────────────────
+
+/// **Où une ouverture tombe dans son mur** : le pan droit qui la porte, la
+/// boîte qu'elle perce, et de quoi y placer ses blocs. Pur : le mur, son
+/// type, le gabarit de l'ouverture — rien qui lise le monde.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Baie {
+    /// Toutes les cases percées : l'épaisseur entière du mur, la largeur de
+    /// l'ouverture le long du pan, sa hauteur — serrées aux JAMBAGES du pan,
+    /// au mur et au monde.
+    pub boite: BBox,
+    /// Le pan court le long de X ; sinon le long de Z.
+    pub le_long_de_x: bool,
+    /// Le sens du pan sur son axe, de son premier point vers le second : +1
+    /// ou −1.
+    pub sens: i32,
+    /// La coordonnée, le long de l'axe du pan, de son PREMIER point.
+    origine: i32,
+    /// Les rangs d'axe qu'une ouverture peut occuper, bornes comprises : le
+    /// pan moins un jambage à chaque bout.
+    utiles: (i64, i64),
+    /// La coordonnée de l'axe du mur sur l'axe normal : la rangée MÉDIANE,
+    /// celle où vont la porte et la vitre.
+    pub mediane: i32,
+    /// La première case de l'ouverture le long du pan, comptée depuis son
+    /// premier point.
+    debut: u32,
+    /// Le bas de l'ouverture tel que le gabarit le veut, AVANT d'être serré :
+    /// une porte n'est posée que si ses deux moitiés tiennent depuis là.
+    pub bas: i32,
+}
+
+impl Baie {
+    /// La position monde d'une case d'axe de rang `k` (depuis le premier point
+    /// du pan), à la hauteur `y` et sur la rangée médiane.
+    fn case(&self, k: u32, y: i32) -> BlockPos {
+        let u = (self.origine as i64 + self.sens as i64 * k as i64) as i32;
+        if self.le_long_de_x {
+            BlockPos::new(u, y, self.mediane)
+        } else {
+            BlockPos::new(self.mediane, y, u)
+        }
+    }
+
+    /// Les rangs d'axe de l'ouverture que le pan porte encore — hors des
+    /// jambages.
+    fn rangs(&self, largeur: u32) -> impl Iterator<Item = (u32, u32)> + '_ {
+        (0..largeur)
+            .map(move |i| (i, self.debut + i))
+            .filter(move |&(_, k)| (self.utiles.0..=self.utiles.1).contains(&(k as i64)))
+    }
+}
+
+/// Le jambage d'un pan : les cases de chaque bout qu'une ouverture laisse au
+/// mur. Le carré d'un mur qui vient en coin déborde d'une demi-épaisseur
+/// (`etalement`) : une ouverture qui y mordrait percerait le mur d'à côté.
+pub fn jambage(epaisseur: u32) -> u32 {
+    etalement(epaisseur).1 as u32 + 1
+}
+
+/// **La baie d'une ouverture**, dans le mur `hote` de type `mur`.
+///
+/// `strict` : la POSE — refuse, en le disant, ce qui ne tiendrait pas : un
+/// pan en biais, une ouverture qui mord sur un jambage ou dépasse le haut du
+/// mur. Sinon le rendu d'une ouverture DÉJÀ posée, qui se serre à ce que le
+/// mur offre aujourd'hui : son type a pu changer depuis, et un mur qu'on
+/// abaisse ne doit pas devenir impossible à redessiner. Serrée, elle ne mord
+/// JAMAIS sur un jambage : une fenêtre élargie après coup percerait sinon le
+/// coin, donc le mur d'à côté. `Ok(None)` : rien à percer — hors du monde, ou
+/// plus rien entre les jambages.
+pub fn baie(
+    mur: &GabaritMur,
+    hote: &Element,
+    g: &GabaritOuverture,
+    segment: u32,
+    debut: u32,
+    strict: bool,
+) -> Result<Option<Baie>, String> {
+    let Implantation::Mur {
+        points,
+        ferme,
+        base,
+    } = &hote.implantation
+    else {
+        return Err(format!("l'élément n° {} n'est pas un mur", hote.id));
+    };
+    let segs = trace::segments(points, *ferme);
+    let Some(&(a, b)) = segs.get(segment as usize) else {
+        return Err(format!(
+            "le mur n° {} n'a pas de pan n° {} ({} pan(s))",
+            hote.id,
+            segment,
+            segs.len()
+        ));
+    };
+    if a == b {
+        return Err("un poteau n'a pas de pan où percer".into());
+    }
+    let le_long_de_x = a[1] == b[1];
+    if !le_long_de_x && a[0] != b[0] {
+        return Err(
+            "pan en biais : une ouverture se perce dans un pan droit, le long de X ou de Z".into(),
+        );
+    }
+    let (ua, ub, mediane) = if le_long_de_x {
+        (a[0], b[0], a[1])
+    } else {
+        (a[1], b[1], a[0])
+    };
+    let sens = if ub > ua { 1 } else { -1 };
+    let longueur = (ub as i64 - ua as i64).abs() + 1;
+    let (debut_i, largeur) = (debut as i64, g.largeur as i64);
+    let m = jambage(mur.epaisseur) as i64;
+    if strict {
+        if debut_i < m || debut_i + largeur > longueur - m {
+            let reste = (longueur - 2 * m).max(0);
+            return Err(format!(
+                "l'ouverture ne tient pas à cet endroit : le pan a {longueur} case(s), dont {m} \
+                 de jambage à chaque bout — il en reste {reste} pour une ouverture de {largeur}"
+            ));
+        }
+        if g.allege as u64 + g.hauteur as u64 > mur.hauteur as u64 {
+            return Err(format!(
+                "l'ouverture monte à {} bloc(s) au-dessus du pied du mur, le mur n'en a que {}",
+                g.allege as u64 + g.hauteur as u64,
+                mur.hauteur
+            ));
+        }
+    }
+    let utiles = (m, longueur - m - 1);
+    let (premier, fin) = (debut_i.max(utiles.0), (debut_i + largeur - 1).min(utiles.1));
+    if premier > fin {
+        return Ok(None);
+    }
+    let Some((lo, hi)) = etage_mur(*base, mur.hauteur, hote.monde) else {
+        return Ok(None);
+    };
+    let bas = *base as i64 + g.allege as i64;
+    let haut = bas + g.hauteur as i64 - 1;
+    let (y0, y1) = (bas.max(lo as i64), haut.min(hi as i64));
+    if y0 > y1 {
+        return Ok(None);
+    }
+    let (e0, e1) = etalement(mur.epaisseur);
+    let c = |v: i64| v.clamp(i32::MIN as i64, i32::MAX as i64) as i32;
+    let (u0, u1) = (
+        ua as i64 + sens as i64 * premier,
+        ua as i64 + sens as i64 * fin,
+    );
+    let (umin, umax) = (c(u0.min(u1)), c(u0.max(u1)));
+    let (nmin, nmax) = (c(mediane as i64 + e0 as i64), c(mediane as i64 + e1 as i64));
+    let (y0, y1) = (y0 as i32, y1 as i32);
+    let boite = if le_long_de_x {
+        BBox::new(BlockPos::new(umin, y0, nmin), BlockPos::new(umax, y1, nmax))
+    } else {
+        BBox::new(BlockPos::new(nmin, y0, umin), BlockPos::new(nmax, y1, umax))
+    };
+    Ok(Some(Baie {
+        boite,
+        le_long_de_x,
+        sens,
+        origine: ua,
+        utiles,
+        mediane,
+        debut,
+        bas: c(bas),
+    }))
+}
+
+/// Les quatre directions du sol, dans l'ordre des aiguilles d'une montre vues
+/// d'en haut — celui du jeu (`Direction::getClockWise`).
+const HORAIRE: [&str; 4] = ["north", "east", "south", "west"];
+
+fn tourner(d: &str, quarts: usize) -> &'static str {
+    let i = HORAIRE.iter().position(|x| *x == d).unwrap_or(0);
+    HORAIRE[(i + quarts) % 4]
+}
+
+/// **La clé d'un bloc dont on IMPOSE des propriétés.** Celles du remplissage
+/// restent, celles qu'on impose les remplacent ou s'y ajoutent, et `defauts`
+/// ne s'ajoutent que si le remplissage ne les dit pas. Une porte posée par le
+/// jeu porte ses CINQ propriétés : l'écrire pareil, c'est ne pas dédoubler la
+/// palette d'un monde où le jeu en a déjà posé.
+fn avec_proprietes(cle: &str, imposees: &[(&str, &str)], defauts: &[(&str, &str)]) -> String {
+    let (nom, props) = cle.split_once('|').unwrap_or((cle, ""));
+    let mut paires: Vec<(String, String)> = props
+        .split(',')
+        .filter_map(|kv| kv.split_once('='))
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+    for (k, v) in imposees {
+        match paires.iter_mut().find(|(x, _)| x == k) {
+            Some(p) => p.1 = (*v).to_string(),
+            None => paires.push(((*k).to_string(), (*v).to_string())),
+        }
+    }
+    for (k, v) in defauts {
+        if !paires.iter().any(|(x, _)| x == k) {
+            paires.push(((*k).to_string(), (*v).to_string()));
+        }
+    }
+    tf_anvil::state_key(nom, &mut paires)
+}
+
+/// **Le `facing` d'une porte dans un pan** : perpendiculaire au mur — une
+/// porte tournée le long du mur aurait son battant en travers —, à main
+/// droite du sens du pan, ou à main gauche si elle est `retournee`.
+pub fn facing_de_porte(b: &Baie, retournee: bool) -> &'static str {
+    let sens = match (b.le_long_de_x, b.sens > 0) {
+        (true, true) => "east",
+        (true, false) => "west",
+        (false, true) => "south",
+        (false, false) => "north",
+    };
+    tourner(sens, if retournee { 3 } else { 1 })
+}
+
+/// **La charnière du battant n° `i`** d'une porte de `largeur` battants.
+///
+/// La règle du jeu à la pose (`DoorBlock::getHinge`) : le battant qui a une
+/// porte du côté ANTIHORAIRE de son `facing` prend `right`, celui qui en a une
+/// du côté horaire prend `left` — les deux charnières aux bords, et la porte
+/// double s'ouvre par le milieu. Le côté antihoraire du `facing` est le sens
+/// du pan, ou son contraire si la porte est retournée. Une porte seule prend
+/// `left` ; `miroir` inverse tout.
+fn charniere(i: u32, largeur: u32, retournee: bool, miroir: bool) -> &'static str {
+    let gauche = if largeur < 2 {
+        true
+    } else {
+        // Le battant le plus loin dans le sens du pan est du côté antihoraire
+        // du `facing` — sauf porte retournée.
+        (i + 1 == largeur) != retournee
+    };
+    if gauche != miroir {
+        "left"
+    } else {
+        "right"
+    }
+}
+
+/// **Le rendu d'une ouverture** : de l'AIR dans toute la baie, et, dans la
+/// rangée médiane, la porte (deux moitiés par battant) ou la vitre — reliée
+/// le long du mur si le type le dit. Les couches sont disjointes, les blocs
+/// d'abord, l'air ensuite.
+pub fn rendre_ouverture(
+    g: &GabaritOuverture,
+    implantation: &Implantation,
+    mur: &GabaritMur,
+    hote: &Element,
+) -> Result<Rendu, ErreurElement> {
+    let Implantation::Ouverture {
+        segment,
+        debut,
+        retourne,
+        miroir,
+        ..
+    } = implantation
+    else {
+        return Err(ErreurElement::Categorie {
+            type_: Categorie::Ouverture,
+            element: implantation.categorie(),
+        });
+    };
+    let mut r = Rendu::default();
+    let Some(b) = baie(mur, hote, g, *segment, *debut, false).map_err(ErreurElement::Ouverture)?
+    else {
+        return Ok(r);
+    };
+    let mut air = Ensemble::depuis_boite(&b.boite);
+    let mut blocs: BTreeMap<String, Ensemble> = BTreeMap::new();
+    if let Some(bloc) = &g.remplissage {
+        match g.genre {
+            GenreOuverture::Porte => {
+                let (bas, haut) = (b.bas, b.bas as i64 + 1);
+                // Les deux moitiés, ou rien : une moitié seule se casse au
+                // premier voisin qui change.
+                if bas >= b.boite.min.y && haut <= b.boite.max.y as i64 {
+                    let facing = facing_de_porte(&b, *retourne);
+                    for (i, k) in b.rangs(g.largeur) {
+                        let hinge = charniere(i, g.largeur, *retourne, *miroir);
+                        for (y, half) in [(bas, "lower"), (bas + 1, "upper")] {
+                            let cle = avec_proprietes(
+                                bloc,
+                                &[("facing", facing), ("half", half), ("hinge", hinge)],
+                                &[("open", "false"), ("powered", "false")],
+                            );
+                            blocs.entry(cle).or_default().inserer(b.case(k, y));
+                        }
+                    }
+                }
+            }
+            GenreOuverture::Fenetre => {
+                let cle = if g.relier {
+                    let (le_long, en_travers) = if b.le_long_de_x {
+                        ("true", "false")
+                    } else {
+                        ("false", "true")
+                    };
+                    avec_proprietes(
+                        bloc,
+                        &[
+                            ("east", le_long),
+                            ("west", le_long),
+                            ("north", en_travers),
+                            ("south", en_travers),
+                        ],
+                        &[("waterlogged", "false")],
+                    )
+                } else {
+                    bloc.clone()
+                };
+                let vitre = blocs.entry(cle).or_default();
+                for (_, k) in b.rangs(g.largeur) {
+                    for y in b.boite.min.y..=b.boite.max.y {
+                        vitre.inserer(b.case(k, y));
+                    }
+                }
+            }
+        }
+    }
+    for (cle, cases) in blocs {
+        air.retrancher(&cases);
+        r.pousser(&cle, cases);
+    }
+    r.pousser(AIR, air);
+    Ok(r)
+}
+
+/// **Où poser une ouverture sous le curseur** : le pan droit du mur `hote`
+/// qui passe par la colonne `p` (x, z) — le plus proche de son axe si deux y
+/// passent, en coin —, et le début qui CENTRE l'ouverture sur `p`, serré
+/// entre les jambages. `None` : aucun pan droit n'y passe, ou l'ouverture n'y
+/// tient nulle part.
+pub fn placer_ouverture(
+    mur: &GabaritMur,
+    hote: &Element,
+    g: &GabaritOuverture,
+    p: [i32; 2],
+) -> Option<(u32, u32)> {
+    let Implantation::Mur { points, ferme, .. } = &hote.implantation else {
+        return None;
+    };
+    let (e0, e1) = etalement(mur.epaisseur);
+    let m = jambage(mur.epaisseur) as i64;
+    let mut meilleur: Option<(i64, u32, u32)> = None;
+    for (i, &(a, b)) in trace::segments(points, *ferme).iter().enumerate() {
+        if a == b || (a[0] != b[0] && a[1] != b[1]) {
+            continue;
+        }
+        let le_long_de_x = a[1] == b[1];
+        let (ua, ub, n, pu, pn) = if le_long_de_x {
+            (a[0], b[0], a[1], p[0], p[1])
+        } else {
+            (a[1], b[1], a[0], p[1], p[0])
+        };
+        let ecart = pn as i64 - n as i64;
+        if ecart < e0 as i64 || ecart > e1 as i64 || pu < ua.min(ub) || pu > ua.max(ub) {
+            continue;
+        }
+        let longueur = (ub as i64 - ua as i64).abs() + 1;
+        let largeur = g.largeur as i64;
+        let (lo, hi) = (m, longueur - m - largeur);
+        if hi < lo {
+            continue;
+        }
+        let k = (pu as i64 - ua as i64).abs();
+        let debut = (k - (largeur - 1) / 2).clamp(lo, hi);
+        let note = ecart.abs();
+        if meilleur.is_none_or(|(n0, _, _)| note < n0) {
+            meilleur = Some((note, i as u32, debut as u32));
+        }
+    }
+    meilleur.map(|(_, s, d)| (s, d))
 }
 
 // ── le composite ────────────────────────────────────────────────────────────
@@ -742,7 +1315,125 @@ impl Document {
         self.elements
             .iter()
             .rev()
-            .find(|e| &e.dim == dim && self.type_(e.type_id).is_some_and(|t| contient(t, e, p)))
+            .find(|e| &e.dim == dim && self.contient(e, p))
+    }
+
+    /// **Le dernier MUR posé qui couvre cette case** — ce qu'une ouverture
+    /// vise : une porte déjà posée devant lui ne le cache pas.
+    pub fn mur_en(&self, dim: &Dimension, p: BlockPos) -> Option<&Element> {
+        self.elements.iter().rev().find(|e| {
+            &e.dim == dim
+                && matches!(e.implantation, Implantation::Mur { .. })
+                && self.contient(e, p)
+        })
+    }
+
+    /// Les ouvertures que ce mur porte, dans l'ordre du composite.
+    pub fn ouvertures_de(&self, hote: u64) -> impl Iterator<Item = &Element> {
+        self.elements
+            .iter()
+            .filter(move |e| e.implantation.hote() == Some(hote))
+    }
+
+    /// Le mur d'une ouverture, et son gabarit.
+    fn hote_de(&self, hote: u64) -> Result<(&Element, &GabaritMur), ErreurElement> {
+        let h = self
+            .element(hote)
+            .ok_or_else(|| ErreurElement::Ouverture(format!("aucun mur n° {hote}")))?;
+        match self.type_(h.type_id).map(|t| &t.gabarit) {
+            Some(Gabarit::Mur(m)) => Ok((h, m)),
+            Some(_) => Err(ErreurElement::Ouverture(format!(
+                "l'élément n° {hote} n'est pas un mur"
+            ))),
+            None => Err(ErreurElement::TypeInconnu(h.type_id)),
+        }
+    }
+
+    /// La baie d'une ouverture du document (ou qu'on s'apprête à y poser),
+    /// serrée à son mur — `strict` : refusée si elle n'y tient pas.
+    fn baie_de(
+        &self,
+        g: &GabaritOuverture,
+        implantation: &Implantation,
+        strict: bool,
+    ) -> Result<Option<Baie>, ErreurElement> {
+        let Implantation::Ouverture {
+            hote,
+            segment,
+            debut,
+            ..
+        } = implantation
+        else {
+            return Ok(None);
+        };
+        let (h, m) = self.hote_de(*hote)?;
+        baie(m, h, g, *segment, *debut, strict).map_err(ErreurElement::Ouverture)
+    }
+
+    /// **Le rendu d'un élément** — celui d'une ouverture se calcule depuis son
+    /// mur, tel que le document le porte.
+    pub fn rendu(&self, e: &Element) -> Result<Rendu, ErreurElement> {
+        let t = self
+            .type_(e.type_id)
+            .ok_or(ErreurElement::TypeInconnu(e.type_id))?;
+        match (&t.gabarit, &e.implantation) {
+            (Gabarit::Ouverture(g), Implantation::Ouverture { hote, .. }) => {
+                let (h, m) = self.hote_de(*hote)?;
+                rendre_ouverture(g, &e.implantation, m, h)
+            }
+            _ => rendre(t, e),
+        }
+    }
+
+    /// **Une boîte qui contient tout ce que l'élément dessine**, sans le
+    /// rendre ([`Element::emprise`]) — ouvertures comprises.
+    pub fn emprise(&self, e: &Element) -> Option<BBox> {
+        let t = self.type_(e.type_id)?;
+        match &t.gabarit {
+            Gabarit::Ouverture(g) => Some(self.baie_de(g, &e.implantation, false).ok()??.boite),
+            _ => e.emprise(t),
+        }
+    }
+
+    /// **L'élément couvre-t-il cette case ?** Une ouverture couvre toute sa
+    /// baie : l'air qu'elle perce est à elle autant que sa porte.
+    pub fn contient(&self, e: &Element, p: BlockPos) -> bool {
+        match self.type_(e.type_id) {
+            Some(TypeElement {
+                gabarit: Gabarit::Ouverture(_),
+                ..
+            }) => self.emprise(e).is_some_and(|b| b.contains(p)),
+            Some(t) => contient(t, e, p),
+            None => false,
+        }
+    }
+
+    /// **Vérifie la pose d'une ouverture** avant de l'envoyer : son mur
+    /// existe, est dans cette dimension, et elle y tient — pan droit,
+    /// jambages, hauteur. Rend la boîte qu'elle percera : ce que la coque
+    /// dessine sous le curseur, et ce que [`tracer`] refuserait sinon.
+    pub fn verifier_ouverture(
+        &self,
+        dim: &Dimension,
+        g: &GabaritOuverture,
+        implantation: &Implantation,
+    ) -> Result<BBox, ErreurElement> {
+        let Implantation::Ouverture { hote, .. } = implantation else {
+            return Err(ErreurElement::Categorie {
+                type_: Categorie::Ouverture,
+                element: implantation.categorie(),
+            });
+        };
+        let (h, _) = self.hote_de(*hote)?;
+        if &h.dim != dim {
+            return Err(ErreurElement::Ouverture(format!(
+                "le mur n° {hote} est dans une autre dimension"
+            )));
+        }
+        match self.baie_de(g, implantation, true)? {
+            Some(b) => Ok(b.boite),
+            None => Err(ErreurElement::Vide),
+        }
     }
 
     /// **Le type qu'un [`Choix::Nouveau`] désigne déjà** : même nom, même
@@ -798,7 +1489,11 @@ impl Document {
     /// **Un extrait** : des types et des éléments, avec un compteur juste
     /// au-delà de leurs identifiants — ce qu'une entrée de journal porte pour
     /// être rejouable, au format du document.
-    fn extrait(types: Vec<TypeElement>, elements: Vec<Element>) -> Document {
+    fn extrait(mut types: Vec<TypeElement>, mut elements: Vec<Element>) -> Document {
+        types.sort_by_key(|t| t.id);
+        types.dedup_by_key(|t| t.id);
+        elements.sort_by_key(|e| e.id);
+        elements.dedup_by_key(|e| e.id);
         let max = types
             .iter()
             .map(|t| t.id)
@@ -827,8 +1522,21 @@ impl Document {
                 None => c.u8(0),
             };
         };
+        let avec_ouvertures = self
+            .types
+            .iter()
+            .any(|t| t.gabarit.categorie() == Categorie::Ouverture)
+            || self
+                .elements
+                .iter()
+                .any(|e| e.implantation.categorie() == Categorie::Ouverture);
+        let version = if avec_ouvertures {
+            VERSION_OUVERTURES
+        } else {
+            1
+        };
         let mut w = W(Vec::new());
-        w.octets(MAGIE).u16(VERSION).u64(self.prochain);
+        w.octets(MAGIE).u16(version).u64(self.prochain);
         w.u32(self.types.len() as u32);
         for t in &self.types {
             let mut c = W(Vec::new());
@@ -843,6 +1551,14 @@ impl Document {
                     c.texte(&d.remplissage);
                     opt(&mut c, &d.bordure);
                     c.u32(d.epaisseur);
+                }
+                Gabarit::Ouverture(o) => {
+                    c.u8(o.genre.code());
+                    opt(&mut c, &o.remplissage);
+                    c.u8(o.relier as u8)
+                        .u32(o.largeur)
+                        .u32(o.hauteur)
+                        .u32(o.allege);
                 }
             }
             w.blob(&c.0);
@@ -868,6 +1584,19 @@ impl Document {
                 Implantation::Dalle { points, haut } => {
                     c.i32(*haut);
                     ecrire_points(&mut c, points);
+                }
+                Implantation::Ouverture {
+                    hote,
+                    segment,
+                    debut,
+                    retourne,
+                    miroir,
+                } => {
+                    c.u64(*hote)
+                        .u32(*segment)
+                        .u32(*debut)
+                        .u8(*retourne as u8)
+                        .u8(*miroir as u8);
                 }
             }
             w.blob(&c.0);
@@ -900,13 +1629,13 @@ impl Document {
         let mut types = Vec::new();
         for _ in 0..n {
             let corps = r.blob().ok_or_else(tronque)?;
-            types.push(lire_type(corps).ok_or_else(tronque)?);
+            types.push(lire_type(corps, version).ok_or_else(tronque)?);
         }
         let n = r.u32().ok_or_else(tronque)? as usize;
         let mut elements = Vec::new();
         for _ in 0..n {
             let corps = r.blob().ok_or_else(tronque)?;
-            elements.push(lire_element(corps).ok_or_else(tronque)?);
+            elements.push(lire_element(corps, version).ok_or_else(tronque)?);
         }
         if r.p != octets.len() {
             return Err(tronque());
@@ -943,6 +1672,38 @@ impl Document {
                 _ => return Err(tronque()),
             }
         }
+        // Une ouverture désigne un MUR posé AVANT elle — sinon elle ne gagnerait
+        // pas sur lui dans le composite —, dans sa dimension, et un pan droit
+        // de ce mur. Ce que l'écrivain garantit ; un document qui le contredit
+        // ne vient pas de lui.
+        for e in &d.elements {
+            let Implantation::Ouverture {
+                hote,
+                segment,
+                debut,
+                ..
+            } = &e.implantation
+            else {
+                continue;
+            };
+            let Some(h) = d.element(*hote) else {
+                return Err(tronque());
+            };
+            let Implantation::Mur { points, ferme, .. } = &h.implantation else {
+                return Err(tronque());
+            };
+            let pan = trace::segments(points, *ferme)
+                .get(*segment as usize)
+                .copied();
+            let droit = pan.is_some_and(|(a, b)| a != b && (a[0] == b[0] || a[1] == b[1]));
+            let dans_le_pan = pan.is_some_and(|(a, b)| {
+                let l = (a[0] as i64 - b[0] as i64).abs() + (a[1] as i64 - b[1] as i64).abs();
+                (*debut as i64) <= l
+            });
+            if h.id >= e.id || h.dim != e.dim || !droit || !dans_le_pan {
+                return Err(tronque());
+            }
+        }
         Ok(d)
     }
 }
@@ -974,11 +1735,28 @@ fn lire_option(r: &mut R) -> Option<Option<String>> {
     }
 }
 
-fn lire_type(corps: &[u8]) -> Option<TypeElement> {
+/// Un booléen écrit sur un octet : 0 ou 1, rien d'autre.
+fn lire_bool(r: &mut R) -> Option<bool> {
+    match r.u8()? {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    }
+}
+
+/// La catégorie d'un blob, refusée si la version du document ne la connaît
+/// pas encore : un document de version 1 qui porterait une ouverture ne vient
+/// d'aucun écrivain.
+fn lire_categorie(r: &mut R, version: u16) -> Option<Categorie> {
+    let c = Categorie::depuis_code(r.u8()?)?;
+    (c != Categorie::Ouverture || version >= VERSION_OUVERTURES).then_some(c)
+}
+
+fn lire_type(corps: &[u8], version: u16) -> Option<TypeElement> {
     let mut r = R { b: corps, p: 0 };
     let id = r.u64()?;
     let nom = r.texte()?;
-    let gabarit = match Categorie::depuis_code(r.u8()?)? {
+    let gabarit = match lire_categorie(&mut r, version)? {
         Categorie::Mur => Gabarit::Mur(GabaritMur {
             remplissage: r.texte()?,
             cadre: lire_option(&mut r)?,
@@ -991,6 +1769,14 @@ fn lire_type(corps: &[u8]) -> Option<TypeElement> {
             bordure: lire_option(&mut r)?,
             epaisseur: r.u32()?,
         }),
+        Categorie::Ouverture => Gabarit::Ouverture(GabaritOuverture {
+            genre: GenreOuverture::depuis_code(r.u8()?)?,
+            remplissage: lire_option(&mut r)?,
+            relier: lire_bool(&mut r)?,
+            largeur: r.u32()?,
+            hauteur: r.u32()?,
+            allege: r.u32()?,
+        }),
     };
     // Ce que l'écrivain écrit est canonique : un gabarit qui ne l'est pas ne
     // vient pas de lui, et le lire ferait dessiner des murs que personne
@@ -1001,7 +1787,7 @@ fn lire_type(corps: &[u8]) -> Option<TypeElement> {
     Some(TypeElement { id, nom, gabarit })
 }
 
-fn lire_element(corps: &[u8]) -> Option<Element> {
+fn lire_element(corps: &[u8], version: u16) -> Option<Element> {
     let mut r = R { b: corps, p: 0 };
     let id = r.u64()?;
     let type_id = r.u64()?;
@@ -1013,13 +1799,9 @@ fn lire_element(corps: &[u8]) -> Option<Element> {
     if monde.min_y > monde.max_y {
         return None;
     }
-    let implantation = match Categorie::depuis_code(r.u8()?)? {
+    let implantation = match lire_categorie(&mut r, version)? {
         Categorie::Mur => {
-            let ferme = match r.u8()? {
-                0 => false,
-                1 => true,
-                _ => return None,
-            };
+            let ferme = lire_bool(&mut r)?;
             let base = r.i32()?;
             Implantation::Mur {
                 points: lire_points(&mut r)?,
@@ -1034,6 +1816,13 @@ fn lire_element(corps: &[u8]) -> Option<Element> {
                 haut,
             }
         }
+        Categorie::Ouverture => Implantation::Ouverture {
+            hote: r.u64()?,
+            segment: r.u32()?,
+            debut: r.u32()?,
+            retourne: lire_bool(&mut r)?,
+            miroir: lire_bool(&mut r)?,
+        },
     };
     Some(Element {
         id,
@@ -1063,6 +1852,9 @@ pub enum ErreurElement {
     Gabarit(String),
     /// Un tracé refusé : sans point, ou trop de points.
     Implantation(String),
+    /// Une ouverture refusée : pas de mur, un pan en biais, pas la place —
+    /// la phrase dit laquelle.
+    Ouverture(String),
     /// Le tracé coûterait plus qu'on ne l'accepte — dit AVANT de construire.
     Refus(Refus),
     /// Rien à dessiner : le tracé tombe entièrement hors du monde.
@@ -1103,12 +1895,14 @@ impl std::fmt::Display for ErreurElement {
             }
             ErreurElement::Categorie { type_, element } => write!(
                 f,
-                "un {} ne se pose pas avec un type de {}",
+                "{} {} ne se pose pas avec un type de {}",
+                element.article(),
                 element.nom(),
                 type_.nom()
             ),
             ErreurElement::Gabarit(e) => write!(f, "type refusé — {e}"),
             ErreurElement::Implantation(e) => write!(f, "tracé refusé — {e}"),
+            ErreurElement::Ouverture(e) => write!(f, "ouverture refusée — {e}"),
             ErreurElement::Refus(r) => write!(f, "{r}"),
             ErreurElement::Vide => write!(
                 f,
@@ -1159,6 +1953,9 @@ pub struct Action {
     /// Parmi eux, ceux d'une AUTRE dimension que celle de l'appelant :
     /// redessinés aussi, mais invisibles d'ici — le compte rendu le dit.
     pub ailleurs: usize,
+    /// Les ouvertures qu'un mur retiré a EMPORTÉES : une porte sans mur
+    /// n'aurait plus rien à percer.
+    pub emportes: usize,
     /// De quoi REJOUER l'action : le type et l'élément concernés, au format
     /// du document ([`Document::decoder`] les relit). La couture `params` du
     /// journal.
@@ -1218,6 +2015,22 @@ pub fn tracer<S: RegionSource, O: RegionStore>(
         .type_(type_id)
         .cloned()
         .ok_or(ErreurElement::TypeInconnu(type_id))?;
+    if t.gabarit.categorie() != implantation.categorie() {
+        return Err(ErreurElement::Categorie {
+            type_: t.gabarit.categorie(),
+            element: implantation.categorie(),
+        });
+    }
+    // Une ouverture se vérifie contre son mur AVANT tout : elle prend les
+    // bornes de son monde, et sa dimension doit être la sienne.
+    let (monde, hote) = match (&t.gabarit, &implantation) {
+        (Gabarit::Ouverture(g), Implantation::Ouverture { hote, .. }) => {
+            d.verifier_ouverture(dim, g, &implantation)?;
+            let h = d.hote_de(*hote)?.0.clone();
+            (h.monde, Some(h))
+        }
+        _ => (monde, None),
+    };
     let id = d.nouvel_id();
     let e = Element {
         id,
@@ -1226,7 +2039,7 @@ pub fn tracer<S: RegionSource, O: RegionStore>(
         monde,
         implantation,
     };
-    let rendu = rendre(&t, &e)?;
+    let rendu = d.rendu(&e)?;
     if rendu.est_vide() {
         return Err(ErreurElement::Vide);
     }
@@ -1235,7 +2048,15 @@ pub fn tracer<S: RegionSource, O: RegionStore>(
     if let Err(err) = ecrire(staging, dim, rendu.couches, interner, &mut rapport) {
         return Err(abandonner(staging, &rapport, err));
     }
-    let params = Document::extrait(vec![t], vec![e.clone()]).encoder();
+    // Une ouverture ne se rejoue qu'avec son mur : l'extrait le porte, avec
+    // son type, pour que le document qu'il forme se relise.
+    let mut types = vec![t];
+    let mut elements = vec![e.clone()];
+    if let Some(h) = hote {
+        types.extend(d.type_(h.type_id).cloned());
+        elements.push(h);
+    }
+    let params = Document::extrait(types, elements).encoder();
     d.elements.push(e);
     Ok(Action {
         rapport,
@@ -1304,7 +2125,16 @@ pub fn modifier_type<S: RegionSource, O: RegionStore>(
         t.nom = nom;
         t.gabarit = gabarit.clone();
     }
-    let concernes: Vec<u64> = doc.elements_de(type_id).map(|e| e.id).collect();
+    // Les éléments du type, et les ouvertures que ses murs portent : leur
+    // rendu dépend du mur, donc de son type — rendues avant ET après.
+    let mut concernes: Vec<u64> = doc.elements_de(type_id).map(|e| e.id).collect();
+    let hebergees: Vec<u64> = concernes
+        .iter()
+        .flat_map(|&m| doc.ouvertures_de(m).map(|o| o.id))
+        .collect();
+    concernes.extend(hebergees);
+    concernes.sort_unstable();
+    concernes.dedup();
     let mut action = Action {
         type_id,
         params: Document::extrait(
@@ -1317,7 +2147,10 @@ pub fn modifier_type<S: RegionSource, O: RegionStore>(
     if gabarit != ancien.gabarit {
         (action.rapport, action.cases) = redessiner(staging, doc, &apres, &concernes, interner)?;
         action.redessines = concernes.len();
-        action.ailleurs = doc.elements_de(type_id).filter(|e| &e.dim != dim).count();
+        action.ailleurs = concernes
+            .iter()
+            .filter(|&&id| doc.element(id).is_some_and(|e| &e.dim != dim))
+            .count();
     }
     action.doc = apres;
     Ok(action)
@@ -1335,20 +2168,35 @@ pub fn supprimer<S: RegionSource, O: RegionStore>(
         .element(element)
         .cloned()
         .ok_or(ErreurElement::ElementInconnu(element))?;
+    // Un mur emporte ses ouvertures : sans lui, elles n'auraient plus rien à
+    // percer — et le document refuserait de se relire.
+    let emportes: Vec<u64> = doc.ouvertures_de(element).map(|o| o.id).collect();
+    let mut retires = vec![element];
+    retires.extend(&emportes);
     let mut apres = doc.clone();
-    apres.elements.retain(|x| x.id != element);
-    let (rapport, cases) = redessiner(staging, doc, &apres, &[element], interner)?;
-    let params = Document::extrait(
-        doc.type_(e.type_id).cloned().into_iter().collect(),
-        vec![e.clone()],
-    )
-    .encoder();
+    apres.elements.retain(|x| !retires.contains(&x.id));
+    let (rapport, cases) = redessiner(staging, doc, &apres, &retires, interner)?;
+    // De quoi rejouer : les éléments retirés, leurs types, et le mur d'une
+    // ouverture retirée seule — sans lui, l'extrait ne se relirait pas.
+    let mut elements: Vec<Element> = retires
+        .iter()
+        .filter_map(|&id| doc.element(id).cloned())
+        .collect();
+    if let Some(h) = e.implantation.hote().and_then(|h| doc.element(h)) {
+        elements.push(h.clone());
+    }
+    let types = elements
+        .iter()
+        .filter_map(|x| doc.type_(x.type_id).cloned())
+        .collect();
+    let params = Document::extrait(types, elements).encoder();
     Ok(Action {
         rapport,
         doc: apres,
         type_id: e.type_id,
         element: Some(element),
         cases,
+        emportes: emportes.len(),
         params,
         ..Default::default()
     })
@@ -1433,8 +2281,7 @@ fn redessiner<S: RegionSource, O: RegionStore>(
                 continue;
             }
             let touche = apres
-                .type_(e.type_id)
-                .and_then(|t| e.emprise(t))
+                .emprise(e)
                 .is_some_and(|b| boites.iter().any(|z| z.intersects(&b)));
             if touche {
                 if let Some((_, r)) = rendu_de(apres, e.id)? {
@@ -1459,10 +2306,7 @@ fn rendu_de(d: &Document, id: u64) -> Result<Option<(Element, Rendu)>, ErreurEle
     let Some(e) = d.element(id) else {
         return Ok(None);
     };
-    let t = d
-        .type_(e.type_id)
-        .ok_or(ErreurElement::TypeInconnu(e.type_id))?;
-    Ok(Some((e.clone(), rendre(t, e)?)))
+    Ok(Some((e.clone(), d.rendu(e)?)))
 }
 
 /// Les rendus d'une dimension dans l'ordre des identifiants — l'ordre du

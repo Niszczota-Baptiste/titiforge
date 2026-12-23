@@ -202,6 +202,7 @@ impl ApplicationHandler for Coque {
                     g.etat.message = m;
                 }
                 g.etat.nuancier = tf_app::nuancier::Nuancier::new(self.ouvert.assets.noms());
+                g.etat.familles = self.ouvert.assets.familles();
                 if let Some(t) = self
                     .depart
                     .seances
@@ -402,6 +403,12 @@ impl ApplicationHandler for Coque {
                                 }
                                 (Outil::Mur | Outil::Dalle, MouseButton::Right) => {
                                     g.etat.retirer_point();
+                                }
+                                (Outil::Ouverture, MouseButton::Left) => {
+                                    g.etat.demande = g.etat.demande_ouverture();
+                                }
+                                (Outil::Ouverture, MouseButton::Right) => {
+                                    g.etat.retourner_ouverture();
                                 }
                                 _ => {}
                             }
@@ -649,6 +656,7 @@ impl Coque {
             regler_pour_le_monde(g, m, niveau.as_ref());
             // Le pack a pu changer avec l'installation ; les récents restent.
             g.etat.nuancier.repartir(self.ouvert.assets.noms());
+            g.etat.familles = self.ouvert.assets.familles();
             let nom_du_jeu = niveau.as_ref().and_then(|n| n.nom.clone());
             g.etat.message = reprise.texte().unwrap_or_else(|| {
                 format!(

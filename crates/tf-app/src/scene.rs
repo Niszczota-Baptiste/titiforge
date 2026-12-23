@@ -317,6 +317,12 @@ impl Assets {
         self.cat.blocs().map(|(n, _)| n.as_str())
     }
 
+    /// **Ce que le pack dit des blocs** : lesquels se relient, lesquels sont
+    /// des portes — lu dans les propriétés que chaque blockstate déclare.
+    pub fn familles(&self) -> crate::etat::Familles {
+        crate::etat::Familles::depuis(self.cat.blocs().map(|(n, b)| (n.as_str(), b.valeurs())))
+    }
+
     pub fn charger(racine: &str) -> Result<Assets, String> {
         let (cat, src, genre) =
             tf_assets::jeu::catalogue(racine).map_err(|e| format!("assets illisibles : {e:?}"))?;
@@ -2288,7 +2294,80 @@ pub fn geste_en_cours(e: &crate::etat::Etat) -> Lignes {
     if e.mode == Mode::Conception && e.outil.trace() {
         trace_en_cours(e, &mut l);
     }
+    if e.mode == Mode::Conception && e.outil == crate::etat::Outil::Ouverture {
+        ouverture_en_cours(e, &mut l);
+    }
     l
+}
+
+/// **L'ouverture que le clic percerait** : la boîte qu'elle videra, en ambre
+/// — ce qui sera ÉCRIT —, et pour une porte le côté où elle s'ouvre : un
+/// trait du milieu du seuil vers son `facing`. Calculée par la même fonction
+/// que le clic (`Etat::ouverture_visee`), donc l'aperçu ne peut pas montrer
+/// une autre place que celle où elle tombera.
+fn ouverture_en_cours(e: &crate::etat::Etat, l: &mut Lignes) {
+    use tf_ops::elements::{self, Gabarit, GenreOuverture, Implantation};
+    let ambre = tf_render::rgba(255, 196, 64, 255);
+    let Ok((imp, b)) = e.ouverture_visee() else {
+        return;
+    };
+    let (min, max) = b.coins();
+    l.contour(min, max, ambre);
+    let Implantation::Ouverture {
+        hote,
+        segment,
+        debut,
+        retourne,
+        ..
+    } = imp
+    else {
+        return;
+    };
+    let Ok(Gabarit::Ouverture(g)) = e.type_ouverture.gabarit.normaliser() else {
+        return;
+    };
+    if g.genre != GenreOuverture::Porte || g.remplissage.is_none() {
+        return;
+    }
+    let doc = &e.elements.doc;
+    let Some(mur) = doc.element(hote) else {
+        return;
+    };
+    let Some(Gabarit::Mur(m)) = doc.type_(mur.type_id).map(|t| &t.gabarit) else {
+        return;
+    };
+    let Ok(Some(baie)) = elements::baie(m, mur, &g, segment, debut, false) else {
+        return;
+    };
+    let (dx, dz) = match elements::facing_de_porte(&baie, retourne) {
+        "north" => (0.0, -1.0),
+        "south" => (0.0, 1.0),
+        "west" => (-1.0, 0.0),
+        _ => (1.0, 0.0),
+    };
+    let y = min[1] + 0.05;
+    let (cx, cz) = ((min[0] + max[0]) / 2.0, (min[2] + max[2]) / 2.0);
+    // Du milieu du seuil jusqu'à un bloc et demi au-delà du nu du mur.
+    let demi = if dx != 0.0 {
+        (max[0] - min[0]) / 2.0
+    } else {
+        (max[2] - min[2]) / 2.0
+    };
+    let bout = [cx + dx * (demi + 1.5), y, cz + dz * (demi + 1.5)];
+    l.segment([cx, y, cz], bout, ambre);
+    // La pointe : deux barbes à 45°.
+    let (px, pz) = (-dz, dx);
+    for s in [-1.0f32, 1.0] {
+        l.segment(
+            bout,
+            [
+                bout[0] - dx * 0.4 + px * 0.4 * s,
+                y,
+                bout[2] - dz * 0.4 + pz * 0.4 * s,
+            ],
+            ambre,
+        );
+    }
 }
 
 /// Le tracé d'un mur ou d'une dalle : les points sur le plan, reliés par le

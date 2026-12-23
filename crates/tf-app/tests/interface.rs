@@ -469,7 +469,7 @@ fn la_fiche_du_type_de_mur_se_dessine_et_dit_ou_en_est_le_type() {
         "Type de mur",
         "Mur de pierre · pas encore posé",
         "le premier tracé le crée",
-        "aucun mur ni dalle typés",
+        "aucun élément typé",
     ] {
         assert!(t.contains(attendu), "« {attendu} » manque : {t}");
     }
@@ -701,4 +701,41 @@ fn la_case_active_de_la_barre_se_lit_sur_chaque_theme() {
             );
         }
     }
+}
+
+/// **La fiche « Type d'ouverture » se dessine** : porte ou fenêtre, son bloc,
+/// ses dimensions — et l'outil dit ce qu'il viserait. Une porte en pierre,
+/// d'après le pack, se signale dans la fiche avant tout clic.
+#[test]
+fn la_fiche_du_type_d_ouverture_se_dessine() {
+    let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
+    e.mode = tf_render::controles::Mode::Conception;
+    e.choisir_outil(tf_app::etat::Outil::Ouverture);
+    e.editable = true;
+    let t = texte_affiche(&mut e);
+    for attendu in [
+        "Porte ou fenêtre",
+        "Type d'ouverture",
+        "Porte de chêne · pas encore posé",
+        "la première posée le crée",
+        "bouchée par un bloc",
+        "allège",
+        "viser un mur typé",
+        "aucun élément typé",
+    ] {
+        assert!(t.contains(attendu), "« {attendu} » manque : {t}");
+    }
+    assert!(e.demande.is_none(), "dessiner n'envoie rien tout seul");
+
+    use std::collections::{BTreeMap, BTreeSet};
+    let porte: BTreeMap<String, BTreeSet<String>> = [("half", "lower"), ("hinge", "left")]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), BTreeSet::from([v.to_string()])))
+        .collect();
+    e.familles = tf_app::etat::Familles::depuis([("minecraft:oak_door", porte)]);
+    if let tf_ops::elements::Gabarit::Ouverture(g) = &mut e.type_ouverture.gabarit {
+        g.remplissage = Some("minecraft:stone".into());
+    }
+    let t = texte_affiche(&mut e);
+    assert!(t.contains("n'est pas une porte d'après le pack"), "{t}");
 }

@@ -82,10 +82,20 @@ fn main() {
             "--bloc" => bloc_tape = args.next(),
             // La capture montre la fiche de cet OUTIL de Conception.
             "--outil" => {
+                // Le nom entier, ou son début : « porte » pour « Porte ou
+                // fenêtre » — un nom à espaces se tape mal dans un shell.
                 let nom = args.next().unwrap_or_default();
+                let n = nom.to_lowercase();
                 outil = tf_app::etat::Outil::TOUS
                     .into_iter()
-                    .find(|o| o.nom().eq_ignore_ascii_case(&nom));
+                    .find(|o| o.nom().to_lowercase() == n)
+                    .or_else(|| {
+                        let mut v = tf_app::etat::Outil::TOUS
+                            .into_iter()
+                            .filter(|o| !n.is_empty() && o.nom().to_lowercase().starts_with(&n));
+                        let premier = v.next();
+                        premier.filter(|_| v.next().is_none())
+                    });
                 if outil.is_none() {
                     eprintln!("outil inconnu : « {nom} »");
                 }
@@ -267,6 +277,7 @@ fn main() {
                 AMontrer {
                     accueil,
                     nuancier,
+                    familles: ouvert.assets.familles(),
                     bloc: bloc_tape,
                     outil,
                     composants,
@@ -325,6 +336,7 @@ fn ouvrir_seance(dir: &str) -> (tf_world::Seance, tf_world::Journal, tf_world::R
 struct AMontrer {
     accueil: Option<tf_app::accueil::Accueil>,
     nuancier: tf_app::nuancier::Nuancier,
+    familles: tf_app::etat::Familles,
     bloc: Option<String>,
     outil: Option<tf_app::etat::Outil>,
     composants: tf_app::moteur::Composants,
@@ -376,6 +388,7 @@ fn capturer(
     let AMontrer {
         accueil,
         nuancier,
+        familles,
         bloc,
         outil,
         composants,
@@ -445,6 +458,7 @@ fn capturer(
         etat.accueil.ouvert = true;
     }
     etat.nuancier = nuancier;
+    etat.familles = familles;
     if let Some(o) = outil {
         etat.mode = tf_render::controles::Mode::Conception;
         etat.outil = o;

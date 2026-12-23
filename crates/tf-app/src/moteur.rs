@@ -847,6 +847,7 @@ impl<S: RegionSource, O: RegionStore> Chantier<S, O> {
         let categorie = |c: Categorie| match c {
             Categorie::Mur => "Mur",
             Categorie::Dalle => "Dalle",
+            Categorie::Ouverture => "Ouverture",
         };
         match a {
             ActionElement::Tracer {
@@ -884,6 +885,7 @@ impl<S: RegionSource, O: RegionStore> Chantier<S, O> {
                     match e.implantation.categorie() {
                         Categorie::Mur => "le mur",
                         Categorie::Dalle => "la dalle",
+                        Categorie::Ouverture => "l'ouverture",
                     },
                     el.nom(e.type_id)
                 ),
@@ -1835,10 +1837,21 @@ fn resume_element(a: &ActionElement, act: &elements::Action) -> String {
             format!("type n° {} « {nom} » · rien n'est posé", act.type_id)
         }
         ActionElement::SupprimerType { .. } => "le monde n'est pas touché".into(),
-        ActionElement::Supprimer { .. } => format!(
-            "{} case(s) rendue(s) aux éléments voisins ou à l'air",
-            act.cases
-        ),
+        ActionElement::Supprimer { .. } => {
+            let mut s = format!(
+                "{} case(s) rendue(s) aux éléments voisins ou à l'air",
+                act.cases
+            );
+            // Un mur emporte ses portes et fenêtres : ça se DIT, sinon on
+            // les chercherait après un Ctrl+Z qui les rend.
+            if act.emportes > 0 {
+                s.push_str(&format!(
+                    " · {} ouverture(s) emportée(s) avec le mur",
+                    act.emportes
+                ));
+            }
+            s
+        }
     }
 }
 

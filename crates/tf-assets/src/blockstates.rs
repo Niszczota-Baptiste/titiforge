@@ -112,6 +112,50 @@ impl Blockstate {
         None
     }
 
+    /// **Les propriétés que le blockstate DÉCLARE, et les valeurs qu'il leur
+    /// connaît** — lues dans les clés des `variants` (`facing=north,half=top`)
+    /// ou dans les conditions des `multipart`, `OR` compris.
+    ///
+    /// Ce n'est pas l'espace d'états du jeu : une propriété qui ne change pas
+    /// le modèle (`powered` d'une porte, `waterlogged` d'une vitre) n'y figure
+    /// pas. C'est ce que le pack AFFIRME, et c'est tout ce qu'on en tire —
+    /// « ce bloc a une charnière », « ce bloc se relie à ses voisins ».
+    pub fn valeurs(
+        &self,
+    ) -> std::collections::BTreeMap<String, std::collections::BTreeSet<String>> {
+        let mut out: std::collections::BTreeMap<String, std::collections::BTreeSet<String>> =
+            Default::default();
+        let mut noter = |k: &str, v: &str| {
+            let k = k.trim();
+            if !k.is_empty() {
+                out.entry(k.to_string())
+                    .or_default()
+                    .insert(v.trim().to_string());
+            }
+        };
+        match self {
+            Blockstate::Variants(v) => {
+                for (cle, _) in v {
+                    for paire in cle.split(',') {
+                        if let Some((k, val)) = paire.split_once('=') {
+                            noter(k, val);
+                        }
+                    }
+                }
+            }
+            Blockstate::Multipart(regles) => {
+                for r in regles {
+                    for (k, vals) in r.quand.iter().chain(r.ou.iter().flatten()) {
+                        for v in vals {
+                            noter(k, v);
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
     /// Tous les modèles cités, dans l'ordre de déclaration.
     ///
     /// Sert au recensement d'un catalogue : on veut savoir de quoi un bloc est

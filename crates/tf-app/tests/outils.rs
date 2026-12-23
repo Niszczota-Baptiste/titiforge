@@ -758,6 +758,7 @@ fn points_du_trace(c: &Commande) -> (Vec<[i32; 2]>, Option<bool>) {
         Commande::Element(ActionElement::Tracer { implantation, .. }) => match implantation {
             Implantation::Mur { points, ferme, .. } => (points.clone(), Some(*ferme)),
             Implantation::Dalle { points, .. } => (points.clone(), None),
+            Implantation::Ouverture { .. } => panic!("une ouverture n'a pas de points"),
         },
         _ => panic!("pas un tracé : {c:?}"),
     }
@@ -1539,4 +1540,361 @@ fn le_cadre_decoche_garde_son_bloc() {
     assert_eq!(cadre(&e), None);
     e.type_mur.basculer_cadre(true);
     assert_eq!(cadre(&e).as_deref(), Some("minecraft:stripped_spruce_log"));
+}
+
+// ── les ouvertures ──────────────────────────────────────────────────────────
+
+use tf_app::etat::Familles;
+use tf_ops::elements::{GabaritOuverture, GenreOuverture};
+
+/// Un mur de briques de 11 cases le long de l'axe X, à z = 0, pied à y = 64,
+/// quatre de haut : le n° 2, de type n° 1.
+fn avec_un_mur(o: Outil) -> Etat {
+    let mut e = conception(o);
+    publier(
+        &mut e,
+        1,
+        vec![un_type(1, "Briques", mur_de("bricks", 1, 4))],
+        vec![un_mur(2, 1, vec![[0, 0], [10, 0]])],
+    );
+    e
+}
+
+fn porte_de(bloc: Option<&str>, largeur: u32) -> Gabarit {
+    Gabarit::Ouverture(GabaritOuverture {
+        genre: GenreOuverture::Porte,
+        remplissage: bloc.map(str::to_string),
+        relier: false,
+        largeur,
+        hauteur: 2,
+        allege: 0,
+    })
+}
+
+/// Les familles d'un petit pack : une vitre, une porte, un mur de pierre
+/// (qui se relie en `low`/`tall`, jamais en `true`), de la pierre.
+fn familles() -> Familles {
+    use std::collections::{BTreeMap, BTreeSet};
+    let v = |paires: &[(&str, &[&str])]| -> BTreeMap<String, BTreeSet<String>> {
+        paires
+            .iter()
+            .map(|(k, vs)| (k.to_string(), vs.iter().map(|s| s.to_string()).collect()))
+            .collect()
+    };
+    let cote: &[&str] = &["true"];
+    let mur: &[&str] = &["none", "low", "tall"];
+    Familles::depuis([
+        (
+            "minecraft:glass_pane",
+            v(&[
+                ("north", cote),
+                ("south", cote),
+                ("east", cote),
+                ("west", cote),
+            ]),
+        ),
+        (
+            "minecraft:cobblestone_wall",
+            v(&[("north", mur), ("south", mur), ("east", mur), ("west", mur)]),
+        ),
+        (
+            "minecraft:oak_door",
+            v(&[
+                ("facing", &["north", "east"]),
+                ("half", &["lower", "upper"]),
+                ("hinge", &["left", "right"]),
+            ]),
+        ),
+        ("minecraft:stone", v(&[])),
+    ])
+}
+
+/// **La porte sous le curseur** : le mur visé, le pan qui passe dessous, et
+/// la position qui centre la porte sur la case visée. Ce que la vue montre et
+/// ce que le clic envoie sont la MÊME fonction — l'implantation envoyée doit
+/// donc tomber dans la boîte montrée.
+#[test]
+fn une_porte_se_pose_centree_sur_la_case_visee() {
+    let mut e = avec_un_mur(Outil::Ouverture);
+    e.type_ouverture.gabarit = porte_de(Some("oak_door"), 1);
+    viser(&mut e, 4, 65, 0);
+    let (imp, boite) = e.ouverture_visee().expect("un mur est visé");
+    assert_eq!(
+        imp,
+        Implantation::Ouverture {
+            hote: 2,
+            segment: 0,
+            debut: 4,
+            retourne: false,
+            miroir: false
+        }
+    );
+    assert_eq!((boite.min.x, boite.max.x), (4, 4));
+    assert_eq!(
+        (boite.min.y, boite.max.y),
+        (64, 65),
+        "deux de haut, au pied"
+    );
+    let Some(ActionElement::Tracer {
+        choix,
+        implantation,
+        ..
+    }) = action(e.demande_ouverture())
+    else {
+        panic!("{}", e.message)
+    };
+    assert_eq!(implantation, imp, "le clic envoie ce que la vue montre");
+    assert!(matches!(choix, Choix::Nouveau { .. }), "{choix:?}");
+}
+
+/// Une double porte visée près du bout du mur se serre contre le jambage au
+/// lieu d'être refusée : on vise un mur, pas une case exacte.
+#[test]
+fn une_ouverture_visee_au_bout_du_mur_se_serre_contre_le_jambage() {
+    let mut e = avec_un_mur(Outil::Ouverture);
+    e.type_ouverture.gabarit = porte_de(Some("spruce_door"), 2);
+    viser(&mut e, 10, 64, 0);
+    let (imp, boite) = e.ouverture_visee().expect("serrée, elle tient");
+    let Implantation::Ouverture { debut, .. } = imp else {
+        panic!("{imp:?}")
+    };
+    // Onze cases, un de jambage à chaque bout : la porte finit en x = 9.
+    assert_eq!(debut, 8);
+    assert_eq!((boite.min.x, boite.max.x), (8, 9));
+}
+
+/// **Rien sous le curseur, rien qui parte** — et chaque refus dit pourquoi.
+#[test]
+fn une_ouverture_sans_mur_se_refuse_en_le_disant() {
+    let mut e = avec_un_mur(Outil::Ouverture);
+    assert!(e.ouverture_visee().is_err(), "rien n'est visé");
+    viser(&mut e, 4, 65, 5);
+    let m = e.ouverture_visee().unwrap_err();
+    assert!(m.contains("pas de mur typé"), "{m}");
+    assert!(e.demande_ouverture().is_none());
+    assert!(e.message.contains("pas de mur typé"), "{}", e.message);
+
+    // Sur le plan : de l'air n'est pas un mur, même pile sous le mur.
+    viser(&mut e, 4, 65, 0);
+    e.vise.sur_le_plan = true;
+    assert!(e.demande_ouverture().is_none());
+
+    // Une baie plus large que le mur moins ses jambages.
+    e.vise.sur_le_plan = false;
+    e.type_ouverture.gabarit = Gabarit::Ouverture(GabaritOuverture {
+        genre: GenreOuverture::Fenetre,
+        remplissage: None,
+        relier: false,
+        largeur: 10,
+        hauteur: 1,
+        allege: 1,
+    });
+    let m = e.ouverture_visee().unwrap_err();
+    assert!(m.contains("12 case(s)"), "11 cases, il en faut 12 : {m}");
+}
+
+/// **Le clic droit retourne** la prochaine ouverture, et l'implantation le
+/// porte — c'est la porte posée qui s'en souvient, pas son type.
+#[test]
+fn le_clic_droit_retourne_l_ouverture() {
+    let mut e = avec_un_mur(Outil::Ouverture);
+    e.type_ouverture.gabarit = porte_de(Some("oak_door"), 1);
+    viser(&mut e, 4, 65, 0);
+    e.retourner_ouverture();
+    assert!(e.message.contains("autre côté"), "{}", e.message);
+    let Ok((
+        Implantation::Ouverture {
+            retourne, miroir, ..
+        },
+        _,
+    )) = e.ouverture_visee()
+    else {
+        panic!()
+    };
+    assert!(retourne && !miroir);
+    e.retourner_ouverture();
+    let Ok((Implantation::Ouverture { retourne, .. }, _)) = e.ouverture_visee() else {
+        panic!()
+    };
+    assert!(!retourne, "un second clic la remet");
+}
+
+/// Une porte déjà posée ne CACHE pas son mur : viser la porte, c'est viser
+/// le mur — sinon on ne pourrait pas percer une fenêtre à côté d'une porte
+/// visée par la tranche.
+#[test]
+fn une_porte_posee_ne_cache_pas_son_mur() {
+    let mut e = avec_un_mur(Outil::Ouverture);
+    publier(
+        &mut e,
+        2,
+        vec![
+            un_type(1, "Briques", mur_de("bricks", 1, 4)),
+            un_type(3, "Porte", porte_de(Some("oak_door"), 1)),
+        ],
+        vec![
+            un_mur(2, 1, vec![[0, 0], [10, 0]]),
+            Element {
+                id: 4,
+                type_id: 3,
+                dim: Dimension::Overworld,
+                monde: Height::MODERNE,
+                implantation: Implantation::Ouverture {
+                    hote: 2,
+                    segment: 0,
+                    debut: 4,
+                    retourne: false,
+                    miroir: false,
+                },
+            },
+        ],
+    );
+    viser(&mut e, 4, 64, 0);
+    assert_eq!(
+        e.element_vise().map(|el| el.id),
+        Some(4),
+        "la porte est visée"
+    );
+    let (imp, _) = e.ouverture_visee().expect("son mur reste visable");
+    assert!(matches!(imp, Implantation::Ouverture { hote: 2, .. }));
+
+    // Et « prendre son type » sur la porte passe à l'outil Ouverture.
+    e.choisir_outil(Outil::Mur);
+    e.prendre_type_vise();
+    assert_eq!(e.outil, Outil::Ouverture);
+    assert_eq!(e.type_ouverture.id, Some(3));
+}
+
+/// **Les familles du pack** : une vitre se relie, un mur de pierre AUSSI
+/// mais pas en `true` — il n'en est donc pas —, une porte a une charnière,
+/// et un nom porte ses propriétés sans changer de famille.
+#[test]
+fn les_familles_se_lisent_dans_ce_que_le_pack_declare() {
+    let f = familles();
+    assert!(f.se_relie("minecraft:glass_pane"));
+    assert!(f.se_relie("minecraft:glass_pane|east=true,north=false"));
+    assert!(
+        !f.se_relie("minecraft:cobblestone_wall"),
+        "low/tall, pas true"
+    );
+    assert_eq!(f.est_une_porte("minecraft:oak_door"), Some(true));
+    assert_eq!(f.est_une_porte("minecraft:stone"), Some(false));
+    assert_eq!(f.peut_se_relier("minecraft:stone"), Some(false));
+    // Sans pack, on ne sait pas — et on ne prétend pas savoir.
+    let rien = Familles::default();
+    assert_eq!(rien.est_une_porte("minecraft:stone"), None);
+    assert_eq!(rien.peut_se_relier("minecraft:stone"), None);
+}
+
+/// **Le pack décide du raccord** : changer le bloc d'une fenêtre coche
+/// « relier » pour une vitre et le décoche pour un bloc de verre.
+#[test]
+fn le_raccord_d_une_vitre_suit_le_pack() {
+    let mut e = avec_un_mur(Outil::Ouverture);
+    e.familles = familles();
+    e.choisir_modele(Categorie::Ouverture, 2);
+    let relier = |e: &Etat| match &e.type_ouverture.gabarit {
+        Gabarit::Ouverture(g) => g.relier,
+        _ => unreachable!(),
+    };
+    if let Gabarit::Ouverture(g) = &mut e.type_ouverture.gabarit {
+        g.remplissage = Some("minecraft:stone".into());
+    }
+    e.bloc_d_ouverture_change();
+    assert!(!relier(&e), "la pierre ne se relie pas");
+    if let Gabarit::Ouverture(g) = &mut e.type_ouverture.gabarit {
+        g.remplissage = Some("glass_pane".into());
+    }
+    e.bloc_d_ouverture_change();
+    assert!(relier(&e), "une vitre tapée sans namespace se relie");
+}
+
+/// **Ce que le pack interdit ne part pas** : une porte en pierre écrirait une
+/// charnière à un bloc qui n'en a pas, une pierre « reliée » des connexions
+/// qu'elle n'a pas. La fiche le dit, le clic le refuse, rien n'est envoyé.
+#[test]
+fn le_pack_refuse_une_porte_qui_n_en_est_pas_une() {
+    let mut e = avec_un_mur(Outil::Ouverture);
+    e.familles = familles();
+    viser(&mut e, 4, 65, 0);
+    e.type_ouverture.gabarit = porte_de(Some("stone"), 1);
+    let a = e
+        .avertissement_ouverture()
+        .expect("la pierre n'est pas une porte");
+    assert!(a.contains("n'est pas une porte"), "{a}");
+    assert!(e.demande_ouverture().is_none());
+    assert_eq!(e.message, a);
+
+    e.type_ouverture.gabarit = Gabarit::Ouverture(GabaritOuverture {
+        genre: GenreOuverture::Fenetre,
+        remplissage: Some("stone".into()),
+        relier: true,
+        largeur: 1,
+        hauteur: 1,
+        allege: 1,
+    });
+    let a = e
+        .avertissement_ouverture()
+        .expect("la pierre ne se relie pas");
+    assert!(a.contains("ne se relie pas"), "{a}");
+    assert!(e.demande_ouverture().is_none());
+
+    // Une vraie porte passe ; un passage n'a rien à vérifier.
+    e.type_ouverture.gabarit = porte_de(Some("oak_door"), 1);
+    assert_eq!(e.avertissement_ouverture(), None);
+    assert!(e.demande_ouverture().is_some(), "{}", e.message);
+    e.type_ouverture.gabarit = porte_de(None, 2);
+    assert_eq!(e.avertissement_ouverture(), None);
+}
+
+/// **Décocher le bloc fait un passage** ; le recocher rend le bloc d'avant.
+#[test]
+fn le_bloc_d_une_ouverture_decoche_fait_un_passage() {
+    let mut e = conception(Outil::Ouverture);
+    let bloc = |e: &Etat| match &e.type_ouverture.gabarit {
+        Gabarit::Ouverture(g) => g.remplissage.clone(),
+        _ => unreachable!(),
+    };
+    let avant = bloc(&e);
+    assert!(avant.is_some(), "le premier modèle est une porte de chêne");
+    e.type_ouverture.basculer_cadre(false);
+    assert_eq!(bloc(&e), None);
+    e.type_ouverture.basculer_cadre(true);
+    assert_eq!(bloc(&e), avant);
+}
+
+/// **Le type d'ouverture en main suit le document**, comme celui du mur : le
+/// modèle posé une première fois y trouve son numéro, puis prend les valeurs
+/// du document quand elles changent sous lui (un Ctrl+Z, une mise à jour).
+#[test]
+fn le_type_d_ouverture_suit_le_document() {
+    let mut e = avec_un_mur(Outil::Ouverture);
+    assert_eq!(e.type_ouverture.id, None);
+    let modele = TypeEnMain::modele(Categorie::Ouverture, 0);
+    publier(
+        &mut e,
+        2,
+        vec![
+            un_type(1, "Briques", mur_de("bricks", 1, 4)),
+            un_type(3, &modele.nom, modele.gabarit.clone()),
+        ],
+        vec![un_mur(2, 1, vec![[0, 0], [10, 0]])],
+    );
+    assert_eq!(e.type_ouverture.id, Some(3), "le premier posé est retrouvé");
+    assert_eq!(e.etat_du_type(Categorie::Ouverture), EtatDuType::AJour);
+
+    // Le document change sous lui : une porte double. Les champs suivent.
+    publier(
+        &mut e,
+        3,
+        vec![
+            un_type(1, "Briques", mur_de("bricks", 1, 4)),
+            un_type(3, &modele.nom, porte_de(Some("oak_door"), 2)),
+        ],
+        vec![un_mur(2, 1, vec![[0, 0], [10, 0]])],
+    );
+    let Gabarit::Ouverture(g) = &e.type_ouverture.gabarit else {
+        panic!()
+    };
+    assert_eq!(g.largeur, 2, "les champs suivent le document");
 }
