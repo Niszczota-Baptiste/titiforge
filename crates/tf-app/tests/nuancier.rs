@@ -285,3 +285,102 @@ fn le_monde_se_suit_par_la_fin_et_se_reprend_quand_la_table_change() {
     assert_eq!(n.monde_vus(), 0);
     assert!(!n.connu("minecraft:stone"));
 }
+
+/// **Un bloc à état tapé NU dans « Remplacer » ne vise rien, et se dit.**
+/// Le jeu écrit toujours `grass_block[snowy=false]` : un habitué de
+/// WorldEdit qui tape `grass_block` verrait l'opération réussir sans rien
+/// changer — ou ne changer que les escaliers que titiforge a posés NUS, en
+/// laissant ceux du jeu. Le conseil ne parle que quand c'est vrai — un état
+/// complet, un nom que le monde ne porte que nu, un nom absent, le champ
+/// d'ARRIVÉE, une autre opération se taisent —, et le suivre garde ce qui a
+/// été tapé.
+#[test]
+fn un_bloc_a_etat_tape_nu_dans_un_masque_exact_se_signale() {
+    use tf_app::etat::Etat;
+
+    // Trié, `grass_block_x|…` précède les états de l'herbe et `gravel` les
+    // suit : le compte doit s'arrêter aux deux bords.
+    let monde = [
+        "minecraft:gravel",
+        "minecraft:grass_block|snowy=true",
+        "minecraft:grass_block_x|a=b",
+        "minecraft:dirt",
+        "minecraft:grass_block|snowy=false",
+        "minecraft:oak_stairs",
+        "minecraft:oak_stairs|facing=east,half=bottom,shape=straight,waterlogged=false",
+        "minecraft:cobblestone",
+        "minecraft:grass",
+    ];
+    let mut n = Nuancier::new(["minecraft:grass_block", "minecraft:dirt"]);
+    n.suivre_monde(7, monde.iter().copied(), monde.len());
+    assert_eq!(n.etats_sous_le_nom("minecraft:grass_block"), Some(2));
+    assert_eq!(
+        n.etats_sous_le_nom("minecraft:grass_block|snowy=true"),
+        None
+    );
+    assert_eq!(n.etats_sous_le_nom("minecraft:oak_stairs"), Some(1));
+    assert_eq!(
+        n.etats_sous_le_nom("minecraft:cobblestone"),
+        None,
+        "nu seulement"
+    );
+    assert_eq!(n.etats_sous_le_nom("minecraft:stone"), None, "absent");
+    assert_eq!(n.etats_sous_le_nom("minecraft:grass"), None);
+    assert!(n.porte("minecraft:oak_stairs"));
+    assert!(!n.porte("minecraft:grass_block"));
+
+    let mut e = Etat::cadre([0.0; 3], [16.0; 3], 1.0);
+    e.nuancier = n;
+    fn taper(e: &mut Etat, cle: &'static str, t: &str) {
+        e.atelier.params.poser(cle, Valeur::texte(t));
+    }
+    assert!(e.atelier.choisir("remplacer"));
+    taper(&mut e, "de", "grass_block");
+    taper(&mut e, "vers", "dirt");
+    let c = e.conseil_d_etat().expect("l'herbe tapée nue ne vise rien");
+    assert_eq!((c.param, c.etats, c.par_nom), ("de", 2, "remplacer-etat"));
+    assert_eq!(c.nom, "minecraft:grass_block");
+    assert!(!c.nu_aussi);
+    assert!(c.texte().contains("« grass_block »"), "{}", c.texte());
+    assert!(c.texte().contains("n'en trouvera aucun"), "{}", c.texte());
+    assert!(c.texte().contains(c.label()), "{}", c.texte());
+
+    // Le nom NU et des états : le masque ne vise que les nus, et le dit.
+    taper(&mut e, "de", "oak_stairs");
+    let c = e
+        .conseil_d_etat()
+        .expect("les escaliers du jeu seraient laissés");
+    assert!(c.nu_aussi);
+    assert_eq!(c.etats, 1);
+    assert!(c.texte().contains("les laissera"), "{}", c.texte());
+
+    for (de, pourquoi) in [
+        ("grass_block[snowy=false]", "un état complet vise juste"),
+        ("cobblestone", "le monde ne le porte que nu"),
+        ("stone", "absent du monde : rien à remplacer, rien à dire"),
+    ] {
+        taper(&mut e, "de", de);
+        assert_eq!(e.conseil_d_etat(), None, "{pourquoi}");
+    }
+    // Le champ d'ARRIVÉE n'est pas un masque : poser l'herbe nue est juste.
+    taper(&mut e, "de", "dirt");
+    taper(&mut e, "vers", "grass_block");
+    assert_eq!(e.conseil_d_etat(), None);
+    // Ni une autre opération.
+    assert!(e.atelier.choisir("poser"));
+    taper(&mut e, "bloc", "grass_block");
+    assert_eq!(e.conseil_d_etat(), None);
+    assert!(!e.suivre_conseil_d_etat(), "rien à suivre");
+    assert_eq!(e.atelier.op(), "poser");
+
+    // Suivre le conseil : la même saisie, sur l'opération qui vise le nom.
+    assert!(e.atelier.choisir("remplacer"));
+    taper(&mut e, "de", "grass_block");
+    taper(&mut e, "vers", "dirt");
+    assert!(e.suivre_conseil_d_etat());
+    assert_eq!(e.atelier.op(), "remplacer-etat");
+    assert_eq!(e.atelier.valeur("de"), Valeur::texte("grass_block"));
+    assert_eq!(e.atelier.valeur("vers"), Valeur::texte("dirt"));
+    assert_eq!(e.conseil_d_etat(), None, "l'autre voie vise par nom");
+    assert!(e.message.contains("tous leurs états"), "{}", e.message);
+}

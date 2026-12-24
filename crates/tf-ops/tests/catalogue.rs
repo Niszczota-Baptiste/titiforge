@@ -21,8 +21,8 @@
 
 use tf_anvil::Interner;
 use tf_ops::catalogue::{
-    chercher, construire, descripteur, normaliser, Composee, Defaut, Descripteur, Erreur, Params,
-    Saisie, Travail, Valeur, OPS,
+    chercher, construire, descripteur, masque_exact, normaliser, Composee, Defaut, Descripteur,
+    Erreur, Params, Saisie, Travail, Valeur, MASQUES_EXACTS, OPS,
 };
 use tf_ops::{Masque, Motif};
 
@@ -751,5 +751,75 @@ fn un_melange_tape_garde_ses_blocs_entiers() {
 
     for faux in ["", " , ", "-3:stone", "3:oak_stairs[facing", "x:y:z"] {
         assert!(lire_melange(faux).is_err(), "« {faux} » accepté");
+    }
+}
+
+/// **Un masque d'état EXACT se déclare, dans les deux sens.** Un bloc tapé
+/// sans état ne vise rien sous un masque exact — le jeu écrit toujours les
+/// propriétés d'un escalier, et `snowy=false` sur l'herbe —, et l'hôte ne
+/// peut le DIRE que si la table `MASQUES_EXACTS` est juste. Chaque paramètre
+/// de bloc reçoit ici un bloc à lui : celui que le masque désigne se
+/// reconnaît à son identifiant, sans hypothèse sur le nom du paramètre.
+#[test]
+fn chaque_masque_exact_est_declare_et_lui_seul() {
+    let mut vus = Vec::new();
+    for d in OPS {
+        let mut p = remplir(d);
+        let blocs: Vec<(&str, String)> = d
+            .params
+            .iter()
+            .filter(|decl| decl.saisie == Saisie::Bloc)
+            .enumerate()
+            .map(|(k, decl)| (decl.nom, format!("minecraft:bloc_{k}")))
+            .collect();
+        for (nom, b) in &blocs {
+            p.poser(nom, Valeur::texte(b));
+        }
+        let mut i = Interner::new();
+        let Ok(Travail::Direct { plan, .. }) = construire(d.id, &p, &mut i) else {
+            continue;
+        };
+        let Masque::Etat(id) = plan.masque else {
+            continue;
+        };
+        let param = blocs
+            .iter()
+            .find(|(_, b)| i.intern(b) == id)
+            .map(|(nom, _)| *nom)
+            .unwrap_or_else(|| {
+                panic!(
+                    "« {} » : un masque exact qui ne vient d'aucun paramètre",
+                    d.id
+                )
+            });
+        assert!(
+            masque_exact(d.id, param).is_some(),
+            "« {} » fait de « {param} » un masque EXACT sans le déclarer dans MASQUES_EXACTS : \
+             un bloc tapé sans état n'y visera rien, et l'hôte ne pourra pas le dire",
+            d.id
+        );
+        vus.push((d.id, param));
+    }
+    for m in MASQUES_EXACTS {
+        assert!(
+            vus.contains(&(m.op, m.param)),
+            "{m:?} est déclaré, mais « {} » ne fait pas de « {} » un masque exact",
+            m.op,
+            m.param
+        );
+        // L'autre voie prend les mêmes paramètres sous les mêmes clés : on y
+        // passe sans rien retaper.
+        let de = descripteur(m.op).unwrap();
+        let vers = descripteur(m.par_nom).unwrap_or_else(|| panic!("{m:?} : voie inconnue"));
+        assert_ne!(de.id, vers.id);
+        for decl in de.params {
+            let autre = vers.param(decl.nom).unwrap_or_else(|| {
+                panic!(
+                    "« {} » n'a pas le paramètre « {} » de « {} »",
+                    vers.id, decl.nom, de.id
+                )
+            });
+            assert_eq!(autre.saisie, decl.saisie, "{m:?} : « {} »", decl.nom);
+        }
     }
 }

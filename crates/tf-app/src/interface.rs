@@ -2923,6 +2923,22 @@ fn operations(ui: &mut Ui, e: &mut Etat) {
             ui.colored_label(pa.erreur, format!("saisie non dessinable : {}", p.nom));
         }
     }
+    // Un bloc tapé SANS état là où le jeu en écrit toujours un : dit avant
+    // l'application, avec de quoi passer à l'opération qui vise le nom.
+    if let Some(c) = e.conseil_d_etat() {
+        ui.label(
+            RichText::new(format!("⚠ {}", c.texte()))
+                .small()
+                .color(pa.attention),
+        );
+        if ui
+            .button(format!("Passer à « {} »", c.label()))
+            .on_hover_text("Les mêmes blocs, tapés pareil — tous leurs états visés.")
+            .clicked()
+        {
+            e.suivre_conseil_d_etat();
+        }
+    }
 
     if d.cout.forme {
         volume(ui, e);

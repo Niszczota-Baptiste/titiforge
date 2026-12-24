@@ -569,6 +569,38 @@ pub const OPS: &[Descripteur] = &[
     },
 ];
 
+/// **Un paramètre de bloc qui devient un masque d'état EXACT**, et
+/// l'opération qui vise le même bloc par son NOM.
+///
+/// Un habitué de WorldEdit tape `grass_block` dans « Remplacer ». Le jeu, lui,
+/// écrit toujours `grass_block[snowy=false]` — et un escalier, toujours ses
+/// quatre propriétés : le masque exact ne vise RIEN, et l'opération réussit
+/// sans avoir rien changé. L'hôte doit pouvoir le dire et proposer l'autre
+/// voie ; c'est cette table qui la lui donne. Un test la relie au masque que
+/// `construire` fabrique vraiment, dans les deux sens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MasqueExact {
+    pub op: &'static str,
+    pub param: &'static str,
+    /// L'opération qui vise TOUS les états du nom. Elle prend les paramètres
+    /// de `op` sous les mêmes clés, donc on y passe sans rien retaper.
+    pub par_nom: &'static str,
+}
+
+/// Les masques d'état exact du catalogue.
+pub const MASQUES_EXACTS: &[MasqueExact] = &[MasqueExact {
+    op: "remplacer",
+    param: "de",
+    par_nom: "remplacer-etat",
+}];
+
+/// Le masque exact que porte ce paramètre, s'il en porte un.
+pub fn masque_exact(op: &str, param: &str) -> Option<&'static MasqueExact> {
+    MASQUES_EXACTS
+        .iter()
+        .find(|m| m.op == op && m.param == param)
+}
+
 /// Le descripteur d'un identifiant, ou à défaut d'un nom WorldEdit.
 ///
 /// **L'identifiant d'abord, TOUJOURS.** Un nom WorldEdit n'est pas une clé :

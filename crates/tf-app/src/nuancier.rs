@@ -188,6 +188,37 @@ impl Nuancier {
             || self.monde.binary_search_by(|x| x.as_str().cmp(cle)).is_ok()
     }
 
+    /// **Combien d'états le monde porte sous ce NOM**, quand on l'a tapé nu.
+    /// L'herbe que le jeu écrit est toujours `grass_block|snowy=false`, un
+    /// escalier porte toujours ses quatre propriétés : un masque d'état
+    /// EXACT tapé `grass_block` ne les visera pas — que le monde porte aussi
+    /// le nom nu (ce que titiforge pose, il le pose sans état par défaut,
+    /// `porte`) ou non.
+    ///
+    /// `None` quand le monde n'en porte aucun sous ce nom : rien à dire. Une
+    /// clé qui porte déjà un état n'a, par construction, rien sous elle. Le
+    /// monde, c'est ce que la scène a RENCONTRÉ — une partie jamais chargée
+    /// peut porter autre chose, et ce compte ne prétend pas le contraire.
+    pub fn etats_sous_le_nom(&self, cle: &str) -> Option<usize> {
+        // Les états d'un nom sont CONTIGUS dans la liste triée : `|` passe
+        // après tout caractère permis dans un nom, donc `grass_block_x` les
+        // précède et `gravel` les suit.
+        let prefixe = format!("{cle}|");
+        let debut = self
+            .monde
+            .partition_point(|x| x.as_str() < prefixe.as_str());
+        let n = self.monde[debut..]
+            .iter()
+            .take_while(|x| x.starts_with(&prefixe))
+            .count();
+        (n > 0).then_some(n)
+    }
+
+    /// **Le monde porte-t-il cet état EXACT ?** (Ce que la scène a rencontré.)
+    pub fn porte(&self, cle: &str) -> bool {
+        self.monde.binary_search_by(|x| x.as_str().cmp(cle)).is_ok()
+    }
+
     /// **Les propositions pour ce qui est tapé**, au plus `n`.
     ///
     /// Sans rien de tapé : le visé, les récents, puis ce que le monde porte —

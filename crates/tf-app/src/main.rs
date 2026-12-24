@@ -69,6 +69,10 @@ fn lancer() {
     let mut capture: Option<String> = None;
     let mut montrer_accueil = false;
     let mut bloc_tape: Option<String> = None;
+    // La capture montre la fiche de cette OPÉRATION (identifiant ou nom
+    // WorldEdit), avec ces paramètres de bloc tapés.
+    let mut operation: Option<String> = None;
+    let mut params_tapes: Vec<(String, String)> = Vec::new();
     // Une capture n'a pas de souris : son curseur est au CENTRE, sauf si on
     // le pose — en pixels, comptés depuis le haut à gauche, comme une souris.
     let mut curseur: Option<[f32; 2]> = None;
@@ -128,6 +132,12 @@ fn lancer() {
             // La capture montre le SÉLECTEUR DE BLOCS ouvert sur ce texte,
             // dans le champ du bloc en main.
             "--bloc" => bloc_tape = args.next(),
+            "--operation" => operation = args.next(),
+            // `--param de=grass_block` : tapé dans le champ, comme au clavier.
+            "--param" => match args.next().as_deref().and_then(|t| t.split_once('=')) {
+                Some((k, v)) => params_tapes.push((k.trim().to_string(), v.trim().to_string())),
+                None => eprintln!("--param attend nom=valeur"),
+            },
             // La capture montre la fiche de cet OUTIL de Conception.
             "--outil" => {
                 // Le nom entier, ou son début : « porte » pour « Porte ou
@@ -328,6 +338,8 @@ fn lancer() {
                     nuancier,
                     familles: ouvert.assets.familles(),
                     bloc: bloc_tape,
+                    operation,
+                    params: params_tapes,
                     outil,
                     composants,
                     elements,
@@ -385,6 +397,10 @@ struct AMontrer {
     nuancier: tf_app::nuancier::Nuancier,
     familles: tf_app::etat::Familles,
     bloc: Option<String>,
+    /// L'opération dont la fiche s'affiche, et ce qu'on a tapé dans ses
+    /// champs de bloc.
+    operation: Option<String>,
+    params: Vec<(String, String)>,
     outil: Option<tf_app::etat::Outil>,
     composants: tf_app::moteur::Composants,
     elements: tf_app::moteur::Elements,
@@ -442,6 +458,8 @@ fn capturer(
         nuancier,
         familles,
         bloc,
+        operation,
+        params,
         outil,
         composants,
         elements,
@@ -512,6 +530,25 @@ fn capturer(
     }
     etat.nuancier = nuancier;
     etat.familles = familles;
+    if let Some(op) = operation {
+        if etat.atelier.choisir(&op) {
+            for (k, v) in &params {
+                use tf_ops::catalogue::Saisie;
+                match etat.atelier.descripteur().param(k).map(|p| p.saisie) {
+                    Some(Saisie::Bloc | Saisie::Biome) => {
+                        etat.atelier
+                            .params
+                            .poser(k, tf_ops::catalogue::Valeur::texte(v));
+                    }
+                    _ => eprintln!(
+                        "--param {k} : seuls les paramètres de bloc ou de biome se tapent ici"
+                    ),
+                }
+            }
+        } else {
+            eprintln!("opération inconnue : « {op} »");
+        }
+    }
     if let Some(o) = outil {
         etat.mode = tf_render::controles::Mode::Conception;
         etat.outil = o;

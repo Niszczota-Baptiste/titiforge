@@ -209,7 +209,7 @@ contre 11 718 ms pour le moteur JS. Voir `docs/RESULTATS.md`.
 ## Commandes
 
 ```bash
-cargo test            # tous les crates (1568 tests aujourd’hui)
+cargo test            # tous les crates (1570 tests aujourd’hui)
 cargo clippy --all-targets
 cargo fmt
 
@@ -332,6 +332,8 @@ cargo run --release -p tf-app -- ../titisite/public/codex --monde D:\monde --zon
 # regarde depuis une machine sans écran, et elle se vérifiera au pixel.
 cargo run --release -p tf-app -- ../titisite/public/codex --capture ecran.png --taille 1400x900
 cargo run --release -p tf-app -- ../titisite/public/codex --capture concep.png --mode conception
+# la FICHE d'une opération, champs de bloc tapés comme au clavier
+cargo run --release -p tf-app -- ../titisite/public/codex --capture rempl.png --operation remplacer --param de=grass_block --param vers=dirt
 # l'autre THÈME : « graphite » (Apple, par défaut) ou « nuit » (le site)
 cargo run --release -p tf-app -- ../titisite/public/codex --capture site.png --theme nuit
 # une capture n'a pas de souris : son curseur est au centre, sauf --curseur (en
@@ -607,6 +609,7 @@ couvriront le même terrain.
 | Un champ au document des composants | `Projet::encoder` / `lire_definition` / `lire_instance`, À LA FIN du blob de la définition ou de l'instance — c'est ce que l'enveloppe permet. Un champ qui change le SENS du document demande une version de plus : `decoder` refuse ce qui est plus récent que lui |
 | Un champ de GABARIT (un mur ou une dalle typés) | son champ dans `GabaritMur` / `GabaritDalle` (`tf-ops/src/elements.rs`), sa règle dans `Gabarit::normaliser` — qui REFUSE ce qu'il ne sait pas tenir, en le nommant —, son encodage À LA FIN du blob du type (même règle que les composants), son effet dans `rendre`, et ses valeurs dans `modeles`. Côté coque, son champ dans la fiche (`interface::type_d_element`) et rien d'autre : `etat_du_type` compare des gabarits NORMALISÉS, il le verra sans une ligne |
 | Une CATÉGORIE d'élément typé (poteau, escalier…) | `Categorie` — sa variante, son `code` écrit À LA MAIN, `depuis_code`, `TOUTES`, `nom` et `article` —, son `Gabarit` et son `Implantation`, son rendu dans `rendre` et `contient` (croisés l'un à l'autre dans `tests/elements.rs`). Une catégorie HÉBERGÉE (comme `Ouverture`) ne se rend pas seule : son hôte la rend, donc on passe par `Document::rendu`, `emprise` et `contient`, jamais `rendre` sur l'élément ; et le décodeur vérifie que l'hôte existe, est posé AVANT elle, dans la même dimension. Un document qui la porte monte de version (`VERSION_OUVERTURES`, `VERSION_TOITS`) — sans elle, il s'écrit dans l'ancienne. Ce qui doit valoir pour CHAQUE catégorie — oublier les numéros à un changement de monde, suivre le document — se boucle sur `Categorie::TOUTES`, jamais sur une liste recopiée. Côté coque : son outil (`Etat::outil_de`), et son `TypeEnMain` dans `Etat` (`type_en_main`) |
+| Un paramètre de bloc qui devient un MASQUE d'état exact | sa ligne dans `MASQUES_EXACTS` (`tf-ops/src/catalogue.rs`), avec l'opération qui vise le même bloc par son NOM et prend les mêmes clés. Un test la relie, dans les deux sens, au masque que `construire` fabrique ; la coque en tire le conseil « tapé sans état » et son bouton (`Etat::conseil_d_etat`) sans une ligne de plus |
 | Une opération qui décide sur le NOM d'un état (« tout ce qui est en chêne ») | `Operation::appliquer_nommee` : elle reçoit l'interner de TRAVAIL du fil, le seul où vivent les états que ce chunk fait découvrir — ce qu'elle y interne ne sort pas du fil, et n'a pas à en sortir, le fichier porte des noms. Si elle doit savoir quels blocs EXISTENT, `Cout::pack` dans son descripteur : l'hôte attend alors les règles et les passe en `Options::noms` (`tf-app/src/moteur.rs`). Si une block entity doit survivre à la réécriture de sa case, `garde_entites` — la jonction ne l'orphelinera plus. Croisée case par case à sa règle pure, comme `tests/renommer.rs` |
 | Une ACTION sur les éléments typés | sa fonction dans `elements.rs`, qui rend une `Action` sans rien pousser au journal — `elements::faire` en fait UNE entrée —, puis sa variante d'`ActionElement` et son bras dans `Chantier::element` (`moteur.rs`), son libellé dans `label_element` et son compte rendu dans `resume_element`, sa `demande_*` dans `Etat` (c'est l'état qui CONSTRUIT la commande, jamais un bouton), et son bouton dans `interface::type_d_element` |
 | Une ENTRÉE de dessin à la scène (une cible autre que la fenêtre et la capture) | elle passe par `Scene::dessiner` (`tf-render/src/scene.rs`) : c'est lui qui écrit la caméra et DÉCOUPE les lignes pour elle. Une entrée qui appellerait `passe` directement enverrait au rastériseur des lignes qui sortent de l'écran — et seule la capture est vérifiée au pixel |
@@ -2851,3 +2854,16 @@ propres à ce dépôt.
   relit le handle à chaque écriture, donc s'attacher APRÈS le démarrage
   suffit. Compilé et passé à clippy pour la cible Windows ; pas encore
   exécuté sur Windows.
+- **Un masque d'état exact tapé SANS état ne vise rien, et réussit.** Le jeu
+  écrit toujours `grass_block[snowy=false]` et les quatre propriétés d'un
+  escalier ; nous, on n'écrit jamais un état par défaut. « Remplacer
+  grass_block par dirt » — la première commande qu'un habitué de WorldEdit
+  tape — partait donc au moteur, rendait « 0 bloc », et rien ne disait
+  pourquoi. Pire quand le monde porte LES DEUX : des escaliers posés nus par
+  titiforge et d'autres écrits par le jeu ; l'opération change les premiers,
+  laisse les seconds, et a l'air de marcher. La fiche compte maintenant les
+  états que le monde porte sous le nom tapé (`Nuancier::etats_sous_le_nom`),
+  le dit avant l'application, et passe d'un clic à « Remplacer en gardant
+  l'état », la même saisie gardée. Trouvé en relisant une ligne de
+  `docs/ETAT.md` devenue fausse, pas par un test : une page d'état se relit
+  comme du code.

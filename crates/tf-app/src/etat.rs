@@ -239,6 +239,27 @@ impl Atelier {
         self.op
     }
 
+    /// **Passe à une autre opération en gardant ce qui a été tapé** : les
+    /// paramètres qu'elle déclare sous la même clé et du même genre. Le reste
+    /// prend ses défauts. Rend faux si l'identifiant est inconnu.
+    pub fn passer_a(&mut self, id: &str) -> bool {
+        let Some(d) = catalogue::descripteur(id) else {
+            return false;
+        };
+        let ancien = self.descripteur();
+        let mut p = d.defauts();
+        for decl in d.params {
+            if let (Some(a), Some(v)) = (ancien.param(decl.nom), self.params.get(decl.nom)) {
+                if a.saisie == decl.saisie {
+                    p.poser(decl.nom, v.clone());
+                }
+            }
+        }
+        self.op = d.id;
+        self.params = p;
+        true
+    }
+
     /// Change d'opération, et REPART de ses défauts.
     ///
     /// Garder les paramètres de la précédente paraissait aimable ; c'est
@@ -1027,6 +1048,56 @@ pub const ARETES_SELECTION: usize = 60_000;
 /// première capture de 1.18). Avant, le monde va de 0 à 255.
 pub const DV_HAUTEUR_MODERNE: i32 = 2834;
 
+/// **Un bloc à état, tapé SANS état dans un masque d'état exact.** Le jeu
+/// écrit toujours `grass_block[snowy=false]` et les quatre propriétés d'un
+/// escalier : « Remplacer grass_block » réussirait sans rien changer — ou
+/// sans changer que les blocs que titiforge a posés nus, ce qui est pire
+/// parce que ça a l'air de marcher. La fiche le dit, et propose l'opération
+/// qui vise le NOM (`catalogue::MASQUES_EXACTS`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConseilDEtat {
+    /// Le paramètre fautif.
+    pub param: &'static str,
+    /// Le nom tapé, sous sa clé (`minecraft:grass_block`).
+    pub nom: String,
+    /// Combien d'états de ce nom la scène a rencontrés.
+    pub etats: usize,
+    /// Le monde porte AUSSI le nom nu : le masque visera ceux-là, et
+    /// seulement eux.
+    pub nu_aussi: bool,
+    /// L'opération qui les vise tous.
+    pub par_nom: &'static str,
+}
+
+impl ConseilDEtat {
+    /// L'opération proposée, sous le nom que l'écran lui donne.
+    pub fn label(&self) -> &'static str {
+        catalogue::descripteur(self.par_nom).map_or(self.par_nom, |d| d.label)
+    }
+
+    pub fn texte(&self) -> String {
+        let court = self.nom.strip_prefix("minecraft:").unwrap_or(&self.nom);
+        let constat = if self.nu_aussi {
+            format!(
+                "« {court} » est aussi dans ce monde AVEC un état — {} variante(s) vue(s) : \
+                 ce champ vise l'état exact sans propriété, et les laissera",
+                self.etats
+            )
+        } else {
+            format!(
+                "« {court} » n'est dans ce monde qu'avec un état — {} variante(s) vue(s) : \
+                 ce champ vise un état EXACT et n'en trouvera aucun",
+                self.etats
+            )
+        };
+        format!(
+            "{constat}. « {} » les vise toutes, et garde l'état quand le bloc \
+             d'arrivée le connaît.",
+            self.label()
+        )
+    }
+}
+
 /// Ce qu'une touche a produit, pour la coque.
 ///
 /// **Aucune touche ne QUITTE.** Échap sans rien à abandonner fermait la
@@ -1575,6 +1646,44 @@ impl Etat {
                 self.echanges.dossier = chemin.display().to_string();
             }
         }
+    }
+
+    /// **Le conseil d'état exact** de l'opération choisie, s'il y a lieu :
+    /// un bloc tapé nu dans un paramètre qui devient un masque exact, alors
+    /// que le monde ne porte ce nom qu'avec un état.
+    pub fn conseil_d_etat(&self) -> Option<ConseilDEtat> {
+        let d = self.atelier.descripteur();
+        d.params.iter().find_map(|decl| {
+            let m = catalogue::masque_exact(d.id, decl.nom)?;
+            let Some(Valeur::Texte(t)) = self.atelier.params.get(decl.nom) else {
+                return None;
+            };
+            let cle = catalogue::cle_de_bloc(t).ok()?;
+            let etats = self.nuancier.etats_sous_le_nom(&cle)?;
+            Some(ConseilDEtat {
+                param: decl.nom,
+                nu_aussi: self.nuancier.porte(&cle),
+                nom: cle,
+                etats,
+                par_nom: m.par_nom,
+            })
+        })
+    }
+
+    /// **Suit le conseil** : passe à l'opération qui vise tous les états du
+    /// nom, avec ce qui a été tapé.
+    pub fn suivre_conseil_d_etat(&mut self) -> bool {
+        let Some(c) = self.conseil_d_etat() else {
+            return false;
+        };
+        if !self.atelier.passer_a(c.par_nom) {
+            return false;
+        }
+        self.message = format!(
+            "« {} » : les mêmes blocs, dans tous leurs états — chacun garde le sien",
+            c.label()
+        );
+        true
     }
 
     pub fn demande_importer(&self, chemin: &std::path::Path) -> crate::moteur::Commande {
