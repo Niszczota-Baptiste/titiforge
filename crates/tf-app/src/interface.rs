@@ -95,6 +95,7 @@ pub fn dessiner(ctx: &egui::Context, e: &mut Etat) {
     // visé se montre par son contour, dans la scène. Un « + » au milieu de
     // l'écran désignerait un endroit où rien ne se passe.
     barre_de_blocs(ctx, e);
+    trace_du_lasso(ctx, e);
     if e.accueil.ouvert {
         accueil(ctx, &mut e.accueil);
     }
@@ -102,6 +103,45 @@ pub fn dessiner(ctx: &egui::Context, e: &mut Etat) {
     // — un champ tapé, la pipette. C'est l'état qui le fait ; l'appeler ici
     // garantit qu'aucune image ne l'oublie, la capture comprise.
     e.retenir_en_main();
+}
+
+/// **Le contour du lasso** pendant qu'on le trace, par-dessus la scène : un
+/// trait de la couleur de ce qu'il fera — vert qui prend, rouge qui retire.
+/// Les points sont en pixels PHYSIQUES (ceux de la souris) ; egui dessine en
+/// points, d'où la division par l'échelle.
+fn trace_du_lasso(ctx: &egui::Context, e: &Etat) {
+    let Some(l) = &e.lasso else { return };
+    let p = e.habit.palette();
+    let k = ctx.pixels_per_point().max(0.1);
+    let points: Vec<egui::Pos2> = l
+        .points
+        .iter()
+        .map(|q| egui::pos2(q[0] / k, q[1] / k))
+        .collect();
+    if points.len() < 2 {
+        return;
+    }
+    let couleur = match l.combinaison {
+        gestes::Combinaison::Retirer => p.attention,
+        _ => p.ok,
+    };
+    let peintre = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Foreground,
+        egui::Id::new("lasso"),
+    ));
+    // Le trait, puis sa fermeture en pointillé : ce qui sera
+    // pris est ce qui est ENTOURÉ, et le dernier côté se referme tout seul.
+    peintre.add(egui::Shape::line(
+        points.clone(),
+        egui::Stroke::new(1.5_f32, couleur),
+    ));
+    let (a, b) = (points[points.len() - 1], points[0]);
+    peintre.extend(egui::Shape::dashed_line(
+        &[a, b],
+        egui::Stroke::new(1.0_f32, couleur.gamma_multiply(0.7)),
+        4.0,
+        4.0,
+    ));
 }
 
 // ── les barres ──────────────────────────────────────────────────────────────
@@ -213,6 +253,14 @@ fn menus(ui: &mut Ui, e: &mut Etat) {
         );
         ui.separator();
         entree_d_action(ui, e, sel, icone::COPY, "Copier", Action::Copier);
+        entree_d_action(
+            ui,
+            e,
+            sel && actif,
+            icone::SCISSORS,
+            "Couper",
+            Action::Couper,
+        );
         entree_d_action(
             ui,
             e,
@@ -675,6 +723,7 @@ fn rail(ui: &mut Ui, e: &mut Etat) {
 pub fn icone_outil(o: Outil) -> &'static str {
     match o {
         Outil::Tirer => icone::ARROW_FAT_LINES_UP,
+        Outil::Deplacer => icone::ARROWS_OUT_CARDINAL,
         Outil::Poser => icone::CUBE,
         Outil::Casser => icone::HAMMER,
         Outil::Peindre => icone::PAINT_BRUSH_BROAD,
@@ -693,6 +742,7 @@ pub fn icone_selection(o: OutilSelection) -> &'static str {
         OutilSelection::Boite => icone::BOUNDING_BOX,
         OutilSelection::Baguette => icone::MAGIC_WAND,
         OutilSelection::Pinceau => icone::PAINT_BRUSH,
+        OutilSelection::Lasso => icone::LASSO,
     }
 }
 
@@ -978,6 +1028,30 @@ fn fiche_selection(ui: &mut Ui, e: &mut Etat) {
                 RichText::new(
                     "gauche ajoute à une forme libre, remplace une boîte · Ctrl \
                      ajoute toujours · droit retire",
+                )
+                .small()
+                .color(p.texte_3),
+            );
+        }
+        OutilSelection::Lasso => {
+            let r = &mut e.reglage_lasso;
+            ui.add(
+                egui::Slider::new(&mut r.profondeur, 1..=crate::lasso::PROFONDEUR_MAX)
+                    .text("profondeur (blocs)"),
+            )
+            .on_hover_text(
+                "Combien de blocs sous la surface VUE : 1 prend la peau, 3 une façade de \
+                 trois blocs d'épaisseur. On ne traverse jamais un vide.",
+            );
+            ui.checkbox(&mut r.non_solides, "prendre aussi fleurs, herbes, torches")
+                .on_hover_text(
+                    "Éteint, le lasso voit À TRAVERS ce qui ne bouche pas sa case : on entoure \
+                     un terrain pour son sol, pas pour l'herbe qui le couvre.",
+                );
+            ui.label(
+                RichText::new(
+                    "Entourer ce qu'on VOIT, bouton tenu : gauche remplace · Ctrl + gauche \
+                     ajoute · droit retire. En plan (F5), le contour se pose au sol.",
                 )
                 .small()
                 .color(p.texte_3),
@@ -1478,6 +1552,40 @@ fn fiche_outil(ui: &mut Ui, e: &mut Etat) {
             );
             bloc_en_main(ui, e);
         }
+        Outil::Deplacer => match &e.tirage {
+            Some(t) if t.deplace => {
+                let n = t.blocs;
+                let vers = if n >= 0 { t.face } else { t.face.opposee() };
+                ui.label(
+                    RichText::new(format!("{} bloc(s) vers {}", n.abs(), vers.nom())).color(p.ok),
+                );
+                if let Some(r) = t.raison {
+                    ui.label(
+                        RichText::new(format!(
+                            "accroché : {} ({}, {}, {})",
+                            r.genre.nom(),
+                            r.reference.x,
+                            r.reference.y,
+                            r.reference.z
+                        ))
+                        .small()
+                        .color(p.ok),
+                    );
+                }
+            }
+            _ => {
+                ui.label(
+                    RichText::new(
+                        "Clic gauche sur une FACE de la sélection, puis glisser le long \
+                             de son axe : le CONTENU part, forme comprise — un lasso déplace \
+                             ce qu'il a entouré. Un chiffre puis Entrée donne la distance. \
+                             Droit ou Échap abandonne ; Ctrl+Z défait en une fois.",
+                    )
+                    .small()
+                    .color(p.texte_3),
+                );
+            }
+        },
         Outil::Tirer => {
             match &e.tirage {
                 None => {

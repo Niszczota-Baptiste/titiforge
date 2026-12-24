@@ -209,7 +209,7 @@ contre 11 718 ms pour le moteur JS. Voir `docs/RESULTATS.md`.
 ## Commandes
 
 ```bash
-cargo test            # tous les crates (1506 tests aujourd’hui)
+cargo test            # tous les crates (1540 tests aujourd’hui)
 cargo clippy --all-targets
 cargo fmt
 
@@ -234,6 +234,8 @@ cargo run --release -p tf-app --example vol
 cargo run --release -p tf-app --example vol -- --gpu synchro
 # ce qu'une RÉGION coûte à rendre résidente — le budget de la phase 5
 cargo run --release -p tf-app --example residence
+# ce qu'un LASSO coûte, avec et sans l'emprise — et qu'ils rendent les MÊMES cases
+cargo run --release -p tf-app --example lasso
 # ce que DÉCIDER coûte : le croisement demande × résidence, à l'échelle
 cargo run --release -p tf-world --example demande
 
@@ -393,7 +395,15 @@ crates/
                ENSEMBLES DE CASES ✅ (`ensemble.rs`, `Forme::Cases`) : une
                sélection qu'aucune formule ne décrit, rangée par SECTIONS —
                sa couverture se LIT, donc le cœur garde l'étage palette ;
-               son contour se calcule en arêtes fusionnées, plafonnées
+               son contour se calcule en arêtes fusionnées, plafonnées ;
+               il se DÉCALE (`Ensemble::decale`) par renommage de sections
+               quand le pas est multiple de seize
+               FORMES LIBRES dans le presse-papiers et le //move ✅
+               (`copier_dans`, `deplacer_dans`, `Presse::restreindre`) : ce
+               qui est hors de la forme n'est ni copié, ni effacé, ni écrit
+               à l'arrivée — l'air hors forme porte un marqueur (`HORS_FORME`)
+               que la pose saute —, et coffres comme entités ne suivent que
+               si leur case est dans la forme
                BAGUETTE ✅ (`baguette.rs`) : une lecture, puis une diffusion
                pure ; tronquée ou coupée, elle le DIT
                PINCEAU, MUR, DALLE ✅ (`trace.rs`) : remplis par RANGÉES, et
@@ -435,7 +445,8 @@ crates/
                projection ORTHOGONALE et COUPE ✅ : ce que la coupe
                tranche se remplit d'un aplat hachuré (les faces vues de
                DOS), sans un octet de plus dans le maillage ; une base
-               (`Camera::base`) pour la matrice et le rayon d'un pixel
+               (`Camera::base`) pour la matrice et le rayon d'un pixel,
+               et son inverse (`Camera::projeter`)
   tf-app/      coque winit + egui ✅ (fenêtre, vol, visée, sélection,
                accrochage, quadrillage) · formulaires ENGENDRÉS depuis les
                descripteurs ✅ · FIL MOTEUR ✅ (l'interface ne bloque jamais)
@@ -520,6 +531,15 @@ crates/
                  leur sens (rouler = zoomer vers le curseur, molette
                  enfoncée = pivoter, + Maj = glisser), et viser vise SOUS
                  la coupe. La même coupe s'applique au vol sur demande
+               · LASSO ✅ (`lasso.rs`, L) : ce qui est PLEIN et VU dans le
+                 contour, sur une profondeur réglable ; des rayons SEMÉS sur
+                 une grille puis une diffusion qui vérifie qu'une face voit
+                 l'œil ; en plan, les colonnes depuis la coupe. Borné par
+                 l'EMPRISE de ce qui est plein (`Monde::emprise_pleine`) —
+                 mêmes cases, vingt fois moins de lectures
+               · DÉPLACER ✅ (V) : une face attrapée fait glisser la
+                 sélection et sa FORME, le départ en filigrane ; COUPER ✅
+                 (Ctrl+X) : copier puis vider, un seul Ctrl+Z
                Elle sait se dessiner dans une TEXTURE (`--capture`) : ce
                n'est pas un mode dégradé, c'est ce qui la rend vérifiable
   tf-bench/    criterion + générateurs de fixtures  ✅ phase 0
@@ -2710,3 +2730,46 @@ propres à ce dépôt.
   de plus), pour quatre lignes de shader. Deux exceptions qui demandent leur
   ligne : un bloc PLAT, qui n'a pas d'intérieur, et l'eau, qui n'est pas un
   mur.
+- **Vérifier une occultation depuis le CENTRE d'une case la fait cacher par
+  ses voisines.** Le lasso décide qu'une case est vue si un rayon d'elle à
+  l'œil ne heurte rien. Parti du centre, ce rayon traverse la case d'à côté
+  dès que le sol est vu à plus de 45° : tout un sol pris en biais sortait en
+  POINTILLÉS, une case sur deux, et l'image restait plausible — un lasso qui
+  prend « une partie » ne désigne rien. La vérification part d'une FACE
+  exposée, la plus franchement tournée vers l'œil d'abord, et c'est le test
+  écrit pour le cas en biais qui l'a montré.
+- **Un rayon de vérification qui dépasse l'ŒIL trouve le mur du DOS.** Dans
+  une pièce, la marche prolongée au-delà de la caméra heurtait le mur qu'on a
+  derrière soi : rien n'était jamais « vu », et le lasso ne prenait rien. La
+  portée s'arrête à la distance de l'œil — en orthogonale, au plan de l'œil.
+- **Un rayon qui ne touche rien coûte toute sa portée.** Un lasso sur un
+  écran entier en biais prenait **3,1 s** : chaque rayon qui file dans le
+  ciel marchait 2 000 blocs en lisant le monde à chaque pas. L'emprise de ce
+  qui est plein (la boîte des sections qui portent autre chose que de l'air,
+  1 à 2 ms) borne chaque rayon d'un bloc avant à un bloc après : **192 ms**,
+  et les MÊMES cases, croisées sur quatre scènes. Corollaire : un plafond qui
+  sert d'optimisation ne remplace pas le prédicat — l'emprise rognée à la
+  coupe laissait passer une case au-dessus d'elle, et une mutation qui
+  retirait la coupe du prédicat survivait derrière elle.
+- **Des cases qui remplissent leur boîte REDEVIENNENT une boîte.** C'est
+  voulu (`poser_cases`) : une sélection en boîte garde tous les gestes d'une
+  boîte. Mais un test qui lit `e.cases` après un lasso RECTANGULAIRE sur un
+  sol plat lit `None` et rougit sur du code juste. On compte une sélection
+  par ce qu'elle COUVRE, jamais par la forme qui la porte.
+- **Un filtre redondant par accident survit à sa mutation.** `restreindre`
+  retire du presse-papiers les coffres hors de la forme ; le `//move` d'une
+  forme ne les posait de toute façon pas — leur case est de l'air, que la
+  pose saute —, donc le test du déplacement passait avec ou sans. Le filtre
+  sert à la COPIE et à l'EXPORT : sans lui, un `.schem` annonce un coffre
+  sur une case d'air, et le presse-papiers compte un coffre qu'il ne collera
+  jamais. Une mutation qui survit dit parfois quel chemin la ligne protège.
+- **L'air d'une forme n'est pas l'air de sa BOÎTE.** Un lasso copié porte de
+  l'air hors de la forme — c'est ce que le résumé, une rotation et un export
+  doivent voir. Mais « coller aussi l'air » l'écrivait : la statue entourée
+  arrivait, et tout ce qui l'entourait à l'arrivée disparaissait dans un
+  pavé d'air de la taille de sa boîte. Le presse-papiers du fil garde donc
+  les cases hors forme (`Extrait::hors_forme`) ; coller avec l'air les rend
+  TRANSPARENTES et ne saute qu'elles — la ruse du `//move`, et la même règle
+  que le `structure_void` du jeu. Mon propre test affirmait l'ancien
+  comportement (« la diagonale, et de l'air autour ») : un test écrit pour
+  décrire ce que fait le code ne dit pas si c'est ce qu'il DOIT faire.

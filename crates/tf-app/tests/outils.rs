@@ -196,13 +196,20 @@ fn les_cases_vont_aux_operations_qui_prennent_une_forme() {
         panic!()
     };
     assert!(matches!(forme, Forme::Cases(c) if c.len() == 3));
+    // « déplacer » en prend une aussi : un lasso déplace ce qu'il entoure.
     assert!(e.atelier.choisir("deplacer"));
+    let Some(Commande::Appliquer { forme, .. }) = e.demande_operation() else {
+        panic!()
+    };
+    assert!(matches!(forme, Forme::Cases(c) if c.len() == 3));
+    // `//stack` répète la BOÎTE, et ne reçoit donc rien.
+    assert!(e.atelier.choisir("empiler"));
     let Some(Commande::Appliquer { forme, .. }) = e.demande_operation() else {
         panic!()
     };
     assert!(
         matches!(forme, Forme::Boite),
-        "« déplacer » a reçu une forme"
+        "« empiler » a reçu une forme"
     );
 }
 
@@ -260,7 +267,7 @@ fn une_forme_libre_dit_ses_cases_et_sa_boite() {
             .any(|n| n.texte() == "forme libre : ne touche que les 3 cases sélectionnées"),
         "{notes:?}"
     );
-    assert!(e.atelier.choisir("deplacer"));
+    assert!(e.atelier.choisir("empiler"));
     let notes = e.atelier.verdict(Some(&r));
     assert!(
         notes.iter().any(|n| matches!(

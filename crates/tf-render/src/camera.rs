@@ -176,6 +176,40 @@ impl Camera {
         }
     }
 
+    /// **L'inverse de [`Camera::rayon`]** : où un point du monde tombe à
+    /// l'écran, en NDC (−1 à gauche et en bas, +1 à droite et en haut).
+    /// `None` pour un point derrière l'œil, ou dans son plan — sa projection
+    /// n'existe pas, et la renvoyer quand même la retournerait à l'écran.
+    ///
+    /// Construite sur la même [`Camera::base`] et la même tangente que le
+    /// rayon : c'est ce qui garantit qu'un point vu sous un pixel revient sur
+    /// ce pixel, ce qu'un test croise. Une seconde formule — tirée de la
+    /// matrice, par exemple — finirait par en différer d'un facteur, et le
+    /// lasso sélectionnerait à côté de ce qu'on a entouré.
+    pub fn projeter(&self, p: [f32; 3], aspect: f32) -> Option<[f32; 2]> {
+        let (avant, droite, haut) = self.base();
+        let v = [
+            p[0] - self.oeil[0],
+            p[1] - self.oeil[1],
+            p[2] - self.oeil[2],
+        ];
+        let (x, y) = (produit_scalaire(v, droite), produit_scalaire(v, haut));
+        match self.ortho {
+            Some(demi) => {
+                let (lx, ly) = (demi * aspect, demi);
+                (lx > 0.0 && ly > 0.0).then(|| [x / lx, y / ly])
+            }
+            None => {
+                let z = produit_scalaire(v, avant);
+                if z <= 1e-6 {
+                    return None;
+                }
+                let t = (self.fov * 0.5).tan();
+                Some([x / (z * t * aspect), y / (z * t)])
+            }
+        }
+    }
+
     pub fn gpu(&self, aspect: f32) -> CameraGpu {
         let (avant, droite, haut) = self.base();
 

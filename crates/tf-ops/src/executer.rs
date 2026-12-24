@@ -24,7 +24,7 @@
 use crate::catalogue::{Composee, Travail};
 use crate::creuser::{creuser, extrait_creuse};
 use crate::edition::{
-    appliquer, coller, copier, copier_blocs, deplacer, empiler, Erreur, Pas, RapportRegion,
+    appliquer, coller, copier, copier_blocs, deplacer_dans, empiler, Erreur, Pas, RapportRegion,
     OCTETS_CREUSAGE,
 };
 use crate::forme::Forme;
@@ -178,11 +178,14 @@ pub fn executer<S: RegionSource, O: RegionStore>(
         }
         Composee::Deplacer { decalage, remplir } => {
             let remplissage = interner.intern(remplir);
-            cr.rapport = deplacer(
+            // La FORME voyage : un lasso ou une baguette se déplace pour ce
+            // qu'il est, pas pour sa boîte.
+            cr.rapport = deplacer_dans(
                 staging,
                 dim,
                 folder,
                 sel,
+                &opts.forme,
                 pas(*decalage, opts, air),
                 remplissage,
                 interner,

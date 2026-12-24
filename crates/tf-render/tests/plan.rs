@@ -439,6 +439,53 @@ fn la_matrice_et_le_rayon_s_accordent() {
     }
 }
 
+/// **Projeter est l'inverse du rayon** : un point pris sur le rayon d'un
+/// pixel retombe sur ce pixel, à toute distance, dans les deux projections
+/// et à tout format d'image — c'est ce qui fait que le lasso sélectionne ce
+/// qu'on a entouré et pas son voisin. Et un point DERRIÈRE l'œil n'a pas de
+/// projection : la lui inventer le ferait apparaître retourné à l'écran.
+#[test]
+fn projeter_est_l_inverse_du_rayon() {
+    let cams = [
+        Camera {
+            oeil: [3.0, 12.0, -4.0],
+            cible: [7.0, 9.0, 2.0],
+            ..Camera::default()
+        },
+        plan(5.0, -3.0, Some(2.5)),
+        Camera {
+            haut: [0.6, 0.0, 0.8],
+            ..plan(-1.0, 4.0, None)
+        },
+    ];
+    for cam in cams {
+        for aspect in [0.6f32, 1.0, 1.77] {
+            for ndc in [[0.0, 0.0], [0.8, -0.3], [-0.95, 0.9], [0.4, 0.66]] {
+                let (o, d) = cam.rayon(ndc, aspect);
+                for t in [0.5f32, 7.0, 300.0] {
+                    let p = [o[0] + d[0] * t, o[1] + d[1] * t, o[2] + d[2] * t];
+                    let q = cam.projeter(p, aspect).expect("devant l'œil");
+                    assert!(
+                        (q[0] - ndc[0]).abs() < 1e-3 && (q[1] - ndc[1]).abs() < 1e-3,
+                        "{:?}, aspect {aspect}, t {t} : {ndc:?} revient en {q:?}",
+                        cam.ortho
+                    );
+                }
+            }
+        }
+    }
+    let cam = Camera {
+        oeil: [0.0, 0.0, 0.0],
+        cible: [0.0, 0.0, 1.0],
+        ..Camera::default()
+    };
+    assert!(cam.projeter([0.0, 0.0, -5.0], 1.0).is_none(), "derrière");
+    assert!(
+        cam.projeter([1.0, 0.0, 0.0], 1.0).is_none(),
+        "dans le plan de l'œil"
+    );
+}
+
 /// **Un bloc-modèle TRANCHÉ se remplit d'un aplat**, comme un cube : une
 /// dalle à cheval sur la coupe montre son dessous vu de dos. Et un bloc
 /// PLAT n'en a jamais — il n'a pas d'intérieur, et la face qu'on voit de dos

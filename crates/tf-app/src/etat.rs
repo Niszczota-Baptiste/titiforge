@@ -389,6 +389,10 @@ pub enum Outil {
     /// Attraper une face de la sélection et la tirer.
     #[default]
     Tirer,
+    /// Attraper une face de la sélection et la faire GLISSER : la sélection
+    /// entière suit, et ce qu'elle contient avec elle — le déplacement à la
+    /// souris d'Axiom, le Déplacer de SketchUp.
+    Deplacer,
     /// Poser un bloc devant ce qu'on vise, à l'endroit que l'inférence
     /// désigne.
     Poser,
@@ -416,8 +420,9 @@ pub enum Outil {
 }
 
 impl Outil {
-    pub const TOUS: [Outil; 10] = [
+    pub const TOUS: [Outil; 11] = [
         Outil::Tirer,
+        Outil::Deplacer,
         Outil::Poser,
         Outil::Casser,
         Outil::Peindre,
@@ -437,6 +442,7 @@ impl Outil {
     pub const fn nom(self) -> &'static str {
         match self {
             Outil::Tirer => "Tirer une face",
+            Outil::Deplacer => "Déplacer",
             Outil::Poser => "Poser",
             Outil::Casser => "Casser",
             Outil::Composant => "Composant",
@@ -455,6 +461,9 @@ impl Outil {
     pub const fn legende(self) -> &'static str {
         match self {
             Outil::Tirer => "gauche : tirer une FACE · droit : abandonner",
+            Outil::Deplacer => {
+                "gauche : attraper la sélection par une face et la faire glisser · droit : abandonner"
+            }
             Outil::Poser => "gauche : poser · droit : casser",
             Outil::Casser => "gauche : casser · droit : poser",
             Outil::Composant => {
@@ -760,6 +769,62 @@ pub struct Tirage {
     /// pointillé de SketchUp : sans lui, la face saute et on ne sait pas si
     /// l'on a mal visé ou si l'outil a décidé.
     pub raison: Option<Raison>,
+    /// **La sélection GLISSE au lieu de grandir** — l'outil Déplacer. La
+    /// face attrapée ne sert plus qu'à donner l'axe et la poignée ; au
+    /// lâcher, c'est le CONTENU qui part, forme comprise.
+    pub deplace: bool,
+}
+
+impl Tirage {
+    /// Le décalage, en blocs, que le geste fait subir à la sélection — nul
+    /// pour un tirage, qui fait grandir une face au lieu de déplacer.
+    pub fn decalage(&self) -> [i32; 3] {
+        if !self.deplace {
+            return [0; 3];
+        }
+        let p = self.face.pas();
+        [p[0] * self.blocs, p[1] * self.blocs, p[2] * self.blocs]
+    }
+}
+
+/// **Ce que le geste fait de la sélection de départ** : la faire grandir par
+/// sa face (tirer), ou la faire glisser le long de l'axe de cette face
+/// (déplacer). Rend `None` quand rien ne change — une face qui ne peut pas
+/// aller plus loin.
+fn appliquer_le_geste(
+    depart: Selection,
+    face: Direction,
+    n: i32,
+    deplace: bool,
+) -> Option<Selection> {
+    let mut s = depart;
+    let bouge = if deplace {
+        let p = face.pas();
+        s.deplacer([p[0] * n, p[1] * n, p[2] * n])
+    } else {
+        s.agrandir(face, n)
+    };
+    bouge.then_some(s)
+}
+
+/// **Les réglages du lasso.**
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReglageLasso {
+    /// L'épaisseur prise sous la surface vue, en blocs. Un : la peau.
+    pub profondeur: u32,
+    /// Prendre aussi les blocs qui ne bouchent pas leur case — fleurs,
+    /// herbes, torches. Faux par défaut : on entoure un terrain pour son
+    /// SOL, et l'herbe haute qui le couvre le cacherait.
+    pub non_solides: bool,
+}
+
+impl Default for ReglageLasso {
+    fn default() -> Self {
+        ReglageLasso {
+            profondeur: 1,
+            non_solides: false,
+        }
+    }
 }
 
 /// L'état complet de la coque.
@@ -885,6 +950,10 @@ pub struct Etat {
     pub pinceau: Pinceau,
     /// Le trait en cours, s'il y en a un.
     pub trait_en_cours: Option<TraitEnCours>,
+    /// Le LASSO en cours de tracé, en pixels physiques.
+    pub lasso: Option<crate::lasso::Lasso>,
+    /// Ses réglages.
+    pub reglage_lasso: ReglageLasso,
     /// La polyligne en cours du mur ou de la dalle. En rectangle, elle ne
     /// porte que le PREMIER coin : le second finit le tracé.
     pub polyligne: Polyligne,
@@ -1265,6 +1334,8 @@ impl Etat {
             reglage_baguette: tf_ops::Reglage::default(),
             pinceau: Pinceau::default(),
             trait_en_cours: None,
+            lasso: None,
+            reglage_lasso: ReglageLasso::default(),
             polyligne: Polyligne::default(),
             mode_de_trace: ModeDeTrace::default(),
             elements: crate::moteur::Elements::default(),
@@ -1410,6 +1481,7 @@ impl Etat {
         let e = &self.echanges;
         Some(crate::moteur::Commande::Exporter {
             sel,
+            forme: self.forme_de_la_selection(&sel, true),
             format: e.format,
             chemin,
             meta: tf_formats::Meta {
@@ -1429,10 +1501,29 @@ impl Etat {
         }
     }
 
-    /// La sélection devient le presse-papiers.
+    /// La sélection devient le presse-papiers — sa FORME comprise : une
+    /// baguette ou un lasso copient ce qu'ils ont pris, et le reste de la
+    /// boîte vaut de l'air dans l'extrait, comme dans WorldEdit.
     pub fn demande_copier(&self) -> Option<crate::moteur::Commande> {
+        let sel = self.selection.boite()?;
         Some(crate::moteur::Commande::Copier {
-            sel: self.selection.boite()?,
+            sel,
+            forme: self.forme_de_la_selection(&sel, true),
+        })
+    }
+
+    /// **Couper** : copier, puis vider — UNE entrée de journal, donc un
+    /// seul Ctrl+Z rend les blocs, et le presse-papiers garde l'extrait.
+    pub fn demande_couper(&mut self) -> Option<crate::moteur::Commande> {
+        let Some(sel) = self.selection.boite() else {
+            self.message = "rien à couper : aucune sélection".into();
+            return None;
+        };
+        Some(crate::moteur::Commande::Couper {
+            sel,
+            forme: self.forme_de_la_selection(&sel, true),
+            compter: self.compter,
+            seed: self.seed,
         })
     }
 
@@ -1982,9 +2073,12 @@ impl Etat {
     /// pas démarrer un geste fantôme qui déplacera la sélection au premier
     /// mouvement de souris.
     pub fn attraper(&mut self, camera: &tf_render::Camera, aspect: f32, curseur: [f32; 2]) -> bool {
+        // Déplacer emporte la sélection telle qu'elle est, forme comprise :
+        // c'est sa BOÎTE qu'on attrape, et son contenu qui part.
+        let deplace = self.outil == Outil::Deplacer;
         // Le pousser-tirer tire la face d'une BOÎTE. Tirer la boîte englobante
         // d'une sélection en cases écrirait une dalle là où la forme n'a rien.
-        if self.cases.is_some() {
+        if self.cases.is_some() && !deplace {
             self.message = "le pousser-tirer tire une BOÎTE — la sélection est une forme libre \
                             (Ctrl+D pour repartir d'une boîte)"
                 .into();
@@ -2001,8 +2095,17 @@ impl Etat {
             depart: self.selection,
             blocs: 0,
             raison: None,
+            deplace,
         });
-        self.message = format!("face {} attrapée", face.nom());
+        self.message = if deplace {
+            format!(
+                "sélection attrapée par sa face {} — glisser le long de l'axe, ou taper une \
+                 distance puis Entrée",
+                face.nom()
+            )
+        } else {
+            format!("face {} attrapée", face.nom())
+        };
         true
     }
 
@@ -2026,23 +2129,27 @@ impl Etat {
         let Some(n) = glissement(t.ancre, t.face, o, d) else {
             return false;
         };
-        let (face, depart) = (t.face, t.depart);
+        let (face, depart, deplace) = (t.face, t.depart, t.deplace);
         let (n, raison) = self.accrocher_le_tirage(depart, face, n);
-        let mut s = depart;
-        if !s.agrandir(face, n) {
+        let Some(s) = appliquer_le_geste(depart, face, n, deplace) else {
             return false;
-        }
+        };
         self.selection = s;
         if let Some(t) = &mut self.tirage {
             t.blocs = n;
             t.raison = raison;
         }
-        self.message = format!(
-            "{} {} de {} bloc(s)",
-            if n >= 0 { "tiré" } else { "poussé" },
-            face.nom(),
-            n.abs()
-        );
+        self.message = if deplace {
+            let vers = if n >= 0 { face } else { face.opposee() };
+            format!("déplacé de {} bloc(s) vers {}", n.abs(), vers.nom())
+        } else {
+            format!(
+                "{} {} de {} bloc(s)",
+                if n >= 0 { "tiré" } else { "poussé" },
+                face.nom(),
+                n.abs()
+            )
+        };
         true
     }
 
@@ -2115,6 +2222,9 @@ impl Etat {
     /// retire de la matière.
     pub fn lacher(&mut self) -> Option<crate::moteur::Commande> {
         let t = self.tirage.take()?;
+        if t.deplace {
+            return self.lacher_le_deplacement(&t);
+        }
         let (avant, apres) = (t.depart.boite()?, self.selection.boite()?);
         let zone = tranche(avant, apres, t.face)?;
         let mut params = Params::new();
@@ -2137,6 +2247,44 @@ impl Etat {
             compter: self.compter,
             seed: self.seed,
         })
+    }
+
+    /// **Lâche un DÉPLACEMENT** : `//move` du contenu de la sélection de
+    /// départ, sa forme comprise — un lasso déplace ce qu'il a entouré, pas
+    /// sa boîte. La sélection suit ce qu'elle contient : ses cases glissent
+    /// du même décalage, sans attendre le fil.
+    fn lacher_le_deplacement(&mut self, t: &Tirage) -> Option<crate::moteur::Commande> {
+        let d = t.decalage();
+        let depart = t.depart.boite()?;
+        if d == [0; 3] {
+            self.selection = t.depart;
+            self.message = "rien à déplacer : la sélection n'a pas bougé".into();
+            return None;
+        }
+        // La forme se lit AVANT de décaler les cases : c'est celle du départ
+        // qui part.
+        let forme = self.forme_de_la_selection(&depart, true);
+        let mut params = Params::new();
+        params.poser("decalage", Valeur::Vecteur(d));
+        params.poser("remplir", Valeur::Texte("minecraft:air".into()));
+        if let Some(e) = self.cases.clone() {
+            self.poser_cases(Some(e.decale(d)));
+        }
+        Some(crate::moteur::Commande::Appliquer {
+            op: "deplacer",
+            params,
+            sel: depart,
+            forme,
+            compter: self.compter,
+            seed: self.seed,
+        })
+    }
+
+    /// Le décalage de la sélection pendant un déplacement — la vue fait
+    /// glisser le contour des cases d'autant, avant que le fil ait écrit
+    /// quoi que ce soit.
+    pub fn decalage_en_cours(&self) -> [i32; 3] {
+        self.tirage.as_ref().map(Tirage::decalage).unwrap_or([0; 3])
     }
 
     /// **Le bouton relâché pendant un tirage.** Un tirage qui n'a pas encore
@@ -2191,11 +2339,11 @@ impl Etat {
         self.saisie = gestes::Saisie::default();
         let n = i32::try_from(n).unwrap_or(i32::MAX);
         let blocs = if t.blocs < 0 { -n } else { n };
-        let (face, mut s) = (t.face, t.depart);
-        if !s.agrandir(face, blocs) {
+        let (face, depart, deplace) = (t.face, t.depart, t.deplace);
+        let Some(s) = appliquer_le_geste(depart, face, blocs, deplace) else {
             self.message = format!("la face {} ne peut pas aller plus loin", face.nom());
             return None;
-        }
+        };
         self.selection = s;
         if let Some(t) = &mut self.tirage {
             t.blocs = blocs;
@@ -2216,13 +2364,21 @@ impl Etat {
             self.message = "trait abandonné".into();
             return true;
         }
+        if self.lasso.take().is_some() {
+            self.message = "lasso abandonné".into();
+            return true;
+        }
         // Le tirage AVANT le tracé : une distance tapée pendant un tirage
         // est dans la même saisie, et Échap doit lâcher la poignée — pas
         // annoncer « tracé abandonné » en la laissant en main.
         if let Some(t) = self.tirage.take() {
             self.selection = t.depart;
             self.saisie = gestes::Saisie::default();
-            self.message = "tirage abandonné".into();
+            self.message = if t.deplace {
+                "déplacement abandonné".into()
+            } else {
+                "tirage abandonné".into()
+            };
             return true;
         }
         if !self.polyligne.points.is_empty() || !self.saisie.vide() {
@@ -2393,12 +2549,97 @@ impl Etat {
         if !self.combiner(cases, c) {
             return;
         }
-        let total = match (&self.cases, self.selection.boite()) {
+        let total = self.compte_de_la_selection();
+        self.message = format!("baguette ({}) : {texte} · {total}", c.nom());
+    }
+
+    /// Ce que la sélection compte, en une phrase.
+    fn compte_de_la_selection(&self) -> String {
+        match (&self.cases, self.selection.boite()) {
             (Some(e), _) => format!("{} case(s) sélectionnée(s)", e.len()),
             (None, Some(b)) => format!("{} case(s) sélectionnée(s), en boîte", b.volume()),
             (None, None) => "plus rien de sélectionné".into(),
+        }
+    }
+
+    // ── le lasso ────────────────────────────────────────────────────────────
+
+    /// **Le lasso commence** au clic, là où est la souris (pixels physiques).
+    pub fn commencer_lasso(&mut self, p: [f32; 2], c: Combinaison) {
+        self.lasso = Some(crate::lasso::Lasso::new(p, c));
+        self.message = format!("lasso ({}) : entourer, bouton tenu, puis relâcher", c.nom());
+    }
+
+    /// La souris bouge pendant le lasso.
+    pub fn prolonger_lasso(&mut self, p: [f32; 2]) {
+        if let Some(l) = &mut self.lasso {
+            l.ajouter(p);
+        }
+    }
+
+    /// **Le lasso se referme** au relâchement : ce qu'il entoure ET qu'on
+    /// VOIT devient la sélection, combiné selon le bouton du départ.
+    ///
+    /// `plein` dit si une case peut être prise — la coque le tire de la
+    /// scène (`Monde::plein`). La COUPE s'y ajoute ici, comme pour la visée :
+    /// en plan, on entoure ce que l'image montre, pas le plafond qu'elle a
+    /// retiré.
+    pub fn finir_lasso(
+        &mut self,
+        camera: &tf_render::Camera,
+        taille: [u32; 2],
+        plein: &dyn Fn([i32; 3]) -> bool,
+        emprise: Option<crate::lasso::Emprise>,
+    ) -> bool {
+        let Some(l) = self.lasso.take() else {
+            return false;
         };
-        self.message = format!("baguette ({}) : {texte} · {total}", c.nom());
+        let coupe = camera.coupe;
+        let visible = |q: [i32; 3]| coupe.is_none_or(|c| (q[1] as f32) < c) && plein(q);
+        // Au-dessus de la coupe, rien n'est visible : l'emprise s'y arrête,
+        // et une colonne vue en plan ne traverse plus ce qui est tranché.
+        let emprise = emprise.map(|(min, mut max)| {
+            if let Some(c) = coupe {
+                max[1] = max[1].min(c.ceil() as i32).max(min[1]);
+            }
+            (min, max)
+        });
+        let r = crate::lasso::relever(
+            &l.points,
+            camera,
+            taille,
+            self.reglage_lasso.profondeur,
+            &visible,
+            emprise,
+        );
+        if r.cases.is_empty() {
+            self.message = if crate::lasso::aire(&l.points) < 1.0 {
+                "lasso trop petit : entourer ce qu'on veut prendre, bouton tenu".into()
+            } else {
+                "rien de plein sous le lasso".into()
+            };
+            return false;
+        }
+        let pris = r.cases.len();
+        if !self.combiner(r.cases, l.combinaison) {
+            return false;
+        }
+        let cout = if r.en_plan {
+            format!("{} colonne(s)", r.rayons)
+        } else {
+            format!("{} rayon(s), semés tous les {:.0} px", r.rayons, r.pas)
+        };
+        self.message = format!(
+            "lasso ({}) : {pris} case(s) vue(s) · {} · {cout}{}",
+            l.combinaison.nom(),
+            self.compte_de_la_selection(),
+            if r.tronque {
+                " — TRONQUÉ : le contour couvrait trop, la sélection est partielle"
+            } else {
+                ""
+            }
+        );
+        true
     }
 
     /// La hauteur du monde ouvert, d'après son `DataVersion` — 1.18.2 quand
@@ -3325,6 +3566,7 @@ impl Etat {
                     self.message = "rien à copier : aucune sélection".into();
                 }
             }
+            Action::Couper => self.demande = self.demande_couper(),
             Action::ToutDeselectionner => {
                 self.poser_cases(None);
                 self.message = "sélection vidée".into();
@@ -3360,6 +3602,7 @@ impl Etat {
             Action::Selection(o) => {
                 self.choisir_mode(Mode::Edition);
                 self.outil_selection = o;
+                self.lasso = None;
                 self.message = format!("{} — {}", o.nom(), o.legende());
             }
             Action::BasculerTrace => {

@@ -305,6 +305,54 @@ impl Ensemble {
         neuves
     }
 
+    /// **Le même ensemble, décalé de `d`** — ce que devient une sélection en
+    /// cases quand on déplace ce qu'elle contient.
+    ///
+    /// Un décalage multiple de seize sur les trois axes ne fait que renommer
+    /// les sections : O(sections). Sinon chaque RANGÉE de x se repose décalée
+    /// (`inserer_rangee`), donc le coût suit les rangées et pas les cases — un
+    /// mur de cent mille cases en compte quelques milliers.
+    pub fn decale(&self, d: [i32; 3]) -> Ensemble {
+        if d.iter().all(|k| k.rem_euclid(16) == 0) {
+            let s = [d[0] / 16, d[1] / 16, d[2] / 16];
+            return Ensemble {
+                sections: self
+                    .sections
+                    .iter()
+                    .map(|(p, b)| {
+                        (
+                            SectionPos::new(p.x + s[0], p.y + s[1], p.z + s[2]),
+                            b.clone(),
+                        )
+                    })
+                    .collect(),
+                cases: self.cases,
+            };
+        }
+        let mut e = Ensemble::new();
+        for (p, b) in &self.sections {
+            let o = p.min_block();
+            for ly in 0..16usize {
+                for lz in 0..16usize {
+                    let mut rangee = (b.0[mot_de(ly, lz)] >> ((lz & 3) * 16)) as u16;
+                    // Les plages de bits posés de la rangée, l'une après l'autre.
+                    while rangee != 0 {
+                        let x0 = rangee.trailing_zeros() as i32;
+                        let longueur = (rangee >> x0).trailing_ones() as i32;
+                        e.inserer_rangee(
+                            o.y + ly as i32 + d[1],
+                            o.z + lz as i32 + d[2],
+                            o.x + x0 + d[0],
+                            o.x + x0 + longueur - 1 + d[0],
+                        );
+                        rangee &= !((((1u32 << longueur) - 1) << x0) as u16);
+                    }
+                }
+            }
+        }
+        e
+    }
+
     /// L'union : ce qui est dans l'un OU dans l'autre. C'est « ajouter à la
     /// sélection » — Maj + clic dans Axiom.
     pub fn unir(&mut self, o: &Ensemble) {

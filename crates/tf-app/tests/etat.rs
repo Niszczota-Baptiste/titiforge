@@ -1119,14 +1119,17 @@ fn une_operation_sans_forme_n_en_recoit_pas() {
     let mut e = avec_selection();
     e.volume = tf_ops::Volume::Sphere { rayon: 5.0 };
 
-    assert!(e.atelier.choisir("deplacer"));
+    // `//stack` répète la BOÎTE : une forme n'y aurait aucun sens. (« déplacer »
+    // en prend une depuis que le lasso existe — un lasso déplace ce qu'il a
+    // entouré.)
+    assert!(e.atelier.choisir("empiler"));
     assert!(!e.atelier.descripteur().cout.forme);
     let tf_app::moteur::Commande::Appliquer { forme, .. } = e.demande_operation().unwrap() else {
         panic!()
     };
     assert!(
         matches!(forme, tf_ops::Forme::Boite),
-        "« déplacer » a reçu une forme"
+        "« empiler » a reçu une forme"
     );
 
     // Alors que « remplir », qui en accepte une, la reçoit.
@@ -1642,11 +1645,13 @@ fn exporter_demande_une_selection_et_un_dossier() {
     match e.demande_exporter(7) {
         Some(Commande::Exporter {
             sel,
+            forme,
             format,
             chemin,
             meta,
         }) => {
             assert_eq!(sel, e.selection.boite().unwrap());
+            assert_eq!(forme, tf_ops::Forme::Boite, "une boîte s'exporte en boîte");
             assert_eq!(format, Format::Litematic);
             assert_eq!(chemin, i.join("schematics").join("Ville _ nord.litematic"));
             assert_eq!(meta.data_version, 2975);
@@ -1661,6 +1666,16 @@ fn exporter_demande_une_selection_et_un_dossier() {
         Some(Commande::Exporter { chemin, meta, .. }) => {
             assert!(chemin.ends_with("generated/minecraft/structures/Ville _ nord.nbt"));
             assert_eq!(meta.data_version, 3465);
+        }
+        autre => panic!("{autre:?}"),
+    }
+    // Une forme libre part avec ses cases : un lasso exporte ce qu'il a
+    // entouré, pas sa boîte.
+    let diagonale: tf_ops::Ensemble = (0..4).map(|k| BlockPos::new(k, 0, k)).collect();
+    e.poser_cases(Some(diagonale.clone()));
+    match e.demande_exporter(0) {
+        Some(Commande::Exporter { forme, .. }) => {
+            assert_eq!(forme, tf_ops::Forme::cases(diagonale), "la forme part");
         }
         autre => panic!("{autre:?}"),
     }
@@ -2077,4 +2092,202 @@ fn la_grille_du_plan_est_a_plat_et_alignee_sur_les_chunks() {
         };
         assert_eq!(fines, par_axe(centre[0]) + par_axe(centre[1]));
     }
+}
+
+// ── déplacer à la souris ────────────────────────────────────────────────────
+
+/// **Déplacer fait GLISSER la sélection** au lieu de la faire grandir : la
+/// boîte garde sa taille, et le lâcher part en `//move` de la boîte de
+/// DÉPART — le contenu, pas la tranche.
+#[test]
+fn deplacer_fait_glisser_la_selection_et_envoie_un_move() {
+    let (mut e, cam) = devant_un_cube();
+    e.outil = Outil::Deplacer;
+    assert!(e.attraper(&cam, 1.0, CENTRE));
+    assert!(e.tirage.as_ref().unwrap().deplace);
+    let vue = Camera {
+        oeil: [5.0, 5.0, -40.0],
+        cible: [14.0, 5.0, 5.0],
+        fov: 1.0,
+        proche: 0.1,
+        loin: 1000.0,
+        ..Default::default()
+    };
+    assert!(e.tirer(&vue, 1.0, CENTRE));
+    assert_eq!(e.tirage.as_ref().unwrap().blocs, 4);
+    // Même taille, quatre blocs plus à l'est.
+    assert_eq!(
+        e.selection.boite().unwrap(),
+        BBox::new(BlockPos::new(4, 0, 0), BlockPos::new(13, 9, 9))
+    );
+    assert_eq!(e.decalage_en_cours(), [4, 0, 0]);
+
+    let Some(Commande::Appliquer {
+        op,
+        sel,
+        params,
+        forme,
+        ..
+    }) = e.lacher()
+    else {
+        panic!("un déplacement rend un //move");
+    };
+    assert_eq!(op, "deplacer");
+    assert_eq!(
+        sel,
+        BBox::new(BlockPos::new(0, 0, 0), BlockPos::new(9, 9, 9)),
+        "la boîte de DÉPART part, pas l'arrivée"
+    );
+    assert_eq!(params.get("decalage"), Some(&Valeur::Vecteur([4, 0, 0])));
+    assert!(matches!(forme, tf_ops::Forme::Boite));
+    assert_eq!(e.decalage_en_cours(), [0; 3], "le geste est fini");
+}
+
+/// **Une forme libre se déplace pour ce qu'elle est.** Le pousser-tirer la
+/// refuse — il tire une boîte —, Déplacer l'accepte : sa FORME part au
+/// moteur, et ses cases suivent le contenu du même décalage.
+#[test]
+fn deplacer_emporte_une_forme_libre_et_ses_cases_suivent() {
+    let (mut e, cam) = devant_un_cube();
+    let diagonale: tf_ops::Ensemble = (0..10).map(|k| BlockPos::new(9, k, k)).collect();
+    e.poser_cases(Some(diagonale.clone()));
+    assert!(e.cases.is_some());
+
+    // Tirer refuse une forme libre…
+    e.outil = Outil::Tirer;
+    assert!(!e.attraper(&cam, 1.0, CENTRE));
+    // … Déplacer la prend.
+    e.outil = Outil::Deplacer;
+    assert!(e.attraper(&cam, 1.0, CENTRE));
+    let vue = Camera {
+        oeil: [5.0, 5.0, -40.0],
+        cible: [14.0, 5.0, 5.0],
+        fov: 1.0,
+        proche: 0.1,
+        loin: 1000.0,
+        ..Default::default()
+    };
+    assert!(e.tirer(&vue, 1.0, CENTRE));
+    let Some(Commande::Appliquer { forme, .. }) = e.lacher() else {
+        panic!()
+    };
+    let tf_ops::Forme::Cases(parties) = forme else {
+        panic!("la forme du départ voyage")
+    };
+    assert!(
+        *parties == diagonale,
+        "ce sont les cases du DÉPART qui partent"
+    );
+    let arrivees = e.cases.as_ref().expect("toujours une forme libre");
+    assert!(
+        **arrivees == diagonale.decale([4, 0, 0]),
+        "les cases ont suivi leur contenu"
+    );
+}
+
+/// Échap rend la sélection d'avant, et un déplacement nul n'envoie rien.
+#[test]
+fn un_deplacement_abandonne_ou_nul_n_ecrit_rien() {
+    let (mut e, cam) = devant_un_cube();
+    e.outil = Outil::Deplacer;
+    let avant = e.selection.boite();
+    assert!(e.attraper(&cam, 1.0, CENTRE));
+    let vue = Camera {
+        oeil: [5.0, 5.0, -40.0],
+        cible: [14.0, 5.0, 5.0],
+        fov: 1.0,
+        proche: 0.1,
+        loin: 1000.0,
+        ..Default::default()
+    };
+    assert!(e.tirer(&vue, 1.0, CENTRE));
+    assert!(e.abandonner());
+    assert_eq!(e.selection.boite(), avant);
+    assert!(e.message.contains("déplacement abandonné"), "{}", e.message);
+
+    // Attrapé puis lâché sans bouger : rien.
+    assert!(e.attraper(&cam, 1.0, CENTRE));
+    assert!(e.lacher().is_none());
+    assert_eq!(e.selection.boite(), avant);
+}
+
+/// **Une distance TAPÉE pendant un déplacement** le fait glisser d'autant —
+/// la saisie chiffrée de SketchUp, avec le même chemin que le tirage.
+#[test]
+fn deplacer_d_une_distance_tapee() {
+    let (mut e, cam) = devant_un_cube();
+    e.outil = Outil::Deplacer;
+    e.mode = Mode::Conception;
+    assert!(e.attraper(&cam, 1.0, CENTRE));
+    for c in [1, 2] {
+        e.touche(Touche::Chiffre(c), false, false);
+    }
+    let Some(Commande::Appliquer { op, params, .. }) = e.finir_tirage_tape() else {
+        panic!("une distance tapée finit le déplacement")
+    };
+    assert_eq!(op, "deplacer");
+    assert_eq!(params.get("decalage"), Some(&Valeur::Vecteur([12, 0, 0])));
+    assert_eq!(e.selection.boite().unwrap().min.x, 12);
+}
+
+/// **Ce que la vue montre pendant un déplacement** : le contour des cases
+/// glisse avec la souris — exactement du décalage, sans qu'aucune case ne
+/// bouge encore —, et la boîte de DÉPART reste en filigrane. Au lâcher, le
+/// filigrane part.
+#[test]
+fn pendant_un_deplacement_le_contour_glisse_et_le_depart_reste_en_filigrane() {
+    use tf_app::scene::{contour_de_la_selection, geste_en_cours};
+    let (mut e, cam) = devant_un_cube();
+    let diagonale: tf_ops::Ensemble = (0..10).map(|k| BlockPos::new(9, k, k)).collect();
+    e.poser_cases(Some(diagonale));
+    let avant: Vec<[f32; 3]> = contour_de_la_selection(&e)
+        .sommets
+        .iter()
+        .map(|s| s.position)
+        .collect();
+    let sans_geste = geste_en_cours(&e).sommets.len();
+
+    e.outil = Outil::Deplacer;
+    assert!(e.attraper(&cam, 1.0, CENTRE));
+    let vue = Camera {
+        oeil: [5.0, 5.0, -40.0],
+        cible: [14.0, 5.0, 5.0],
+        fov: 1.0,
+        proche: 0.1,
+        loin: 1000.0,
+        ..Default::default()
+    };
+    assert!(e.tirer(&vue, 1.0, CENTRE));
+    let pendant: Vec<[f32; 3]> = contour_de_la_selection(&e)
+        .sommets
+        .iter()
+        .map(|s| s.position)
+        .collect();
+    assert_eq!(pendant.len(), avant.len());
+    for (a, p) in avant.iter().zip(&pendant) {
+        assert_eq!(
+            *p,
+            [a[0] + 4.0, a[1], a[2]],
+            "le contour glisse de 4 vers l'est"
+        );
+    }
+    // Le filigrane : les douze arêtes de la boîte de départ, en plus.
+    let geste: Vec<[f32; 3]> = geste_en_cours(&e)
+        .sommets
+        .iter()
+        .map(|s| s.position)
+        .collect();
+    assert_eq!(geste.len(), sans_geste + 24, "douze arêtes de plus");
+    let depart = BBox::new(BlockPos::new(9, 0, 0), BlockPos::new(9, 9, 9)).coins();
+    assert!(
+        geste.contains(&depart.0) && geste.contains(&depart.1),
+        "{geste:?}"
+    );
+
+    assert!(e.lacher().is_some());
+    assert_eq!(
+        geste_en_cours(&e).sommets.len(),
+        sans_geste,
+        "le filigrane part"
+    );
 }

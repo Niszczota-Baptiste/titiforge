@@ -547,6 +547,7 @@ fn relever<S: RegionSource, O: RegionStore>(
     staging: &Staging<S, O>,
     dim: &Dimension,
     sel: &BBox,
+    forme: &crate::Forme,
 ) -> Result<Vec<(Mobile, Source)>, Erreur> {
     let large = BBox::new(
         BlockPos::new(sel.min.x - 1, sel.min.y - 1, sel.min.z - 1),
@@ -570,7 +571,10 @@ fn relever<S: RegionSource, O: RegionStore>(
                 let Some(c) = e.corps.first().and_then(rattachement) else {
                     continue;
                 };
-                if !dans(sel, c) {
+                // La case qui la PORTE décide, dans la boîte comme dans la
+                // forme : un cadre suit le mur qu'il habille, pas sa propre
+                // position flottante.
+                if !dans(sel, c) || !forme.contient(c[0], c[1], c[2]) {
                     continue;
                 }
                 let mut m = Mobile::depuis(&avant, e, chunk.data_version);
@@ -617,7 +621,18 @@ pub fn copier_mobiles<S: RegionSource, O: RegionStore>(
     dim: &Dimension,
     sel: &BBox,
 ) -> Result<Vec<Mobile>, Erreur> {
-    Ok(relever(staging, dim, sel)?
+    copier_mobiles_dans(staging, dim, sel, &crate::Forme::Boite)
+}
+
+/// Les entités de la sélection qui sont DANS la forme — rattachées à une case
+/// de la forme. Voir [`copier_mobiles`].
+pub fn copier_mobiles_dans<S: RegionSource, O: RegionStore>(
+    staging: &Staging<S, O>,
+    dim: &Dimension,
+    sel: &BBox,
+    forme: &crate::Forme,
+) -> Result<Vec<Mobile>, Erreur> {
+    Ok(relever(staging, dim, sel, forme)?
         .into_iter()
         .map(|(m, _)| m)
         .collect())
@@ -673,8 +688,21 @@ pub fn deplacer_mobiles<S: RegionSource, O: RegionStore>(
     sel: &BBox,
     d: [i32; 3],
 ) -> Result<RapportRegion, Erreur> {
+    deplacer_mobiles_dans(staging, dim, sel, &crate::Forme::Boite, d)
+}
+
+/// Les entités de la sélection qui sont DANS la forme, décalées de `d`. Voir
+/// [`deplacer_mobiles`] : celles d'à côté, dans la boîte mais hors de la
+/// forme, restent avec les blocs qui les portent — et qui ne bougent pas.
+pub fn deplacer_mobiles_dans<S: RegionSource, O: RegionStore>(
+    staging: &Staging<S, O>,
+    dim: &Dimension,
+    sel: &BBox,
+    forme: &crate::Forme,
+    d: [i32; 3],
+) -> Result<RapportRegion, Erreur> {
     let coin = BlockPos::new(sel.min.x + d[0], sel.min.y + d[1], sel.min.z + d[2]);
-    let arrivees = relever(staging, dim, sel)?
+    let arrivees = relever(staging, dim, sel, forme)?
         .into_iter()
         .filter_map(|(m, source)| {
             let mobile = vers_monde(&m, coin);

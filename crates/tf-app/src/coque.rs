@@ -354,6 +354,15 @@ impl ApplicationHandler for Coque {
                                     let c = g.etat.combinaison_du_pinceau(g.ctrl, droit);
                                     g.etat.commencer_trait(But::Selection(c), droit);
                                 }
+                                // Le lasso part de la SOURIS, en pixels
+                                // physiques : c'est un contour d'écran, pas
+                                // une case visée.
+                                OutilSelection::Lasso => {
+                                    if let Some(p) = g.souris {
+                                        let c = Combinaison::depuis(g.ctrl, droit);
+                                        g.etat.commencer_lasso([p.0 as f32, p.1 as f32], c);
+                                    }
+                                }
                             }
                         }
                         // **Conception** : l'OUTIL décide. Le mode dit ce
@@ -361,12 +370,15 @@ impl ApplicationHandler for Coque {
                         (Mode::Conception, b) => {
                             let (cam, aspect) = vue_courante(g);
                             match (g.etat.outil, b) {
-                                (Outil::Tirer, MouseButton::Left) => {
+                                // Déplacer attrape comme Tirer — une face
+                                // de la sélection — et c'est l'état qui sait
+                                // que la sélection glissera au lieu de grandir.
+                                (Outil::Tirer | Outil::Deplacer, MouseButton::Left) => {
                                     if let Some(ndc) = ndc_de_la_souris(g) {
                                         g.etat.demande = g.etat.cliquer_tirer(&cam, aspect, ndc);
                                     }
                                 }
-                                (Outil::Tirer, MouseButton::Right) => {
+                                (Outil::Tirer | Outil::Deplacer, MouseButton::Right) => {
                                     g.etat.abandonner();
                                 }
                                 (Outil::Poser, MouseButton::Left)
@@ -425,6 +437,16 @@ impl ApplicationHandler for Coque {
                     // pour les défaire. Un tirage qui n'a pas bougé reste en
                     // main : le clic-déplacer-clic de SketchUp.
                     g.etat.demande = g.etat.relacher_tirage();
+                } else if state == ElementState::Released && g.etat.lasso.is_some() {
+                    // **Le lasso se referme au relâchement**, et son relevé
+                    // se fait ICI, dans le fil de l'interface : il ne lit que
+                    // la scène déjà en mémoire — pas un octet de save —, et
+                    // ses budgets le bornent à quelques dizaines de ms.
+                    let (cam, _) = vue_courante(g);
+                    let taille = [g.config.width, g.config.height];
+                    let plein = self.ouvert.monde.plein(g.etat.reglage_lasso.non_solides);
+                    let emprise = self.ouvert.monde.emprise_pleine();
+                    g.etat.finir_lasso(&cam, taille, &plein, emprise);
                 } else if state == ElementState::Released && g.etat.trait_en_cours.is_some() {
                     // Même règle pour un trait de pinceau : UNE opération au
                     // relâchement du bouton qui l'a commencé — même lâché
@@ -446,6 +468,10 @@ impl ApplicationHandler for Coque {
                     );
                     g.etat.tirer(&cam, aspect, ndc);
                 }
+                // Le lasso suit la souris MÊME au-dessus d'un panneau : un
+                // contour qui déborde de la vue reste un contour, et le
+                // relevé ne prend que ce que la vue montre.
+                g.etat.prolonger_lasso([p.0 as f32, p.1 as f32]);
                 if let (Some(a), true) = (g.souris, g.tourne && !pris) {
                     let (dx, dy) = ((p.0 - a.0) as f32, (p.1 - a.1) as f32);
                     if g.maj {

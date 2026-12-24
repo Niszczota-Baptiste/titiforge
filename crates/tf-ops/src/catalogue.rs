@@ -364,7 +364,8 @@ pub const OPS: &[Descripteur] = &[
         we: &["//move"],
         label: "Déplacer",
         resume: "Déplace le contenu ; la source est remplie. Une seule entrée \
-                 de journal, donc un seul Ctrl+Z.",
+                 de journal, donc un seul Ctrl+Z. Une forme ne déplace que \
+                 ce qu'elle contient.",
         params: &[
             Param {
                 nom: "decalage",
@@ -379,7 +380,9 @@ pub const OPS: &[Descripteur] = &[
                 defaut: Some(Defaut::Texte("minecraft:air")),
             },
         ],
-        cout: PAS_DE_FORME,
+        // Une forme est un VRAI choix ici : déplacer une sphère, un lasso ou
+        // une baguette ne déplace qu'eux (`deplacer_dans`).
+        cout: AVEC_FORME,
     },
     Descripteur {
         id: "empiler",

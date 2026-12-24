@@ -965,9 +965,30 @@ pub fn copier<S: RegionSource, O: RegionStore>(
     sel: &BBox,
     interner: &mut Interner,
 ) -> Result<Presse, Erreur> {
+    copier_dans(staging, dim, folder, sel, &crate::Forme::Boite, interner)
+}
+
+/// `//copy` d'une sélection qui n'est pas une boîte : ce qui sort de la
+/// FORME vaut de l'air dans l'extrait, et ses coffres et ses entités restent
+/// où ils sont. Voir [`Presse::restreindre`].
+///
+/// L'extrait garde la taille de `sel` : c'est le repère du collage, et une
+/// forme libre n'en a pas d'autre. Collé sans l'air, il ne pose que la forme ;
+/// collé AVEC l'air, ses coins redeviennent de l'air à l'arrivée — exactement
+/// ce que fait WorldEdit d'une région non cubique.
+pub fn copier_dans<S: RegionSource, O: RegionStore>(
+    staging: &Staging<S, O>,
+    dim: &Dimension,
+    folder: Folder,
+    sel: &BBox,
+    forme: &crate::Forme,
+    interner: &mut Interner,
+) -> Result<Presse, Erreur> {
     let mut presse = copier_blocs(staging, dim, folder, sel, interner)?;
+    let air = interner.intern("minecraft:air");
+    presse.restreindre(sel.min, forme, air);
     if folder == Folder::Region {
-        presse.mobiles = crate::mobiles::copier_mobiles(staging, dim, sel)?;
+        presse.mobiles = crate::mobiles::copier_mobiles_dans(staging, dim, sel, forme)?;
     }
     Ok(presse)
 }
@@ -1738,7 +1759,58 @@ pub fn deplacer<S: RegionSource, O: RegionStore>(
     remplissage: StateId,
     interner: &mut Interner,
 ) -> Result<RapportRegion, Erreur> {
-    let presse = copier_blocs(staging, dim, folder, sel, interner)?;
+    deplacer_dans(
+        staging,
+        dim,
+        folder,
+        sel,
+        &crate::Forme::Boite,
+        pas,
+        remplissage,
+        interner,
+    )
+}
+
+/// **La case d'un extrait de déplacement qui est HORS de la forme.** Jamais
+/// un état : l'interner numérote à partir de zéro, et il lui faudrait quatre
+/// milliards d'états pour l'atteindre. Elle ne quitte jamais `deplacer_dans`
+/// — le collage la saute, et l'extrait n'est ni transformé ni exporté.
+const HORS_FORME: StateId = StateId::MAX;
+
+/// `//move` d'une sélection qui n'est pas une boîte : seules les cases de la
+/// FORME partent, et seules elles sont effacées ; ce qui est dans la boîte
+/// mais hors de la forme ne bouge pas — ni bloc, ni coffre, ni entité. C'est
+/// ce qui rend le déplacement d'un arbre pris à la baguette possible sans
+/// emporter le terrain d'à côté.
+///
+/// L'air de la forme suit la règle de `pas.avec_air`, comme pour une boîte.
+/// Le dehors, lui, ne s'écrit JAMAIS : avec l'air, il prend un état que le
+/// collage saute toujours ([`HORS_FORME`]) ; sans, il vaut de l'air, que le
+/// collage saute déjà.
+#[allow(clippy::too_many_arguments)]
+pub fn deplacer_dans<S: RegionSource, O: RegionStore>(
+    staging: &Staging<S, O>,
+    dim: &Dimension,
+    folder: Folder,
+    sel: &BBox,
+    forme: &crate::Forme,
+    pas: Pas,
+    remplissage: StateId,
+    interner: &mut Interner,
+) -> Result<RapportRegion, Erreur> {
+    let mut presse = copier_blocs(staging, dim, folder, sel, interner)?;
+    let (vide, pas) = match (forme, pas.avec_air) {
+        (crate::Forme::Boite, _) | (_, false) => (pas.air, pas),
+        (_, true) => (
+            HORS_FORME,
+            Pas {
+                avec_air: false,
+                air: HORS_FORME,
+                ..pas
+            },
+        ),
+    };
+    presse.restreindre(sel.min, forme, vide);
 
     // **Rien n'est effacé tant qu'on ne sait pas que tout peut arriver.** La
     // première passe efface la source ; si le collage tombe ensuite dans un
@@ -1780,6 +1852,11 @@ pub fn deplacer<S: RegionSource, O: RegionStore>(
     } else {
         efface
     };
+    // Ne s'efface que ce qui part : la forme, pas sa boîte.
+    let efface = match forme {
+        crate::Forme::Boite => efface,
+        f => efface.dans(f.clone()),
+    };
     // Trois passes : qu'une échoue, et les précédentes sont défaites — une
     // source effacée dont la copie n'est jamais arrivée serait un build
     // PERDU, hors de portée de tout Ctrl+Z.
@@ -1789,7 +1866,7 @@ pub fn deplacer<S: RegionSource, O: RegionStore>(
         Err(e) => return Err(echouer(staging, &total, e)),
     }
     if folder == Folder::Region {
-        match crate::mobiles::deplacer_mobiles(staging, dim, sel, pas.d) {
+        match crate::mobiles::deplacer_mobiles_dans(staging, dim, sel, forme, pas.d) {
             Ok(r) => total.absorber(r),
             Err(e) => return Err(echouer(staging, &total, e)),
         }

@@ -85,7 +85,7 @@ pub const MAX_CASES: usize = 16 * 1024 * 1024;
 /// Ce que le collage d'une instance SAUTE : les cases qui ne font pas partie
 /// du composant. Un état qu'aucun monde ne porte — le collage ne l'écrit
 /// jamais, puisqu'il le reçoit comme son « air ».
-const TRANSPARENT: &str = "titiforge:transparent";
+pub const TRANSPARENT: &str = "titiforge:transparent";
 
 // ── le document ─────────────────────────────────────────────────────────────
 

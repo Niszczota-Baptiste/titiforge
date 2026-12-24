@@ -284,6 +284,90 @@ impl Monde {
             !tf_mesh::forme::Formes::est_air(&*self.table, id)
         }
     }
+
+    /// **L'emprise de ce qui peut être plein** : la boîte des sections dont la
+    /// palette porte autre chose que de l'air — min inclus, max EXCLU, en
+    /// blocs. Une palette peut garder des entrées que plus aucune case
+    /// n'emploie (l'étage palette ne dédoublonne pas) : la boîte est alors un
+    /// peu trop grande, jamais trop petite, et c'est le sens sûr.
+    pub fn emprise_pleine(&self) -> Option<crate::lasso::Emprise> {
+        let mut b: Option<crate::lasso::Emprise> = None;
+        for a in self.grille.adresses() {
+            let Some(s) = self.grille.section(a) else {
+                continue;
+            };
+            if s.palette
+                .iter()
+                .all(|&id| tf_mesh::forme::Formes::est_air(&*self.table, id))
+            {
+                continue;
+            }
+            let min = [a.0 * 16, a.2 as i32 * 16, a.1 * 16];
+            let max = [min[0] + 16, min[1] + 16, min[2] + 16];
+            b = Some(match b {
+                None => (min, max),
+                Some((m, n)) => (
+                    [m[0].min(min[0]), m[1].min(min[1]), m[2].min(min[2])],
+                    [n[0].max(max[0]), n[1].max(max[1]), n[2].max(max[2])],
+                ),
+            });
+        }
+        b
+    }
+
+    /// **Ce que le LASSO peut prendre** : ce qui n'est pas de l'air et
+    /// OCCUPE sa case — un cube, de verre compris, ou un modèle qui a un
+    /// volume, comme un escalier. Une fleur, une herbe, une torche n'en sont
+    /// pas, sauf à le demander (`non_solides`) : on entoure un terrain pour
+    /// son SOL, et l'herbe haute qui le couvre le cacherait.
+    ///
+    /// **Une mémoire d'UNE section** : un rayon traverse des dizaines de cases
+    /// dans la même, et un lasso en lance des centaines de milliers — la
+    /// table de hachage de la grille se consulte une fois par section
+    /// traversée, plus une fois par case.
+    pub fn plein(&self, non_solides: bool) -> impl Fn([i32; 3]) -> bool + '_ {
+        use tf_mesh::forme::{Cuboide, Formes};
+        type Memo<'a> = Option<(tf_mesh::chantier::Adresse, Option<&'a tf_anvil::Section>)>;
+        let memo: std::cell::Cell<Memo<'_>> = std::cell::Cell::new(None);
+        move |c| {
+            // Une section se range sur un `i8` : au-delà, rien n'existe — et
+            // la conversion s'enroulerait sur une autre hauteur.
+            if !(-2048..2048).contains(&c[1]) {
+                return false;
+            }
+            let a = (
+                c[0].div_euclid(16),
+                c[2].div_euclid(16),
+                c[1].div_euclid(16) as i8,
+            );
+            let section = match memo.get() {
+                Some((m, s)) if m == a => s,
+                _ => {
+                    let s = self.grille.section(a);
+                    memo.set(Some((a, s)));
+                    s
+                }
+            };
+            let Some(id) = section.and_then(|s| {
+                s.get(
+                    c[0].rem_euclid(16) as usize,
+                    c[1].rem_euclid(16) as usize,
+                    c[2].rem_euclid(16) as usize,
+                )
+            }) else {
+                return false;
+            };
+            let t = &*self.table;
+            if t.est_air(id) {
+                return false;
+            }
+            if non_solides {
+                return true;
+            }
+            let k = t.cuboides(id);
+            k.is_empty() || k.iter().any(Cuboide::epais)
+        }
+    }
 }
 
 /// **Le pack, lu UNE fois.**
@@ -2212,7 +2296,11 @@ pub fn contour_de_la_selection(e: &crate::etat::Etat) -> Lignes {
     let (r, g, b) = VERT_SELECTION;
     match (&e.cases, &e.contour_cases) {
         (Some(_), Some(aretes)) => {
-            let mut l = aretes_en_lignes(aretes, tf_render::rgba(r, g, b, 255));
+            // Pendant un DÉPLACEMENT, les cases glissent avec la souris : le
+            // contour se décale d'autant, sans qu'aucune case ne bouge
+            // encore — c'est au lâcher qu'elles suivront leur contenu.
+            let mut l =
+                aretes_decalees(aretes, e.decalage_en_cours(), tf_render::rgba(r, g, b, 255));
             if let Some(bo) = e.selection.boite() {
                 let (min, max) = bo.coins();
                 l.contour(min, max, tf_render::rgba(r, g, b, 60));
@@ -2226,14 +2314,23 @@ pub fn contour_de_la_selection(e: &crate::etat::Etat) -> Lignes {
 /// Des arêtes d'ensemble — coordonnées du SOLIDE, coin exclusif — en
 /// segments de la scène.
 pub fn aretes_en_lignes(aretes: &[tf_ops::ensemble::Arete], couleur: u32) -> Lignes {
+    aretes_decalees(aretes, [0; 3], couleur)
+}
+
+/// Les mêmes, décalées de `d` blocs.
+pub fn aretes_decalees(aretes: &[tf_ops::ensemble::Arete], d: [i32; 3], couleur: u32) -> Lignes {
     let mut l = Lignes::new();
     l.sommets.reserve(aretes.len() * 2);
+    // Les arêtes sont en `i64` (un coin exclusif peut valoir `i32::MAX + 1`).
+    let f = |p: &[i64; 3]| {
+        [
+            (p[0] + d[0] as i64) as f32,
+            (p[1] + d[1] as i64) as f32,
+            (p[2] + d[2] as i64) as f32,
+        ]
+    };
     for [a, b] in aretes {
-        l.segment(
-            [a[0] as f32, a[1] as f32, a[2] as f32],
-            [b[0] as f32, b[1] as f32, b[2] as f32],
-            couleur,
-        );
+        l.segment(f(a), f(b), couleur);
     }
     l
 }
@@ -2296,6 +2393,17 @@ pub fn geste_en_cours(e: &crate::etat::Etat) -> Lignes {
     }
     if e.mode == Mode::Conception && e.outil == crate::etat::Outil::Ouverture {
         ouverture_en_cours(e, &mut l);
+    }
+    // Un DÉPLACEMENT laisse sa place de départ en filigrane : on voit d'où
+    // le contenu part pendant qu'on montre où il arrive.
+    if let Some(b) = e
+        .tirage
+        .as_ref()
+        .filter(|t| t.deplace && t.blocs != 0)
+        .and_then(|t| t.depart.boite())
+    {
+        let (min, max) = b.coins();
+        l.contour(min, max, tf_render::rgba(255, 255, 255, 70));
     }
     l
 }

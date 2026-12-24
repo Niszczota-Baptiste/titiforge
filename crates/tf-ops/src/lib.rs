@@ -51,7 +51,10 @@ pub use executer::{executer, CompteRendu, Options, Regle};
 pub use forme::{Couverture, Forme, Volume};
 pub use hash::hash3;
 pub use masque::Masque;
-pub use mobiles::{copier_mobiles, deplacer_mobiles, poser_mobiles, transformer_mobile, Approche};
+pub use mobiles::{
+    copier_mobiles, copier_mobiles_dans, deplacer_mobiles, deplacer_mobiles_dans, poser_mobiles,
+    transformer_mobile, Approche,
+};
 pub use motif::{Motif, Tirage};
 pub use naturaliser::Naturaliser;
 pub use plan::{Etage, Operation, Plan, Rapport};

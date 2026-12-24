@@ -97,7 +97,7 @@ pub fn boite_en_cases(b: &BBox) -> Option<Ensemble> {
 // ── les outils de sélection ─────────────────────────────────────────────────
 
 /// **Ce que gauche et droit font en Édition.** La boîte de WorldEdit reste
-/// le défaut ; la baguette et le pinceau sont ceux d'Axiom.
+/// le défaut ; la baguette, le pinceau et le lasso sont ceux d'Axiom.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum OutilSelection {
     /// Deux coins, comme WorldEdit.
@@ -107,13 +107,17 @@ pub enum OutilSelection {
     Baguette,
     /// Les cases sous un pinceau qu'on promène.
     Pinceau,
+    /// Un contour tracé À L'ÉCRAN, projeté sur les blocs qu'on voit — le
+    /// lasso d'Axiom. Voir `lasso.rs`.
+    Lasso,
 }
 
 impl OutilSelection {
-    pub const TOUS: [OutilSelection; 3] = [
+    pub const TOUS: [OutilSelection; 4] = [
         OutilSelection::Boite,
         OutilSelection::Baguette,
         OutilSelection::Pinceau,
+        OutilSelection::Lasso,
     ];
 
     pub const fn nom(self) -> &'static str {
@@ -121,6 +125,7 @@ impl OutilSelection {
             OutilSelection::Boite => "Boîte",
             OutilSelection::Baguette => "Baguette magique",
             OutilSelection::Pinceau => "Pinceau de sélection",
+            OutilSelection::Lasso => "Lasso",
         }
     }
 
@@ -133,6 +138,9 @@ impl OutilSelection {
             }
             OutilSelection::Pinceau => {
                 "gauche : peindre la sélection · Ctrl : toujours ajouter · droit : l'effacer"
+            }
+            OutilSelection::Lasso => {
+                "gauche : entourer ce qu'on voit · Ctrl + gauche : l'ajouter · droit : le retirer"
             }
         }
     }
@@ -631,6 +639,8 @@ pub enum Action {
     /// Vider la sélection : de l'air.
     Vider,
     Copier,
+    /// Copier, puis vider — UNE entrée de journal : le Ctrl+X d'Axiom.
+    Couper,
     ToutDeselectionner,
     Annuler,
     Refaire,
@@ -706,7 +716,7 @@ const fn r(touche: Touche, ctrl: bool, action: Action, texte: &'static str) -> R
 /// les deux claviers à la fois — un test le vérifie. Les lettres d'outils
 /// suivent SketchUp quand elles le peuvent (P pousser-tirer, E effacer,
 /// G composant, R rectangle), et le reste s'en déduit du nom.
-pub const RACCOURCIS: [Raccourci; 33] = [
+pub const RACCOURCIS: [Raccourci; 36] = [
     r(
         Touche::Lettre('f'),
         true,
@@ -719,6 +729,12 @@ pub const RACCOURCIS: [Raccourci; 33] = [
         true,
         Action::Copier,
         "Copier la sélection",
+    ),
+    r(
+        Touche::Lettre('x'),
+        true,
+        Action::Couper,
+        "Couper la sélection",
     ),
     r(
         Touche::Lettre('v'),
@@ -771,10 +787,22 @@ pub const RACCOURCIS: [Raccourci; 33] = [
         "Édition · pinceau de sélection",
     ),
     r(
+        Touche::Lettre('l'),
+        false,
+        Action::Selection(OutilSelection::Lasso),
+        "Édition · lasso",
+    ),
+    r(
         Touche::Lettre('p'),
         false,
         Action::Outil(crate::etat::Outil::Tirer),
         "Conception · pousser-tirer une face",
+    ),
+    r(
+        Touche::Lettre('v'),
+        false,
+        Action::Outil(crate::etat::Outil::Deplacer),
+        "Conception · déplacer la sélection et ce qu'elle contient",
     ),
     r(
         Touche::Lettre('o'),

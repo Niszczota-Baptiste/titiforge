@@ -29,6 +29,7 @@ pub mod etat;
 pub mod gestes;
 pub mod habit;
 pub mod interface;
+pub mod lasso;
 pub mod moteur;
 pub mod nuancier;
 pub mod pilote;

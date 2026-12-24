@@ -363,3 +363,50 @@ fn une_cellule_qui_revient_vide_efface_ce_qu_elle_portait() {
     assert_eq!(o.rechargements, 0);
     println!("cellule vidée : {plein} quads → {}", o.monde.quads);
 }
+
+/// **L'emprise du lasso couvre tout ce qui est plein**, et pas davantage
+/// qu'une section de marge. Trop petite, le lasso raterait ce qui dépasse —
+/// en silence, puisqu'il ne lirait jamais la case ; trop grande, elle ne
+/// borne plus rien. Et le prédicat du lasso laisse passer l'herbe, que
+/// `non_solides` reprend.
+#[test]
+fn l_emprise_du_lasso_couvre_tout_ce_qui_est_plein() {
+    let j = Jetable::neuf("codex");
+    let pack = codex(j.chemin(), &[]);
+    let m = Jetable::neuf("monde");
+    semer_build(m.chemin(), 2);
+    let o = Ouvert::ouvrir(&pack, Some(m.texte()), [0, 0, 1, 1]).expect("monde ouvert");
+    let (min, max) = o.monde.emprise_pleine().expect("du bâti");
+    for k in 0..3 {
+        assert_eq!(min[k].rem_euclid(16), 0, "par sections");
+        assert_eq!(max[k].rem_euclid(16), 0, "par sections");
+    }
+    let plein = o.monde.plein(true);
+    let solide = o.monde.solide();
+    let (mut pleines, mut au_bord) = (0usize, [false; 6]);
+    for y in HAUTEUR.0..=HAUTEUR.1 {
+        for z in -4..36 {
+            for x in -4..36 {
+                let c = [x, y, z];
+                if !solide(c) {
+                    assert!(!plein(c), "{c:?} : de l'air n'est jamais plein");
+                    continue;
+                }
+                pleines += 1;
+                for k in 0..3 {
+                    assert!(
+                        (min[k]..max[k]).contains(&c[k]),
+                        "{c:?} est plein et hors de l'emprise {min:?}..{max:?}"
+                    );
+                    au_bord[2 * k] |= c[k] < min[k] + 16;
+                    au_bord[2 * k + 1] |= c[k] >= max[k] - 16;
+                }
+            }
+        }
+    }
+    assert!(pleines > 1000, "{pleines}");
+    assert!(
+        au_bord.iter().all(|&b| b),
+        "chaque face de l'emprise touche du plein à moins d'une section : {au_bord:?}"
+    );
+}

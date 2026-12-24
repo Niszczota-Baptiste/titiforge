@@ -65,7 +65,7 @@ d'appoint (historique, palette, presse-papiers, vues…).
 | Axiom | titiforge | État |
 |---|---|---|
 | *Main Menu Bar* (File, Edit, Select, View, Operations, Windows) | **Fichier**, **Édition**, **Affichage**, **Aide** | ✅ quatre menus ; *Sélection*, *Opérations* et *Fenêtres* viendront avec ce qu'ils contiendront |
-| Fenêtre *Tools* | le **rail d'outils** à gauche, par mode | ✅ — en Édition : Boîte, Baguette, Pinceau de sélection |
+| Fenêtre *Tools* | le **rail d'outils** à gauche, par mode | ✅ — en Édition : Boîte, Baguette, Pinceau de sélection, Lasso |
 | *Tool Options* | la section **Outil** de l'inspecteur | ✅ |
 | *Lower bar* : aides de touches, sélection, vitesse de vol | la **barre d'état** : ce que font les DEUX boutons de l'outil en main, le message de la dernière action, la case visée, la longueur tapée, le trait en cours, l'état du moteur | ✅ — la vitesse de vol reste à mettre |
 | *Style Editor* (thèmes) | *Affichage › Thème* | ✅ deux thèmes, Graphite par défaut |
@@ -75,10 +75,10 @@ d'appoint (historique, palette, presse-papiers, vues…).
 | Sélection *Freehand* | le **pinceau de sélection** (rayon, pointe) | ✅ |
 | Combiner les sélections | gauche remplace, **Ctrl** ajoute, droit retire | ✅ — Ctrl et pas Maj : Maj fait DESCENDRE la caméra, comme dans le jeu |
 | Ctrl+F remplir, Suppr, Ctrl+C/V, Entrée | Ctrl+F, Suppr, Ctrl+C, Ctrl+V (qui prend l'outil Coller), Ctrl+D, Ctrl+Z/Y, Échap, Entrée, 1 … 9 | ✅ — une seule table (`gestes::RACCOURCIS`), que les menus, les bulles du rail et *Aide › Raccourcis* lisent aussi |
-| Sélections *Box*, *Lasso* ; le *gizmo* qui déplace ; Ctrl+R, Ctrl+X, Ctrl+J | la boîte à deux coins, le pousser-tirer | à faire : lasso, gizmo de déplacement, ces raccourcis |
+| Sélections *Box*, *Lasso* ; le *gizmo* qui déplace ; Ctrl+R, Ctrl+X, Ctrl+J | la boîte à deux coins, le pousser-tirer, le **lasso** (ce qui est plein ET VU dans le contour, sur une profondeur réglable ; en plan, les colonnes depuis la coupe), l'outil **Déplacer** (une face attrapée fait glisser la sélection ET sa forme), **Ctrl+X** (copier puis vider, un seul Ctrl+Z) | ✅ lasso, déplacer, couper — le déplacement glisse le long d'UN axe à la fois, celui de la face attrapée, plutôt qu'un gizmo à trois flèches. Ctrl+R et Ctrl+J restent à faire |
 | Pinceau *Paint* | l'outil **Peindre** de la Conception : repeint ce qui est bâti, jamais l'air ; un trait = UNE opération | ✅ |
 | Pinceaux *Sculpt*, *Smooth*, *Extrude* | les opérations sur une sélection | à faire, avec un aperçu local avant d'écrire |
-| Une lettre par outil (B, M, N, L…) | C, B, U en Édition ; P, O, E, I, M, N, H, T, G en Conception ; R bascule le tracé polyligne / rectangle | ✅ — une lettre prend l'outil ET passe dans son mode. Aucune lettre de vol sans Ctrl (ZQSD et WASD, lues par leur position physique) : une touche prise par un raccourci ne vole plus, et un test l'exige |
+| Une lettre par outil (B, M, N, L…) | C, B, U, L en Édition ; P, V, O, E, I, M, N, H, T, G en Conception ; R bascule le tracé polyligne / rectangle | ✅ — une lettre prend l'outil ET passe dans son mode. Aucune lettre de vol sans Ctrl (ZQSD et WASD, lues par leur position physique) : une touche prise par un raccourci ne vole plus, et un test l'exige |
 
 **Ce que les sélections d'Axiom deviennent dans le moteur.** Une sélection
 que la baguette ou le pinceau dessinent n'est pas une boîte : c'est un
@@ -86,8 +86,10 @@ que la baguette ou le pinceau dessinent n'est pas une boîte : c'est un
 opérations comme `Forme::Cases`. Sa couverture se LIT section par section, donc
 une section pleine garde l'étage palette ; son contour se dessine en arêtes
 fusionnées, plafonnées (au-delà, la boîte seule le montre, et la section le dit).
-Les opérations qui ne prennent pas de forme — `//move`, `//stack` — travaillent
-sur la boîte englobante, et le verdict l'annonce en donnant les DEUX nombres.
+`//move` prend la forme — un lasso déplace ce qu'il a entouré, pas sa boîte —,
+comme la copie et la coupe. Celles qui ne la prennent pas — `//stack` —
+travaillent sur la boîte englobante, et le verdict l'annonce en donnant les
+DEUX nombres.
 
 **« Un meilleur moteur »** : Axiom vit dans le jeu et écrit bloc par bloc ;
 titiforge travaille hors du jeu, sur des milliards de blocs, à l'étage palette
@@ -192,7 +194,8 @@ TYPÉS, posés sur des NIVEAUX. Dans l'ordre :
 1. ~~**Murs et dalles TYPÉS**, rejouables depuis leurs paramètres.~~ ✅
 2. ~~**La saisie chiffrée pendant un tirage**, et les lettres d'outil.~~ ✅
    (avec le tracé en rectangle)
-3. **Lasso et gizmo de déplacement** (Axiom).
+3. ~~**Lasso et gizmo de déplacement** (Axiom).~~ ✅ — le lasso, l'outil
+   Déplacer (le long de l'axe de la face attrapée), Couper.
 4. **Pinceaux de sculpture** avec aperçu local.
 5. ~~**Toits, ouvertures, vues en plan**~~ ✅ — les ouvertures (une porte
    posée DANS un mur typé, qui le perce et le suit quand son type change),

@@ -1034,6 +1034,7 @@ fn exporter_importer_coller_par_le_fil() {
     let source = BBox::new(BlockPos::new(0, -48, 0), BlockPos::new(7, -41, 7));
     let exporter = || Commande::Exporter {
         sel: source,
+        forme: Forme::Boite,
         format: Format::Litematic,
         chemin: voulu.clone(),
         meta: meta(),
@@ -1107,7 +1108,13 @@ fn exporter_importer_coller_par_le_fil() {
 fn copier_la_selection_puis_coller_tourne() {
     let (mut m, _, st) = en_seance();
     let source = BBox::new(BlockPos::new(0, -48, 0), BlockPos::new(5, -46, 2));
-    let r = faire(&mut m, Commande::Copier { sel: source });
+    let r = faire(
+        &mut m,
+        Commande::Copier {
+            sel: source,
+            forme: tf_ops::Forme::Boite,
+        },
+    );
     assert!(matches!(r, Reponse::Note(_)), "{r:?}");
     let pp = m.presse_papiers();
     assert_eq!(pp.taille, Some([6, 3, 3]));
@@ -1130,6 +1137,196 @@ fn copier_la_selection_puis_coller_tourne() {
         .presse
         .blocs;
     assert_eq!(contenu(&st, tourne, &mut i), attendu);
+}
+
+/// **Couper = copier puis vider, en UNE entrée de journal.** Le
+/// presse-papiers porte l'extrait, la zone est vide, l'historique dit
+/// « Couper », et un seul Ctrl+Z rend les blocs. Une FORME ne coupe qu'elle :
+/// le reste de sa boîte ne bouge pas, et vaut de l'air dans l'extrait.
+#[test]
+fn couper_copie_puis_vide_en_une_entree() {
+    let (mut m, _, st) = en_seance();
+    let mut i = tf_anvil::Interner::new();
+    let air = i.intern("minecraft:air");
+    let source = BBox::new(BlockPos::new(0, -48, 0), BlockPos::new(3, -48, 3));
+    let avant = contenu(&st, source, &mut i);
+    assert!(
+        avant.iter().all(|&b| b != air),
+        "il faut de la matière à couper"
+    );
+
+    // La diagonale de la boîte, seule.
+    let diagonale: tf_ops::Ensemble = (0..4).map(|k| BlockPos::new(k, -48, k)).collect();
+    let r = faire(
+        &mut m,
+        Commande::Couper {
+            sel: source,
+            forme: Forme::cases(diagonale),
+            compter: false,
+            seed: 0,
+        },
+    );
+    let Reponse::Fait { op, resume, .. } = &r else {
+        panic!("{r:?}")
+    };
+    assert_eq!(op, "Couper");
+    assert!(resume.contains("presse-papiers"), "{resume}");
+    let h = m.historique();
+    assert_eq!(h.entrees.len(), 1, "une seule entrée");
+    assert_eq!(h.entrees[0].label, "Couper");
+    assert_eq!(m.presse_papiers().taille, Some([4, 1, 4]));
+
+    let apres = contenu(&st, source, &mut i);
+    for z in 0..4usize {
+        for x in 0..4usize {
+            let k = z * 4 + x;
+            let attendu = if x == z { air } else { avant[k] };
+            assert_eq!(apres[k], attendu, "case ({x}, {z})");
+        }
+    }
+
+    // Recollé ailleurs AVEC l'air : la diagonale, et RIEN autour. L'extrait
+    // porte de l'air hors de la forme, mais c'est l'air de la BOÎTE, pas
+    // celui de la forme — l'écrire viderait tout autour de ce qu'on a
+    // entouré.
+    let arrivee = BBox::new(BlockPos::new(40, -48, 40), BlockPos::new(43, -48, 43));
+    let avant_la_bas = contenu(&st, arrivee, &mut i);
+    assert!(
+        avant_la_bas.iter().all(|&b| b != air),
+        "de la matière à l'arrivée"
+    );
+    let r = faire(
+        &mut m,
+        Commande::Coller {
+            coin: BlockPos::new(40, -48, 40),
+            transfo: None,
+            avec_air: true,
+        },
+    );
+    assert!(matches!(r, Reponse::Fait { .. }), "{r:?}");
+    let la_bas = contenu(&st, arrivee, &mut i);
+    for z in 0..4usize {
+        for x in 0..4usize {
+            let k = z * 4 + x;
+            let attendu = if x == z { avant[k] } else { avant_la_bas[k] };
+            assert_eq!(la_bas[k], attendu, "collé ({x}, {z})");
+        }
+    }
+    // Tourné, pareil : la forme tourne avec l'extrait.
+    let ailleurs = BBox::new(BlockPos::new(80, -48, 80), BlockPos::new(83, -48, 83));
+    let avant_ailleurs = contenu(&st, ailleurs, &mut i);
+    let r = faire(
+        &mut m,
+        Commande::Coller {
+            coin: BlockPos::new(80, -48, 80),
+            transfo: Some(tf_blocks::Transfo::Rot90),
+            avec_air: true,
+        },
+    );
+    assert!(matches!(r, Reponse::Fait { .. }), "{r:?}");
+    let tourne = contenu(&st, ailleurs, &mut i);
+    let changees = (0..16).filter(|&k| tourne[k] != avant_ailleurs[k]).count();
+    let hors_diagonale_touchees = (0..16usize)
+        .filter(|&k| {
+            let (x, z) = (k % 4, k / 4);
+            // Un quart de tour envoie la diagonale sur l'ANTIdiagonale.
+            x + z != 3 && tourne[k] != avant_ailleurs[k]
+        })
+        .count();
+    assert!(changees <= 4, "{changees} cases changées");
+    assert_eq!(hors_diagonale_touchees, 0, "rien hors de la forme tournée");
+
+    // Trois Ctrl+Z : les deux collages, puis la coupe — en UNE fois.
+    for _ in 0..3 {
+        assert!(matches!(
+            faire(&mut m, Commande::Annuler),
+            Reponse::Defait { .. }
+        ));
+    }
+    assert_eq!(contenu(&st, source, &mut i), avant, "la coupe est défaite");
+    assert_eq!(
+        contenu(&st, arrivee, &mut i),
+        avant_la_bas,
+        "le collage aussi"
+    );
+}
+
+/// **Un export suit la forme**, comme une copie : un lasso exporte ce qu'il
+/// a entouré, de l'air autour — pas toute sa boîte.
+#[test]
+fn exporter_une_forme_n_exporte_que_la_forme() {
+    use tf_formats::Format;
+    let (mut m, _, st) = en_seance();
+    let mut i = tf_anvil::Interner::new();
+    let source = BBox::new(BlockPos::new(0, -48, 0), BlockPos::new(3, -48, 3));
+    let avant = contenu(&st, source, &mut i);
+    let d = dossier_neuf("export-forme");
+    let chemin = d.join("diagonale.schem");
+    let diagonale: tf_ops::Ensemble = (0..4).map(|k| BlockPos::new(k, -48, k)).collect();
+    let r = faire(
+        &mut m,
+        Commande::Exporter {
+            sel: source,
+            forme: Forme::cases(diagonale),
+            format: Format::SpongeV2,
+            chemin: chemin.clone(),
+            meta: meta(),
+        },
+    );
+    assert!(matches!(r, Reponse::Note(_)), "{r:?}");
+    let mut j = tf_anvil::Interner::new();
+    let lu = tf_formats::lire(&std::fs::read(&chemin).unwrap(), &mut j).unwrap();
+    let air = j.intern("minecraft:air");
+    for z in 0..4u32 {
+        for x in 0..4u32 {
+            let id = lu.presse.get(x, 0, z).unwrap();
+            if x == z {
+                assert_eq!(
+                    j.resolve(id),
+                    i.resolve(avant[(z * 4 + x) as usize]),
+                    "la diagonale ({x}, {z})"
+                );
+            } else {
+                assert_eq!(id, air, "hors de la forme ({x}, {z}) : de l'air");
+            }
+        }
+    }
+}
+
+/// Une coupe REFUSÉE ne touche pas au presse-papiers : ce qu'on avait copié
+/// avant y reste.
+#[test]
+fn une_coupe_refusee_garde_le_presse_papiers() {
+    let (mut m, _, _) = en_seance();
+    let source = BBox::new(BlockPos::new(0, -48, 0), BlockPos::new(1, -48, 1));
+    assert!(matches!(
+        faire(
+            &mut m,
+            Commande::Copier {
+                sel: source,
+                forme: Forme::Boite,
+            }
+        ),
+        Reponse::Note(_)
+    ));
+    assert_eq!(m.presse_papiers().taille, Some([2, 1, 2]));
+    // Une sélection immense : la copie la refuse avant de réserver.
+    let tout = BBox::new(
+        BlockPos::new(-20_000_000, -64, -20_000_000),
+        BlockPos::new(20_000_000, 319, 20_000_000),
+    );
+    let r = faire(
+        &mut m,
+        Commande::Couper {
+            sel: tout,
+            forme: Forme::Boite,
+            compter: false,
+            seed: 0,
+        },
+    );
+    assert!(matches!(r, Reponse::Echec(_)), "{r:?}");
+    assert_eq!(m.presse_papiers().taille, Some([2, 1, 2]), "inchangé");
+    assert!(m.historique().entrees.is_empty(), "rien de journalisé");
 }
 
 /// Ce qui ne marche pas se DIT, par son nom — et ne touche à rien.
@@ -1192,7 +1389,13 @@ fn coller_sans_l_air_garde_ce_qui_est_la() {
     );
     assert!(matches!(r, Reponse::Fait { .. }), "{r:?}");
     assert!(matches!(
-        faire(&mut m, Commande::Copier { sel: source }),
+        faire(
+            &mut m,
+            Commande::Copier {
+                sel: source,
+                forme: tf_ops::Forme::Boite,
+            }
+        ),
         Reponse::Note(_)
     ));
     let coin = BlockPos::new(40, -48, 40);

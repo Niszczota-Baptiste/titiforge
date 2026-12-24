@@ -103,6 +103,41 @@ impl Presse {
         self.index(x, y, z).map(|i| self.blocs[i])
     }
 
+    /// **Ne garde que ce qui est DANS la forme** : chaque case hors d'elle
+    /// prend l'état `vide`, et les block entities hors d'elle quittent
+    /// l'extrait. `coin` est la position MONDE de la case locale `(0, 0, 0)` —
+    /// la forme parle en monde, l'extrait en local, et c'est ici seulement que
+    /// les deux se rencontrent.
+    ///
+    /// C'est ce qui fait qu'une sélection au lasso ou à la baguette se copie,
+    /// se coupe et se déplace pour ce qu'elle EST, et pas pour sa boîte : un
+    /// arbre attrapé à la baguette part sans le terrain qui l'entoure. WorldEdit
+    /// fait de même d'une région non cubique — ce qui sort de la région vaut de
+    /// l'air dans le presse-papiers.
+    ///
+    /// **Un coffre hors de la forme part avec sa case**, sinon il se reposerait
+    /// à l'arrivée sur un bloc qui n'a pas bougé — le piège des block entities
+    /// qui ne suivent pas leurs blocs, à l'envers.
+    pub fn restreindre(&mut self, coin: BlockPos, forme: &crate::Forme, vide: StateId) {
+        if matches!(forme, crate::Forme::Boite) {
+            return;
+        }
+        let [sx, sy, sz] = self.taille;
+        let mut i = 0usize;
+        for y in 0..sy as i32 {
+            for z in 0..sz as i32 {
+                for x in 0..sx as i32 {
+                    if !forme.contient(coin.x + x, coin.y + y, coin.z + z) {
+                        self.blocs[i] = vide;
+                    }
+                    i += 1;
+                }
+            }
+        }
+        self.entites
+            .retain(|e| forme.contient(coin.x + e.case[0], coin.y + e.case[1], coin.z + e.case[2]));
+    }
+
     /// Les états distincts présents, triés. C'est la « palette » de l'extrait.
     pub fn palette(&self) -> Vec<StateId> {
         let mut v = self.blocs.clone();

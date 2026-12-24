@@ -1424,3 +1424,49 @@ fn la_case_d_accroche_se_retrouve_depuis_la_position() {
         None
     );
 }
+
+/// **Déplacer une FORME n'emporte que les entités de la forme.** Le lasso
+/// entoure le support d'armure et le tableau, pas le villageois ni le
+/// cochon : ceux-là restent où ils sont, même s'ils sont dans la BOÎTE de la
+/// forme — c'est la case qui décide, comme pour les blocs.
+#[test]
+fn deplacer_une_forme_n_emporte_que_ses_entites() {
+    let st = monde();
+    let avant = par_uuid(&entites(&st));
+    // La case du support (5, 64, 5) et le MUR qui porte le tableau : il est
+    // en (12, 66, 4) mais regarde le sud, donc pend à (12, 66, 3) — c'est
+    // le mur qui décide, comme pour la boîte. Une bande autour, pour que la
+    // forme ne soit pas que deux points.
+    let forme: tf_ops::Ensemble = (5..=12)
+        .flat_map(|x| [BlockPos::new(x, 64, 5), BlockPos::new(x, 66, 3)])
+        .collect();
+    let mut i = Interner::new();
+    let t = construire("deplacer", &deplacer([32, 0, 0]), &mut i).unwrap();
+    let cr = executer(
+        &t,
+        &st,
+        &SURFACE,
+        Folder::Region,
+        &sel(),
+        &mut i,
+        &Options {
+            forme: tf_ops::Forme::cases(forme),
+            ..Options::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(cr.rapport.mobiles_poses, 2, "le support et le tableau");
+    let apres = par_uuid(&entites(&st));
+    for u in [STAND, TABLEAU] {
+        let (a, b) = (avant[&u].pos(), apres[&u].pos());
+        assert_eq!([a[0] + 32.0, a[1], a[2]], b, "{:?}", apres[&u].id());
+    }
+    for u in [VILLAGEOIS, COCHON, CADRE_MUR, CADRE_SOL, CADRE_FACADE] {
+        assert_eq!(
+            apres[&u].tag,
+            avant[&u].tag,
+            "{:?} est dans la boîte, pas dans la forme",
+            apres[&u].id()
+        );
+    }
+}

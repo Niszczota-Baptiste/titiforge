@@ -28,9 +28,9 @@ use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
 use tf_anvil::Interner;
 use tf_blocks::Transfo;
 use tf_formats::{Format, Meta};
-use tf_ops::catalogue::{construire, Params};
+use tf_ops::catalogue::{construire, Params, Valeur};
 use tf_ops::composant::{self, Projet};
-use tf_ops::edition::{coller, copier, rejouer, Pas, Sens};
+use tf_ops::edition::{coller, copier_dans, rejouer, Pas, Sens};
 use tf_ops::elements::{self, Categorie, Choix, Gabarit, Implantation};
 use tf_ops::executer::{executer, Options};
 use tf_ops::{Forme, Presse};
@@ -129,9 +129,11 @@ pub enum Commande {
     /// **Copie la sélection dans un fichier d'échange.** Ni le monde ni le
     /// journal ne sont touchés. Le fichier n'est JAMAIS écrasé : un nom déjà
     /// pris devient « nom (2) » — l'export d'hier est peut-être celui qu'on
-    /// voulait garder.
+    /// voulait garder. La FORME décide de ce qui part, comme pour une copie :
+    /// un lasso exporte ce qu'il a entouré, de l'air autour.
     Exporter {
         sel: BBox,
+        forme: Forme,
         format: Format,
         chemin: PathBuf,
         meta: Meta,
@@ -140,9 +142,20 @@ pub enum Commande {
     Importer {
         chemin: PathBuf,
     },
-    /// La sélection devient le presse-papiers — `//copy`.
+    /// La sélection devient le presse-papiers — `//copy`. La FORME décide
+    /// de ce qui part : hors d'elle, l'extrait porte de l'air.
     Copier {
         sel: BBox,
+        forme: Forme,
+    },
+    /// **Couper** — `//cut` : copier la sélection dans le presse-papiers,
+    /// puis la vider, en UNE entrée de journal. Un Ctrl+Z rend les blocs ;
+    /// le presse-papiers garde l'extrait.
+    Couper {
+        sel: BBox,
+        forme: Forme,
+        compter: bool,
+        seed: u64,
     },
     /// **Colle le presse-papiers**, son coin de plus petites coordonnées en
     /// `coin`, dans l'orientation donnée. Une entrée de journal.
@@ -191,6 +204,42 @@ impl Commande {
                 | Commande::Baguette { .. }
                 | Commande::Arreter
         )
+    }
+}
+
+/// **Le presse-papiers du fil** : l'extrait, sa provenance, et — s'il vient
+/// d'une FORME — les cases qui n'en sont pas.
+struct Extrait {
+    presse: Presse,
+    source: String,
+    /// `Some` pour une forme : une entrée par case de `presse` (ordre YZX),
+    /// `true` hors de la forme. L'extrait y porte de l'air, et c'est ce que
+    /// le résumé, un export ou une rotation doivent voir ; mais coller AVEC
+    /// l'air ne doit pas l'écrire — l'air de la boîte n'est pas celui de la
+    /// forme, et l'écrire viderait tout autour de ce qu'on a entouré.
+    hors_forme: Option<Vec<bool>>,
+}
+
+impl Extrait {
+    /// Ce que `copier_dans` a pris de `sel` sous `forme`.
+    fn de_la_selection(presse: Presse, source: &str, sel: &BBox, forme: &Forme) -> Extrait {
+        let hors_forme = (!matches!(forme, Forme::Boite)).then(|| {
+            let [sx, sy, sz] = presse.taille;
+            let mut v = Vec::with_capacity(presse.blocs.len());
+            for y in 0..sy as i32 {
+                for z in 0..sz as i32 {
+                    for x in 0..sx as i32 {
+                        v.push(!forme.contient(sel.min.x + x, sel.min.y + y, sel.min.z + z));
+                    }
+                }
+            }
+            v
+        });
+        Extrait {
+            presse,
+            source: source.into(),
+            hors_forme,
+        }
     }
 }
 
@@ -721,7 +770,7 @@ struct Chantier<S: RegionSource, O: RegionStore> {
     elements_vus: Option<Vec<u8>>,
     /// Le presse-papiers : un fichier importé, ou la sélection copiée — ses
     /// états dans l'interner de CE fil, et sa provenance.
-    presse: Option<(Presse, String)>,
+    presse: Option<Extrait>,
     presse_publiee: std::sync::Arc<std::sync::Mutex<PressePapiers>>,
     historique: std::sync::Arc<std::sync::Mutex<Historique>>,
     /// `(entrées, curseur, dernier identifiant)` à la dernière publication :
@@ -937,6 +986,7 @@ impl<S: RegionSource, O: RegionStore> Chantier<S, O> {
             Commande::Exporter { format, .. } => format!("Exporter en {}", format.nom()),
             Commande::Importer { chemin } => format!("Importer « {} »", nom_de(chemin)),
             Commande::Copier { .. } => "Copier la sélection".into(),
+            Commande::Couper { .. } => "Couper la sélection".into(),
             Commande::Coller { .. } => self.label_coller(),
             Commande::Baguette { .. } => "Baguette magique".into(),
             Commande::Remonter { .. } => "Remonter l'historique".into(),
@@ -973,7 +1023,7 @@ impl<S: RegionSource, O: RegionStore> Chantier<S, O> {
 
     fn label_coller(&self) -> String {
         match &self.presse {
-            Some((_, source)) => format!("Coller « {source} »"),
+            Some(x) => format!("Coller « {} »", x.source),
             None => "Coller".into(),
         }
     }
@@ -983,7 +1033,9 @@ impl<S: RegionSource, O: RegionStore> Chantier<S, O> {
         if let Ok(mut g) = self.presse_publiee.lock() {
             let version = g.version + 1;
             *g = match &self.presse {
-                Some((p, source)) => PressePapiers {
+                Some(Extrait {
+                    presse: p, source, ..
+                }) => PressePapiers {
                     taille: Some(p.taille),
                     ancre: p.ancre,
                     source: source.clone(),
@@ -1034,12 +1086,19 @@ impl<S: RegionSource, O: RegionStore> Chantier<S, O> {
             Commande::Element(a) => self.element(a),
             Commande::Exporter {
                 sel,
+                forme,
                 format,
                 chemin,
                 meta,
-            } => self.exporter(sel, format, &chemin, &meta),
+            } => self.exporter(sel, &forme, format, &chemin, &meta),
             Commande::Importer { chemin } => self.importer(&chemin),
-            Commande::Copier { sel } => self.copier(sel),
+            Commande::Copier { sel, forme } => self.copier(sel, &forme),
+            Commande::Couper {
+                sel,
+                forme,
+                compter,
+                seed,
+            } => self.couper(sel, forme, compter, seed),
             Commande::Coller {
                 coin,
                 transfo,
@@ -1182,12 +1241,20 @@ impl<S: RegionSource, O: RegionStore> Chantier<S, O> {
     /// Voir `Commande::Exporter`. La sélection est relue MAINTENANT — ce qui
     /// part dans le fichier est ce que la copie de travail porte, retouches
     /// comprises.
-    fn exporter(&mut self, sel: BBox, format: Format, chemin: &Path, meta: &Meta) -> Reponse {
-        let p = match copier(
+    fn exporter(
+        &mut self,
+        sel: BBox,
+        forme: &Forme,
+        format: Format,
+        chemin: &Path,
+        meta: &Meta,
+    ) -> Reponse {
+        let p = match copier_dans(
             self.staging.as_ref(),
             &self.dim,
             Folder::Region,
             &sel,
+            forme,
             &mut self.interner,
         ) {
             Ok(p) => p,
@@ -1244,27 +1311,99 @@ impl<S: RegionSource, O: RegionStore> Chantier<S, O> {
         for r in &remarques {
             s.push_str(&format!(" · {r}"));
         }
-        self.presse = Some((lu.presse, nom));
+        self.presse = Some(Extrait {
+            presse: lu.presse,
+            source: nom,
+            hors_forme: None,
+        });
         self.publier_presse(lu.data_version, remarques);
         Reponse::Note(s)
     }
 
     /// Voir `Commande::Copier`.
-    fn copier(&mut self, sel: BBox) -> Reponse {
-        let p = match copier(
+    fn copier(&mut self, sel: BBox, forme: &Forme) -> Reponse {
+        let p = match copier_dans(
             self.staging.as_ref(),
             &self.dim,
             Folder::Region,
             &sel,
+            forme,
             &mut self.interner,
         ) {
             Ok(p) => p,
             Err(e) => return Reponse::Echec(format!("copier : {e}")),
         };
         let s = format!("sélection copiée : {}", resume_presse(&p));
-        self.presse = Some((p, "la sélection".into()));
+        self.presse = Some(Extrait::de_la_selection(p, "la sélection", &sel, forme));
         self.publier_presse(None, Vec::new());
         Reponse::Note(s)
+    }
+
+    /// Voir `Commande::Couper`. La copie d'abord — elle n'écrit rien —, puis
+    /// le vidage, journalisé sous « Couper ». **Le presse-papiers ne change
+    /// que si le vidage a réussi** : une coupe refusée ne doit pas avoir
+    /// remplacé ce qu'on avait copié avant.
+    fn couper(&mut self, sel: BBox, forme: Forme, compter: bool, seed: u64) -> Reponse {
+        let forme_copiee = forme.clone();
+        let p = match copier_dans(
+            self.staging.as_ref(),
+            &self.dim,
+            Folder::Region,
+            &sel,
+            &forme,
+            &mut self.interner,
+        ) {
+            Ok(p) => p,
+            Err(e) => return Reponse::Echec(format!("couper : {e}")),
+        };
+        let extrait = resume_presse(&p);
+        let mut params = Params::new();
+        params.poser("bloc", Valeur::texte("minecraft:air"));
+        let r = self.appliquer_sous(
+            "poser",
+            &params,
+            sel,
+            forme,
+            compter,
+            seed,
+            Some("Couper".into()),
+        );
+        match r {
+            Reponse::Fait {
+                op,
+                resume,
+                bornes,
+                zones,
+            } => {
+                self.presse = Some(Extrait::de_la_selection(
+                    p,
+                    "la sélection coupée",
+                    &sel,
+                    &forme_copiee,
+                ));
+                self.publier_presse(None, Vec::new());
+                Reponse::Fait {
+                    op,
+                    resume: format!("{resume} · presse-papiers : {extrait}"),
+                    bornes,
+                    zones,
+                }
+            }
+            // Rien n'a changé : la sélection n'était que de l'air. Il n'y a
+            // donc rien à rendre non plus — mais l'extrait est pris, c'est
+            // ce que la copie aurait fait.
+            Reponse::Rien(t) => {
+                self.presse = Some(Extrait::de_la_selection(
+                    p,
+                    "la sélection coupée",
+                    &sel,
+                    &forme_copiee,
+                ));
+                self.publier_presse(None, Vec::new());
+                Reponse::Rien(t)
+            }
+            autre => autre,
+        }
     }
 
     /// Voir `Commande::Coller`.
@@ -1276,27 +1415,65 @@ impl<S: RegionSource, O: RegionStore> Chantier<S, O> {
             demandee.set(true);
             regles.table().and_then(|table| table.transformer(cle, t))
         };
-        let Some((p, _)) = &self.presse else {
+        let Some(x) = &self.presse else {
             return Reponse::Echec(
                 "le presse-papiers est vide — importer un fichier ou copier la sélection".into(),
             );
         };
+        let air = self.interner.intern("minecraft:air");
+        // **Une forme collée AVEC l'air n'écrit que l'air de la forme.**
+        // Hors d'elle, l'extrait porte de l'air — c'est ce que le résumé et
+        // un export doivent voir —, mais l'écrire viderait toute la BOÎTE
+        // autour de ce qu'on a entouré. Ces cases deviennent transparentes,
+        // et le collage ne saute plus que celles-là : la même ruse que le
+        // `//move` d'une forme (`HORS_FORME`), sur un id que le collage
+        // connaît par l'interner.
+        let mut transparent = None;
+        let (base, pas) = match (&x.hors_forme, avec_air) {
+            (Some(hors), true) => {
+                let t = self.interner.intern(composant::TRANSPARENT);
+                transparent = Some(t);
+                let mut q = x.presse.clone();
+                for (b, &h) in q.blocs.iter_mut().zip(hors) {
+                    if h {
+                        *b = t;
+                    }
+                }
+                let pas = Pas {
+                    d: [0; 3],
+                    avec_air: false,
+                    air: t,
+                    compter: true,
+                };
+                (std::borrow::Cow::Owned(q), pas)
+            }
+            _ => (
+                std::borrow::Cow::Borrowed(&x.presse),
+                Pas {
+                    d: [0; 3],
+                    avec_air,
+                    air,
+                    compter: true,
+                },
+            ),
+        };
         let (p, intacts, approches) = match transfo {
             Some(t) => {
-                let tr = p.transformer(t, &mut self.interner, &regle);
+                let tr = base.transformer(t, &mut self.interner, &regle);
+                // Le transparent n'est pas un bloc : ne pas savoir le tourner
+                // n'est pas un manque à annoncer.
+                let intacts = tr
+                    .intacts
+                    .iter()
+                    .filter(|&&id| Some(id) != transparent)
+                    .count();
                 (
                     std::borrow::Cow::Owned(tr.presse),
-                    tr.intacts.len(),
+                    intacts,
                     tr.approches.len(),
                 )
             }
-            None => (std::borrow::Cow::Borrowed(p), 0, 0),
-        };
-        let pas = Pas {
-            d: [0; 3],
-            avec_air,
-            air: self.interner.intern("minecraft:air"),
-            compter: true,
+            None => (base, 0, 0),
         };
         let rap = match coller(
             self.staging.as_ref(),
@@ -1509,6 +1686,23 @@ impl<S: RegionSource, O: RegionStore> Chantier<S, O> {
         compter: bool,
         seed: u64,
     ) -> Reponse {
+        self.appliquer_sous(op, params, sel, forme, compter, seed, None)
+    }
+
+    /// [`Chantier::appliquer`], sous un LIBELLÉ de journal choisi — celui du
+    /// descripteur sinon. « Couper » est un remplissage d'air, mais
+    /// l'historique doit dire ce que l'utilisateur a fait.
+    #[allow(clippy::too_many_arguments)]
+    fn appliquer_sous(
+        &mut self,
+        op: &'static str,
+        params: &Params,
+        sel: BBox,
+        forme: Forme,
+        compter: bool,
+        seed: u64,
+        libelle: Option<String>,
+    ) -> Reponse {
         let travail = match construire(op, params, &mut self.interner) {
             Ok(t) => t,
             Err(e) => return Reponse::Echec(e.to_string()),
@@ -1542,9 +1736,11 @@ impl<S: RegionSource, O: RegionStore> Chantier<S, O> {
             Err(e) => return Reponse::Echec(e.to_string()),
         };
 
-        let label = tf_ops::catalogue::descripteur(op)
-            .map(|d| d.label.to_string())
-            .unwrap_or_else(|| op.to_string());
+        let label = libelle.unwrap_or_else(|| {
+            tf_ops::catalogue::descripteur(op)
+                .map(|d| d.label.to_string())
+                .unwrap_or_else(|| op.to_string())
+        });
         // **Une opération qui n'écrit rien ne remplit pas le journal.**
         // `journaliser` le refuse déjà ; on le DIT plutôt que de laisser
         // croire à un bouton mort — et POURQUOI, quand c'est que rien de la
