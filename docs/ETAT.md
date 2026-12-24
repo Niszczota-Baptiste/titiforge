@@ -21,7 +21,7 @@ n'y valent rien, **les comptes si**.
 
 | | |
 |---|---:|
-| Tests | **1540**, zéro échec |
+| Tests | **1559**, zéro échec |
 | `cargo clippy --all-targets` | propre |
 | Crates finis | tf-nbt · tf-anvil · tf-world · tf-blocks · tf-ops · tf-formats · tf-mesh · tf-assets · tf-render |
 | Crates commencés | **tf-app** — la coque : fenêtre `winit`, interface `egui`, et le même rendu hors écran |
@@ -41,7 +41,7 @@ n'y valent rien, **les comptes si**.
 cargo test --workspace
 ```
 
-1540 tests, répartis par ce qu’ils PROUVENT :
+1559 tests, répartis par ce qu’ils PROUVENT :
 
 | Famille | Tests | Ce qu'elle tient |
 |---|---:|---|
@@ -75,6 +75,7 @@ cargo test --workspace
 | `tf-ops` naturaliser | 11 | la portée `Colonne`, et qu'une colonne n'a qu'UNE surface |
 | `tf-ops` forme | 16 | le verdict par section d'une forme, croisé aux 4 096 cases |
 | `tf-ops` ensemble | 16 | les ENSEMBLES de cases : appartenance, compte, union, différence et intersection contre une référence ; la couverture croisée aux 4 096 cases, et une section pleine À UNE CASE PRÈS qui reste partielle ; les bornes des cases et non des sections ; le contour — arêtes fusionnées, jugées une fois, plafonnées — contre l'énumération brute ; et un plan qui n'écrit que ses cases, relu |
+| `tf-ops` renommer | 17 | REMPLACER PAR NOM en gardant l'état : la règle pure propriété par propriété — un escalier garde orientation et eau, devenu planche il perd sa forme, une valeur que l'arrivant ne connaît pas retombe au défaut, le départ FILTRE et l'arrivée IMPOSE, sans pack rien n'est jeté —, l'ESSENCE lue dans un exemple (mots communs en tête ET en queue, un ajout refusé), remplacée par MOTS (`cloak` n'est pas du chêne), d'un bloc pour `dark_oak`, l'espace de noms gardé, et ce que le pack ne connaît pas NOMMÉ ; puis sur un vrai monde, croisé CASE PAR CASE à la règle : l'étage palette seul sur une sélection alignée, l'étage bloc sur une bordure, une forme — et un damier qui remplit sa section reste à l'étage bloc ; le compte annoncé est le compte réel, la portée est celle de la forme ; sans pack l'essence refuse sans rien écrire ; un renommage garde le coffre qu'un `//replace` écrase ; et « rien rendu » laisse la section intacte |
 | `tf-ops` forme_libre | 8 | les FORMES LIBRES : copier, déplacer et effacer une forme ne touchent que ses cases — ce qui est hors d'elle n'est ni copié, ni effacé, ni écrit à l'arrivée — et coffres comme entités ne suivent que si leur case est DANS la forme ; un coffre hors forme n'est pas compté dans l'extrait |
 | `tf-ops` trace | 24 | le PINCEAU, le MUR et la DALLE : chaque pointe suit sa définition case par case, une ligne 3D et une ligne au sol exactes et reliées par les faces, un trait qui relie ses positions mais pas les sauts et ne dépasse jamais son plafond ; l'emprise d'un mur est l'union de ses carrés, étanche en biais ; une dalle est l'intérieur EXACT du polygone plus son contour, et un mur se pose dessus sans fente ; le coût se dit AVANT de construire, et un tracé démesuré est refusé avant de réserver ; les POTEAUX d'un cadre tombent aux angles, aux bouts et tous les *n* blocs ; et « cette case est-elle dans le tracé ? » se répond sans rien construire, croisé à ce que la construction pose sur 120 tracés tirés au hasard |
 | `tf-ops` elements | 40 | les murs et dalles TYPÉS : un cadre et son remplissage pavent le mur sans se chevaucher ; changer le type redessine TOUTES ses instances, dans toutes les dimensions, en une entrée — et n'écrit que ce qui change, une fenêtre percée à la main survit ; deux murs qui se croisent montrent le dernier posé, et en retirer un rend à l'autre ce qu'il couvrait ; un Ctrl+Z rend les blocs ET le document ; le terrain jamais généré se vérifie AVANT la première écriture ; un échec en route défait ce qui était écrit, et un échec qu'on ne peut défaire se dit ; un type employé ne se supprime pas ; un modèle tracé deux fois ne fait qu'UN type ; les bornes et l'appartenance d'un élément se disent sans le rendre, et l'élément sous une case est le dernier posé ; et le document se relit à l'identique et refuse ce qu'il ne comprend pas |
@@ -109,7 +110,7 @@ cargo test --workspace
 | `tf-app` interface | 18 | que CHAQUE genre de paramètre a son champ — le formulaire se génère, il ne s'écrit pas ; qu'une valeur du mauvais genre est refusée au lieu d'être convertie ; en pilotant egui sans fenêtre (focus, puis Entrée), que le champ de bloc COMPLÈTE ce qui n'est pas encore un bloc sans remplacer un identifiant exact par un voisin ; et que la fiche des composants se dessine, document lisible ou non, sans rien envoyer d'elle-même ; et que la section ÉCHANGES et la fiche « Coller » se dessinent, presse-papiers vide ou plein, fichier plus récent que le monde compris, sans rien envoyer d'elles-mêmes ; et, en lisant le TEXTE de l'image faite, que sur le plan de référence l'inspecteur dit la hauteur du plan, même vu d'en dessous, et ne propose pas de casser ; que les titres de section suivent l'ALLURE du thème — « Sélection » chez Apple, « SÉLECTION » sur le site, d'une même source en casse de phrase ; qu'un clic sur la rangée du titre DÉPLIE puis REPLIE sa section, sans rien envoyer au moteur ; et que la case active de la barre de blocs se lit à 4,5:1 sur chaque thème — mesuré sur la couleur que l'image DESSINE, pas sur une paire choisie d'avance ; et que la fiche du TYPE DE MUR dit où en est le type — pas encore posé, « Colombage · 2 murs », « Mettre à jour · 2 murs » quand un champ change, le mur sous le curseur, un document illisible — sans rien envoyer d'elle-même |
 | `tf-app` habit | 10 | que chaque texte de chaque thème — Nuit (le site), Graphite (Apple) — tient 4,5:1 sur le fond qu'on VOIT : un panneau translucide devant une scène blanche ou noire, une carte, un élément choisi ; que le bouton principal se lit sur son accent plein ; que les couleurs de sens ne se confondent pas ; que les icônes passent devant le texte dans chaque famille ; que le style suit le thème sans toucher aux animations que l'hôte a réglées ; et qu'un contexte sans nos polices ne panique pas — elles s'y posent, et prennent la main à l'image suivante ; que GRAPHITE est le défaut et le premier du menu, jusque sur un contexte nu ; qu'un thème se nomme (« apple », « site » compris) et qu'un mot inconnu se refuse au lieu d'être deviné ; et que l'ALLURE tient ses règles — un contrôle jamais plus rond que ce qui le contient, un texte qui TIENT dans son contrôle, mesuré avec nos polices, et un style qui recopie l'allure |
 | `tf-app` glyphes | 1 | que chaque caractère non ASCII que la coque ÉCRIT — lu dans les sources, entre guillemets, hors terminal — existe dans la police d'egui : sans, il s'affiche en carré, sans erreur ni avertissement |
-| `tf-app` regles | 6 | qu'une rotation lancée DEPUIS LA COQUE tourne aussi les états — un pack écrit à la volée, des règles dérivées de lui, le fil moteur, la copie de travail relue ; que sans règles la case bouge, l'orientation non, et que la réponse le DIT ; qu'un bloc que le pack ne sait pas tourner se signale autrement ; qu'un `//set` n'attend pas une dérivation en cours quand une rotation, si ; et qu'une dérivation MORTE vaut « aucune règle » au lieu d'un moteur qui attend pour toujours — chaque scénario dans un fil témoin à attente bornée |
+| `tf-app` regles | 8 | qu'une rotation lancée DEPUIS LA COQUE tourne aussi les états — un pack écrit à la volée, des règles dérivées de lui, le fil moteur, la copie de travail relue ; que sans règles la case bouge, l'orientation non, et que la réponse le DIT ; qu'un bloc que le pack ne sait pas tourner se signale autrement ; qu'un `//set` n'attend pas une dérivation en cours quand une rotation, si ; et qu'une dérivation MORTE vaut « aucune règle » au lieu d'un moteur qui attend pour toujours — chaque scénario dans un fil témoin à attente bornée ; et que « Changer d'essence » ATTEND le pack comme une rotation, garde l'état et nomme le renommage dans sa réponse — sans pack, il refuse en disant quoi faire, quand « Remplacer en gardant l'état » passe |
 | `tf-app` nuancier | 9 | le SÉLECTEUR DE BLOCS : le visé, puis les récents, puis le monde — pas le pack entier — quand rien n'est tapé ; la correspondance classe avant l'origine, et chaque mot d'une recherche compte ; les états que le JEU a écrits passent avant le nom nu ; la syntaxe du jeu tapée à la main trouve ses états ; un ordre TOTAL, le même quel que soit l'ordre d'entrée ; des récents canoniques, sans air ni doublon, bornés, qui survivent au fichier ; et un bloc inconnu du pack ET du monde qui se signale |
 | `tf-app` gestes | 26 | les GESTES purs, sans état ni écran : combiner deux sélections fait ce que dit le mode case par case, et retirer l'emporte sur ajouter ; une sélection vidée n'en est plus une ; une boîte ne se matérialise en cases que sous le plafond ; l'aperçu d'un trait ne se refait que quand il grandit ; un segment se couche sur l'axe en deçà de 22,5° et une longueur tapée compte les deux bouts ; un clic sur le dernier point ferme la dalle sur le premier ; les niveaux s'ajoutent un étage au-dessus du plus haut, le dernier reste et l'actif suit les retraits ; la barre porte neuf blocs lisibles sous un nom court qui garde ce qui les distingue ; une saisie de longueur se tape chiffre par chiffre sans dépasser le plafond ; et UNE table de raccourcis : aucune touche ne sert deux fois, chaque action a la sienne, un modificateur absent compte, et seuls annuler, refaire et retirer un point se rejouent touche tenue ; un rectangle se parcourt en TOURNANT, jamais en croix, et aplati il devient segment puis point ; un coin tapé compte les deux bouts et part du côté de la souris ; une saisie porte une ou deux dimensions (« 5,3 »), et le plafond vaut pour chacune ; et aucune lettre de VOL (ZQSD, WASD) n'est un raccourci sans Ctrl — une touche prise par un raccourci ne vole plus |
 | `tf-app` plan | 16 | la vue en PLAN dans l'état : F5 y entre et en ressort sans toucher au vol, et changer de monde en sort ; sans niveau elle se centre sous l'œil et ne coupe rien ; sa caméra regarde d'en haut, le nord en haut, coupée au niveau, son plan proche au-dessus de tout ce qui se construit ; la coupe 3D ne vaut que cochée ; zoomer garde le point sous le curseur, glisser suit la main au pixel près, pivoter ne tourne que le cap ; les axes de l'état sont ceux de l'IMAGE ; un clic vise SOUS la coupe (le témoin sans coupe touche le toit), sans coupe la visée descend jusqu'au sol, et attraper une face part du PIXEL ; le zoom d'entrée est borné |
@@ -1772,6 +1773,92 @@ sélection jusqu'au moteur.
   forme ignorée à l'effacement, à la pose de l'air, à la restriction, aux
   coffres, aux entités et à l'export, les deux chemins de
   `Ensemble::decale`, et le presse-papiers de la coupe et de son masque.
+
+### Remplacer par nom en gardant l'état : chêne → sapin
+
+```bash
+cargo test -p tf-ops --test renommer
+cargo test -p tf-app --test regles essence
+cargo run --release -p tf-ops --example editer -- D:\monde-essai --sel "0,60,0,31,90,31" --essence minecraft:oak_planks minecraft:spruce_planks --pack %APPDATA%\.minefield_1_18
+```
+
+Deux opérations au catalogue, donc dans la palette (`//replace`) et dans
+l'inspecteur sans une ligne d'interface :
+
+- **« Remplacer en gardant l'état »** — le `//replace oak_stairs
+  ^spruce_stairs` de WorldEdit : un escalier de chêne tourné au nord devient
+  un escalier de sapin tourné au nord. Des propriétés tapées au départ
+  FILTRENT (`oak_stairs[half=top]` ne prend que ceux du haut) ; à l'arrivée,
+  elles S'IMPOSENT (`spruce_stairs[waterlogged=false]` assèche en
+  renommant). Un bloc renommé en lui-même sans rien imposer est refusé, en
+  disant ce qui changerait quelque chose.
+- **« Changer d'essence »** — un EXEMPLE suffit : planches de chêne →
+  planches de sapin, et tout ce dont le nom porte le MOT « oak » suit —
+  escaliers, dalles, portes, barrières, bûches, et les `minefield:*`, qui
+  restent des `minefield:*`. L'essence se lit en retirant les mots communs
+  en tête et en queue (`dark_oak_log → birch_log` donne `dark_oak → birch`) ;
+  un ajout (`oak_log → stripped_oak_log`) ne dit pas de substitution et est
+  refusé.
+
+Ce que la règle fait des propriétés, et pourquoi :
+
+- celles que l'arrivant DÉCLARE passent si leur valeur lui est connue ;
+- les autres ne passent qu'entre blocs de la même FAMILLE (mêmes noms de
+  propriétés déclarés) : un escalier inondé reste inondé en sapin,
+  `waterlogged` n'étant déclaré par aucun des deux — il ne change pas le
+  modèle —, mais devenu planche il perd `facing`, `half`, `shape` et l'eau.
+  Une propriété jetée ne s'écrit pas « pour le cas où » : le jeu l'ignorerait,
+  l'entrée de palette resterait, et tout `//replace` exact la raterait.
+
+Les points qui le rendent sûr :
+
+- **Le pack dit ce qui EXISTE.** L'essence CALCULE des noms : `oak → spruce`
+  sur `dark_oak_planks` donne `dark_spruce_planks`, qui n'existe pas — et le
+  jeu remplace un identifiant de bloc inconnu par de l'air au chargement. Elle
+  n'écrit que ce que le pack connaît, laisse le reste tel quel et le NOMME
+  (« SANS ÉQUIVALENT dans le pack, laissés tels quels : dark_oak_planks →
+  dark_spruce_planks ») ; sans pack, elle REFUSE avant d'écrire. Le fil moteur
+  ATTEND la dérivation pour ces deux opérations (`Cout::pack`), comme pour
+  une rotation : un résultat qui dépendrait de l'heure du clic ne serait pas
+  rejouable.
+- **Les étages du cœur.** Une section couverte réécrit ses ENTRÉES de
+  palette, sans toucher un indice et sans dédoublonner ; une bordure ou une
+  forme partielle lit ses cases. Croisé case par case à la règle pure, sur
+  une sélection alignée (étage palette seul), une bordure (étage bloc), une
+  forme, et un damier qui remplit sa section — sa boîte est la section, la
+  portée la couvre, et une case sur deux reste pourtant hors de la forme.
+- **Le coffre reste.** La jonction retire la block entity d'une case qui
+  change d'état — juste pour un `//set`, faux pour un renommage : le texte
+  d'un panneau de chêne devenu sapin appartient au bloc. Une opération le
+  déclare (`garde_entites`) ; le témoin est un `//replace` sur la même case,
+  qui l'écrase. Limite assumée : un renommage qui change la NATURE du bloc
+  (coffre → tonneau) garde une block entity que le jeu n'ouvrira pas à sa
+  place. La garder n'est jamais destructif, la retirer l'est — et
+  « Remplacer » fait le changement de nature proprement.
+- **Une décision sur un NOM a besoin de l'interner du fil.** Un état que ce
+  chunk fait découvrir n'existe que dans la copie d'interner du fil qui le
+  décode : `Operation::appliquer_nommee` la reçoit. Toutes les autres
+  opérations passent par le défaut, qui renvoie à `appliquer`.
+- **Essayé sur un monde.** Le monde de démonstration des toits, avec le
+  codex du serveur, toute la zone (2,7 M de cases) : `oak_log` et
+  `oak_planks` passés au sapin, **539 blocs en 8 ms**, trois sections à
+  l'étage palette et aucune à l'étage bloc — et les toits en chêne NOIR
+  laissés tels quels et NOMMÉS, `dark_spruce_slab` et `dark_spruce_stairs`
+  n'existant pas. Le piège du nom calculé, sorti au premier essai.
+- **Vingt-huit mutations, toutes tuées** — deux après coup, par un test écrit
+  pour elles : l'étage palette pris malgré une forme partielle (la portée
+  resserrée sur la forme masquait le cas : il fallait une forme qui couvre sa
+  section de bout en bout), et la palette non rétablie quand aucune case n'a
+  changé (invisible à travers la jonction, qui ne réencode pas une section
+  « Rien » : le contrat se vérifie sur la section). Les autres : le filtre, la
+  famille (toujours, jamais), la valeur non vérifiée, l'arrivant inconnu,
+  l'imposée sans retrait, le non-changement écrit, la garde d'existence, la
+  substitution d'un seul mot, la sous-chaîne au lieu des mots, le préfixe au
+  lieu du nom, l'espace de noms, la queue commune, l'ajout pris pour une
+  substitution, le compte de l'étage palette, la forme case par case, les
+  coffres, les témoins, le « sans équivalent » tu, l'essence sans pack, la
+  forme, le compte et la portée à l'exécution, le non-changement à la
+  construction, le pack et le bilan dans la coque.
 
 ---
 

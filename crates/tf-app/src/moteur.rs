@@ -1716,12 +1716,22 @@ impl<S: RegionSource, O: RegionStore> Chantier<S, O> {
             demandee.set(true);
             regles.table().and_then(|table| table.transformer(cle, t))
         };
+        // Ce que le pack sait des NOMS, pour les opérations qui le déclarent.
+        // Attendu, lui : un renommage dont le résultat dépendrait de l'heure
+        // à laquelle la dérivation finit ne serait pas rejouable.
+        let besoin_du_pack = tf_ops::catalogue::descripteur(op).is_some_and(|d| d.cout.pack);
+        let noms: Option<&dyn tf_ops::Noms> = if besoin_du_pack {
+            regles.table().map(|t| t as &dyn tf_ops::Noms)
+        } else {
+            None
+        };
         let opts = Options {
             compter,
             seed,
             avec_air: false,
             forme,
             regle: Some(&regle),
+            noms,
         };
         let cr = match executer(
             &travail,
@@ -1751,12 +1761,13 @@ impl<S: RegionSource, O: RegionStore> Chantier<S, O> {
                 .journaliser(&mut self.journal, &label, op, Vec::new(), horodatage())
         else {
             return Reponse::Rien(format!(
-                "{label}{}",
+                "{label}{}{}",
                 non_generes(
                     cr.rapport.chunks_absents,
                     cr.rapport.chunks_crees,
                     self.staging.monde_vide(&self.dim).is_some(),
-                )
+                ),
+                cr.bilan.as_ref().map(dire_le_bilan).unwrap_or_default()
             ));
         };
         let note = self.noter(&records);
@@ -1800,6 +1811,9 @@ impl<S: RegionSource, O: RegionStore> Chantier<S, O> {
                 " · {} état(s) que le pack ne sait pas tourner, laissés tels quels",
                 cr.intacts.len()
             ));
+        }
+        if let Some(b) = &cr.bilan {
+            blocs.push_str(&dire_le_bilan(b));
         }
         blocs.push_str(&note);
         Reponse::Fait {
@@ -2142,6 +2156,38 @@ pub fn zones_de<'a>(
                 .then(|| BBox::new(BlockPos::new(x0, y0, z0), BlockPos::new(x1, y1, z1)))
         })
         .collect()
+}
+
+/// **Ce qu'un renommage a fait, en noms** — ce qui a changé de bloc, puis ce
+/// qui a été visé sans équivalent. Le second se DIT : un build à moitié passé
+/// au sapin se lit « il manque des blocs », et ne désigne rien.
+pub fn dire_le_bilan(b: &tf_ops::Bilan) -> String {
+    let court = |n: &str| n.strip_prefix("minecraft:").unwrap_or(n).to_string();
+    let lister = |v: &std::collections::BTreeSet<(String, String)>| {
+        let mut l: Vec<String> = v
+            .iter()
+            .take(4)
+            .map(|(a, b)| format!("{} → {}", court(a), court(b)))
+            .collect();
+        if v.len() > 4 {
+            l.push(format!("et {} autre(s)", v.len() - 4));
+        }
+        l.join(", ")
+    };
+    let mut s = String::new();
+    if !b.renommes.is_empty() {
+        s.push_str(&format!(" · {}", lister(&b.renommes)));
+    }
+    if !b.sans_equivalent.is_empty() {
+        s.push_str(&format!(
+            " · SANS ÉQUIVALENT dans le pack, laissés tels quels : {}",
+            lister(&b.sans_equivalent)
+        ));
+    }
+    if b.renommes.is_empty() && b.sans_equivalent.is_empty() {
+        s.push_str(" · aucun bloc visé dans la sélection");
+    }
+    s
 }
 
 /// **Ce qu'une opération a SAUTÉ faute de terrain — ou CRÉÉ dans le vide**, à

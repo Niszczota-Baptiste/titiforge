@@ -209,7 +209,7 @@ contre 11 718 ms pour le moteur JS. Voir `docs/RESULTATS.md`.
 ## Commandes
 
 ```bash
-cargo test            # tous les crates (1540 tests aujourd’hui)
+cargo test            # tous les crates (1559 tests aujourd’hui)
 cargo clippy --all-targets
 cargo fmt
 
@@ -423,6 +423,12 @@ crates/
                faîtage ; chaque marche porte la forme que le jeu lui
                recalculerait — croisé à une transcription indépendante de
                `getStairsShape` (document en version 3)
+               RENOMMER ✅ (`renommer.rs`) : remplacer par NOM en gardant
+               l'état — un bloc (`//replace ^`) ou une ESSENCE lue dans un
+               exemple (chêne → sapin, dans tous les noms, `minefield:*`
+               compris) ; l'étage palette réécrit des ENTRÉES, une bordure
+               ses cases ; le pack dit ce qui EXISTE, ce qui manque est
+               NOMMÉ, et les block entities restent
   tf-formats/  .schem (Sponge v1–v3) ✅ · .litematic (v4–v7) ✅ · .nbt de
                structure ✅ — entre un fichier et le presse-papiers ; le
                .schematic d'avant 1.13 est refusé et NOMMÉ
@@ -589,6 +595,7 @@ couvriront le même terrain.
 | Un champ au document des composants | `Projet::encoder` / `lire_definition` / `lire_instance`, À LA FIN du blob de la définition ou de l'instance — c'est ce que l'enveloppe permet. Un champ qui change le SENS du document demande une version de plus : `decoder` refuse ce qui est plus récent que lui |
 | Un champ de GABARIT (un mur ou une dalle typés) | son champ dans `GabaritMur` / `GabaritDalle` (`tf-ops/src/elements.rs`), sa règle dans `Gabarit::normaliser` — qui REFUSE ce qu'il ne sait pas tenir, en le nommant —, son encodage À LA FIN du blob du type (même règle que les composants), son effet dans `rendre`, et ses valeurs dans `modeles`. Côté coque, son champ dans la fiche (`interface::type_d_element`) et rien d'autre : `etat_du_type` compare des gabarits NORMALISÉS, il le verra sans une ligne |
 | Une CATÉGORIE d'élément typé (poteau, escalier…) | `Categorie` — sa variante, son `code` écrit À LA MAIN, `depuis_code`, `TOUTES`, `nom` et `article` —, son `Gabarit` et son `Implantation`, son rendu dans `rendre` et `contient` (croisés l'un à l'autre dans `tests/elements.rs`). Une catégorie HÉBERGÉE (comme `Ouverture`) ne se rend pas seule : son hôte la rend, donc on passe par `Document::rendu`, `emprise` et `contient`, jamais `rendre` sur l'élément ; et le décodeur vérifie que l'hôte existe, est posé AVANT elle, dans la même dimension. Un document qui la porte monte de version (`VERSION_OUVERTURES`, `VERSION_TOITS`) — sans elle, il s'écrit dans l'ancienne. Ce qui doit valoir pour CHAQUE catégorie — oublier les numéros à un changement de monde, suivre le document — se boucle sur `Categorie::TOUTES`, jamais sur une liste recopiée. Côté coque : son outil (`Etat::outil_de`), et son `TypeEnMain` dans `Etat` (`type_en_main`) |
+| Une opération qui décide sur le NOM d'un état (« tout ce qui est en chêne ») | `Operation::appliquer_nommee` : elle reçoit l'interner de TRAVAIL du fil, le seul où vivent les états que ce chunk fait découvrir — ce qu'elle y interne ne sort pas du fil, et n'a pas à en sortir, le fichier porte des noms. Si elle doit savoir quels blocs EXISTENT, `Cout::pack` dans son descripteur : l'hôte attend alors les règles et les passe en `Options::noms` (`tf-app/src/moteur.rs`). Si une block entity doit survivre à la réécriture de sa case, `garde_entites` — la jonction ne l'orphelinera plus. Croisée case par case à sa règle pure, comme `tests/renommer.rs` |
 | Une ACTION sur les éléments typés | sa fonction dans `elements.rs`, qui rend une `Action` sans rien pousser au journal — `elements::faire` en fait UNE entrée —, puis sa variante d'`ActionElement` et son bras dans `Chantier::element` (`moteur.rs`), son libellé dans `label_element` et son compte rendu dans `resume_element`, sa `demande_*` dans `Etat` (c'est l'état qui CONSTRUIT la commande, jamais un bouton), et son bouton dans `interface::type_d_element` |
 | Une ENTRÉE de dessin à la scène (une cible autre que la fenêtre et la capture) | elle passe par `Scene::dessiner` (`tf-render/src/scene.rs`) : c'est lui qui écrit la caméra et DÉCOUPE les lignes pour elle. Une entrée qui appellerait `passe` directement enverrait au rastériseur des lignes qui sortent de l'écran — et seule la capture est vérifiée au pixel |
 | Un format d'échange | son module dans `tf-formats/src/` (lire + écrire), sa variante de `Format`, et sa détection dans `lire` (`lib.rs`) — par le CONTENU, jamais l'extension. Ses tests : un aller-retour (`aller_retour.rs`), un fichier tel que l'OUTIL D'ORIGINE l'écrit, construit par l'écrivain d'arbre indépendant (`outils.rs`), et la troncature à chaque longueur (`robustesse.rs`). Un lecteur ne réserve jamais une grille que le fichier ne remplit pas. Côté coque, son dossier dans `dossier_par_defaut` (`tf-app/src/etat.rs`, le compilateur l'exige) : là où l'outil qui le lit le CHERCHE. Son extension, l'export et la liste d'import la tirent de `Format::extension` |
@@ -2773,3 +2780,31 @@ propres à ce dépôt.
   que le `structure_void` du jeu. Mon propre test affirmait l'ancien
   comportement (« la diagonale, et de l'air autour ») : un test écrit pour
   décrire ce que fait le code ne dit pas si c'est ce qu'il DOIT faire.
+- **Un nom de bloc CALCULÉ peut ne pas exister.** L'essence `oak → spruce`
+  appliquée à `dark_oak_planks` donne `dark_spruce_planks`, que personne n'a
+  jamais dessiné — et le jeu remplace un identifiant de bloc inconnu par de
+  l'air au chargement. L'écrire ferait disparaître tout le chêne noir de la
+  sélection, sans un mot ni dans l'éditeur ni dans le jeu. Ce n'est pas un
+  cas limite : c'est le PREMIER bloc qu'un exemple « chêne » rencontre, parce
+  que `oak` est un mot de `dark_oak`. L'essence n'écrit donc que ce que le
+  pack connaît, NOMME le reste, et refuse sans pack. Un bloc TAPÉ par
+  l'utilisateur, lui, s'écrit comme il l'a tapé : c'est la règle de
+  `//replace`, et deviner à sa place serait pire.
+- **« La case a changé d'état » est le bon critère d'orphelinage pour un
+  `//set`, et le mauvais pour un renommage.** Un panneau de chêne devenu
+  sapin change d'état : la jonction retirait son texte, comme elle retire le
+  coffre qu'un `//set` écrase. La règle reste à la jonction — c'est là qu'elle
+  vaut pour toute opération —, et une opération qui ne change que le NOM d'un
+  bloc le déclare (`garde_entites`). Le témoin est un `//replace` sur la même
+  case, qui l'écrase ; la mutation qui rend `false` meurt sur lui. Garder une
+  block entity n'est jamais destructif (le jeu jette celle d'un bloc qui n'en
+  a pas) ; la retirer l'est toujours.
+- **Une portée resserrée peut CACHER le cas qu'on teste.** La mutation
+  « étage palette malgré une forme partielle » survivait : la sélection est
+  resserrée sur la boîte de la forme avant de partir, donc une forme d'une
+  tranche ne couvre jamais une section entière, et la branche fautive ne
+  s'atteint pas. Il a fallu une forme dont la boîte EST une section — un
+  damier — pour que la portée la couvre et qu'une case sur deux soit quand
+  même dehors. Même famille que l'emprise du lasso qui masquait la coupe :
+  une optimisation en amont rend une garde en aval invérifiable, et il faut
+  un test qui passe À TRAVERS elle.

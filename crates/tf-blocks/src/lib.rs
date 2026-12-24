@@ -9,5 +9,5 @@ pub mod geometrie;
 pub mod regles;
 pub mod transfo;
 
-pub use regles::{Manque, Permutation, ReglesBloc, Table};
+pub use regles::{Declarees, Manque, Permutation, ReglesBloc, Table};
 pub use transfo::{Transfo, TOUTES};

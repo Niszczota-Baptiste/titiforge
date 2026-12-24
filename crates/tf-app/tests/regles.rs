@@ -320,3 +320,131 @@ fn un_bloc_que_le_pack_ne_sait_pas_tourner_se_signale() {
         );
     });
 }
+
+// ── L'ESSENCE : un renommage qui a besoin du PACK ─────────────────────────
+
+/// Un codex de deux essences d'une même famille : un escalier de chêne et un
+/// de sapin, chacun dans ses quatre orientations.
+fn table_essences(dir: &Path) -> tf_blocks::Table {
+    let ecrire = |chemin: &str, contenu: &str| {
+        let p = dir.join(chemin);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, contenu).unwrap();
+    };
+    let variantes = |m: &str| {
+        format!(
+            r#"{{"variants": {{
+            "facing=north": {{"model": "t:block/{m}"}},
+            "facing=east":  {{"model": "t:block/{m}", "y": 90}},
+            "facing=south": {{"model": "t:block/{m}", "y": 180}},
+            "facing=west":  {{"model": "t:block/{m}", "y": 270}}}}}}"#
+        )
+    };
+    ecrire(
+        "blockstates.json",
+        &format!(
+            r#"{{"t:chene_escalier": {}, "t:sapin_escalier": {}}}"#,
+            variantes("chene"),
+            variantes("sapin")
+        ),
+    );
+    for m in ["chene", "sapin"] {
+        ecrire(
+            &format!("models/block_{m}.json"),
+            r#"{"elements":[
+            {"from":[0,0,0],"to":[16,8,16],"faces":{"up":{"texture":"a"}}},
+            {"from":[0,8,0],"to":[8,16,12],"faces":{"up":{"texture":"a"}}}]}"#,
+        );
+    }
+    let (cat, _, _) = tf_assets::jeu::catalogue(dir.to_str().unwrap()).unwrap();
+    tf_blocks::Table::deriver(&cat)
+}
+
+fn poser(bloc: &str) -> Commande {
+    let mut params = Params::new();
+    params.poser("bloc", Valeur::texte(bloc));
+    Commande::Appliquer {
+        op: "poser",
+        params,
+        sel: BBox::single(A),
+        forme: Forme::Boite,
+        compter: false,
+        seed: 0,
+    }
+}
+
+fn essence(de: &str, vers: &str) -> Commande {
+    let mut params = Params::new();
+    params.poser("de", Valeur::texte(de));
+    params.poser("vers", Valeur::texte(vers));
+    Commande::Appliquer {
+        op: "essence",
+        params,
+        sel: BBox::single(A),
+        forme: Forme::Boite,
+        compter: true,
+        seed: 0,
+    }
+}
+
+/// **Changer d'essence par le fil : l'état reste, le nom change, la réponse
+/// le DIT.** Et le pack est ATTENDU s'il n'est pas encore dérivé — comme une
+/// rotation, et pour la même raison : un résultat qui dépendrait de l'heure
+/// du clic ne serait pas rejouable.
+#[test]
+fn changer_d_essence_attend_le_pack_puis_garde_l_etat() {
+    borne(Duration::from_secs(60), move || {
+        let j = Jetable::neuf("essence");
+        let t = table_essences(j.chemin());
+        let (r, livraison) = Regles::en_attente();
+        let (mut m, st) = moteur(r);
+        m.envoyer(poser("t:chene_escalier[facing=east]"));
+        fait(attendre(&mut m, Duration::from_secs(20)));
+
+        m.envoyer(essence("t:chene_escalier", "t:sapin_escalier"));
+        assert_eq!(
+            attendre(&mut m, Duration::from_millis(300)),
+            None,
+            "l'essence a répondu sans le pack, alors qu'il allait venir"
+        );
+        livraison.livrer(Some(t));
+        let resume = fait(attendre(&mut m, Duration::from_secs(20)));
+        assert_eq!(etat_en(&st, A), "t:sapin_escalier|facing=east");
+        assert!(
+            resume.contains("t:chene_escalier → t:sapin_escalier"),
+            "la réponse nomme le renommage : {resume}"
+        );
+    });
+}
+
+/// **Sans pack, l'essence REFUSE**, en disant quoi faire — et le bloc reste.
+/// Un remplacement d'UN bloc nommé, lui, passe : son arrivant est tapé, pas
+/// calculé.
+#[test]
+fn sans_pack_l_essence_refuse_et_le_remplacement_nomme_passe() {
+    borne(Duration::from_secs(60), move || {
+        let (mut m, st) = moteur(Regles::absentes());
+        m.envoyer(poser("t:chene_escalier[facing=east]"));
+        fait(attendre(&mut m, Duration::from_secs(20)));
+        m.envoyer(essence("t:chene_escalier", "t:sapin_escalier"));
+        match attendre(&mut m, Duration::from_secs(20)) {
+            Some(Reponse::Echec(e)) => assert!(e.contains("besoin du pack"), "{e}"),
+            autre => panic!("refus attendu, reçu {autre:?}"),
+        }
+        assert_eq!(etat_en(&st, A), "t:chene_escalier|facing=east");
+
+        let mut params = Params::new();
+        params.poser("de", Valeur::texte("t:chene_escalier"));
+        params.poser("vers", Valeur::texte("t:sapin_escalier"));
+        m.envoyer(Commande::Appliquer {
+            op: "remplacer-etat",
+            params,
+            sel: BBox::single(A),
+            forme: Forme::Boite,
+            compter: false,
+            seed: 0,
+        });
+        fait(attendre(&mut m, Duration::from_secs(20)));
+        assert_eq!(etat_en(&st, A), "t:sapin_escalier|facing=east");
+    });
+}

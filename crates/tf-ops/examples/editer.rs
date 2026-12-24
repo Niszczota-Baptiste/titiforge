@@ -429,7 +429,33 @@ fn lire_args() -> Args {
             "--seed" => args.seed = a.next().unwrap_or_else(|| usage()).parse().unwrap_or(0),
             "--compter" => args.compter = true,
             "--ecrire" => args.ecrire = true,
-            _ => usage(),
+            // **Le repli du catalogue** : toute opération dont les paramètres
+            // sont des BLOCS ou des BIOMES se lance par `--<id>` suivi de ses
+            // valeurs, dans l'ordre du descripteur — `--essence
+            // minecraft:oak_planks minecraft:spruce_planks`. L'aide liste
+            // chaque opération sous ce nom ; sans ce repli, elle en annonçait
+            // trois que la ligne de commande refusait (« Peindre », et les deux
+            // renommages), et un texte d'aide faux se lit exactement comme un
+            // texte d'aide juste.
+            autre => match autre
+                .strip_prefix("--")
+                .and_then(tf_ops::catalogue::descripteur)
+                .filter(|d| {
+                    d.params.iter().all(|p| {
+                        matches!(
+                            p.saisie,
+                            tf_ops::catalogue::Saisie::Bloc | tf_ops::catalogue::Saisie::Biome
+                        )
+                    })
+                }) {
+                Some(d) => {
+                    args.op = Some(d.id);
+                    for p in d.params {
+                        args.params.poser(p.nom, texte(a.next()));
+                    }
+                }
+                None => usage(),
+            },
         }
     }
     // Rotation et miroir se recollent ici : `--tourner` peut précéder
@@ -713,6 +739,9 @@ fn main() {
         avec_air: args.avec_air,
         forme,
         regle: table.as_ref().map(|_| &regle as tf_ops::Regle),
+        // Le même pack dit quels blocs EXISTENT : sans lui, « Changer
+        // d'essence » refuse plutôt que d'écrire des noms inventés.
+        noms: table.as_ref().map(|t| t as &dyn tf_ops::Noms),
     };
 
     let travail = match construire(nom_op, &args.params, &mut interner) {
@@ -765,6 +794,22 @@ fn main() {
     }
     if cr.colonnes_relevees > 0 {
         println!("relief : {} colonnes relevées", cr.colonnes_relevees);
+    }
+    // Un renommage dit ce qu'il a renommé, et surtout ce qu'il n'a PAS pu :
+    // un build à moitié passé au sapin se lit « il manque des blocs ».
+    if let Some(b) = &cr.bilan {
+        for (de, vers) in &b.renommes {
+            println!("renommé : {de} → {vers}");
+        }
+        for (de, vers) in &b.sans_equivalent {
+            println!(
+                "ATTENTION : {de} laissé TEL QUEL — {vers} n'existe pas dans le pack, \
+                 et le jeu ferait de l'air d'un bloc qu'il ne connaît pas"
+            );
+        }
+        if b.renommes.is_empty() && b.sans_equivalent.is_empty() {
+            println!("aucun bloc visé dans la sélection");
+        }
     }
     // Ce qu'on n'a pas su transformer est NOMMÉ. Le taire produirait un build
     // à moitié tourné, et rien à l'écran pour le dire. Sans pack, au

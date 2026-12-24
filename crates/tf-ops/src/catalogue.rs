@@ -229,6 +229,11 @@ pub struct Cout {
     /// Lit-elle hors de sa section ? Une opération qui lit une colonne ne peut
     /// pas atteindre l'étage palette.
     pub colonne: bool,
+    /// **A-t-elle besoin du PACK** — de savoir quels blocs existent et ce
+    /// qu'ils déclarent (`Options::noms`) ? Un hôte qui le lit attend les
+    /// règles avant de lancer, au lieu de rendre un résultat qui dépendrait
+    /// de l'heure à laquelle on a cliqué.
+    pub pack: bool,
 }
 
 /// Une opération, telle qu'un hôte peut la nommer et la remplir.
@@ -265,11 +270,17 @@ const PAS_DE_FORME: Cout = Cout {
     forme: false,
     materialise: false,
     colonne: false,
+    pack: false,
 };
 const AVEC_FORME: Cout = Cout {
     forme: true,
     materialise: false,
     colonne: false,
+    pack: false,
+};
+const AVEC_FORME_ET_PACK: Cout = Cout {
+    pack: true,
+    ..AVEC_FORME
 };
 
 /// **Le catalogue.** Une opération qui n'y est pas est inatteignable ; une
@@ -308,6 +319,54 @@ pub const OPS: &[Descripteur] = &[
             },
         ],
         cout: AVEC_FORME,
+    },
+    Descripteur {
+        id: "remplacer-etat",
+        we: &["//replace"],
+        label: "Remplacer en gardant l'état",
+        resume: "Change le BLOC sans toucher à son état : un escalier de chêne tourné \
+                 au nord devient un escalier de sapin tourné au nord. Des propriétés \
+                 tapées au départ FILTRENT ([half=top]) ; à l'arrivée, elles \
+                 S'IMPOSENT. Un panneau garde son texte, un coffre son contenu.",
+        params: &[
+            Param {
+                nom: "de",
+                label: "Remplacer",
+                saisie: Saisie::Bloc,
+                defaut: Some(Defaut::Texte("minecraft:oak_stairs")),
+            },
+            Param {
+                nom: "vers",
+                label: "Par",
+                saisie: Saisie::Bloc,
+                defaut: Some(Defaut::Texte("minecraft:spruce_stairs")),
+            },
+        ],
+        cout: AVEC_FORME_ET_PACK,
+    },
+    Descripteur {
+        id: "essence",
+        we: &["//replace ^"],
+        label: "Changer d'essence",
+        resume: "Un exemple suffit : planches de chêne → planches de sapin, et tout ce \
+                 dont le nom porte « oak » suit — escaliers, dalles, portes, \
+                 barrières, bûches —, chacun dans son état. Ce que le pack ne \
+                 connaît pas dans la nouvelle essence reste tel quel, et se dit.",
+        params: &[
+            Param {
+                nom: "de",
+                label: "Par exemple",
+                saisie: Saisie::Bloc,
+                defaut: Some(Defaut::Texte("minecraft:oak_planks")),
+            },
+            Param {
+                nom: "vers",
+                label: "Devient",
+                saisie: Saisie::Bloc,
+                defaut: Some(Defaut::Texte("minecraft:spruce_planks")),
+            },
+        ],
+        cout: AVEC_FORME_ET_PACK,
     },
     Descripteur {
         id: "peindre",
@@ -441,6 +500,7 @@ pub const OPS: &[Descripteur] = &[
             forme: false,
             materialise: false,
             colonne: true,
+            pack: false,
         },
     },
     Descripteur {
@@ -483,6 +543,7 @@ pub const OPS: &[Descripteur] = &[
             forme: false,
             materialise: false,
             colonne: true,
+            pack: false,
         },
     },
     Descripteur {
@@ -503,6 +564,7 @@ pub const OPS: &[Descripteur] = &[
             forme: false,
             materialise: true,
             colonne: false,
+            pack: false,
         },
     },
 ];
@@ -940,6 +1002,14 @@ pub enum Composee {
     Creuser {
         epaisseur: u32,
     },
+    /// Un bloc en devient un autre, état gardé.
+    RemplacerEtat {
+        regle: crate::renommer::RegleDeNom,
+    },
+    /// Une essence en remplace une autre dans tous les noms.
+    Essence {
+        regle: crate::renommer::RegleDeNom,
+    },
 }
 
 impl Travail {
@@ -962,6 +1032,8 @@ impl Travail {
                 Composee::Biome { .. } => "biome",
                 Composee::Lisser { .. } => "lisser",
                 Composee::Creuser { .. } => "creuser",
+                Composee::RemplacerEtat { .. } => "remplacer-etat",
+                Composee::Essence { .. } => "essence",
             },
         }
     }
@@ -1058,6 +1130,37 @@ pub fn construire(
         }),
         "creuser" => Travail::Composee(Composee::Creuser {
             epaisseur: p.entier("epaisseur").max(0) as u32,
+        }),
+        "remplacer-etat" => {
+            let (de, filtre) = tf_anvil::split_key(p.texte("de"));
+            let (vers, imposees) = tf_anvil::split_key(p.texte("vers"));
+            if de == vers && imposees.is_empty() {
+                return Err(Erreur::BlocInvalide {
+                    op: d.id.into(),
+                    nom: "vers".into(),
+                    raison: format!(
+                        "« {de} » deux fois et rien à imposer : rien ne change — \
+                         « {de}[waterlogged=false] » assècherait, par exemple"
+                    ),
+                });
+            }
+            Travail::Composee(Composee::RemplacerEtat {
+                regle: crate::renommer::RegleDeNom::Bloc {
+                    de: de.to_string(),
+                    filtre,
+                    vers: vers.to_string(),
+                    imposees,
+                },
+            })
+        }
+        "essence" => Travail::Composee(Composee::Essence {
+            regle: crate::renommer::essence_depuis(p.texte("de"), p.texte("vers")).map_err(
+                |raison| Erreur::BlocInvalide {
+                    op: d.id.into(),
+                    nom: "vers".into(),
+                    raison,
+                },
+            )?,
         }),
         // Inatteignable tant que `OPS` et ce `match` s'accordent — et c'est
         // très exactement ce qu'un test vérifie, pour chaque descripteur.

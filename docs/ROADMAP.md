@@ -193,6 +193,7 @@ staging, journal. Manque ce qui DÉPLACE.
 | | État |
 |---|---|
 | `//set`, `//replace`, mélange pondéré | ✅ mesurés à l'étage palette |
+| `//replace` en gardant l'état (`^`), et l'ESSENCE | ✅ — un escalier de chêne au nord devient un escalier de sapin au nord ; un exemple (« planches de chêne → de sapin ») renomme tout ce qui porte le MOT, `minefield:*` compris. Le pack dit ce qui EXISTE : un nom calculé qu'il ne connaît pas est laissé et NOMMÉ, jamais écrit — le jeu en ferait de l'air |
 | Masques `et` / `ou` / `non` / parmi | ✅ |
 | **Rotation et miroir** | ✅ — appliquées sur la PALETTE de l'extrait, jamais par bloc ; ce que la règle ne sait pas transformer est laissé tel quel et NOMMÉ |
 | Copier / coller | ✅ — `copier` est la seule opération qui n'écrit rien ; `Collage` est à l'étage bloc par nature et ne paie que son extrait |

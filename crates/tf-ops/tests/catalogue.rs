@@ -311,7 +311,14 @@ fn la_recherche_rend_tous_les_candidats() {
     assert_eq!(chercher("").count(), OPS.len());
     assert_eq!(
         chercher("REMPLAC").map(|d| d.id).collect::<Vec<_>>(),
-        ["remplacer"]
+        ["remplacer", "remplacer-etat"]
+    );
+    // `//replace` est quatre commandes du jeu à un motif près : le bloc, le
+    // bloc en gardant l'état (`^`), l'essence, et tout sauf l'air (`!air`,
+    // la peinture). La palette les montre toutes.
+    assert_eq!(
+        chercher("//replace").map(|d| d.id).collect::<Vec<_>>(),
+        ["remplacer", "remplacer-etat", "essence", "peindre"]
     );
 }
 

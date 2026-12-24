@@ -265,11 +265,23 @@ impl std::fmt::Display for Manque {
 #[derive(Debug, Default)]
 pub struct Table {
     blocs: BTreeMap<String, Bloc>,
+    /// TOUS les blocs du catalogue et les propriétés que leur blockstate
+    /// DÉCLARE — y compris ceux qui n'ont rien à tourner (une planche) et les
+    /// `multipart`, que la dérivation saute.
+    ///
+    /// C'est ce qu'un renommage a besoin de savoir : « `spruce_stairs`
+    /// existe-t-il, et porte-t-il `facing` ? ». Une table séparée de `blocs`
+    /// parce que les deux questions n'ont pas le même domaine : un bloc
+    /// qu'on ne sait pas tourner reste un bloc qui EXISTE.
+    noms: BTreeMap<String, Declarees>,
     /// Ce qu'on n'a pas su dériver. **Vide n'est pas garanti**, et c'est
     /// pourquoi c'est public : un bloc qu'on ne sait pas tourner doit se VOIR
     /// plutôt que tourner de travers.
     pub manques: Vec<Manque>,
 }
+
+/// Les propriétés qu'un blockstate déclare, et les valeurs qu'il leur connaît.
+pub type Declarees = BTreeMap<String, BTreeSet<String>>;
 
 /// Ce qu'on sait d'UN bloc.
 ///
@@ -482,6 +494,9 @@ impl Table {
     pub fn deriver(cat: &Catalogue) -> Table {
         let mut table = Table::default();
         for (nom, bs) in cat.blocs() {
+            // AVANT tout `continue` : un bloc qu'on ne dérive pas existe
+            // quand même, et c'est ce que le renommage demande.
+            table.noms.insert(nom.clone(), bs.valeurs());
             let Blockstate::Variants(variants) = bs else {
                 // Les `multipart` (293 blocs Minefield) demandent un autre
                 // raisonnement : leurs propriétés désignent des CÔTÉS, pas une
@@ -1147,6 +1162,22 @@ impl Table {
 
     pub fn len(&self) -> usize {
         self.blocs.len()
+    }
+
+    /// Les propriétés que le pack DÉCLARE pour ce bloc — `None` s'il ne le
+    /// connaît pas. Une planche rend une table VIDE, pas `None` : elle existe
+    /// et n'a pas d'état.
+    ///
+    /// Ce n'est pas l'espace d'états du jeu : `waterlogged` d'un escalier ou
+    /// `powered` d'une porte ne changent pas le modèle, et le pack ne les
+    /// nomme donc pas (`Blockstate::valeurs`).
+    pub fn declarees(&self, bloc: &str) -> Option<&Declarees> {
+        self.noms.get(bloc)
+    }
+
+    /// Combien de blocs le pack connaît — dérivables ou non.
+    pub fn blocs_connus(&self) -> usize {
+        self.noms.len()
     }
 
     pub fn is_empty(&self) -> bool {

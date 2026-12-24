@@ -33,6 +33,7 @@ use crate::naturaliser::Naturaliser;
 use crate::plan::Plan;
 use crate::presse::Collage;
 use crate::relief::{relever, Lissage};
+use crate::renommer::{Bilan, Noms, RegleDeNom, Renommer};
 use crate::PoserBiome;
 use tf_anvil::{Interner, StateId};
 use tf_blocks::Transfo;
@@ -70,6 +71,12 @@ pub struct Options<'a> {
     /// pack, et une opération doit rester testable sans pack. Absente, les
     /// cases bougent et les orientations non — ce que le compte rendu DIT.
     pub regle: Option<Regle<'a>>,
+    /// Ce que le pack sait des NOMS de blocs, injecté pour la même raison.
+    /// Les opérations qui en ont besoin le déclarent (`Cout::pack`) ; sans
+    /// lui, un renommage garde toutes les propriétés, et l'essence REFUSE —
+    /// elle calcule des noms, et un nom que le jeu ne connaît pas devient de
+    /// l'air.
+    pub noms: Option<&'a dyn Noms>,
 }
 
 impl Default for Options<'_> {
@@ -80,6 +87,7 @@ impl Default for Options<'_> {
             avec_air: false,
             forme: Forme::Boite,
             regle: None,
+            noms: None,
         }
     }
 }
@@ -111,6 +119,9 @@ pub struct CompteRendu {
     /// Le pas effectif d'un `//stack`, calculé depuis la taille de la
     /// sélection. L'hôte ne le devine pas.
     pub pas: Option<[i32; 3]>,
+    /// Ce qu'un RENOMMAGE a fait, en noms : les blocs renommés, et ceux qu'il
+    /// a visés sans leur trouver d'équivalent — laissés tels quels, NOMMÉS.
+    pub bilan: Option<Bilan>,
 }
 
 /// **Exécute un travail. Le seul chemin.**
@@ -267,6 +278,24 @@ pub fn executer<S: RegionSource, O: RegionStore>(
                 interner,
             )?;
         }
+        Composee::RemplacerEtat { regle } => {
+            cr.bilan = Some(renommer(
+                staging, dim, folder, sel, regle, opts, interner, &mut cr,
+            )?);
+        }
+        Composee::Essence { regle } => {
+            if opts.noms.is_none() {
+                return Err(Erreur::SansPack {
+                    operation: "Changer d'essence",
+                    pourquoi: "elle CALCULE des noms de blocs, et seul le pack dit \
+                               lesquels existent — un nom que le jeu ne connaît pas \
+                               devient de l'air",
+                });
+            }
+            cr.bilan = Some(renommer(
+                staging, dim, folder, sel, regle, opts, interner, &mut cr,
+            )?);
+        }
         Composee::Creuser { epaisseur } => {
             // Le creusage a son PROPRE appétit — la copie, les quatre tampons
             // de diffusion, et l'extrait creusé. Vérifier avec celui de
@@ -298,6 +327,31 @@ pub fn executer<S: RegionSource, O: RegionStore>(
         }
     }
     Ok(cr)
+}
+
+/// Un renommage, de bout en bout : la forme, la portée, puis le bilan en noms.
+#[allow(clippy::too_many_arguments)]
+fn renommer<S: RegionSource, O: RegionStore>(
+    staging: &Staging<S, O>,
+    dim: &Dimension,
+    folder: Folder,
+    sel: &BBox,
+    regle: &RegleDeNom,
+    opts: &Options,
+    interner: &mut Interner,
+    cr: &mut CompteRendu,
+) -> Result<Bilan, Erreur> {
+    let mut op = Renommer::nouveau(regle.clone(), opts.noms);
+    op.compter = opts.compter;
+    op.forme = opts.forme.clone();
+    // Une opération ne paie que sa PORTÉE : la sélection resserrée sur la
+    // forme, comme un plan.
+    let portee = match op.forme.bornes() {
+        Some(b) => sel.intersection(&b).unwrap_or(*sel),
+        None => *sel,
+    };
+    cr.rapport = appliquer(staging, dim, folder, &portee, &op, interner)?;
+    Ok(op.bilan())
 }
 
 fn pas(d: [i32; 3], opts: &Options, air: StateId) -> Pas {

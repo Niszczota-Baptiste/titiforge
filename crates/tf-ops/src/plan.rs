@@ -127,6 +127,37 @@ pub trait Operation: Sync {
     /// passée. `sel` et `pos` sont en coordonnées MONDE.
     fn appliquer(&self, section: &mut Section, sel: &BBox, pos: SectionPos) -> Rapport;
 
+    /// Applique l'opération à une section, avec l'interner de TRAVAIL du fil.
+    ///
+    /// C'est ce que la jonction appelle ; le défaut renvoie à `appliquer`,
+    /// parce que presque toute opération décide sur des identifiants qu'elle
+    /// connaît d'avance. Celles qui décident sur le NOM d'un état — « tout ce
+    /// qui est en chêne » — ne le peuvent pas : un état que ce chunk fait
+    /// découvrir n'existe que dans la copie de l'interner de ce fil
+    /// (`edition::un_chunk`), et ce qu'elles y internent n'en sort pas — le
+    /// fichier porte des noms, pas des identifiants.
+    fn appliquer_nommee(
+        &self,
+        section: &mut Section,
+        sel: &BBox,
+        pos: SectionPos,
+        interner: &mut tf_anvil::Interner,
+    ) -> Rapport {
+        let _ = interner;
+        self.appliquer(section, sel, pos)
+    }
+
+    /// La block entity d'une case que l'opération a RÉÉCRITE reste-t-elle ?
+    ///
+    /// Non par défaut, et c'est la jonction qui l'applique : une case qui
+    /// change d'état perd ce qui l'habitait — un `//set` écrase un coffre, il
+    /// ne le déplace pas. Une opération qui ne change que le NOM d'un bloc
+    /// (un panneau de chêne devenu sapin) répond oui : le texte appartient au
+    /// bloc, pas à son essence.
+    fn garde_entites(&self) -> bool {
+        false
+    }
+
     /// L'opération compte-t-elle les blocs modifiés ?
     ///
     /// Compter coûte × 21 à l'étage palette : c'est un choix de l'appelant,

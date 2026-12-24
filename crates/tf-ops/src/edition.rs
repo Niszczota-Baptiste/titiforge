@@ -290,6 +290,13 @@ pub enum Erreur {
         cause: Box<Erreur>,
         defaire: Box<Erreur>,
     },
+    /// L'opération a besoin du PACK, et l'hôte n'en a pas fourni. Refusé
+    /// avant d'écrire : deviner ce que le pack aurait dit, c'est écrire des
+    /// blocs que le jeu ne connaît peut-être pas.
+    SansPack {
+        operation: &'static str,
+        pourquoi: &'static str,
+    },
 }
 
 /// **Une opération qui échoue en route ne laisse rien.** Ce qu'elle a déjà
@@ -385,6 +392,14 @@ impl std::fmt::Display for Erreur {
                 "{cause} — et ce qui avait déjà été écrit n'a pas pu être défait \
                  ({defaire}) : la copie de travail garde une partie de l'opération, \
                  sans entrée d'annulation — la vérifier avant d'écrire dans la save"
+            ),
+            Erreur::SansPack {
+                operation,
+                pourquoi,
+            } => write!(
+                f,
+                "« {operation} » a besoin du pack : {pourquoi}. Désigner les \
+                 assets du jeu (une installation ou un pack), puis recommencer"
             ),
             Erreur::TropGros { octets, plafond } => write!(
                 f,
@@ -667,13 +682,13 @@ fn un_chunk(
             };
             // Les cases habitées de CETTE section, telles qu'elles sont avant.
             // Rien n'est alloué pour un chunk sans coffre, c'est-à-dire presque
-            // tous.
-            let temoins = if habitees {
+            // tous — ni pour une opération dont les coffres restent.
+            let temoins = if habitees && !op.garde_entites() {
                 temoins_de(&balayage.entites.entrees, &section, spos)
             } else {
                 Vec::new()
             };
-            let r = op.appliquer(&mut section, sel, spos);
+            let r = op.appliquer_nommee(&mut section, sel, spos, interner);
             for (i, [lx, ly, lz], etat) in temoins {
                 if section.get(lx, ly, lz) != etat {
                     orphelines[i] = true;

@@ -91,6 +91,21 @@ fn chaque_operation_du_catalogue_s_execute() {
         let mut interner = Interner::new();
         let travail = construire(d.id, &remplir(d), &mut interner)
             .unwrap_or_else(|e| panic!("« {} » ne se construit pas : {e}", d.id));
+        // Une opération qui DÉCLARE avoir besoin du pack le reçoit — un pack
+        // minuscule, qui ne connaît que ce que ce test pose. Sans lui, elle
+        // a le droit de refuser, et ce refus se teste à part.
+        let pack: std::collections::BTreeMap<String, tf_blocks::Declarees> = [
+            "minecraft:stone",
+            "minecraft:oak_planks",
+            "minecraft:spruce_planks",
+        ]
+        .iter()
+        .map(|n| (n.to_string(), Default::default()))
+        .collect();
+        let opts = Options {
+            noms: d.cout.pack.then_some(&pack as &dyn tf_ops::Noms),
+            ..Options::default()
+        };
         let r = executer(
             &travail,
             &st,
@@ -98,7 +113,7 @@ fn chaque_operation_du_catalogue_s_execute() {
             DOSSIER,
             &sel(),
             &mut interner,
-            &Options::default(),
+            &opts,
         );
         match r {
             Ok(_) => {}
