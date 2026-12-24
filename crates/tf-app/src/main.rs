@@ -90,6 +90,10 @@ fn lancer() {
     // La VUE de la capture : le vol (défaut), le plan (`--vue plan`), ou le
     // vol coupé au niveau (`--vue coupe`).
     let mut vue = VueDeCapture::Vol;
+    // Une MESURE du mètre, figée : `--mesure "0,64,0 9,64,0"` — deux cases,
+    // séparées de virgules ou d'espaces (PowerShell recolle les unes en les
+    // autres, les deux se lisent).
+    let mut mesure: Option<tf_app::gestes::Mesure> = None;
     while let Some(o) = args.next() {
         match o.as_str() {
             "--monde" => monde = args.next(),
@@ -143,14 +147,14 @@ fn lancer() {
                 // Le nom entier, ou son début : « porte » pour « Porte ou
                 // fenêtre » — un nom à espaces se tape mal dans un shell.
                 let nom = args.next().unwrap_or_default();
-                let n = nom.to_lowercase();
+                let n = sans_accent(&nom);
                 outil = tf_app::etat::Outil::TOUS
                     .into_iter()
-                    .find(|o| o.nom().to_lowercase() == n)
+                    .find(|o| sans_accent(o.nom()) == n)
                     .or_else(|| {
                         let mut v = tf_app::etat::Outil::TOUS
                             .into_iter()
-                            .filter(|o| !n.is_empty() && o.nom().to_lowercase().starts_with(&n));
+                            .filter(|o| !n.is_empty() && sans_accent(o.nom()).starts_with(&n));
                         let premier = v.next();
                         premier.filter(|_| v.next().is_none())
                     });
@@ -180,6 +184,24 @@ fn lancer() {
             "--rayon" => {
                 if let Some(r) = args.next().and_then(|r| r.parse::<u32>().ok()) {
                     rayon = r.min(tf_world::RAYON_MAX);
+                }
+            }
+            "--mesure" => {
+                let v: Vec<i32> = args
+                    .next()
+                    .unwrap_or_default()
+                    .split(|c: char| c == ',' || c.is_whitespace())
+                    .filter_map(|s| s.trim().parse().ok())
+                    .collect();
+                match v[..] {
+                    [ax, ay, az, bx, by, bz] => {
+                        mesure = Some(tf_app::gestes::Mesure {
+                            a: tf_world::coords::BlockPos::new(ax, ay, az),
+                            b: tf_world::coords::BlockPos::new(bx, by, bz),
+                            fige: true,
+                        })
+                    }
+                    _ => eprintln!("--mesure attend deux cases : x,y,z x,y,z"),
                 }
             }
             "--curseur" => {
@@ -348,6 +370,7 @@ fn lancer() {
                     niveau,
                     theme,
                     vue,
+                    mesure,
                 },
             )
         }
@@ -414,6 +437,26 @@ struct AMontrer {
     theme: tf_app::habit::Theme,
     /// Le vol, le plan, ou le vol coupé au niveau.
     vue: VueDeCapture,
+    /// Une mesure du mètre, figée.
+    mesure: Option<tf_app::gestes::Mesure>,
+}
+
+/// Un nom d'outil tel qu'on le TAPE : en minuscules et sans accent —
+/// « metre » pour « Mètre », « detacher » pour « Détacher ». Un shell tape
+/// mal un accent, et un clavier étranger pas du tout.
+fn sans_accent(s: &str) -> String {
+    s.to_lowercase()
+        .chars()
+        .map(|c| match c {
+            'à' | 'â' | 'ä' => 'a',
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'î' | 'ï' => 'i',
+            'ô' | 'ö' => 'o',
+            'ù' | 'û' | 'ü' => 'u',
+            'ç' => 'c',
+            autre => autre,
+        })
+        .collect()
 }
 
 /// Ce que la capture regarde.
@@ -468,6 +511,7 @@ fn capturer(
         niveau,
         theme,
         vue,
+        mesure,
     } = montrer;
     let app = match Appareil::ouvrir() {
         Ok(a) => a,
@@ -553,6 +597,7 @@ fn capturer(
         etat.mode = tf_render::controles::Mode::Conception;
         etat.outil = o;
     }
+    etat.metre = mesure;
     // Le premier composant du monde est choisi : ses instances s'éclairent.
     etat.composant_choisi = composants.projet.definitions.first().map(|d| d.id);
     etat.suivre_composants(composants);
@@ -613,6 +658,9 @@ fn capturer(
     println!("calque (segments) : {}", couches.join(", "));
     if let Some(c) = etat.vise.case {
         println!("  sous le curseur : {}, {}, {}", c.x, c.y, c.z);
+    }
+    if let Some(m) = etat.metre {
+        println!("  mètre : {} (repère {:?})", m.texte(), etat.repere_metre);
     }
     if let Some(b) = etat.contour_d_arrivee() {
         println!("  arrivée : {:?} → {:?}", b.min, b.max);

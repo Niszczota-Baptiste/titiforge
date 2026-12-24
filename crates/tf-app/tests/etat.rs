@@ -2602,3 +2602,65 @@ fn le_journal_nomme_le_geste_de_placement() {
     };
     assert_eq!(d.nom(), "dupliquer");
 }
+
+/// **Le second point du mètre SUIT la visée de chaque image**, jusqu'au clic
+/// qui le fige — par `relever_vise`, le chemin même de la fenêtre. Et le
+/// repère où l'interface écrit la mesure se relève avec la caméra : le milieu
+/// de deux cases sur l'axe du regard tombe au centre de l'image.
+#[test]
+fn le_second_point_du_metre_suit_la_visee() {
+    let mut e = Etat::cadre([0.0, 0.0, 0.0], [32.0, 32.0, 32.0], 1.0);
+    e.agir(tf_app::gestes::Action::Outil(Outil::Metre));
+    let cam = camera_face_au_mur();
+    e.relever_vise(&cam, 1.0, Some(CENTRE), 64.0, &mur);
+    assert_eq!(e.vise.case, Some(BlockPos::new(10, 7, 0)));
+    e.cliquer_metre();
+
+    // Le mur recule : la case visée aussi, et le second point avec elle.
+    let plus_loin = |c: [i32; 3]| c[0] >= 14;
+    e.relever_vise(&cam, 1.0, Some(CENTRE), 64.0, &plus_loin);
+    let m = e.metre.expect("une mesure en cours");
+    assert_eq!(
+        (m.a, m.b, m.fige),
+        (BlockPos::new(10, 7, 0), BlockPos::new(14, 7, 0), false)
+    );
+    let r = e.repere_metre.expect("le milieu est devant l'œil");
+    assert!(r[0].abs() < 1e-4 && r[1].abs() < 1e-4, "{r:?}");
+
+    // Figée, elle ne suit plus.
+    e.cliquer_metre();
+    let encore_plus_loin = |c: [i32; 3]| c[0] >= 20;
+    e.relever_vise(&cam, 1.0, Some(CENTRE), 64.0, &encore_plus_loin);
+    assert_eq!(e.vise.case, Some(BlockPos::new(20, 7, 0)));
+    let m = e.metre.expect("la mesure figée");
+    assert_eq!((m.b, m.fige), (BlockPos::new(14, 7, 0), true));
+}
+
+/// **Derrière l'œil, pas de repère** : l'interface n'écrit pas une mesure
+/// qu'on ne voit pas. Et le repère se relève même la souris HORS de la
+/// scène — on vole, la main sur l'inspecteur, l'étiquette suit.
+#[test]
+fn le_repere_du_metre_suit_la_camera() {
+    let mut e = Etat::cadre([0.0, 0.0, 0.0], [32.0, 32.0, 32.0], 1.0);
+    let cam = camera_face_au_mur();
+    e.metre = Some(tf_app::gestes::Mesure {
+        a: BlockPos::new(-9, 7, 0),
+        b: BlockPos::new(-5, 7, 0),
+        fige: true,
+    });
+    e.relever_vise(&cam, 1.0, None, 64.0, &mur);
+    assert!(e.repere_metre.is_none(), "derrière l'œil");
+
+    e.metre = Some(tf_app::gestes::Mesure {
+        a: BlockPos::new(20, 7, 0),
+        b: BlockPos::new(20, 7, 4),
+        fige: true,
+    });
+    e.relever_vise(&cam, 1.0, None, 64.0, &mur);
+    let r = e
+        .repere_metre
+        .expect("devant l'œil, souris hors de la scène");
+    // Le milieu est au sud de l'axe du regard : à droite quand on regarde
+    // l'est (+Z est au sud, et le sud est à droite d'un regard vers l'est).
+    assert!(r[0] > 0.0, "{r:?}");
+}

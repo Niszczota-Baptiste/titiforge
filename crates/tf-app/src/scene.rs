@@ -8,7 +8,7 @@
 use tf_anvil::{Interner, StateId};
 use tf_mesh::{Grille, TableFormes};
 use tf_render::{Arene, AreneFluides, AreneModeles, Lignes};
-use tf_world::coords::BlockPos;
+use tf_world::coords::{BBox, BlockPos};
 use tf_world::decoupe::{cellules_autour, Niveau};
 
 use crate::etat::Quadrillage;
@@ -2373,8 +2373,44 @@ pub fn calque(e: &crate::etat::Etat, camera: &tf_render::Camera, m: &Monde) -> C
     );
     poser("arrivée", contour_d_arrivee(e.contour_d_arrivee()));
     poser("geste", geste_en_cours(e));
+    poser("mètre", trait_du_metre(e.metre.as_ref()));
     poser("bloc visé", contour_vise(e.vise.case));
     c
+}
+
+/// Les couleurs d'inférence de SketchUp, axe par axe : rouge x, vert y,
+/// bleu z. Un trait du mètre qui suit UN axe en prend la couleur — c'est ce
+/// qui dit, sans lire de chiffre, qu'il est droit.
+pub const COULEURS_D_AXE: [(u8, u8, u8); 3] = [(235, 90, 90), (110, 210, 110), (90, 150, 255)];
+
+/// **Le mètre** : un trait de centre à centre, les deux cases encadrées, et
+/// la boîte qu'il mesure d'un trait léger. Le trait prend la couleur de son
+/// axe quand il n'en suit qu'un, sinon il est blanc ; il est plus pâle tant
+/// que son second point suit encore la souris.
+pub fn trait_du_metre(m: Option<&crate::gestes::Mesure>) -> Lignes {
+    let mut l = Lignes::new();
+    let Some(m) = m else { return l };
+    let (r, g, b) = m.axe().map_or((245, 245, 245), |k| COULEURS_D_AXE[k]);
+    let opaque = if m.fige { 255 } else { 170 };
+    let couleur = tf_render::rgba(r, g, b, opaque);
+    // Un seul point : sa case, et rien d'autre — ni trait de longueur nulle,
+    // ni seconde case par-dessus la première.
+    if m.a == m.b {
+        let (min, max) = BBox::single(m.a).coins();
+        l.contour(min, max, couleur);
+        return l;
+    }
+    let centre = |p: BlockPos| [p.x as f32 + 0.5, p.y as f32 + 0.5, p.z as f32 + 0.5];
+    l.segment(centre(m.a), centre(m.b), couleur);
+    for p in [m.a, m.b] {
+        let (min, max) = BBox::single(p).coins();
+        l.contour(min, max, couleur);
+    }
+    if m.axe().is_none() {
+        let (min, max) = BBox::new(m.a, m.b).coins();
+        l.contour(min, max, tf_render::rgba(r, g, b, 70));
+    }
+    l
 }
 
 /// **La sélection** : la boîte, ou la FORME LIBRE — ses arêtes fusionnées en

@@ -209,7 +209,7 @@ contre 11 718 ms pour le moteur JS. Voir `docs/RESULTATS.md`.
 ## Commandes
 
 ```bash
-cargo test            # tous les crates (1646 tests aujourd’hui)
+cargo test            # tous les crates (1664 tests aujourd’hui)
 cargo clippy --all-targets
 cargo fmt
 
@@ -332,6 +332,9 @@ cargo run --release -p tf-app -- ../titisite/public/codex --monde D:\monde --zon
 # regarde depuis une machine sans écran, et elle se vérifiera au pixel.
 cargo run --release -p tf-app -- ../titisite/public/codex --capture ecran.png --taille 1400x900
 cargo run --release -p tf-app -- ../titisite/public/codex --capture concep.png --mode conception
+# une MESURE du mètre, figée, et son étiquette dans la vue (deux cases ; le
+# nom d'outil se tape sans accent)
+cargo run --release -p tf-app -- ../titisite/public/codex --capture metre.png --outil metre --mesure "0,-10,63 62,-10,63"
 # la FICHE d'une opération, champs de bloc tapés comme au clavier
 cargo run --release -p tf-app -- ../titisite/public/codex --capture rempl.png --operation remplacer --param de=grass_block --param vers=dirt
 # l'autre THÈME : « graphite » (Apple, par défaut) ou « nuit » (le site)
@@ -581,6 +584,11 @@ crates/
                  retourner et dupliquer lisent le REGARD (le haut de l'image
                  en plan) ; Ctrl+J répété aligne une rangée ; avec Coller ou
                  Composant en main, Ctrl+R et Ctrl+M tournent la POSE
+               · MÈTRE ✅ (J) : deux cases et ce qui les sépare, en blocs
+                 BORNES COMPRISES et de centre à centre ; écrit DANS la vue,
+                 au milieu du trait (`Etat::repere_metre`, relevé avec la
+                 caméra) ; le trait prend la couleur de son axe ; figée, la
+                 mesure reste d'un outil à l'autre
                · ÉCHAP N'EST JAMAIS « QUITTER » ✅ : il abandonne le geste en
                  cours ; sur rien, il DIT où l'on ferme (Fichier › Quitter,
                  Alt+F4). Aucune touche ne ferme la fenêtre

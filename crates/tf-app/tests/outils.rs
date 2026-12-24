@@ -2468,3 +2468,183 @@ fn le_filaire_monte_a_la_hauteur_du_rendu() {
         }
     }
 }
+
+// ── le mètre ────────────────────────────────────────────────────────────────
+
+fn metre() -> Etat {
+    let mut e = etat();
+    e.agir(Action::Outil(Outil::Metre));
+    assert_eq!(e.outil, Outil::Metre);
+    e
+}
+
+/// **Premier clic : un point. Second : la mesure se FIGE. Troisième : on
+/// recommence** depuis la case visée — le mètre de SketchUp, sans menu.
+#[test]
+fn le_metre_pose_fige_puis_recommence() {
+    let mut e = metre();
+    viser(&mut e, 3, 64, 3);
+    e.cliquer_metre();
+    let m = e.metre.expect("un premier point");
+    assert_eq!(
+        (m.a, m.b, m.fige),
+        (BlockPos::new(3, 64, 3), BlockPos::new(3, 64, 3), false)
+    );
+
+    viser(&mut e, 9, 64, 3);
+    e.cliquer_metre();
+    let m = e.metre.expect("une mesure");
+    assert_eq!(
+        (m.a, m.b, m.fige),
+        (BlockPos::new(3, 64, 3), BlockPos::new(9, 64, 3), true)
+    );
+    assert!(e.message.contains("7 blocs est-ouest"), "{}", e.message);
+
+    viser(&mut e, 0, 70, 0);
+    e.cliquer_metre();
+    let m = e.metre.expect("une mesure neuve");
+    assert_eq!(
+        (m.a, m.b, m.fige),
+        (BlockPos::new(0, 70, 0), BlockPos::new(0, 70, 0), false)
+    );
+}
+
+/// **Le ciel ne se mesure pas** : un clic dans le vide ne pose rien, ne fige
+/// rien, et le dit.
+#[test]
+fn le_metre_ne_mesure_pas_le_ciel() {
+    let mut e = metre();
+    e.vise.case = None;
+    e.cliquer_metre();
+    assert!(e.metre.is_none());
+    assert!(e.message.contains("rien sous le curseur"), "{}", e.message);
+
+    viser(&mut e, 1, 2, 3);
+    e.cliquer_metre();
+    e.vise.case = None;
+    e.cliquer_metre();
+    let m = e.metre.expect("la mesure en cours reste");
+    assert!(!m.fige, "un clic dans le ciel ne fige pas la mesure");
+}
+
+/// Le clic droit efface la mesure, figée ou non.
+#[test]
+fn le_clic_droit_du_metre_efface() {
+    let mut e = metre();
+    viser(&mut e, 1, 2, 3);
+    e.cliquer_metre();
+    viser(&mut e, 4, 2, 3);
+    e.cliquer_metre();
+    e.effacer_metre();
+    assert!(e.metre.is_none());
+    assert_eq!(e.message, "mesure effacée");
+}
+
+/// **Échap efface la mesure — APRÈS le geste en cours.** Un tracé commencé
+/// s'abandonne d'abord, la mesure ensuite ; et sur rien, Échap dit où l'on
+/// ferme, comme avant.
+#[test]
+fn echap_efface_la_mesure_apres_le_geste_en_cours() {
+    let mut e = conception(Outil::Mur);
+    e.metre = Some(tf_app::gestes::Mesure {
+        a: BlockPos::new(0, 64, 0),
+        b: BlockPos::new(5, 64, 0),
+        fige: true,
+    });
+    cliquer(&mut e, 0, 0);
+    assert!(!e.polyligne.points.is_empty());
+    e.agir(Action::Abandonner);
+    assert!(e.polyligne.points.is_empty());
+    assert!(e.metre.is_some(), "le tracé part d'abord");
+    e.agir(Action::Abandonner);
+    assert!(e.metre.is_none());
+    assert_eq!(e.message, "mesure effacée");
+    e.agir(Action::Abandonner);
+    assert!(e.message.starts_with("rien à abandonner"), "{}", e.message);
+}
+
+/// **Changer d'outil garde une mesure FIGÉE** — on mesure, puis on construit
+/// à cette distance — et lâche celle qui suivait encore la souris.
+#[test]
+fn changer_d_outil_garde_la_mesure_figee_seulement() {
+    let mut e = metre();
+    viser(&mut e, 1, 2, 3);
+    e.cliquer_metre();
+    e.agir(Action::Outil(Outil::Poser));
+    assert!(e.metre.is_none(), "une mesure qui suit n'a plus de souris");
+
+    let mut e = metre();
+    viser(&mut e, 1, 2, 3);
+    e.cliquer_metre();
+    viser(&mut e, 1, 9, 3);
+    e.cliquer_metre();
+    e.agir(Action::Outil(Outil::Poser));
+    let m = e.metre.expect("la mesure figée reste");
+    assert_eq!(m.b, BlockPos::new(1, 9, 3));
+    // Reprendre le mètre ne la touche pas non plus.
+    e.agir(Action::Outil(Outil::Metre));
+    assert_eq!(e.metre, Some(m));
+}
+
+/// **Un autre monde efface la mesure** : ses cases étaient celles de
+/// l'ancien.
+#[test]
+fn un_autre_monde_efface_la_mesure() {
+    let mut e = metre();
+    viser(&mut e, 1, 2, 3);
+    e.cliquer_metre();
+    viser(&mut e, 4, 2, 3);
+    e.cliquer_metre();
+    e.recadrer([0.0; 3], [16.0; 3], 1.0);
+    assert!(e.metre.is_none());
+}
+
+/// **Le calque du mètre** : un trait de centre à centre, les deux cases
+/// encadrées ; la boîte mesurée en plus quand le trait est en diagonale. Le
+/// trait prend la couleur de son axe quand il n'en suit qu'un.
+#[test]
+fn le_calque_du_metre_montre_le_trait_et_ses_cases() {
+    use tf_app::gestes::Mesure;
+    use tf_app::scene::{trait_du_metre, COULEURS_D_AXE};
+    assert_eq!(trait_du_metre(None).len(), 0);
+    // Un seul point : sa case encadrée, une fois.
+    let point = Mesure::depuis(BlockPos::new(2, 64, 2));
+    assert_eq!(trait_du_metre(Some(&point)).len(), 12);
+
+    let m = Mesure {
+        a: BlockPos::new(0, 64, 0),
+        b: BlockPos::new(9, 64, 0),
+        fige: true,
+    };
+    let l = trait_du_metre(Some(&m));
+    let v = segments_de(&l);
+    assert!(
+        segment_present(&v, [0.5, 64.5, 0.5], [9.5, 64.5, 0.5]),
+        "{v:?}"
+    );
+    // Un trait et deux cubes de douze arêtes : pas de boîte, elle serait le
+    // trait lui-même.
+    assert_eq!(l.len(), 1 + 2 * 12);
+    let (r, g, b) = COULEURS_D_AXE[0];
+    assert_eq!(l.sommets[0].couleur, tf_render::rgba(r, g, b, 255));
+
+    let diag = Mesure {
+        b: BlockPos::new(3, 66, 4),
+        ..m
+    };
+    let l = trait_du_metre(Some(&diag));
+    assert_eq!(
+        l.len(),
+        1 + 3 * 12,
+        "la boîte mesurée s'ajoute en diagonale"
+    );
+    let (r, g, b) = COULEURS_D_AXE[1];
+    let en_hauteur = Mesure {
+        b: BlockPos::new(0, 70, 0),
+        fige: false,
+        ..m
+    };
+    let l = trait_du_metre(Some(&en_hauteur));
+    // Pâle tant que le second point suit la souris.
+    assert_eq!(l.sommets[0].couleur, tf_render::rgba(r, g, b, 170));
+}

@@ -446,10 +446,13 @@ pub enum Outil {
     /// Le toit de Revit : une emprise cliquée sur le niveau, comme une dalle,
     /// et des escaliers posés comme le jeu les poserait.
     Toit,
+    /// Le mètre de SketchUp, la règle d'Axiom : deux cases, et ce qui les
+    /// sépare — en blocs, bornes comprises, et de centre à centre.
+    Metre,
 }
 
 impl Outil {
-    pub const TOUS: [Outil; 13] = [
+    pub const TOUS: [Outil; 14] = [
         Outil::Tirer,
         Outil::Deplacer,
         Outil::Extruder,
@@ -463,6 +466,7 @@ impl Outil {
         Outil::Toit,
         Outil::Composant,
         Outil::Coller,
+        Outil::Metre,
     ];
 
     /// Un outil de TRACÉ : ses clics posent des points sur le niveau.
@@ -485,6 +489,7 @@ impl Outil {
             Outil::Dalle => "Dalle",
             Outil::Ouverture => "Porte ou fenêtre",
             Outil::Toit => "Toit",
+            Outil::Metre => "Mètre",
         }
     }
 
@@ -526,6 +531,10 @@ impl Outil {
             }
             Outil::Toit => {
                 "gauche : un sommet (le premier ou le dernier pose le toit) · droit : retirer un sommet"
+            }
+            Outil::Metre => {
+                "gauche : le premier point, puis le second (un troisième recommence) · droit : \
+                 effacer la mesure"
             }
         }
     }
@@ -1070,6 +1079,14 @@ pub struct Etat {
     pub face_survolee: Option<FaceVisee>,
     /// L'extrusion en main, s'il y en a une.
     pub extrusion: Option<ExtrusionEnCours>,
+    /// **La mesure du MÈTRE** : un point posé, et le second qui suit la
+    /// souris jusqu'au clic qui le fige. Figée, elle reste à l'écran d'un
+    /// outil à l'autre — on mesure, puis on construit à cette distance.
+    pub metre: Option<gestes::Mesure>,
+    /// Où le milieu de la mesure tombe à l'ÉCRAN (coordonnées normalisées),
+    /// relevé à chaque image avec la caméra : l'interface y écrit la mesure
+    /// sans savoir fabriquer une caméra. `None` derrière l'œil.
+    pub repere_metre: Option<[f32; 2]>,
     /// Le pinceau — celui de la sélection, celui qui peint et celui qui
     /// sculpte.
     pub pinceau: Pinceau,
@@ -1526,6 +1543,8 @@ impl Etat {
             reglage_extrusion: ReglageExtrusion::default(),
             face_survolee: None,
             extrusion: None,
+            metre: None,
+            repere_metre: None,
             pinceau: Pinceau::default(),
             lissage: catalogue::descripteur(Sculpture::Lisser.op())
                 .expect("le lissage est au catalogue")
@@ -1568,6 +1587,7 @@ impl Etat {
         self.tirage = None;
         self.extrusion = None;
         self.face_survolee = None;
+        self.metre = None;
         self.vise = SousLeCurseur::default();
         self.bloc_vise = None;
         self.demande = None;
@@ -2395,7 +2415,24 @@ impl Etat {
     /// **L'axe de la face est VERROUILLÉ pour l'accrochage.** Sans ça, la
     /// paroi visée est à un bloc — donc dans la tolérance — et l'inférence
     /// ramène la pose DANS le mur qu'on vise.
+    ///
+    /// **Le mètre suit la visée de CETTE image**, et son repère à l'écran se
+    /// relève ici avec la caméra — curseur sur la scène ou non : on peut
+    /// voler, la souris sur l'inspecteur, et l'étiquette doit suivre.
     pub fn relever_vise(
+        &mut self,
+        camera: &tf_render::Camera,
+        aspect: f32,
+        curseur: Option<[f32; 2]>,
+        portee: f32,
+        solide: &dyn Fn([i32; 3]) -> bool,
+    ) {
+        self.viser(camera, aspect, curseur, portee, solide);
+        self.suivre_metre();
+        self.repere_metre = self.metre.and_then(|m| camera.projeter(m.milieu(), aspect));
+    }
+
+    fn viser(
         &mut self,
         camera: &tf_render::Camera,
         aspect: f32,
@@ -2847,6 +2884,12 @@ impl Etat {
             self.polyligne = Polyligne::default();
             self.saisie = gestes::Saisie::default();
             self.message = "tracé abandonné".into();
+            return true;
+        }
+        // Une mesure, même figée : c'est le seul moyen de l'ôter depuis un
+        // autre outil que le mètre.
+        if self.metre.take().is_some() {
+            self.message = "mesure effacée".into();
             return true;
         }
         false
@@ -3558,6 +3601,53 @@ impl Etat {
         self.commencer_trait(But::Sculpture { geste, bloc }, droit)
     }
 
+    // ── le mètre ────────────────────────────────────────────────────────────
+
+    /// **Le clic du MÈTRE** : le premier pose un point, le second fige
+    /// l'autre, un troisième recommence depuis la case visée. Il mesure ce
+    /// qu'on VISE — un bloc, ou la case sous le plan de référence dans un
+    /// monde vide ; dans le ciel, il ne fait rien, et le dit.
+    pub fn cliquer_metre(&mut self) {
+        let Some(c) = self.vise.case else {
+            self.message = "rien sous le curseur à mesurer".into();
+            return;
+        };
+        match self.metre {
+            Some(m) if !m.fige => {
+                let m = gestes::Mesure {
+                    b: c,
+                    fige: true,
+                    ..m
+                };
+                self.message = format!("mesure : {}", m.texte());
+                self.metre = Some(m);
+            }
+            _ => {
+                self.metre = Some(gestes::Mesure::depuis(c));
+                self.message = format!(
+                    "mètre : premier point en {}, {}, {} — cliquer le second",
+                    c.x, c.y, c.z
+                );
+            }
+        }
+    }
+
+    /// Le clic droit du mètre : la mesure s'efface.
+    pub fn effacer_metre(&mut self) {
+        if self.metre.take().is_some() {
+            self.message = "mesure effacée".into();
+        }
+    }
+
+    /// Le second point suit la case visée tant qu'il n'est pas figé.
+    fn suivre_metre(&mut self) {
+        if let (Some(m), Some(c)) = (self.metre.as_mut(), self.vise.case) {
+            if !m.fige {
+                m.b = c;
+            }
+        }
+    }
+
     // ── les tracés : mur et dalle ───────────────────────────────────────────
 
     /// Prend un outil. Un outil de TRACÉ allume le plan de référence : c'est
@@ -3572,6 +3662,11 @@ impl Etat {
             }
             self.extrusion = None;
             self.face_survolee = None;
+            // Une mesure FIGÉE reste — on mesure, puis on construit à cette
+            // distance ; celle qui suivait la souris n'a plus de souris.
+            if self.metre.is_some_and(|m| !m.fige) {
+                self.metre = None;
+            }
         }
         self.outil = o;
         if o.trace() {

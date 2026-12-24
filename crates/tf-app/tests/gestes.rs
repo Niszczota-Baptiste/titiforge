@@ -510,3 +510,125 @@ fn seuls_annuler_refaire_et_retirer_un_point_se_repetent() {
         assert_eq!(a.se_repete(), attendu, "{a:?}");
     }
 }
+
+// ── le mètre ────────────────────────────────────────────────────────────────
+
+fn mesure(a: [i32; 3], b: [i32; 3]) -> tf_app::gestes::Mesure {
+    tf_app::gestes::Mesure {
+        a: BlockPos::new(a[0], a[1], a[2]),
+        b: BlockPos::new(b[0], b[1], b[2]),
+        fige: true,
+    }
+}
+
+/// **Un mur de x = 0 à x = 9 fait DIX blocs**, et ses centres sont à neuf
+/// blocs l'un de l'autre. Un constructeur compte le premier ; un mètre qui
+/// ne le compterait pas ferait bâtir chaque mur un bloc trop court.
+#[test]
+fn le_metre_compte_ses_bornes() {
+    let m = mesure([0, 64, 0], [9, 64, 0]);
+    assert_eq!(m.ecart(), [9, 0, 0]);
+    assert_eq!(m.blocs(), [10, 1, 1]);
+    assert_eq!(m.distance(), 9.0);
+    assert_eq!(m.axe(), Some(0));
+    assert_eq!(m.texte(), "10 blocs est-ouest · 9 d'un centre à l'autre");
+}
+
+/// Chaque axe se nomme comme un constructeur le dit.
+#[test]
+fn le_metre_nomme_son_axe() {
+    let m = mesure([5, 10, 5], [5, 14, 5]);
+    assert_eq!(m.axe(), Some(1));
+    assert_eq!(m.texte(), "5 blocs en hauteur · 4 d'un centre à l'autre");
+    let m = mesure([5, 10, 5], [5, 10, -2]);
+    assert_eq!(m.axe(), Some(2));
+    assert_eq!(m.texte(), "8 blocs nord-sud · 7 d'un centre à l'autre");
+}
+
+/// **En diagonale, il n'y a plus UN axe** : la boîte et la distance de centre
+/// à centre — 3 sur 4 donne 5, écrit « 5 » et pas « 5,0 ».
+#[test]
+fn le_metre_en_diagonale_donne_la_boite_et_la_distance() {
+    let m = mesure([0, 0, 0], [3, 0, 4]);
+    assert_eq!(m.axe(), None);
+    assert_eq!(m.blocs(), [4, 1, 5]);
+    assert_eq!(m.distance(), 5.0);
+    assert_eq!(m.texte(), "4 × 1 × 5 blocs · diagonale 5");
+    let m = mesure([0, 0, 0], [1, 1, 1]);
+    assert_eq!(m.axe(), None);
+    assert_eq!(m.texte(), "2 × 2 × 2 blocs · diagonale 1,7");
+}
+
+/// Deux points sur la même case : un bloc, aucun axe, et une phrase qui le
+/// dit plutôt que « 1 blocs est-ouest · 0 ».
+#[test]
+fn le_metre_d_une_seule_case() {
+    let m = mesure([7, -3, 2], [7, -3, 2]);
+    assert_eq!(m.blocs(), [1, 1, 1]);
+    assert_eq!(m.axe(), None);
+    assert_eq!(m.distance(), 0.0);
+    assert!(m.texte().starts_with("1 bloc"), "{}", m.texte());
+}
+
+/// **Le sens ne change rien** à ce qui se lit : mesurer de A vers B ou de B
+/// vers A donne les mêmes blocs, le même axe, la même phrase.
+#[test]
+fn le_metre_ne_depend_pas_du_sens() {
+    for (a, b) in [
+        ([0, 64, 0], [9, 64, 0]),
+        ([-5, -60, 3], [2, -58, -4]),
+        ([1, 1, 1], [1, 9, 1]),
+    ] {
+        let (m, n) = (mesure(a, b), mesure(b, a));
+        assert_eq!(m.ecart(), n.ecart().map(|d| -d));
+        assert_eq!(m.blocs(), n.blocs());
+        assert_eq!(m.axe(), n.axe());
+        assert_eq!(m.distance(), n.distance());
+        assert_eq!(m.texte(), n.texte());
+        assert_eq!(m.milieu(), n.milieu());
+    }
+}
+
+/// **Aux deux bouts du domaine**, l'écart ne tient pas en `i32` : le calcul
+/// passe en `i64`, et le profil de test le vérifie — un débordement y panique.
+#[test]
+fn le_metre_aux_bouts_du_domaine_ne_deborde_pas() {
+    let m = mesure([i32::MIN, 0, 0], [i32::MAX, 0, 0]);
+    assert_eq!(m.ecart(), [i64::from(u32::MAX), 0, 0]);
+    assert_eq!(m.blocs(), [1 << 32, 1, 1]);
+    assert_eq!(m.axe(), Some(0));
+}
+
+/// **Le milieu est entre les CENTRES**, en coordonnées de monde — c'est là
+/// que la vue écrit la mesure. Négatif compris : la case −1 a son centre à
+/// −0,5, pas à 0,5.
+#[test]
+fn le_milieu_du_metre_est_entre_les_centres() {
+    assert_eq!(mesure([0, 0, 0], [3, 0, 4]).milieu(), [2.0, 0.5, 2.5]);
+    assert_eq!(
+        mesure([-3, -64, -1], [-1, -64, -1]).milieu(),
+        [-1.5, -63.5, -0.5]
+    );
+}
+
+/// Un nombre à la française, au dixième, et sans « ,0 » quand il tombe juste.
+#[test]
+fn decimale_ecrit_a_la_francaise() {
+    use tf_app::gestes::decimale;
+    assert_eq!(decimale(5.0), "5");
+    assert_eq!(decimale(9.49), "9,5");
+    assert_eq!(decimale(2.0_f64.sqrt()), "1,4");
+    assert_eq!(decimale(0.96), "1");
+    assert_eq!(decimale(0.0), "0");
+    assert_eq!(decimale(1234.56), "1234,6");
+}
+
+/// **Le mètre se prend à la lettre J**, comme les autres outils de
+/// Conception — et la table le dit à l'aide comme aux menus.
+#[test]
+fn le_metre_se_prend_a_la_lettre_j() {
+    assert_eq!(
+        tf_app::gestes::action(Touche::Lettre('j'), false),
+        Some(Action::Outil(Outil::Metre))
+    );
+}

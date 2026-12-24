@@ -465,6 +465,14 @@ impl ApplicationHandler for Coque {
                                 (Outil::Ouverture, MouseButton::Right) => {
                                     g.etat.retourner_ouverture();
                                 }
+                                // Le mètre ne demande rien au moteur : il
+                                // LIT ce qu'on vise, et le dit.
+                                (Outil::Metre, MouseButton::Left) => {
+                                    g.etat.cliquer_metre();
+                                }
+                                (Outil::Metre, MouseButton::Right) => {
+                                    g.etat.effacer_metre();
+                                }
                                 _ => {}
                             }
                         }

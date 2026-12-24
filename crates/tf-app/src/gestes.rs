@@ -634,6 +634,120 @@ impl Saisie {
     }
 }
 
+// ── le mètre ────────────────────────────────────────────────────────────────
+
+/// **Une mesure entre deux cases** — le mètre de SketchUp, la règle d'Axiom.
+///
+/// Un constructeur compte en BLOCS, bornes comprises : un mur qui va de
+/// x = 0 à x = 9 fait dix blocs, pas neuf. La distance de centre à centre est
+/// là aussi, parce qu'une diagonale ne se compte pas en blocs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Mesure {
+    pub a: tf_world::coords::BlockPos,
+    pub b: tf_world::coords::BlockPos,
+    /// Le second point est FIGÉ par un second clic ; sinon il suit la souris.
+    pub fige: bool,
+}
+
+/// Le nom de chaque axe tel qu'un constructeur le dit — x, y, z.
+pub const AXES_DU_METRE: [&str; 3] = ["est-ouest", "en hauteur", "nord-sud"];
+
+impl Mesure {
+    /// Un premier point posé : le second part de lui et suivra la souris.
+    pub const fn depuis(a: tf_world::coords::BlockPos) -> Mesure {
+        Mesure {
+            a,
+            b: a,
+            fige: false,
+        }
+    }
+
+    /// L'écart de A à B, axe par axe. En `i64` : deux cases aux deux bouts du
+    /// domaine des coordonnées ne tiennent pas leur différence en `i32`.
+    pub fn ecart(&self) -> [i64; 3] {
+        let (a, b) = (self.a, self.b);
+        [
+            i64::from(b.x) - i64::from(a.x),
+            i64::from(b.y) - i64::from(a.y),
+            i64::from(b.z) - i64::from(a.z),
+        ]
+    }
+
+    /// Les dimensions de la boîte qui contient les deux cases, BORNES
+    /// COMPRISES — ce que `//size` de WorldEdit annonce.
+    pub fn blocs(&self) -> [u64; 3] {
+        self.ecart().map(|d| d.unsigned_abs() + 1)
+    }
+
+    /// Le milieu des deux CENTRES, en coordonnées de monde : c'est là que la
+    /// vue écrit la mesure.
+    pub fn milieu(&self) -> [f32; 3] {
+        let m = |a: i32, b: i32| ((f64::from(a) + f64::from(b)) / 2.0 + 0.5) as f32;
+        [
+            m(self.a.x, self.b.x),
+            m(self.a.y, self.b.y),
+            m(self.a.z, self.b.z),
+        ]
+    }
+
+    /// La distance entre les CENTRES des deux cases, en blocs.
+    pub fn distance(&self) -> f64 {
+        let [x, y, z] = self.ecart().map(|d| d as f64);
+        (x * x + y * y + z * z).sqrt()
+    }
+
+    /// L'axe le long duquel la mesure court, quand il n'y en a qu'UN : 0 pour
+    /// x, 1 pour y, 2 pour z. Deux points sur la même case n'en ont aucun.
+    pub fn axe(&self) -> Option<usize> {
+        let e = self.ecart();
+        let mut seul = None;
+        for (k, d) in e.into_iter().enumerate() {
+            if d != 0 {
+                if seul.is_some() {
+                    return None;
+                }
+                seul = Some(k);
+            }
+        }
+        seul
+    }
+
+    /// **Ce que la coque écrit**, en une ligne : la longueur et son axe le
+    /// long d'un axe, les trois dimensions et la diagonale sinon.
+    pub fn texte(&self) -> String {
+        if self.a == self.b {
+            return "1 bloc : les deux points sont sur la même case".into();
+        }
+        let n = self.blocs();
+        match self.axe() {
+            Some(k) => format!(
+                "{} blocs {} · {} d'un centre à l'autre",
+                n[k],
+                AXES_DU_METRE[k],
+                n[k] - 1
+            ),
+            None => format!(
+                "{} × {} × {} blocs · diagonale {}",
+                n[0],
+                n[1],
+                n[2],
+                decimale(self.distance())
+            ),
+        }
+    }
+}
+
+/// **Un nombre à la française**, au dixième : « 9,5 », et « 5 » plutôt que
+/// « 5,0 » quand il tombe juste — une diagonale de 3 sur 4 vaut 5 blocs.
+pub fn decimale(v: f64) -> String {
+    let dixiemes = (v * 10.0).round();
+    if dixiemes % 10.0 == 0.0 {
+        format!("{}", dixiemes / 10.0)
+    } else {
+        format!("{:.1}", dixiemes / 10.0).replace('.', ",")
+    }
+}
+
 // ── le clavier ──────────────────────────────────────────────────────────────
 
 /// **Une touche, telle que les gestes la comprennent.** La coque la traduit
@@ -766,7 +880,7 @@ const fn r(touche: Touche, ctrl: bool, action: Action, texte: &'static str) -> R
 /// les deux claviers à la fois — un test le vérifie. Les lettres d'outils
 /// suivent SketchUp quand elles le peuvent (P pousser-tirer, E effacer,
 /// G composant, R rectangle), et le reste s'en déduit du nom.
-pub const RACCOURCIS: [Raccourci; 41] = [
+pub const RACCOURCIS: [Raccourci; 42] = [
     r(
         Touche::Lettre('f'),
         true,
@@ -931,6 +1045,12 @@ pub const RACCOURCIS: [Raccourci; 41] = [
         false,
         Action::Outil(crate::etat::Outil::Composant),
         "Conception · composant",
+    ),
+    r(
+        Touche::Lettre('j'),
+        false,
+        Action::Outil(crate::etat::Outil::Metre),
+        "Conception · mètre : mesurer entre deux cases",
     ),
     r(
         Touche::Lettre('r'),

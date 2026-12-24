@@ -96,6 +96,7 @@ pub fn dessiner(ctx: &egui::Context, e: &mut Etat) {
     // l'écran désignerait un endroit où rien ne se passe.
     barre_de_blocs(ctx, e);
     trace_du_lasso(ctx, e);
+    etiquette_du_metre(ctx, e);
     if e.accueil.ouvert && accueil(ctx, &mut e.accueil, e.dialogues_natifs) {
         e.parcourir_monde();
     }
@@ -142,6 +143,49 @@ fn trace_du_lasso(ctx: &egui::Context, e: &Etat) {
         4.0,
         4.0,
     ));
+}
+
+/// **La mesure écrite DANS la vue**, au milieu de son trait — ce que
+/// SketchUp affiche au bout du mètre. Le repère vient de l'état, relevé avec
+/// la caméra à chaque image : l'interface ne fabrique pas de caméra. Le
+/// cadre prend la couleur du trait, celle de son axe quand il n'en suit
+/// qu'un — la même table que les lignes 3D (`scene::COULEURS_D_AXE`), pour
+/// que l'étiquette et le trait disent la même chose.
+fn etiquette_du_metre(ctx: &egui::Context, e: &Etat) {
+    let (Some(m), Some(ndc)) = (e.metre, e.repere_metre) else {
+        return;
+    };
+    // Hors champ, rien : une étiquette collée au bord désignerait un point
+    // qu'on ne voit pas.
+    if ndc[0].abs() > 1.0 || ndc[1].abs() > 1.0 {
+        return;
+    }
+    let p = e.habit.palette();
+    let ecran = ctx.screen_rect();
+    let ou = egui::pos2(
+        ecran.left() + (ndc[0] + 1.0) * 0.5 * ecran.width(),
+        ecran.top() + (1.0 - ndc[1]) * 0.5 * ecran.height() - 18.0,
+    );
+    let cadre = match m.axe() {
+        Some(k) => {
+            let (r, g, b) = crate::scene::COULEURS_D_AXE[k];
+            Color32::from_rgb(r, g, b)
+        }
+        None => p.ligne_forte,
+    };
+    let peintre = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Foreground,
+        egui::Id::new("metre"),
+    ));
+    let texte = peintre.layout_no_wrap(m.texte(), egui::FontId::proportional(13.0), p.texte);
+    let rect = egui::Rect::from_center_size(ou, texte.size() + egui::vec2(16.0, 8.0));
+    peintre.rect_filled(rect, 6.0, p.panneau);
+    peintre.rect_stroke(
+        rect,
+        6.0,
+        egui::Stroke::new(if m.fige { 1.5_f32 } else { 1.0 }, cadre),
+    );
+    peintre.galley(rect.center() - texte.size() / 2.0, texte, p.texte);
 }
 
 // ── les barres ──────────────────────────────────────────────────────────────
@@ -787,6 +831,7 @@ pub fn icone_outil(o: Outil) -> &'static str {
         Outil::Toit => icone::HOUSE_SIMPLE,
         Outil::Composant => icone::PUZZLE_PIECE,
         Outil::Coller => icone::CLIPBOARD_TEXT,
+        Outil::Metre => icone::RULER,
     }
 }
 
@@ -1749,6 +1794,58 @@ fn fiche_extrusion(ui: &mut Ui, e: &mut Etat) {
     .on_hover_text("Au-delà, la face est COUPÉE — et le dit.");
 }
 
+/// **La fiche du MÈTRE** : la mesure en entier — chaque axe nommé, les deux
+/// points, la distance de centre à centre — et, tant qu'il n'y en a pas, ce
+/// que font les boutons.
+fn fiche_metre(ui: &mut Ui, e: &mut Etat) {
+    let p = pal(ui);
+    let Some(m) = e.metre else {
+        ui.label(
+            RichText::new(
+                "Clic gauche sur une case, puis sur une autre : ce qui les sépare, en \
+                 blocs BORNES COMPRISES — un mur de x = 0 à x = 9 fait dix blocs — et \
+                 de centre à centre.",
+            )
+            .small()
+            .color(p.texte_3),
+        );
+        return;
+    };
+    ui.label(RichText::new(m.texte()).color(if m.fige { p.ok } else { p.texte_2 }));
+    let n = m.blocs();
+    let point = |q: tf_world::coords::BlockPos| format!("{}, {}, {}", q.x, q.y, q.z);
+    egui::Grid::new("mesure_du_metre")
+        .num_columns(2)
+        .spacing([12.0, 2.0])
+        .show(ui, |ui| {
+            for (k, axe) in ["x", "y", "z"].into_iter().enumerate() {
+                ui.label(
+                    RichText::new(format!("{} ({axe})", gestes::AXES_DU_METRE[k])).color(p.texte_2),
+                );
+                ui.label(RichText::new(format!("{} bloc(s)", n[k])).monospace());
+                ui.end_row();
+            }
+            ui.label(RichText::new("de centre à centre").color(p.texte_2));
+            ui.label(RichText::new(gestes::decimale(m.distance())).monospace());
+            ui.end_row();
+            ui.label(RichText::new("de").color(p.texte_2));
+            ui.label(RichText::new(point(m.a)).monospace());
+            ui.end_row();
+            ui.label(RichText::new("à").color(p.texte_2));
+            ui.label(RichText::new(point(m.b)).monospace());
+            ui.end_row();
+        });
+    ui.label(
+        RichText::new(if m.fige {
+            "Figée : elle reste à l'écran d'un outil à l'autre. Échap ou clic droit l'efface."
+        } else {
+            "Le second point suit la souris — clic gauche pour le figer."
+        })
+        .small()
+        .color(p.texte_3),
+    );
+}
+
 /// **La fiche de l'outil de Conception choisi** — ce qu'est la fenêtre
 /// « Tool Options » d'Axiom : les réglages de l'outil, et ce qu'il fait
 /// pendant qu'on le fait.
@@ -1788,6 +1885,10 @@ fn fiche_outil(ui: &mut Ui, e: &mut Etat) {
         }
         Outil::Ouverture => {
             fiche_ouverture(ui, e);
+            return;
+        }
+        Outil::Metre => {
+            fiche_metre(ui, e);
             return;
         }
         Outil::Poser | Outil::Casser => {
