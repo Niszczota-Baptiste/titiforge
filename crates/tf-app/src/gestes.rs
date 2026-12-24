@@ -179,6 +179,46 @@ pub enum But {
     Selection(Combinaison),
     /// Il PEINT : la matière de ce qui est bâti change, l'air reste de l'air.
     Peinture { bloc: String },
+    /// Il SCULPTE : la FORME de ce qui est bâti change. `bloc` ne sert qu'à
+    /// ajouter.
+    Sculpture { geste: Sculpture, bloc: String },
+}
+
+/// **Ce qu'un trait de sculpture fait de la matière sous lui** — les
+/// pinceaux de sculpture d'Axiom, chacun sur une opération du catalogue qui
+/// accepte une FORME : le trait ne touche que ses cases, jamais sa boîte.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sculpture {
+    /// Remplit l'AIR sous le pinceau du bloc en main : la surface avance.
+    Ajouter,
+    /// Vide ce qui est bâti sous le pinceau : la surface recule.
+    Creuser,
+    /// Moyenne la hauteur du terrain sous le pinceau — le `//smooth` de
+    /// WorldEdit, borné au trait.
+    Lisser,
+}
+
+impl Sculpture {
+    pub const TOUTES: [Sculpture; 3] = [Sculpture::Ajouter, Sculpture::Creuser, Sculpture::Lisser];
+
+    pub const fn nom(self) -> &'static str {
+        match self {
+            Sculpture::Ajouter => "ajouter",
+            Sculpture::Creuser => "creuser",
+            Sculpture::Lisser => "lisser",
+        }
+    }
+
+    /// L'opération du catalogue qui le fait. Creuser est une PEINTURE
+    /// d'air : son masque laisse l'air où il est, donc le trait n'écrit que
+    /// ce qu'il retire.
+    pub const fn op(self) -> &'static str {
+        match self {
+            Sculpture::Ajouter => "ajouter",
+            Sculpture::Creuser => "peindre",
+            Sculpture::Lisser => "lisser",
+        }
+    }
 }
 
 /// Les arêtes au-delà desquelles l'APERÇU d'un trait se rabat sur sa boîte.
@@ -716,7 +756,7 @@ const fn r(touche: Touche, ctrl: bool, action: Action, texte: &'static str) -> R
 /// les deux claviers à la fois — un test le vérifie. Les lettres d'outils
 /// suivent SketchUp quand elles le peuvent (P pousser-tirer, E effacer,
 /// G composant, R rectangle), et le reste s'en déduit du nom.
-pub const RACCOURCIS: [Raccourci; 36] = [
+pub const RACCOURCIS: [Raccourci; 37] = [
     r(
         Touche::Lettre('f'),
         true,
@@ -821,6 +861,12 @@ pub const RACCOURCIS: [Raccourci; 36] = [
         false,
         Action::Outil(crate::etat::Outil::Peindre),
         "Conception · peindre",
+    ),
+    r(
+        Touche::Lettre('k'),
+        false,
+        Action::Outil(crate::etat::Outil::Sculpter),
+        "Conception · sculpter : ajouter, creuser, lisser",
     ),
     r(
         Touche::Lettre('m'),

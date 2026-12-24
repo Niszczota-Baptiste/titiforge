@@ -1063,6 +1063,85 @@ fn contenu(
         .blocs
 }
 
+/// **Un trait de sculpture passe par le fil sous le nom de son GESTE** —
+/// « creuser » est une peinture d'air, mais l'historique doit dire ce que
+/// l'utilisateur a fait — et n'écrit que ses cases : creuser vide la
+/// diagonale, ajouter n'y remplit que l'air, rien autour ne bouge, et un
+/// Ctrl+Z défait le trait entier.
+#[test]
+fn un_trait_de_sculpture_se_journalise_sous_son_geste() {
+    use tf_app::gestes::Sculpture;
+    let (mut m, _, st) = en_seance();
+    let mut i = tf_anvil::Interner::new();
+    let air = i.intern("minecraft:air");
+    let or = i.intern("minecraft:gold_block");
+    let boite = BBox::new(BlockPos::new(0, -48, 0), BlockPos::new(3, -48, 3));
+    let avant = contenu(&st, boite, &mut i);
+    assert!(
+        avant.iter().all(|&b| b != air && b != or),
+        "il faut de la matière, et pas d'or"
+    );
+    let diagonale: tf_ops::Ensemble = (0..4).map(|k| BlockPos::new(k, -48, k)).collect();
+    let trait_ = |geste, bloc: &str, cases: tf_ops::Ensemble| {
+        let mut params = Params::new();
+        params.poser("bloc", Valeur::texte(bloc));
+        Commande::Sculpter {
+            geste,
+            params,
+            sel: boite,
+            forme: Forme::cases(cases),
+            compter: true,
+            seed: 0,
+        }
+    };
+
+    let r = faire(
+        &mut m,
+        trait_(Sculpture::Creuser, "minecraft:air", diagonale),
+    );
+    let Reponse::Fait { op, .. } = &r else {
+        panic!("{r:?}")
+    };
+    assert_eq!(op, "Sculpter · creuser");
+    let creuse = contenu(&st, boite, &mut i);
+    for z in 0..4usize {
+        for x in 0..4usize {
+            let k = z * 4 + x;
+            let attendu = if x == z { air } else { avant[k] };
+            assert_eq!(creuse[k], attendu, "creuser, case ({x}, {z})");
+        }
+    }
+
+    // Ajouter sur TOUTE la boîte : seul l'air que creuser a laissé se remplit.
+    let tout = tf_ops::Ensemble::depuis_boite(&boite);
+    let r = faire(
+        &mut m,
+        trait_(Sculpture::Ajouter, "minecraft:gold_block", tout),
+    );
+    let Reponse::Fait { op, .. } = &r else {
+        panic!("{r:?}")
+    };
+    assert_eq!(op, "Sculpter · ajouter");
+    let ajoute = contenu(&st, boite, &mut i);
+    for z in 0..4usize {
+        for x in 0..4usize {
+            let k = z * 4 + x;
+            let attendu = if x == z { or } else { avant[k] };
+            assert_eq!(ajoute[k], attendu, "ajouter, case ({x}, {z})");
+        }
+    }
+    let h = m.historique();
+    let labels: Vec<_> = h.entrees.iter().map(|e| e.label.as_str()).collect();
+    assert_eq!(labels, ["Sculpter · creuser", "Sculpter · ajouter"]);
+
+    faire(&mut m, Commande::Annuler);
+    assert_eq!(
+        contenu(&st, boite, &mut i),
+        creuse,
+        "un Ctrl+Z défait le trait"
+    );
+}
+
 /// **Exporter, importer, coller — par le fil.** Le fichier d'hier n'est
 /// jamais écrasé, ce qui se colle est ce qui s'est copié, un Ctrl+Z le défait,
 /// et seul le collage marque la séance : exporter et importer n'écrivent rien

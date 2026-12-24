@@ -435,6 +435,12 @@ impl ApplicationHandler for Coque {
                                     let bloc = "minecraft:air".to_string();
                                     g.etat.commencer_trait(But::Peinture { bloc }, true);
                                 }
+                                // Sculpter : l'ÉTAT choisit le geste — droit
+                                // creuse, Ctrl + gauche lisse, gauche ajoute.
+                                (Outil::Sculpter, MouseButton::Left | MouseButton::Right) => {
+                                    let droit = b == MouseButton::Right;
+                                    g.etat.commencer_sculpture(g.ctrl, droit);
+                                }
                                 (Outil::Mur | Outil::Dalle | Outil::Toit, MouseButton::Left) => {
                                     g.etat.demande = g.etat.cliquer_trace();
                                 }

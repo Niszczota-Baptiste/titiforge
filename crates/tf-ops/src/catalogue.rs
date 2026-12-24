@@ -383,6 +383,21 @@ pub const OPS: &[Descripteur] = &[
         cout: AVEC_FORME,
     },
     Descripteur {
+        id: "ajouter",
+        we: &["//replace air"],
+        label: "Ajouter",
+        resume: "Remplit l'AIR seulement : ce qui est bâti reste tel quel. Le \
+                 contraire exact de « Peindre », et ce que fait le pinceau de \
+                 sculpture quand il fait AVANCER une surface.",
+        params: &[Param {
+            nom: "bloc",
+            label: "Bloc",
+            saisie: Saisie::Bloc,
+            defaut: Some(Defaut::Texte("minecraft:stone")),
+        }],
+        cout: AVEC_FORME,
+    },
+    Descripteur {
         id: "melanger",
         we: &["//set", "//pattern"],
         label: "Mélange",
@@ -524,7 +539,8 @@ pub const OPS: &[Descripteur] = &[
         label: "Lisser",
         resume: "Moyenne la hauteur du terrain avec celle de ses voisines. La \
                  LECTURE déborde de la sélection du rayon, sinon le bord se \
-                 lisserait contre le vide.",
+                 lisserait contre le vide ; une FORME ne borne que l'écriture \
+                 — c'est le pinceau de lissage.",
         params: &[
             Param {
                 nom: "rayon",
@@ -540,7 +556,7 @@ pub const OPS: &[Descripteur] = &[
             },
         ],
         cout: Cout {
-            forme: false,
+            forme: true,
             materialise: false,
             colonne: true,
             pack: false,
@@ -1113,6 +1129,17 @@ pub fn construire(
                 Masque::Non(Box::new(Masque::parmi(
                     AIRS.iter().map(|a| interner.intern(a)).collect(),
                 ))),
+                Motif::Bloc(interner.intern(p.texte("bloc"))),
+            ),
+        },
+        // **Les TROIS airs, et rien d'autre** : le contraire exact de
+        // « peindre », avec le même masque retourné. Un masque sur l'ÉTAT :
+        // une section d'air pleine garde l'étage palette, donc remplir le
+        // ciel d'une sélection ne paie que ses palettes.
+        "ajouter" => Travail::Direct {
+            id: "ajouter",
+            plan: Plan::nouveau(
+                Masque::parmi(AIRS.iter().map(|a| interner.intern(a)).collect()),
                 Motif::Bloc(interner.intern(p.texte("bloc"))),
             ),
         },

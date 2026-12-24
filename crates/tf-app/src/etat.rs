@@ -19,7 +19,7 @@ use tf_world::coords::{BBox, BlockPos, Height};
 
 use crate::gestes::{
     self, Action, Barre, But, Clic, Combinaison, ModeDeTrace, Niveaux, OutilSelection, Pinceau,
-    Polyligne, Touche, TraitEnCours,
+    Polyligne, Sculpture, Touche, TraitEnCours,
 };
 use crate::moteur::{ActionElement, Commande};
 use tf_ops::elements::{self, Categorie, Choix, Gabarit, Implantation, TypeElement};
@@ -427,6 +427,9 @@ pub enum Outil {
     /// Le pinceau d'Axiom : change la MATIÈRE de ce qui est bâti sous lui,
     /// jamais sa forme — l'air reste de l'air.
     Peindre,
+    /// Les pinceaux de sculpture d'Axiom : changent la FORME de ce qui est
+    /// bâti — ajouter, creuser, lisser. Un trait est une opération.
+    Sculpter,
     /// Le mur de Revit : une polyligne cliquée sur le niveau, une hauteur, une
     /// épaisseur.
     Mur,
@@ -441,12 +444,13 @@ pub enum Outil {
 }
 
 impl Outil {
-    pub const TOUS: [Outil; 11] = [
+    pub const TOUS: [Outil; 12] = [
         Outil::Tirer,
         Outil::Deplacer,
         Outil::Poser,
         Outil::Casser,
         Outil::Peindre,
+        Outil::Sculpter,
         Outil::Mur,
         Outil::Dalle,
         Outil::Ouverture,
@@ -469,6 +473,7 @@ impl Outil {
             Outil::Composant => "Composant",
             Outil::Coller => "Coller",
             Outil::Peindre => "Peindre",
+            Outil::Sculpter => "Sculpter",
             Outil::Mur => "Mur",
             Outil::Dalle => "Dalle",
             Outil::Ouverture => "Porte ou fenêtre",
@@ -495,6 +500,9 @@ impl Outil {
             }
             Outil::Peindre => {
                 "gauche : peindre ce qui est bâti du bloc en main · droit : l'effacer"
+            }
+            Outil::Sculpter => {
+                "gauche : ajouter le bloc en main · droit : creuser · Ctrl + gauche : lisser"
             }
             Outil::Mur => {
                 "gauche : un point (le premier ferme, le dernier finit) · droit : retirer un point"
@@ -984,8 +992,12 @@ pub struct Etat {
     pub contour_cases: Option<Arc<Vec<Arete>>>,
     /// Les réglages de la baguette.
     pub reglage_baguette: tf_ops::Reglage,
-    /// Le pinceau — celui de la sélection et celui qui peint.
+    /// Le pinceau — celui de la sélection, celui qui peint et celui qui
+    /// sculpte.
     pub pinceau: Pinceau,
+    /// Les paramètres du LISSAGE au pinceau : ceux de l'opération « Lisser »,
+    /// bornes comprises — la fiche les dessine depuis son descripteur.
+    pub lissage: Params,
     /// Le trait en cours, s'il y en a un.
     pub trait_en_cours: Option<TraitEnCours>,
     /// Le LASSO en cours de tracé, en pixels physiques.
@@ -1434,6 +1446,9 @@ impl Etat {
             contour_cases: None,
             reglage_baguette: tf_ops::Reglage::default(),
             pinceau: Pinceau::default(),
+            lissage: catalogue::descripteur(Sculpture::Lisser.op())
+                .expect("le lissage est au catalogue")
+                .defauts(),
             trait_en_cours: None,
             lasso: None,
             reglage_lasso: ReglageLasso::default(),
@@ -2882,14 +2897,24 @@ impl Etat {
         if self.trait_en_cours.is_some() {
             return false;
         }
-        let peinture = matches!(but, But::Peinture { .. });
-        let Some(c) = self.vise.case else {
+        let Some(c) = self.case_du_trait(&but) else {
+            if self.vise.case.is_some() && self.vise.sur_le_plan {
+                match &but {
+                    But::Peinture { .. } => {
+                        self.message =
+                            "le pinceau peint ce qui est bâti — rien sous le curseur".into();
+                    }
+                    But::Sculpture {
+                        geste: g @ (Sculpture::Creuser | Sculpture::Lisser),
+                        ..
+                    } => {
+                        self.message = format!("rien à {} : c'est le plan de référence", g.nom());
+                    }
+                    But::Selection(_) | But::Sculpture { .. } => {}
+                }
+            }
             return false;
         };
-        if peinture && self.vise.sur_le_plan {
-            self.message = "le pinceau peint ce qui est bâti — rien sous le curseur".into();
-            return false;
-        }
         let mut t = TraitEnCours::new(self.pinceau, but, droit);
         t.trait_.ajouter(c);
         t.rafraichir_apercu();
@@ -2902,13 +2927,16 @@ impl Etat {
     /// envoie qu'une poignée par seconde, et un pinceau qui n'interpole pas
     /// est un tampon.
     pub fn prolonger_trait(&mut self) {
+        let Some(c) = self
+            .trait_en_cours
+            .as_ref()
+            .and_then(|t| self.case_du_trait(&t.but))
+        else {
+            return;
+        };
         let Some(t) = &mut self.trait_en_cours else {
             return;
         };
-        let Some(c) = self.vise.case else { return };
-        if matches!(t.but, But::Peinture { .. }) && self.vise.sur_le_plan {
-            return;
-        }
         let plein = t.trait_.plein();
         t.trait_.ajouter(c);
         t.rafraichir_apercu();
@@ -2952,7 +2980,68 @@ impl Etat {
                     seed: self.seed,
                 })
             }
+            But::Sculpture { geste, bloc } => {
+                let sel = cases.bornes()?;
+                let params = match geste {
+                    Sculpture::Ajouter => {
+                        let mut p = Params::new();
+                        p.poser("bloc", Valeur::Texte(bloc));
+                        p
+                    }
+                    Sculpture::Creuser => {
+                        let mut p = Params::new();
+                        p.poser("bloc", Valeur::texte("minecraft:air"));
+                        p
+                    }
+                    Sculpture::Lisser => self.lissage.clone(),
+                };
+                Some(Commande::Sculpter {
+                    geste,
+                    params,
+                    sel,
+                    forme: Forme::cases(cases),
+                    compter: self.compter,
+                    seed: self.seed,
+                })
+            }
         }
+    }
+
+    /// **La case qu'un trait suit**, s'il en suit une. Celle qu'on casserait
+    /// — sauf pour AJOUTER, qui suit celle où l'on POSERAIT : la matière
+    /// avance devant la surface visée, et dans un monde vide elle naît sur le
+    /// plan de référence. Sans l'accrochage : un pinceau qui sauterait vers
+    /// un alignement ne suivrait plus la main.
+    ///
+    /// Ce qui travaille ce qui est BÂTI — peindre, creuser, lisser — ne suit
+    /// rien sur le plan : il n'y a rien sous lui. Sélectionner, si : c'est un
+    /// sol de travail.
+    fn case_du_trait(&self, but: &But) -> Option<BlockPos> {
+        match but {
+            But::Selection(_) => self.vise.case,
+            But::Sculpture {
+                geste: Sculpture::Ajouter,
+                ..
+            } => self.vise.pose,
+            But::Peinture { .. } | But::Sculpture { .. } => {
+                self.vise.case.filter(|_| !self.vise.sur_le_plan)
+            }
+        }
+    }
+
+    /// **Commence un trait de SCULPTURE** : droit creuse, Ctrl + gauche
+    /// lisse, gauche ajoute le bloc en main. Ctrl et non Maj : Maj fait
+    /// descendre le vol, et lisser en tombant ne sert à personne.
+    pub fn commencer_sculpture(&mut self, ctrl: bool, droit: bool) -> bool {
+        let geste = if droit {
+            Sculpture::Creuser
+        } else if ctrl {
+            Sculpture::Lisser
+        } else {
+            Sculpture::Ajouter
+        };
+        let bloc = self.bloc_tirage.clone();
+        self.commencer_trait(But::Sculpture { geste, bloc }, droit)
     }
 
     // ── les tracés : mur et dalle ───────────────────────────────────────────

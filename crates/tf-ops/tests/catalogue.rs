@@ -313,12 +313,18 @@ fn la_recherche_rend_tous_les_candidats() {
         chercher("REMPLAC").map(|d| d.id).collect::<Vec<_>>(),
         ["remplacer", "remplacer-etat"]
     );
-    // `//replace` est quatre commandes du jeu à un motif près : le bloc, le
-    // bloc en gardant l'état (`^`), l'essence, et tout sauf l'air (`!air`,
-    // la peinture). La palette les montre toutes.
+    // `//replace` est cinq commandes du jeu à un motif près : le bloc, le
+    // bloc en gardant l'état (`^`), l'essence, tout sauf l'air (`!air`, la
+    // peinture) et l'air seul (`air`, l'ajout). La palette les montre toutes.
     assert_eq!(
         chercher("//replace").map(|d| d.id).collect::<Vec<_>>(),
-        ["remplacer", "remplacer-etat", "essence", "peindre"]
+        [
+            "remplacer",
+            "remplacer-etat",
+            "essence",
+            "peindre",
+            "ajouter"
+        ]
     );
 }
 
@@ -362,6 +368,7 @@ fn le_cout_declare_correspond_a_la_portee_du_moteur() {
         carte: &carte,
         vide: air,
         compter: false,
+        forme: &tf_ops::Forme::Boite,
     };
     assert_eq!(lis.portee(), Portee::Colonne);
     assert!(descripteur("lisser").unwrap().cout.colonne);

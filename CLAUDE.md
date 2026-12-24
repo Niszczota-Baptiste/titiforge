@@ -209,7 +209,7 @@ contre 11 718 ms pour le moteur JS. Voir `docs/RESULTATS.md`.
 ## Commandes
 
 ```bash
-cargo test            # tous les crates (1570 tests aujourd’hui)
+cargo test            # tous les crates (1577 tests aujourd’hui)
 cargo clippy --all-targets
 cargo fmt
 
@@ -431,6 +431,10 @@ crates/
                compris) ; l'étage palette réécrit des ENTRÉES, une bordure
                ses cases ; le pack dit ce qui EXISTE, ce qui manque est
                NOMMÉ, et les block entities restent
+               SCULPTURE ✅ : « ajouter » (l'AIR seul — le contraire exact
+               de « peindre », les trois airs compris) et « lisser » dans
+               une FORME — la carte se lit sur toute la sélection élargie,
+               la forme ne borne que l'ÉCRITURE
   tf-formats/  .schem (Sponge v1–v3) ✅ · .litematic (v4–v7) ✅ · .nbt de
                structure ✅ — entre un fichier et le presse-papiers ; le
                .schematic d'avant 1.13 est refusé et NOMMÉ
@@ -548,6 +552,11 @@ crates/
                · DÉPLACER ✅ (V) : une face attrapée fait glisser la
                  sélection et sa FORME, le départ en filigrane ; COUPER ✅
                  (Ctrl+X) : copier puis vider, un seul Ctrl+Z
+               · SCULPTER ✅ (K) : les pinceaux de sculpture d'Axiom sous un
+                 seul outil — gauche AJOUTE le bloc en main devant la
+                 surface (seul geste qui naît sur le plan), droit CREUSE,
+                 Ctrl + gauche LISSE ; un trait = UNE opération, journalisée
+                 sous le nom de son geste
                · ÉCHAP N'EST JAMAIS « QUITTER » ✅ : il abandonne le geste en
                  cours ; sur rien, il DIT où l'on ferme (Fichier › Quitter,
                  Alt+F4). Aucune touche ne ferme la fenêtre
@@ -609,6 +618,7 @@ couvriront le même terrain.
 | Un champ au document des composants | `Projet::encoder` / `lire_definition` / `lire_instance`, À LA FIN du blob de la définition ou de l'instance — c'est ce que l'enveloppe permet. Un champ qui change le SENS du document demande une version de plus : `decoder` refuse ce qui est plus récent que lui |
 | Un champ de GABARIT (un mur ou une dalle typés) | son champ dans `GabaritMur` / `GabaritDalle` (`tf-ops/src/elements.rs`), sa règle dans `Gabarit::normaliser` — qui REFUSE ce qu'il ne sait pas tenir, en le nommant —, son encodage À LA FIN du blob du type (même règle que les composants), son effet dans `rendre`, et ses valeurs dans `modeles`. Côté coque, son champ dans la fiche (`interface::type_d_element`) et rien d'autre : `etat_du_type` compare des gabarits NORMALISÉS, il le verra sans une ligne |
 | Une CATÉGORIE d'élément typé (poteau, escalier…) | `Categorie` — sa variante, son `code` écrit À LA MAIN, `depuis_code`, `TOUTES`, `nom` et `article` —, son `Gabarit` et son `Implantation`, son rendu dans `rendre` et `contient` (croisés l'un à l'autre dans `tests/elements.rs`). Une catégorie HÉBERGÉE (comme `Ouverture`) ne se rend pas seule : son hôte la rend, donc on passe par `Document::rendu`, `emprise` et `contient`, jamais `rendre` sur l'élément ; et le décodeur vérifie que l'hôte existe, est posé AVANT elle, dans la même dimension. Un document qui la porte monte de version (`VERSION_OUVERTURES`, `VERSION_TOITS`) — sans elle, il s'écrit dans l'ancienne. Ce qui doit valoir pour CHAQUE catégorie — oublier les numéros à un changement de monde, suivre le document — se boucle sur `Categorie::TOUTES`, jamais sur une liste recopiée. Côté coque : son outil (`Etat::outil_de`), et son `TypeEnMain` dans `Etat` (`type_en_main`) |
+| Un GESTE de sculpture (aplatir, gonfler…) | `Sculpture` (`tf-app/src/gestes.rs`) — sa variante, son `nom`, son `op` : une opération du CATALOGUE qui accepte une forme (un test l'exige ; sans elle, le trait s'écrirait dans sa BOÎTE) —, sa place dans `TOUTES`, son bouton dans `Etat::commencer_sculpture`, ses paramètres dans `finir_trait`, la case qu'il suit dans `case_du_trait` (`pose` s'il fait avancer la matière, `case` s'il travaille ce qui est bâti — et alors il ne commence pas sur le plan), et la couleur de son trait dans `scene::geste_en_cours`. Le journal le nomme par `libelle_sculpture`, rien à écrire |
 | Un paramètre de bloc qui devient un MASQUE d'état exact | sa ligne dans `MASQUES_EXACTS` (`tf-ops/src/catalogue.rs`), avec l'opération qui vise le même bloc par son NOM et prend les mêmes clés. Un test la relie, dans les deux sens, au masque que `construire` fabrique ; la coque en tire le conseil « tapé sans état » et son bouton (`Etat::conseil_d_etat`) sans une ligne de plus |
 | Une opération qui décide sur le NOM d'un état (« tout ce qui est en chêne ») | `Operation::appliquer_nommee` : elle reçoit l'interner de TRAVAIL du fil, le seul où vivent les états que ce chunk fait découvrir — ce qu'elle y interne ne sort pas du fil, et n'a pas à en sortir, le fichier porte des noms. Si elle doit savoir quels blocs EXISTENT, `Cout::pack` dans son descripteur : l'hôte attend alors les règles et les passe en `Options::noms` (`tf-app/src/moteur.rs`). Si une block entity doit survivre à la réécriture de sa case, `garde_entites` — la jonction ne l'orphelinera plus. Croisée case par case à sa règle pure, comme `tests/renommer.rs` |
 | Une ACTION sur les éléments typés | sa fonction dans `elements.rs`, qui rend une `Action` sans rien pousser au journal — `elements::faire` en fait UNE entrée —, puis sa variante d'`ActionElement` et son bras dans `Chantier::element` (`moteur.rs`), son libellé dans `label_element` et son compte rendu dans `resume_element`, sa `demande_*` dans `Etat` (c'est l'état qui CONSTRUIT la commande, jamais un bouton), et son bouton dans `interface::type_d_element` |

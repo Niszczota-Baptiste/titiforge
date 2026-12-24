@@ -2343,16 +2343,32 @@ pub fn aretes_decalees(aretes: &[tf_ops::ensemble::Arete], d: [i32; 3], couleur:
 /// sélection, rouge ce qui en sort, ambre ce qui sera ÉCRIT dans le monde —
 /// l'ambre du contour d'arrivée.
 pub fn geste_en_cours(e: &crate::etat::Etat) -> Lignes {
-    use crate::gestes::{But, Combinaison, OutilSelection};
+    use crate::gestes::{But, Combinaison, OutilSelection, Sculpture};
     use tf_render::controles::Mode;
     let ambre = tf_render::rgba(255, 196, 64, 255);
+    let rouge = tf_render::rgba(255, 120, 120, 255);
     let mut l = Lignes::new();
 
     if let Some(t) = &e.trait_en_cours {
+        // La couleur dit ce que le trait FERA : retirer est rouge, qu'il
+        // retire de la sélection ou de la matière ; la matière en main est
+        // ambre, qu'on la peigne ou qu'on l'ajoute.
         let couleur = match &t.but {
-            But::Selection(Combinaison::Retirer) => tf_render::rgba(255, 120, 120, 255),
+            But::Selection(Combinaison::Retirer) => rouge,
             But::Selection(_) => tf_render::rgba(170, 240, 190, 255),
-            But::Peinture { .. } => ambre,
+            But::Peinture { .. }
+            | But::Sculpture {
+                geste: Sculpture::Ajouter,
+                ..
+            } => ambre,
+            But::Sculpture {
+                geste: Sculpture::Creuser,
+                ..
+            } => rouge,
+            But::Sculpture {
+                geste: Sculpture::Lisser,
+                ..
+            } => tf_render::rgba(130, 190, 255, 255),
         };
         match &t.apercu {
             Some((_, Some(aretes))) => l = aretes_en_lignes(aretes, couleur),
@@ -2370,10 +2386,20 @@ pub fn geste_en_cours(e: &crate::etat::Etat) -> Lignes {
     // Avant le clic : la brosse, d'un trait léger.
     let brosse = match e.mode {
         Mode::Edition => e.outil_selection == OutilSelection::Pinceau,
-        Mode::Conception => e.outil == crate::etat::Outil::Peindre,
+        Mode::Conception => matches!(
+            e.outil,
+            crate::etat::Outil::Peindre | crate::etat::Outil::Sculpter
+        ),
     };
     if brosse {
-        if let Some(c) = e.vise.case.filter(|_| !e.vise.sur_le_plan) {
+        // Sur le plan de référence, seul AJOUTER a de quoi faire : la brosse
+        // se montre là où la matière naîtrait.
+        let centre = if e.vise.sur_le_plan && e.outil == crate::etat::Outil::Sculpter {
+            e.vise.pose
+        } else {
+            e.vise.case.filter(|_| !e.vise.sur_le_plan)
+        };
+        if let Some(c) = centre {
             let r = e.pinceau.rayon as f32;
             l.contour(
                 [c.x as f32 - r, c.y as f32 - r, c.z as f32 - r],

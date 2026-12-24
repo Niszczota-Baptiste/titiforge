@@ -150,6 +150,18 @@ pub enum Commande {
         sel: BBox,
         forme: Forme,
     },
+    /// **Un trait de SCULPTURE** : l'opération du geste
+    /// (`Sculpture::op`), sur les cases du trait, journalisée sous le nom du
+    /// geste — « Sculpter · creuser » est une peinture d'air, mais
+    /// l'historique doit dire ce que l'utilisateur a fait.
+    Sculpter {
+        geste: crate::gestes::Sculpture,
+        params: Params,
+        sel: BBox,
+        forme: Forme,
+        compter: bool,
+        seed: u64,
+    },
     /// **Couper** — `//cut` : copier la sélection dans le presse-papiers,
     /// puis la vider, en UNE entrée de journal. Un Ctrl+Z rend les blocs ;
     /// le presse-papiers garde l'extrait.
@@ -209,6 +221,7 @@ impl Commande {
             Commande::Exporter { .. } => "exporter".into(),
             Commande::Importer { .. } => "importer".into(),
             Commande::Copier { .. } => "copier".into(),
+            Commande::Sculpter { geste, .. } => format!("sculpter · {}", geste.nom()),
             Commande::Couper { .. } => "couper".into(),
             Commande::Coller { .. } => "coller".into(),
             Commande::Baguette { .. } => "baguette magique".into(),
@@ -230,6 +243,11 @@ impl Commande {
                 | Commande::Arreter
         )
     }
+}
+
+/// Le nom qu'un trait de sculpture porte dans l'historique.
+pub fn libelle_sculpture(g: crate::gestes::Sculpture) -> String {
+    format!("Sculpter · {}", g.nom())
 }
 
 /// **Le presse-papiers du fil** : l'extrait, sa provenance, et — s'il vient
@@ -1028,6 +1046,7 @@ impl<S: RegionSource, O: RegionStore> Chantier<S, O> {
             Commande::Exporter { format, .. } => format!("Exporter en {}", format.nom()),
             Commande::Importer { chemin } => format!("Importer « {} »", nom_de(chemin)),
             Commande::Copier { .. } => "Copier la sélection".into(),
+            Commande::Sculpter { geste, .. } => libelle_sculpture(*geste),
             Commande::Couper { .. } => "Couper la sélection".into(),
             Commande::Coller { .. } => self.label_coller(),
             Commande::Baguette { .. } => "Baguette magique".into(),
@@ -1135,6 +1154,22 @@ impl<S: RegionSource, O: RegionStore> Chantier<S, O> {
             } => self.exporter(sel, &forme, format, &chemin, &meta),
             Commande::Importer { chemin } => self.importer(&chemin),
             Commande::Copier { sel, forme } => self.copier(sel, &forme),
+            Commande::Sculpter {
+                geste,
+                params,
+                sel,
+                forme,
+                compter,
+                seed,
+            } => self.appliquer_sous(
+                geste.op(),
+                &params,
+                sel,
+                forme,
+                compter,
+                seed,
+                Some(libelle_sculpture(geste)),
+            ),
             Commande::Couper {
                 sel,
                 forme,

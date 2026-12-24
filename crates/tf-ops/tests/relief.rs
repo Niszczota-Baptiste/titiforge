@@ -12,7 +12,7 @@ use tf_bench::{region, Terrain};
 use tf_ops::edition::{appliquer, copier};
 use tf_ops::plan::Plan;
 use tf_ops::relief::{relever, Carte, Lissage, SANS_SOL};
-use tf_ops::{Masque, Motif};
+use tf_ops::{Forme, Masque, Motif};
 use tf_world::coords::{BBox, BlockPos, RegionPos};
 use tf_world::source::{Dimension, Folder, MemorySource};
 use tf_world::Staging;
@@ -191,6 +191,7 @@ fn une_marche_posee_dans_le_monde_ressort_lissee() {
         carte: &voulue,
         vide: air,
         compter: true,
+        forme: &Forme::Boite,
     };
     let r = appliquer(&st, &SURFACE, DOSSIER, &zone, &op, &i).unwrap();
     assert!(r.blocs.unwrap() > 0, "le lissage doit écrire");
@@ -257,6 +258,7 @@ fn lisser_deux_fois_ne_reecrit_rien_la_seconde() {
         carte: &carte,
         vide: air,
         compter: false,
+        forme: &Forme::Boite,
     };
     let un = appliquer(&st, &SURFACE, DOSSIER, &zone, &op, &i).unwrap();
     assert!(!un.patches.is_empty(), "la première passe doit écrire");
@@ -307,6 +309,7 @@ fn monter_une_colonne_prolonge_son_bloc_de_surface() {
         carte: &carte,
         vide: air,
         compter: true,
+        forme: &Forme::Boite,
     };
     let r = appliquer(&st, &SURFACE, DOSSIER, &zone, &op, &i).unwrap();
     assert_eq!(r.blocs, Some(4 * 5), "quatre colonnes de cinq blocs");
@@ -353,11 +356,115 @@ fn une_carte_sans_sol_ne_cree_pas_de_terrain() {
         carte: &carte,
         vide: air,
         compter: true,
+        forme: &Forme::Boite,
     };
     let r = appliquer(&st, &SURFACE, DOSSIER, &zone, &op, &i).unwrap();
     assert_eq!(
         r.blocs,
         Some(0),
         "sans surface à prolonger, on n'invente pas de terrain"
+    );
+}
+
+/// **Un lissage dans une FORME n'écrit que dans la forme — et y écrit
+/// exactement ce que le lissage entier y aurait écrit.** C'est le pinceau de
+/// lissage : la carte se calcule sur toute la sélection (sinon le bord se
+/// lisserait contre ce qu'on n'a pas lu), la forme ne borne que l'ÉCRITURE.
+/// Croisé au chemin sans forme, case par case et par `executer` — la
+/// jonction que l'hôte emprunte : dedans, les mêmes blocs ; dehors, ceux
+/// d'avant.
+#[test]
+fn un_lissage_dans_une_forme_n_ecrit_que_dans_la_forme() {
+    use tf_ops::catalogue::{construire, Params, Valeur};
+    use tf_ops::executer::{executer, Options};
+
+    let mut i = Interner::new();
+    let air = i.intern("minecraft:air");
+    let roche = i.intern("minecraft:bedrock");
+    let zone = boite((0, -60, 0), (31, -20, 31));
+    // Une marche franche de huit blocs, comme plus haut : sans relief, le
+    // lissage n'écrirait rien et le croisement ne prouverait rien.
+    let marche = |i: &Interner| {
+        let st = staging();
+        appliquer(
+            &st,
+            &SURFACE,
+            DOSSIER,
+            &zone,
+            &Plan::nouveau(Masque::Tout, Motif::Bloc(air)),
+            i,
+        )
+        .unwrap();
+        for b in [
+            boite((0, -60, 0), (31, -50, 31)),
+            boite((16, -60, 0), (31, -42, 31)),
+        ] {
+            appliquer(
+                &st,
+                &SURFACE,
+                DOSSIER,
+                &b,
+                &Plan::nouveau(Masque::Tout, Motif::Bloc(roche)),
+                i,
+            )
+            .unwrap();
+        }
+        st
+    };
+    let entier = marche(&i);
+    let borne = marche(&i);
+    let avant = copier(&borne, &SURFACE, DOSSIER, &zone, &mut i).unwrap();
+
+    let mut p = Params::new();
+    p.poser("rayon", Valeur::Entier(3));
+    p.poser("passes", Valeur::Entier(2));
+    let t = construire("lisser", &p, &mut i).unwrap();
+    // Une boule sur la marche : elle en couvre une partie, pas toute.
+    let forme = Forme::sphere([16, -46, 12], 6.0);
+    executer(
+        &t,
+        &entier,
+        &SURFACE,
+        DOSSIER,
+        &zone,
+        &mut i,
+        &Options::default(),
+    )
+    .unwrap();
+    let o = Options {
+        forme: forme.clone(),
+        ..Options::default()
+    };
+    executer(&t, &borne, &SURFACE, DOSSIER, &zone, &mut i, &o).unwrap();
+    let e = copier(&entier, &SURFACE, DOSSIER, &zone, &mut i).unwrap();
+    let b = copier(&borne, &SURFACE, DOSSIER, &zone, &mut i).unwrap();
+
+    let (sx, sy, sz) = zone.size();
+    let (mut dedans, mut dehors) = (0u32, 0u32);
+    for y in 0..sy {
+        for z in 0..sz {
+            for x in 0..sx {
+                let (wx, wy, wz) = (x as i32, y as i32 - 60, z as i32);
+                let (a, e, b) = (avant.get(x, y, z), e.get(x, y, z), b.get(x, y, z));
+                if forme.contient(wx, wy, wz) {
+                    assert_eq!(
+                        b, e,
+                        "({wx}, {wy}, {wz}) : dans la forme, comme le lissage entier"
+                    );
+                    dedans += u32::from(e != a);
+                } else {
+                    assert_eq!(
+                        b, a,
+                        "({wx}, {wy}, {wz}) : hors de la forme, rien ne change"
+                    );
+                    dehors += u32::from(e != a);
+                }
+            }
+        }
+    }
+    assert!(dedans > 0, "le lissage doit écrire DANS la forme");
+    assert!(
+        dehors > 0,
+        "le lissage entier doit écrire HORS de la forme — sinon le test ne prouve rien"
     );
 }

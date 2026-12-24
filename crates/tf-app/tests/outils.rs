@@ -6,7 +6,7 @@
 //! monde — la visée est posée à la main, comme la souris la poserait.
 
 use tf_app::etat::{Etat, Note, Outil, Reaction, PLAN_Y};
-use tf_app::gestes::{Action, But, Combinaison, ModeDeTrace, OutilSelection, Touche};
+use tf_app::gestes::{Action, But, Combinaison, ModeDeTrace, OutilSelection, Sculpture, Touche};
 use tf_app::moteur::{ActionElement, Commande, Historique, LigneHistorique};
 use tf_ops::catalogue::Valeur;
 use tf_ops::elements::{self, Choix, Element, Gabarit, GabaritMur, Implantation, TypeElement};
@@ -430,6 +430,148 @@ fn peindre_ne_commence_pas_sur_le_plan() {
     ));
     assert!(e.message.contains("bâti"), "{}", e.message);
     assert!(e.commencer_trait(But::Selection(Combinaison::Remplacer), false));
+}
+
+// ── la sculpture ────────────────────────────────────────────────────────────
+
+/// **Un bouton, un geste ; un geste, une opération** — sur les cases du
+/// trait, jamais sa boîte, et en UNE commande. Ajouter pose le bloc EN MAIN,
+/// creuser peint de l'AIR, lisser emporte les réglages de la fiche.
+#[test]
+fn chaque_geste_de_sculpture_part_par_son_operation() {
+    for (ctrl, droit, geste) in [
+        (false, false, Sculpture::Ajouter),
+        (false, true, Sculpture::Creuser),
+        (true, false, Sculpture::Lisser),
+        // Ctrl ne change pas le sens du bouton droit.
+        (true, true, Sculpture::Creuser),
+    ] {
+        let mut e = etat();
+        e.pinceau.rayon = 1;
+        e.bloc_tirage = "minecraft:gold_block".into();
+        e.lissage.poser("rayon", Valeur::Entier(5));
+        viser(&mut e, 0, 0, 0);
+        e.vise.pose = Some(BlockPos::new(0, 1, 0));
+        assert!(e.commencer_sculpture(ctrl, droit), "{geste:?}");
+        assert!(
+            !e.commencer_sculpture(ctrl, droit),
+            "un trait ne commence pas par-dessus un autre"
+        );
+        viser(&mut e, 8, 0, 0);
+        e.vise.pose = Some(BlockPos::new(8, 1, 0));
+        e.prolonger_trait();
+        let n = e.trait_en_cours.as_ref().unwrap().trait_.cases().len();
+        assert!(
+            e.finir_trait(!droit).is_none(),
+            "relâcher l'AUTRE bouton ne finit pas le trait"
+        );
+        let Some(Commande::Sculpter {
+            geste: g,
+            params,
+            sel,
+            forme,
+            ..
+        }) = e.finir_trait(droit)
+        else {
+            panic!("{geste:?}")
+        };
+        assert_eq!(g, geste);
+        let bloc = match geste {
+            Sculpture::Ajouter => Some(Valeur::texte("minecraft:gold_block")),
+            Sculpture::Creuser => Some(Valeur::texte("minecraft:air")),
+            Sculpture::Lisser => None,
+        };
+        assert_eq!(params.get("bloc").cloned(), bloc, "{geste:?}");
+        if geste == Sculpture::Lisser {
+            assert_eq!(params, e.lissage, "les réglages de la fiche, tels quels");
+            assert_eq!(params.get("rayon"), Some(&Valeur::Entier(5)));
+        }
+        let Forme::Cases(c) = forme else { panic!() };
+        assert_eq!(c.len(), n, "tout le trait, en une fois");
+        assert!(
+            u128::from(c.len()) < sel.volume(),
+            "des cases, pas la boîte"
+        );
+        assert_eq!(Some(sel), c.bornes());
+    }
+}
+
+/// Chaque geste part par une opération du CATALOGUE qui accepte une forme :
+/// sans elle, l'exécuteur écrirait le trait dans sa BOÎTE.
+#[test]
+fn chaque_geste_de_sculpture_a_une_operation_qui_prend_une_forme() {
+    for g in Sculpture::TOUTES {
+        let d = tf_ops::catalogue::descripteur(g.op()).unwrap();
+        assert!(d.cout.forme, "{} : {}", g.nom(), g.op());
+    }
+}
+
+/// **Ajouter suit la case où l'on POSERAIT** — la matière avance DEVANT la
+/// surface visée, elle ne la remplace pas — et c'est le seul geste qui
+/// commence sur le plan de référence : dans un monde vide, c'est là que la
+/// matière naît. Creuser et lisser travaillent ce qui est bâti, et sur le
+/// plan il n'y a rien.
+#[test]
+fn ajouter_suit_la_pose_et_seul_commence_sur_le_plan() {
+    let mut e = etat();
+    e.pinceau.rayon = 0;
+    viser(&mut e, 4, 0, 0);
+    e.vise.pose = Some(BlockPos::new(4, 1, 0));
+    assert!(e.commencer_sculpture(false, false));
+    let c = e.trait_en_cours.take().unwrap().trait_.fin();
+    assert!(c.contient(BlockPos::new(4, 1, 0)), "devant la surface");
+    assert!(!c.contient(BlockPos::new(4, 0, 0)), "pas DANS la surface");
+    for (ctrl, droit) in [(false, true), (true, false)] {
+        assert!(e.commencer_sculpture(ctrl, droit));
+        let c = e.trait_en_cours.take().unwrap().trait_.fin();
+        assert!(c.contient(BlockPos::new(4, 0, 0)), "la surface elle-même");
+        assert!(!c.contient(BlockPos::new(4, 1, 0)));
+    }
+
+    let mut e = etat();
+    e.pinceau.rayon = 0;
+    e.vise.case = Some(BlockPos::new(16, 63, 0));
+    e.vise.pose = Some(BlockPos::new(16, 64, 0));
+    e.vise.sur_le_plan = true;
+    assert!(!e.commencer_sculpture(false, true));
+    assert!(e.message.contains("creuser"), "{}", e.message);
+    assert!(!e.commencer_sculpture(true, false));
+    assert!(e.message.contains("lisser"), "{}", e.message);
+    assert!(
+        e.commencer_sculpture(false, false),
+        "ajouter naît sur le plan"
+    );
+    // Le trait d'ajout continue sur le plan, et c'est la case de POSE qu'il
+    // suit au prolongement aussi : toutes ses cases sont posées SUR le plan,
+    // aucune dessous. (Le bout seul ne le dirait pas : une ligne reliée par
+    // les faces passe aussi par la case du dessus.)
+    e.vise.case = Some(BlockPos::new(20, 63, 0));
+    e.vise.pose = Some(BlockPos::new(20, 64, 0));
+    e.prolonger_trait();
+    let c = e.trait_en_cours.take().unwrap().trait_.fin();
+    assert!(
+        c.contient(BlockPos::new(20, 64, 0)),
+        "le trait suit la main"
+    );
+    let b = c.bornes().unwrap();
+    assert_eq!((b.min.y, b.max.y), (64, 64), "sur le plan, jamais dessous");
+}
+
+/// Un trait de creusement qui passe au-dessus du vide s'y SUSPEND, comme la
+/// peinture : il ne creuse pas le plan, il reprend quand il retrouve de la
+/// matière.
+#[test]
+fn creuser_se_suspend_au_dessus_du_plan() {
+    let mut e = etat();
+    e.pinceau.rayon = 0;
+    viser(&mut e, 0, 0, 0);
+    assert!(e.commencer_sculpture(false, true));
+    e.vise.case = Some(BlockPos::new(30, 63, 0));
+    e.vise.pose = Some(BlockPos::new(30, 64, 0));
+    e.vise.sur_le_plan = true;
+    e.prolonger_trait();
+    let c = e.trait_en_cours.take().unwrap().trait_.fin();
+    assert_eq!(c.len(), 1, "rien de creusé sur le plan");
 }
 
 #[test]

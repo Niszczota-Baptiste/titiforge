@@ -34,6 +34,7 @@ use tf_world::staging::{RegionStore, Staging};
 
 use crate::colonnes::{Colonnes, Portee};
 use crate::edition::Erreur;
+use crate::forme::Forme;
 use crate::masque::Masque;
 use crate::plan::{Etage, Operation, Rapport};
 
@@ -212,6 +213,12 @@ pub struct Lissage<'a> {
     /// Ce qu'on pose en descendant. De l'air, d'ordinaire.
     pub vide: StateId,
     pub compter: bool,
+    /// **Où l'on a le droit d'ÉCRIRE.** La carte dit la hauteur voulue de
+    /// toute la sélection — elle se calcule sur toute, sinon le bord se
+    /// lisserait contre ce qu'on n'a pas lu ; la forme ne borne que ce qu'on
+    /// en écrit. C'est le pinceau de lissage : il ne touche que ce qu'il
+    /// couvre. `Forme::Boite` : toute la sélection.
+    pub forme: &'a Forme,
 }
 
 impl Operation for Lissage<'_> {
@@ -282,6 +289,9 @@ impl Operation for Lissage<'_> {
                 if voulue > haut {
                     // Monter : on prolonge avec le bloc de SURFACE.
                     for wy in (haut + 1)..=voulue.min(y1) {
+                        if !self.forme.contient(wx, wy, wz) {
+                            continue;
+                        }
                         if c.set(lx, wy, lz, surface) {
                             ecrits += 1;
                             marquer(
@@ -297,6 +307,9 @@ impl Operation for Lissage<'_> {
                 } else {
                     // Descendre : on efface au-dessus de la hauteur voulue.
                     for wy in (voulue + 1).max(y0)..=haut {
+                        if !self.forme.contient(wx, wy, wz) {
+                            continue;
+                        }
                         if c.set(lx, wy, lz, self.vide) {
                             ecrits += 1;
                             marquer(

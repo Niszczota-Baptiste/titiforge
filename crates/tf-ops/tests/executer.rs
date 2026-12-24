@@ -364,6 +364,82 @@ fn peindre_laisse_l_air_ou_il_est() {
     assert!(peintes > 0, "rien n'a été peint : le test ne prouve rien");
 }
 
+/// **« Ajouter » est le contraire EXACT de « Peindre »** : il remplit les
+/// trois airs, et rien de ce qui est bâti ne bouge — c'est ce qui fait
+/// avancer une surface au pinceau de sculpture sans repeindre ce qu'elle
+/// touche. Même fixture, même poche : l'une des deux opérations écrit
+/// exactement là où l'autre laisse.
+#[test]
+fn ajouter_ne_remplit_que_l_air() {
+    let (src, _) = monde();
+    let st = staging(src);
+    let mut interner = Interner::new();
+    let poche = BBox::new(BlockPos::new(4, -44, 4), BlockPos::new(11, -37, 11));
+    let o = Options::default();
+    // Les trois airs, chacun dans sa tranche de la poche : `cave_air` et
+    // `void_air` sont de l'air pour le jeu, et une grotte ancienne en est
+    // pleine.
+    for (k, a) in tf_ops::catalogue::AIRS.iter().enumerate() {
+        let y = -44 + 3 * k as i32;
+        let mut p = Params::new();
+        p.poser("bloc", Valeur::texte(a));
+        let t = construire("poser", &p, &mut interner).unwrap();
+        let tranche = BBox::new(
+            BlockPos::new(4, y, 4),
+            BlockPos::new(11, (y + 2).min(-37), 11),
+        );
+        executer(&t, &st, &SURFACE, DOSSIER, &tranche, &mut interner, &o).unwrap();
+    }
+    let avant = tf_ops::edition::copier(&st, &SURFACE, DOSSIER, &sel(), &mut interner).unwrap();
+
+    let mut p = Params::new();
+    p.poser("bloc", Valeur::texte("minecraft:gold_block"));
+    let t = construire("ajouter", &p, &mut interner).unwrap();
+    let o = Options {
+        compter: true,
+        ..Options::default()
+    };
+    let cr = executer(&t, &st, &SURFACE, DOSSIER, &sel(), &mut interner, &o).unwrap();
+    let apres = tf_ops::edition::copier(&st, &SURFACE, DOSSIER, &sel(), &mut interner).unwrap();
+
+    let or = interner.get("minecraft:gold_block").unwrap();
+    let airs: Vec<_> = tf_ops::catalogue::AIRS
+        .iter()
+        .filter_map(|a| interner.get(a))
+        .collect();
+    assert_eq!(airs.len(), 3, "les trois airs sont dans la poche");
+    let (sx, sy, sz) = sel().size();
+    let (mut remplies, mut laissees) = (0u64, 0u64);
+    for y in 0..sy {
+        for z in 0..sz {
+            for x in 0..sx {
+                let a = avant.get(x, y, z).unwrap();
+                let b = apres.get(x, y, z).unwrap();
+                if airs.contains(&a) {
+                    assert_eq!(b, or, "l'air en ({x}, {y}, {z}) n'a pas été rempli");
+                    remplies += 1;
+                } else {
+                    assert_eq!(b, a, "la case bâtie ({x}, {y}, {z}) a changé");
+                    laissees += 1;
+                }
+            }
+        }
+    }
+    assert!(
+        remplies >= poche.volume() as u64,
+        "la poche n'a pas été remplie"
+    );
+    assert!(
+        laissees > 0,
+        "rien de bâti dans la sélection : le test ne prouve rien"
+    );
+    assert_eq!(
+        cr.rapport.blocs,
+        Some(remplies),
+        "le compte annoncé est le compte réel"
+    );
+}
+
 /// **Le pas d'un `//stack` est la TAILLE de la sélection**, pas un bloc. C'est
 /// ce que fait WorldEdit, et c'est ce qu'on veut neuf fois sur dix — un mur
 /// qu'on prolonge.

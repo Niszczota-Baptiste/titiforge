@@ -248,6 +248,7 @@ pub fn executer<S: RegionSource, O: RegionStore>(
                 carte: &voulue,
                 vide: air,
                 compter: opts.compter,
+                forme: &opts.forme,
             };
             cr.rapport = appliquer(staging, dim, folder, sel, &op, interner)?;
         }

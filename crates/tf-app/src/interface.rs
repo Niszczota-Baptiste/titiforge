@@ -741,6 +741,7 @@ pub fn icone_outil(o: Outil) -> &'static str {
         Outil::Poser => icone::CUBE,
         Outil::Casser => icone::HAMMER,
         Outil::Peindre => icone::PAINT_BRUSH_BROAD,
+        Outil::Sculpter => icone::MOUNTAINS,
         Outil::Mur => icone::WALL,
         Outil::Dalle => icone::SQUARE_HALF_BOTTOM,
         Outil::Ouverture => icone::DOOR,
@@ -1076,6 +1077,57 @@ fn fiche_selection(ui: &mut Ui, e: &mut Etat) {
 
 /// Le rayon et la pointe du pinceau — partagés par le pinceau de sélection et
 /// celui qui peint : une main qui change d'outil garde sa brosse.
+/// **Les pinceaux de sculpture** : le pinceau commun, ce que font les trois
+/// gestes, le bloc qu'on ajoute, et le lissage — ses champs viennent du
+/// descripteur de « Lisser », bornes comprises : deux sources pour la même
+/// borne divergeraient.
+fn fiche_sculpture(ui: &mut Ui, e: &mut Etat) {
+    let p = pal(ui);
+    reglage_pinceau(ui, e);
+    for (geste, quoi) in [
+        (
+            "gauche",
+            "AJOUTE le bloc en main dans l'air, devant la surface visée",
+        ),
+        ("droit", "CREUSE ce qui est bâti sous le pinceau"),
+        ("Ctrl + gauche", "LISSE le terrain sous le pinceau"),
+    ] {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(geste).strong());
+            ui.label(RichText::new(quoi).small().color(p.texte_2));
+        });
+    }
+    ui.label(
+        RichText::new(
+            "Un trait est UNE opération — un seul Ctrl+Z le défait. Il ne touche \
+             que les cases du trait, jamais sa boîte.",
+        )
+        .small()
+        .color(p.texte_3),
+    );
+    bloc_en_main(ui, e);
+    ui.add_space(4.0);
+    etiquette(ui, &p, "Lissage");
+    if let Some(d) = tf_ops::catalogue::descripteur(gestes::Sculpture::Lisser.op()) {
+        for decl in d.params {
+            // Les défauts du descripteur y sont depuis le départ : un
+            // paramètre absent est un paramètre que « Lisser » a gagné
+            // depuis, et la fiche le montrera dès la prochaine séance.
+            let Some(mut v) = e.lissage.get(decl.nom).cloned() else {
+                continue;
+            };
+            ui.label(decl.label);
+            let aide = Aide {
+                nuancier: &e.nuancier,
+                vise: e.bloc_vise.as_deref(),
+            };
+            if champ(ui, decl, &mut v, aide) {
+                e.lissage.poser(decl.nom, v);
+            }
+        }
+    }
+}
+
 fn reglage_pinceau(ui: &mut Ui, e: &mut Etat) {
     ui.add(egui::Slider::new(&mut e.pinceau.rayon, 0..=gestes::RAYON_PROPOSE).text("rayon"));
     ui.horizontal(|ui| {
@@ -1544,6 +1596,10 @@ fn fiche_outil(ui: &mut Ui, e: &mut Etat) {
                 .color(p.texte_3),
             );
             bloc_en_main(ui, e);
+            return;
+        }
+        Outil::Sculpter => {
+            fiche_sculpture(ui, e);
             return;
         }
         Outil::Mur | Outil::Dalle | Outil::Toit => {
