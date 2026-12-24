@@ -128,13 +128,17 @@ fn une_image(ctx: &egui::Context, theme: Theme) {
 }
 
 /// **Le style suit le thème choisi**, et seulement quand il change — sans
-/// toucher à ce que l'hôte a réglé lui-même, la durée des animations que la
-/// capture met à zéro.
+/// toucher à ce que l'hôte a réglé lui-même, la durée des animations (des
+/// plis et du défilement) que la capture met à zéro.
 #[test]
 fn le_style_suit_le_theme_sans_toucher_aux_animations() {
     let ctx = egui::Context::default();
     habit::installer(&ctx, Theme::Nuit);
-    ctx.style_mut(|s| s.animation_time = 0.0);
+    let sans_defilement = egui::style::ScrollAnimation::none();
+    ctx.style_mut(|s| {
+        s.animation_time = 0.0;
+        s.scroll_animation = sans_defilement;
+    });
     une_image(&ctx, Theme::Nuit);
     assert_eq!(
         ctx.style().visuals.panel_fill,
@@ -149,6 +153,11 @@ fn le_style_suit_le_theme_sans_toucher_aux_animations() {
     );
     assert_eq!(habit::palette_de(&ctx), Theme::Graphite.palette());
     assert_eq!(ctx.style().animation_time, 0.0, "l'hôte l'avait réglée");
+    assert_eq!(
+        ctx.style().scroll_animation,
+        sans_defilement,
+        "le défilement aussi"
+    );
 
     // Un réglage d'hôte posé APRÈS : le même thème ne le repose pas.
     ctx.style_mut(|s| s.visuals.panel_fill = Color32::RED);

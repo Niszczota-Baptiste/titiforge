@@ -740,3 +740,147 @@ fn la_fiche_du_type_d_ouverture_se_dessine() {
     let t = texte_affiche(&mut e);
     assert!(t.contains("n'est pas une porte d'après le pack"), "{t}");
 }
+
+/// **La bibliothèque se dessine, et DIT ce qu'elle montre** — vide, pleine,
+/// une recherche qui ne trouve rien, une liste tronquée, et le rangement
+/// ouvert avec le chemin où le plan ira. Dessiner n'envoie rien, et n'ouvre
+/// aucun dossier.
+#[test]
+fn la_bibliotheque_se_dessine_et_dit_ce_qu_elle_montre() {
+    use tf_app::bibliotheque::{Plan, Rayonnage};
+    use tf_app::gestes::Action;
+    use tf_app::moteur::PressePapiers;
+    let plein = Rayonnage {
+        plans: vec![Plan {
+            relatif: "tours/donjon.schem".into(),
+            chemin: "/biblio/tours/donjon.schem".into(),
+            octets: 2048,
+            modifie: std::time::UNIX_EPOCH,
+        }],
+        tronque: false,
+    };
+    let tronque = Rayonnage {
+        tronque: true,
+        ..plein.clone()
+    };
+    let cas: [(Rayonnage, &str, bool, &[&str]); 5] = [
+        (
+            Rayonnage::default(),
+            "",
+            false,
+            &["aucun plan : Ctrl+P range"],
+        ),
+        (
+            plein.clone(),
+            "",
+            false,
+            &["donjon", "tours", "2 Ko", "1 plan"],
+        ),
+        (
+            plein.clone(),
+            "zzz",
+            false,
+            &["aucun plan ne répond à « zzz »", "0 sur 1"],
+        ),
+        (tronque, "", false, &["liste tronquée"]),
+        (
+            plein,
+            "",
+            true,
+            &["Ranger le presse-papiers", "porte.schem", "5 × 4 × 3 blocs"],
+        ),
+    ];
+    for (rayonnage, recherche, ranger, attendus) in cas {
+        let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
+        e.editable = true;
+        e.dialogues_natifs = ranger;
+        e.plans.racine = Some("/biblio".into());
+        e.plans.rayonnage = rayonnage;
+        e.plans.recherche = recherche.into();
+        if ranger {
+            e.suivre_presse(PressePapiers {
+                taille: Some([5, 4, 3]),
+                ancre: [0, 0, 0],
+                source: "porte.litematic".into(),
+                data_version: None,
+                remarques: Vec::new(),
+                version: 1,
+            });
+            e.agir(Action::RangerPlan);
+        } else {
+            // La section est repliée d'abord : la déplier comme Ctrl+P.
+            e.plans.montrer = true;
+        }
+        let t = texte_affiche(&mut e);
+        for a in attendus {
+            assert!(t.contains(a), "« {a} » absent :\n{t}");
+        }
+        assert!(e.demande.is_none(), "dessiner n'envoie rien");
+        assert!(e.ouvrir_dossier.is_none(), "dessiner n'ouvre rien");
+        assert!(!e.plans.montrer, "le dépli se consomme");
+    }
+}
+
+/// **Ctrl+P amène la bibliothèque sous les yeux.** Sous l'historique et la
+/// fiche d'une opération, elle est sous le pli de l'écran, et un champ qui
+/// prend la main sans se montrer reçoit un nom tapé à l'aveugle. Le TÉMOIN —
+/// le même écran sans Ctrl+P — prouve qu'elle y était bien cachée : sans
+/// lui, un écran trop grand ferait passer le test sans rien prouver. Les
+/// animations sont celles de la fenêtre, laissées finir.
+#[test]
+fn ctrl_p_fait_defiler_l_inspecteur_jusqu_a_la_bibliotheque() {
+    use tf_app::gestes::Action;
+    use tf_app::moteur::PressePapiers;
+    let hauteur = 700.0;
+    let ecran = || egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1400.0, hauteur),
+        )),
+        ..Default::default()
+    };
+    for ctrl_p in [false, true] {
+        let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
+        e.editable = true;
+        e.plans.racine = Some("/biblio".into());
+        e.suivre_presse(PressePapiers {
+            taille: Some([5, 4, 3]),
+            ancre: [0, 0, 0],
+            source: "porte.litematic".into(),
+            data_version: None,
+            remarques: Vec::new(),
+            version: 1,
+        });
+        if ctrl_p {
+            e.agir(Action::RangerPlan);
+        }
+        let ctx = egui::Context::default();
+        let mut vus = Vec::new();
+        // Une demi-seconde d'images : le pli s'ouvre en un douzième de
+        // seconde, le défilement en trois dixièmes au plus.
+        for _ in 0..30 {
+            vus = textes_places(&ctx, &mut e, ecran());
+        }
+        let ou = |cherche: &str| {
+            vus.iter()
+                .find(|(t, _)| t.contains(cherche))
+                .map(|(_, r)| *r)
+        };
+        let titre = ou("Bibliothèque");
+        if !ctrl_p {
+            assert!(
+                titre.is_none(),
+                "témoin : la bibliothèque se voit déjà ({titre:?}) — l'écran ne prouve rien"
+            );
+            continue;
+        }
+        for cherche in ["Bibliothèque", "porte.schem"] {
+            let r = ou(cherche).unwrap_or_else(|| panic!("« {cherche} » reste sous le pli"));
+            assert!(
+                r.min.y >= 0.0 && r.max.y <= hauteur,
+                "« {cherche} » hors de l'écran : {r:?}"
+            );
+        }
+        assert!(e.plans.a_ranger.is_some(), "le rangement reste ouvert");
+    }
+}

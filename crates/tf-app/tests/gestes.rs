@@ -394,6 +394,7 @@ fn toutes_les_actions() -> Vec<Action> {
         | Action::RetirerPoint
         | Action::BasculerTrace
         | Action::VueEnPlan
+        | Action::RangerPlan
         | Action::Case(_)
         | Action::Outil(_)
         | Action::Selection(_) => a,
@@ -414,6 +415,7 @@ fn toutes_les_actions() -> Vec<Action> {
         Action::RetirerPoint,
         Action::BasculerTrace,
         Action::VueEnPlan,
+        Action::RangerPlan,
     ]
     .into_iter()
     .map(temoin)

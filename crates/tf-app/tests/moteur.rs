@@ -1327,6 +1327,91 @@ fn exporter_importer_coller_par_le_fil() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// **Ranger le presse-papiers dans la bibliothèque — par le fil.** Vide, il
+/// ne range rien et le DIT ; plein, il devient un `.schem` (Sponge v3, ce que
+/// WorldEdit relit) dans un sous-dossier qui naît s'il manque, jamais écrasé,
+/// qui se relit et se colle en ce qui s'est copié. Ni le journal ni la séance
+/// n'en gardent trace : le monde n'a pas changé.
+#[test]
+fn ranger_un_plan_par_le_fil() {
+    let (mut m, t, st) = en_seance();
+    let d = dossier_neuf("plans");
+    let voulu = d.join("tours").join("donjon.schem");
+    let ranger = || Commande::RangerPlan {
+        chemin: voulu.clone(),
+        meta: meta(),
+    };
+    let r = faire(&mut m, ranger());
+    let Reponse::Echec(e) = &r else {
+        panic!("un échec, pas {r:?}")
+    };
+    assert!(e.contains("presse-papiers vide"), "{e}");
+    assert!(!voulu.exists(), "rien d'écrit");
+
+    let source = BBox::new(BlockPos::new(0, -48, 0), BlockPos::new(7, -41, 7));
+    let r = faire(
+        &mut m,
+        Commande::Copier {
+            sel: source,
+            forme: Forme::Boite,
+        },
+    );
+    assert!(matches!(r, Reponse::Note(_)), "{r:?}");
+    let r = faire(&mut m, ranger());
+    let Reponse::Note(n) = &r else {
+        panic!("une note, pas {r:?}")
+    };
+    assert!(
+        n.starts_with("rangé dans la bibliothèque : donjon.schem"),
+        "{n}"
+    );
+    let premier = std::fs::read(&voulu).expect("le sous-dossier se crée s'il manque");
+    let mut i = tf_anvil::Interner::new();
+    let lu = tf_formats::lire(&premier, &mut i).expect("un plan rangé se relit");
+    assert_eq!(lu.lecture, tf_formats::Lecture::Sponge { version: 3 });
+    assert_eq!(lu.data_version, Some(2975));
+    let r = faire(&mut m, ranger());
+    assert!(r.texte().contains("donjon (2).schem"), "{}", r.texte());
+    assert_eq!(std::fs::read(&voulu).unwrap(), premier, "jamais écrasé");
+    assert!(
+        m.historique().entrees.is_empty(),
+        "ranger n'écrit rien au journal"
+    );
+
+    let r = faire(
+        &mut m,
+        Commande::Importer {
+            chemin: voulu.clone(),
+        },
+    );
+    assert!(matches!(r, Reponse::Note(_)), "{r:?}");
+    assert_eq!(m.presse_papiers().source, "donjon.schem");
+    let coin = BlockPos::new(100, -48, 100);
+    let r = faire(
+        &mut m,
+        Commande::Coller {
+            coin,
+            transfo: None,
+            avec_air: true,
+        },
+    );
+    assert!(matches!(r, Reponse::Fait { .. }), "{r:?}");
+    let arrivee = BBox::new(coin, BlockPos::new(107, -41, 107));
+    assert_eq!(
+        contenu(&st, arrivee, &mut i),
+        contenu(&st, source, &mut i),
+        "ce qui se colle depuis la bibliothèque est ce qui s'est copié"
+    );
+
+    m.arreter();
+    let lignes = t.lignes();
+    assert!(
+        !lignes.iter().any(|l| l.starts_with("commencer Ranger")),
+        "{lignes:?}"
+    );
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 /// La sélection copiée remplit le presse-papiers, et se colle TOURNÉE.
 #[test]
 fn copier_la_selection_puis_coller_tourne() {

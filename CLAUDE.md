@@ -209,7 +209,7 @@ contre 11 718 ms pour le moteur JS. Voir `docs/RESULTATS.md`.
 ## Commandes
 
 ```bash
-cargo test            # tous les crates (1688 tests aujourd’hui)
+cargo test            # tous les crates (1709 tests aujourd’hui)
 cargo clippy --all-targets
 cargo fmt
 
@@ -350,6 +350,10 @@ cargo run --release -p tf-app -- ../titisite/public/codex --capture vise.png --c
 # un fichier d'échange dans le presse-papiers : l'outil Coller et son contour
 # d'arrivée. Le format se reconnaît au CONTENU, jamais à l'extension
 cargo run --release -p tf-app -- ../titisite/public/codex --capture coller.png --importer porte.litematic
+# la BIBLIOTHÈQUE de plans dépliée, et le rangement ouvert sur un nom comme
+# après Ctrl+P — TITIFORGE_PLANS désigne un autre dossier que `plans/`
+cargo run --release -p tf-app -- ../titisite/public/codex --capture plans.png --plans
+cargo run --release -p tf-app -- ../titisite/public/codex --capture ranger.png --importer porte.litematic --ranger "tours/porte"
 cargo run --release -p tf-formats --example lire -- porte.litematic
 cargo run --release -p tf-formats --example formats
 cargo bench -p tf-bench -- --save-baseline v0   # figer la référence
@@ -603,6 +607,13 @@ crates/
                  pour une sphère creuse de 256, cinq images si l'interface
                  s'en chargeait ; l'aperçu est un filaire analytique, couché
                  par la même règle
+               · BIBLIOTHÈQUE DE PLANS ✅ (`bibliotheque.rs`, Ctrl+P) : le
+                 *Blueprint Browser* d'Axiom — un DOSSIER et rien d'autre
+                 (`plans/` à côté des séances, `TITIFORGE_PLANS`), sous-
+                 dossiers compris ; Ctrl+P range le presse-papiers en
+                 `.schem` (Sponge v3), jamais écrasé ; la recherche lit
+                 chaque mot dans le chemin, sans casse ni accent ; un clic
+                 remet le plan en main, outil Coller compris
                · ÉCHAP N'EST JAMAIS « QUITTER » ✅ : il abandonne le geste en
                  cours ; sur rien, il DIT où l'on ferme (Fichier › Quitter,
                  Alt+F4). Aucune touche ne ferme la fenêtre
@@ -682,6 +693,7 @@ couvriront le même terrain.
 | Une erreur qui empêche de DÉMARRER | `fatal` (`tf-app/src/main.rs`) : elle s'imprime ET s'affiche en boîte de dialogue quand personne n'a de console — sous Windows, en release, il n'y en a jamais. Jamais un `eprintln!` suivi d'un `exit` : personne ne le lirait, et l'application « ne s'ouvre pas ». Depuis la fenêtre : `Coque::fatale` puis `evb.exit()`, et `coque::lancer` la rend à `main` |
 | Une boîte de dialogue du SYSTÈME (un fichier, un dossier) | une variante de `Parcourir` (`etat.rs`), sa demande `parcourir_*` — l'ÉTAT décide d'où partir —, son arrivée dans `recevoir_chemin`, qui l'envoie là où irait un chemin TAPÉ, et son ouverture dans `ouvrir_dialogue` (`coque.rs`), dans un fil à elle. Le bouton ne s'affiche que si `dialogues_natifs` : un bouton qui ne fait rien est pire qu'un bouton absent |
 | Ce qu'un RAPPORT de plantage dit | `plantage::rapport` — version, système, fil, lieu dans le CODE, message, pile. Le rapport n'AJOUTE rien de ce que l'utilisateur a ouvert ; le message d'une panique peut en citer, et c'est pour ça que c'est un fichier TEXTE, qu'on relit avant de l'envoyer. Le plafond par processus (`RAPPORTS_PAR_PROCESSUS`) tient une panique qui se répéterait à chaque image |
+| Une capacité de la BIBLIOTHÈQUE de plans (vignettes, étiquettes, auteurs) | `tf-app/src/bibliotheque.rs` (pur, testé sur un dossier temporaire dans `tests/bibliotheque.rs`) et la section `interface::plans`. Le DOSSIER est la vérité : jamais d'index à côté des fichiers — il se désaccorderait au premier plan copié à la main. Ce qui doit voyager AVEC un plan va dans le fichier (`tf_formats::Meta`), ce qui se recalcule (une vignette) va dans un cache qu'on peut effacer sans rien perdre |
 | Un piège rencontré | ici, en disant ce qu'il a COÛTÉ et comment on l'a mesuré |
 
 ## Pièges déjà rencontrés
@@ -1780,7 +1792,7 @@ propres à ce dépôt.
   panneaux se mesurent, une pour dessiner — et je n'appliquais que les deltas
   de la seconde. Résultat : une interface complète, correctement disposée, et
   **pas un seul caractère**. Aucune erreur, aucune validation en défaut : la
-  texture manquante est simplement vide. Les deltas des deux passes
+  texture manquante est simplement vide. Les deltas de toutes les passes
   s'enchaînent.
 - **Le même défaut avait un ÉTAGE de plus.** L'atlas réparé, j'ai remesuré : une
   édition de trois blocs coûtait encore **80 ms** sur une région bâtie de 256
@@ -2367,7 +2379,7 @@ propres à ce dépôt.
   `assets_par_defaut` écarte ce qui n'a pas de `.jar`, et un échec après
   l'ouverture de la séance la REFERME.
 - **L'animation d'apparition d'egui rend une capture illisible.** La capture
-  ne dessine que deux images ; une fenêtre egui y sort à mi-fondu,
+  ne dessine que trois images ; une fenêtre egui y sort à mi-fondu,
   transparente sur la scène. `fade_in(false)` pour ce qu'on veut pouvoir
   regarder sans écran — et, dans la capture, `animation_time = 0` : une liste
   de propositions n'a pas de `fade_in` à régler, egui fabrique sa zone.
@@ -2939,3 +2951,15 @@ propres à ce dépôt.
   tôt. La mutation « masque TOUT » survivait — à raison : rien ne pouvait
   avoir changé entre les deux. Le masque est parti, et le commentaire dit
   pourquoi, pour que personne ne le remette « par prudence ».
+- **Un champ qui prend la main SOUS LE PLI de l'écran.** Ctrl+P ouvrait le
+  rangement et donnait la main au champ du nom — dans une section que
+  l'inspecteur montrait quatre cents points sous son bord, après l'historique
+  et la fiche d'une opération. Le nom se tapait à l'aveugle et rien ne le
+  disait ; tous les tests étaient verts, parce qu'un écran de test egui fait
+  dix mille points de haut. Seule la CAPTURE l'a montré. L'inspecteur défile
+  maintenant jusqu'à la section, et le test se fait sur un écran de 700
+  points avec son TÉMOIN — le même écran sans Ctrl+P, où la bibliothèque doit
+  être invisible ; sans lui, un écran trop grand ferait passer le test sans
+  rien prouver. Corollaire egui : une zone défilante place son contenu AVANT
+  de lire où on lui demande d'aller, donc un défilement demandé à l'image N
+  ne se voit qu'à N + 2 — la capture fait trois passes depuis.

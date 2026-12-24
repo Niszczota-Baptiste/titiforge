@@ -225,6 +225,8 @@ impl ApplicationHandler for Coque {
                 g.etat.nuancier = tf_app::nuancier::Nuancier::new(self.ouvert.assets.noms());
                 g.etat.familles = self.ouvert.assets.familles();
                 g.etat.dialogues_natifs = cfg!(windows);
+                g.etat.plans.racine = tf_app::bibliotheque::racine_par_defaut();
+                g.etat.relire_plans();
                 if let Some(t) = self
                     .depart
                     .seances
@@ -620,6 +622,15 @@ impl ApplicationHandler for Coque {
                         self.dialogue = Some(ouvrir_dialogue(q));
                     }
                 }
+                // « Ouvrir le dossier » de la bibliothèque : l'explorateur du
+                // système, détaché — on ne l'attend pas, et son échec ne
+                // concerne que lui.
+                if let Some(d) = g.etat.ouvrir_dossier.take() {
+                    g.etat.message = match montrer_dossier(&d) {
+                        Ok(()) => format!("dossier ouvert : {}", d.display()),
+                        Err(e) => format!("dossier impossible à ouvrir : {} — {e}", d.display()),
+                    };
+                }
                 if let Some(rx) = &self.dialogue {
                     match rx.try_recv() {
                         Ok((q, Some(chemin))) => {
@@ -969,9 +980,11 @@ fn ramasser(m: &mut Option<Moteur>, e: &mut Etat) -> Vec<tf_world::BBox> {
         }
         e.message = r.texte();
         // Un export vient peut-être d'écrire dans un dossier que la liste
-        // d'import montre : elle se relit, pour qu'il y soit.
+        // d'import montre, un rangement dans la bibliothèque : elles se
+        // relisent, pour qu'il y soit.
         if matches!(r, tf_app::moteur::Reponse::Note(_)) {
             e.chercher_fichiers();
+            e.relire_plans();
         }
         // **Des zones, donc des blocs ont changé.** C'est le seul critère :
         // une opération qui n'a rien écrit n'en rend pas, et remailler pour
@@ -1268,6 +1281,34 @@ fn dessiner(f: &Arc<Window>, g: &mut Gpu, m: &scene::Monde) -> Result<(), String
         g.peintre.free_texture(id);
     }
     Ok(())
+}
+
+/// **Montre un dossier dans l'explorateur du système** — il naît d'abord
+/// s'il n'existe pas encore : une bibliothèque vide est un dossier qui
+/// n'a pas encore servi. La fenêtre ne l'attend pas : un fil à part le
+/// RÉCOLTE quand il finit — sous Unix, un processus fils jamais attendu
+/// reste dans la table des processus jusqu'à ce que l'éditeur se ferme, un
+/// par clic.
+fn montrer_dossier(d: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(d)?;
+    let programme = if cfg!(windows) {
+        "explorer"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    std::process::Command::new(programme)
+        .arg(d)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map(|mut fils| {
+            std::thread::spawn(move || {
+                let _ = fils.wait();
+            });
+        })
 }
 
 /// **Ouvre une boîte de dialogue du système**, dans un fil à elle : la

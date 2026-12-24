@@ -97,6 +97,10 @@ fn lancer() {
     // La FORME de l'outil Forme, et sa taille liée : `--forme "dome 15"` —
     // le nom se tape sans accent ; l'outil est pris avec.
     let mut forme: Option<(tf_app::gestes::GenreDeForme, Option<u32>)> = None;
+    // La BIBLIOTHÈQUE dépliée (`--plans`), et le rangement ouvert sur un nom
+    // (`--ranger "tours/donjon"`, après `--importer`).
+    let mut plans = false;
+    let mut ranger: Option<String> = None;
     while let Some(o) = args.next() {
         match o.as_str() {
             "--monde" => monde = args.next(),
@@ -168,6 +172,8 @@ fn lancer() {
             // La capture montre ce fichier dans le PRESSE-PAPIERS, l'outil
             // Coller en main et son contour d'arrivée.
             "--importer" => a_importer = args.next(),
+            "--plans" => plans = true,
+            "--ranger" => ranger = args.next(),
             "--zone" => {
                 let v: Vec<i32> = args
                     .next()
@@ -267,7 +273,8 @@ fn lancer() {
              \x20       [--rayon <cellules>]\n\
              \x20       titiforge [<assets>] --capture sortie.png [--taille 1400x900]\n\
              \x20                 [--curseur x,y] [--accueil] [--bloc <texte>] [--mode conception] [--theme graphite]\n\
-             \x20                 [--outil composant] [--importer <fichier>]\n\n\
+             \x20                 [--outil composant] [--importer <fichier>] [--plans]\n\
+             \x20                 [--ranger <nom>]\n\n\
              <assets> : un codex extrait, un pack, ou une INSTALLATION de launcher.\n\
              Le genre se reconnaît au CONTENU — demander de le choisir serait\n\
              demander de connaître nos formats.",
@@ -391,6 +398,8 @@ fn lancer() {
                     vue,
                     mesure,
                     forme,
+                    plans,
+                    ranger,
                 },
             )
         }
@@ -461,6 +470,10 @@ struct AMontrer {
     mesure: Option<tf_app::gestes::Mesure>,
     /// La forme de l'outil Forme, et sa taille liée.
     forme: Option<(tf_app::gestes::GenreDeForme, Option<u32>)>,
+    /// La bibliothèque dépliée.
+    plans: bool,
+    /// Le rangement ouvert (Ctrl+P), sur ce nom.
+    ranger: Option<String>,
 }
 
 /// Un nom d'outil tel qu'on le TAPE : en minuscules et sans accent —
@@ -535,6 +548,8 @@ fn capturer(
         vue,
         mesure,
         forme,
+        plans,
+        ranger,
     } = montrer;
     let app = match Appareil::ouvrir() {
         Ok(a) => a,
@@ -546,6 +561,10 @@ fn capturer(
     // La capture montre la coque telle que WINDOWS la donne — la cible —,
     // boutons « Parcourir… » compris, sur quelque machine qu'on la prenne.
     etat.dialogues_natifs = true;
+    // La bibliothèque de la machine — `TITIFORGE_PLANS` la déplace, ce qui
+    // permet de capturer une bibliothèque de démonstration.
+    etat.plans.racine = tf_app::bibliotheque::racine_par_defaut();
+    etat.relire_plans();
     // Le plan de référence d'un monde vide, et le cadrage de ce plan quand il
     // n'y a rien d'autre à cadrer — ce que la fenêtre fait en ouvrant.
     etat.regler_pour_le_monde(niveau.as_ref());
@@ -641,6 +660,13 @@ fn capturer(
     }
     if let Some(p) = presse {
         etat.suivre_presse(p);
+    }
+    etat.plans.montrer = plans;
+    if let Some(nom) = ranger {
+        etat.agir(tf_app::gestes::Action::RangerPlan);
+        if etat.plans.a_ranger.is_some() {
+            etat.plans.a_ranger = Some(nom);
+        }
     }
     let focus = bloc.map(|t| {
         etat.mode = tf_render::controles::Mode::Conception;
@@ -760,10 +786,14 @@ fn dessiner_interface(
     // Le MÊME habit que la fenêtre, par la même fonction : une capture
     // habillée autrement serait une image fausse de ce qu'on livre.
     tf_app::habit::installer(&ctx, etat.habit);
-    // Aucune animation : la capture ne dessine que deux images, et tout ce
+    // Aucune animation : la capture ne dessine que trois images, et tout ce
     // qui apparaît en fondu — une fenêtre, une liste de propositions — y
-    // sortait à moitié transparent.
-    ctx.style_mut(|s| s.animation_time = 0.0);
+    // sortait à moitié transparent. Le défilement non plus : l'inspecteur
+    // qui descend jusqu'à la bibliothèque s'arrêterait à mi-chemin.
+    ctx.style_mut(|s| {
+        s.animation_time = 0.0;
+        s.scroll_animation = egui::style::ScrollAnimation::none();
+    });
     if let Some(id) = focus {
         ctx.memory_mut(|m| m.request_focus(id));
     }
@@ -774,10 +804,15 @@ fn dessiner_interface(
         )),
         ..Default::default()
     };
-    // DEUX passes : egui est immédiat, et certains widgets (les panneaux qui
-    // se mesurent) n'ont leur taille définitive qu'au second tour. Capturer la
-    // première donnerait une image que l'utilisateur ne voit jamais.
+    // TROIS passes : egui est immédiat. Les panneaux qui se mesurent n'ont
+    // leur taille définitive qu'au second tour ; et un DÉFILEMENT demandé au
+    // premier — l'inspecteur qui descend jusqu'à la bibliothèque — ne se voit
+    // qu'au troisième, parce qu'une zone défilante place son contenu AVANT de
+    // lire où on lui a demandé d'aller. Mesuré : à deux passes, `--plans`
+    // capturait l'inspecteur en haut, la bibliothèque sous le pli. Capturer
+    // plus tôt donne une image que l'utilisateur ne voit jamais.
     let premiere = ctx.run(entree.clone(), |ctx| interface::dessiner(ctx, etat));
+    let deuxieme = ctx.run(entree.clone(), |ctx| interface::dessiner(ctx, etat));
     let sortie = ctx.run(entree, |ctx| interface::dessiner(ctx, etat));
 
     let mut peintre =
@@ -792,7 +827,7 @@ fn dessiner_interface(
         .create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("egui"),
         });
-    // **Les deltas des DEUX passes.** L'atlas de polices est créé à la
+    // **Les deltas de TOUTES les passes.** L'atlas de polices est créé à la
     // PREMIÈRE image et n'apparaît que dans son delta ; jeter celui-là laisse
     // toutes les images suivantes référencer une texture qui n'a jamais été
     // montée. egui-wgpu ne s'en plaint pas — il ne dessine simplement rien, et
@@ -801,6 +836,7 @@ fn dessiner_interface(
         .textures_delta
         .set
         .iter()
+        .chain(deuxieme.textures_delta.set.iter())
         .chain(sortie.textures_delta.set.iter())
     {
         peintre.update_texture(&app.device, &app.queue, *id, delta);

@@ -529,14 +529,16 @@ pub fn allure_de(ctx: &egui::Context) -> Allure {
 }
 
 /// Pose le style d'un thème, sans toucher à ce que l'hôte a réglé lui-même —
-/// la durée des animations, que la capture met à zéro : une capture en deux
-/// passes prise au milieu d'une animation montrerait un panneau à moitié
-/// ouvert.
+/// la durée des animations, celles des plis comme celles du défilement, que
+/// la capture met à zéro : une capture en deux passes prise au milieu d'une
+/// animation montrerait un panneau à moitié ouvert, ou à moitié défilé.
 fn poser_le_style(ctx: &egui::Context, theme: Theme, polices: bool) {
     ctx.style_mut(|s| {
         let animation = s.animation_time;
+        let defilement = s.scroll_animation;
         *s = style(theme);
         s.animation_time = animation;
+        s.scroll_animation = defilement;
         if !polices {
             // La famille des titres n'existe pas encore : les titres de
             // fenêtre prennent celle du texte jusqu'à l'image suivante.

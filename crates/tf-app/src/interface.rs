@@ -327,6 +327,14 @@ fn menus(ui: &mut Ui, e: &mut Etat) {
             "Coller",
             Action::Outil(Outil::Coller),
         );
+        entree_d_action(
+            ui,
+            e,
+            actif && e.presse.taille.is_some(),
+            icone::BOOKMARK_SIMPLE,
+            "Ranger dans la bibliothèque…",
+            Action::RangerPlan,
+        );
         ui.separator();
         // Ce qu'on a en main (Coller, Composant) tourne aussi par ces
         // touches : l'entrée le dit, plutôt que d'annoncer la sélection.
@@ -1080,6 +1088,31 @@ fn inspecteur(ui: &mut Ui, e: &mut Etat) {
     section(ui, "historique", ic, "Historique", true, |ui| {
         historique(ui, e)
     });
+    // Ctrl+P ouvre la bibliothèque sur son rangement : la section se déplie
+    // d'elle-même, sinon le champ du nom attendrait dans un pli fermé — et
+    // le champ prend la main, pour qu'on tape le nom sans viser.
+    let amener = std::mem::take(&mut e.plans.montrer);
+    if amener {
+        let id = ui.make_persistent_id("plans");
+        let mut pli =
+            egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false);
+        pli.set_open(true);
+        pli.store(ui.ctx());
+        if e.plans.a_ranger.is_some() {
+            ui.memory_mut(|m| m.request_focus(egui::Id::new(ID_NOM_DU_PLAN)));
+        }
+    }
+    let haut = ui.cursor().top();
+    let ic = icone::BOOKS;
+    section(ui, "plans", ic, "Bibliothèque", false, |ui| plans(ui, e));
+    // … et l'inspecteur défile jusqu'à elle : sous l'historique et la
+    // fiche d'une opération, elle est presque toujours SOUS le pli de
+    // l'écran, et un champ qui a la main sans se montrer reçoit un nom
+    // qu'on tape à l'aveugle.
+    if amener {
+        let place = egui::Rect::from_x_y_ranges(ui.max_rect().x_range(), haut..=ui.cursor().top());
+        ui.scroll_to_rect(place, Some(egui::Align::TOP));
+    }
     let ic = icone::EXPORT;
     section(ui, "echanges", ic, "Échanges", false, |ui| echanges(ui, e));
 }
@@ -3086,6 +3119,233 @@ fn composants(ui: &mut Ui, e: &mut Etat) {
 ///
 /// Rien n'est décidé ici : les boutons envoient ce que l'état construit, et
 /// le dossier proposé vient de `dossier_par_defaut`.
+/// Le champ du nom d'un plan à ranger : Ctrl+P lui donne la main.
+const ID_NOM_DU_PLAN: &str = "nom-du-plan";
+
+/// **La bibliothèque de plans** — le *Blueprint Browser* d'Axiom : chercher,
+/// choisir (le plan part au presse-papiers et l'outil Coller vient en main),
+/// et ranger le presse-papiers (Ctrl+P). Un dossier, rien d'autre : ce qu'on
+/// y dépose à la main s'y montre aussi.
+fn plans(ui: &mut Ui, e: &mut Etat) {
+    use crate::bibliotheque::{chemin_pour, chercher};
+    let p = pal(ui);
+    let actif = e.editable && !e.occupe;
+    let Some(racine) = e.plans.racine.clone() else {
+        ui.label(
+            RichText::new("aucun dossier pour la bibliothèque : ni LOCALAPPDATA, ni HOME")
+                .small()
+                .color(p.texte_3),
+        );
+        return;
+    };
+
+    // ── ranger
+    if e.plans.a_ranger.is_some() {
+        etiquette(ui, &p, "Ranger le presse-papiers");
+        let mut nom = e.plans.a_ranger.clone().unwrap_or_default();
+        let r = ui.add(
+            egui::TextEdit::singleline(&mut nom)
+                .id(egui::Id::new(ID_NOM_DU_PLAN))
+                .desired_width(ui.available_width())
+                .hint_text("tours/donjon"),
+        );
+        let entree = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let ou = chemin_pour(&racine, &nom);
+        e.plans.a_ranger = Some(nom);
+        match &ou {
+            Ok(c) => {
+                let rel = c.strip_prefix(&racine).unwrap_or(c);
+                ui.label(
+                    RichText::new(format!(
+                        "→ {} · {}",
+                        rel.display(),
+                        resume_taille(e.presse.taille)
+                    ))
+                    .small()
+                    .color(p.texte_3),
+                );
+            }
+            Err(m) => {
+                ui.label(RichText::new(m).small().color(p.attention));
+            }
+        }
+        let maintenant = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as i64);
+        ui.horizontal(|ui| {
+            let peut = actif && ou.is_ok();
+            if ui
+                .add_enabled(peut, egui::Button::new("Ranger").shortcut_text("Entrée"))
+                .on_hover_text(
+                    "Un .schem, que WorldEdit relit. Un plan du même nom n'est jamais \
+                     écrasé : le nouveau prend « (2) ».",
+                )
+                .clicked()
+                || (entree && peut)
+            {
+                e.demande = e.demande_ranger(maintenant);
+            }
+            if ui
+                .add(egui::Button::new("Annuler").shortcut_text("Échap"))
+                .clicked()
+            {
+                e.plans.a_ranger = None;
+            }
+        });
+        ui.add_space(4.0);
+    } else {
+        let plein = e.presse.taille.is_some();
+        let b = egui::Button::new(format!(
+            "{}  Ranger le presse-papiers",
+            icone::BOOKMARK_SIMPLE
+        ))
+        .shortcut_text("Ctrl+P");
+        if ui
+            .add_enabled(actif && plein, b)
+            .on_hover_text("Le presse-papiers tel qu'il est — tourné, retourné — devient un plan.")
+            .clicked()
+        {
+            e.agir(Action::RangerPlan);
+        }
+        if !plein {
+            ui.label(
+                RichText::new(
+                    "presse-papiers vide : Ctrl+C sur une sélection, ou un fichier importé",
+                )
+                .small()
+                .color(p.texte_3),
+            );
+        }
+    }
+
+    // ── chercher
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(icone::MAGNIFYING_GLASS).color(p.texte_3));
+        let large = if e.dialogues_natifs { 120.0 } else { 160.0 };
+        ui.add(
+            egui::TextEdit::singleline(&mut e.plans.recherche)
+                .desired_width(large)
+                .hint_text("chercher un plan"),
+        );
+        if ui
+            .small_button("relire")
+            .on_hover_text("Relit le dossier de la bibliothèque.")
+            .clicked()
+        {
+            e.relire_plans();
+        }
+        if e.dialogues_natifs
+            && ui
+                .small_button(icone::FOLDER_OPEN)
+                .on_hover_text(
+                    "Ouvrir la bibliothèque dans l'explorateur — un .schem, un \
+                     .litematic ou un .nbt qu'on y dépose s'y montre.",
+                )
+                .clicked()
+        {
+            e.ouvrir_dossier = Some(racine.clone());
+        }
+    });
+
+    // ── les plans
+    let mut choisi = None;
+    let tous = &e.plans.rayonnage.plans;
+    let trouves = chercher(tous, &e.plans.recherche);
+    // Une hauteur PLANCHER : au bas de l'inspecteur, la liste ne recevrait
+    // que ce qui reste de l'écran — mesuré à la capture, deux plans sur
+    // neuf. Avec elle, c'est l'inspecteur qui défile.
+    egui::ScrollArea::vertical()
+        .id_salt("plans-de-la-bibliotheque")
+        .min_scrolled_height(180.0)
+        .max_height(220.0)
+        .show(ui, |ui| {
+            if tous.is_empty() {
+                ui.label(
+                    RichText::new(
+                        "aucun plan : Ctrl+P range le presse-papiers ici, et un .schem, \
+                         .litematic ou .nbt déposé dans le dossier s'y montre",
+                    )
+                    .small()
+                    .color(p.texte_3),
+                );
+            } else if trouves.is_empty() {
+                ui.label(
+                    RichText::new(format!(
+                        "aucun plan ne répond à « {} »",
+                        e.plans.recherche.trim()
+                    ))
+                    .small()
+                    .color(p.texte_3),
+                );
+            }
+            for plan in &trouves {
+                let ligne = ligne_de_plan(ui, &p, plan);
+                if ui
+                    .add_enabled(actif, egui::Button::new(ligne).frame(false))
+                    .on_hover_text(format!(
+                        "{}\nUn clic : au presse-papiers, l'outil Coller en main.",
+                        plan.chemin.display()
+                    ))
+                    .clicked()
+                {
+                    choisi = Some((*plan).clone());
+                }
+            }
+        });
+    if e.plans.rayonnage.tronque {
+        ui.label(
+            RichText::new(format!(
+                "liste tronquée : plus de {} plans, ou plus de {} dossiers de profondeur",
+                crate::bibliotheque::PLANS_MAX,
+                crate::bibliotheque::PROFONDEUR_MAX
+            ))
+            .small()
+            .color(p.attention),
+        );
+    }
+    let compte = match (tous.len(), trouves.len()) {
+        (0, _) => String::new(),
+        (n, k) if k == n => format!("{n} plan{} · ", if n > 1 { "s" } else { "" }),
+        (n, k) => format!("{k} sur {n} · "),
+    };
+    ui.label(
+        RichText::new(format!("{compte}{}", racine.display()))
+            .small()
+            .color(p.texte_3),
+    );
+    if let Some(plan) = choisi {
+        e.demande = Some(e.demande_plan(&plan));
+    }
+}
+
+/// Une ligne de la liste : le NOM d'abord, le dossier et le poids en retrait
+/// — c'est le nom qu'on lit en cherchant.
+fn ligne_de_plan(
+    ui: &Ui,
+    p: &habit::Palette,
+    plan: &crate::bibliotheque::Plan,
+) -> egui::text::LayoutJob {
+    let corps = egui::TextStyle::Body.resolve(ui.style());
+    let petit = egui::TextStyle::Small.resolve(ui.style());
+    let mut job = egui::text::LayoutJob::default();
+    job.append(plan.nom(), 0.0, egui::TextFormat::simple(corps, p.texte));
+    let mut suite = String::new();
+    if !plan.dossier().is_empty() {
+        suite.push_str(&format!("  {}", plan.dossier()));
+    }
+    suite.push_str(&format!("  {} Ko", plan.octets.div_ceil(1024)));
+    job.append(&suite, 0.0, egui::TextFormat::simple(petit, p.texte_3));
+    job
+}
+
+/// « 12 × 8 × 15 blocs », ou rien quand le presse-papiers est vide.
+fn resume_taille(t: Option<[u32; 3]>) -> String {
+    match t {
+        Some([x, y, z]) => format!("{x} × {y} × {z} blocs"),
+        None => "presse-papiers vide".into(),
+    }
+}
+
 fn echanges(ui: &mut Ui, e: &mut Etat) {
     use tf_formats::Format;
     let p = pal(ui);

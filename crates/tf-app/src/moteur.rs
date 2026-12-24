@@ -181,6 +181,14 @@ pub enum Commande {
     Importer {
         chemin: PathBuf,
     },
+    /// **Range le PRESSE-PAPIERS dans la bibliothèque de plans** — le
+    /// *Create Blueprint* d'Axiom (Ctrl+P). Un `.schem` (Sponge v3), que
+    /// WorldEdit relit ; jamais écrasé, comme un export : un nom pris
+    /// devient « nom (2) ». Ni le monde ni le journal ne sont touchés.
+    RangerPlan {
+        chemin: PathBuf,
+        meta: Meta,
+    },
     /// La sélection devient le presse-papiers — `//copy`. La FORME décide
     /// de ce qui part : hors d'elle, l'extrait porte de l'air.
     Copier {
@@ -289,6 +297,7 @@ impl Commande {
             Commande::Element(_) => "élément typé".into(),
             Commande::Exporter { .. } => "exporter".into(),
             Commande::Importer { .. } => "importer".into(),
+            Commande::RangerPlan { .. } => "ranger un plan".into(),
             Commande::Copier { .. } => "copier".into(),
             Commande::Sculpter { geste, .. } => format!("sculpter · {}", geste.nom()),
             Commande::Geste { libelle, .. } => libelle.to_lowercase(),
@@ -310,6 +319,7 @@ impl Commande {
             self,
             Commande::Exporter { .. }
                 | Commande::Importer { .. }
+                | Commande::RangerPlan { .. }
                 | Commande::Copier { .. }
                 | Commande::Baguette { .. }
                 | Commande::Arreter
@@ -1130,6 +1140,7 @@ impl<S: RegionSource, O: RegionStore> Chantier<S, O> {
             Commande::Element(a) => self.label_element(a),
             Commande::Exporter { format, .. } => format!("Exporter en {}", format.nom()),
             Commande::Importer { chemin } => format!("Importer « {} »", nom_de(chemin)),
+            Commande::RangerPlan { chemin, .. } => format!("Ranger « {} »", nom_de(chemin)),
             Commande::Copier { .. } => "Copier la sélection".into(),
             Commande::Sculpter { geste, .. } => libelle_sculpture(*geste),
             Commande::Geste { libelle, .. } => libelle.clone(),
@@ -1241,6 +1252,7 @@ impl<S: RegionSource, O: RegionStore> Chantier<S, O> {
                 meta,
             } => self.exporter(sel, &forme, format, &chemin, &meta),
             Commande::Importer { chemin } => self.importer(&chemin),
+            Commande::RangerPlan { chemin, meta } => self.ranger_plan(&chemin, &meta),
             Commande::Copier { sel, forme } => self.copier(sel, &forme),
             Commande::Sculpter {
                 geste,
@@ -1533,6 +1545,40 @@ impl<S: RegionSource, O: RegionStore> Chantier<S, O> {
             hors_forme: None,
         });
         self.publier_presse(lu.data_version, remarques);
+        Reponse::Note(s)
+    }
+
+    /// Voir `Commande::RangerPlan`. Ce qui part est le presse-papiers tel
+    /// qu'il est — tourné, retourné, importé —, pas la sélection : c'est ce
+    /// qu'Axiom range, et ce qu'on vient de regarder dans le contour
+    /// d'arrivée.
+    fn ranger_plan(&mut self, chemin: &Path, meta: &Meta) -> Reponse {
+        let Some(x) = &self.presse else {
+            return Reponse::Echec(
+                "presse-papiers vide : rien à ranger — copier une sélection (Ctrl+C) \
+                 ou importer un fichier d'abord"
+                    .into(),
+            );
+        };
+        let ecrit = match tf_formats::ecrire(&x.presse, Format::SpongeV3, &self.interner, meta) {
+            Ok(e) => e,
+            Err(e) => return Reponse::Echec(format!("ranger : {e}")),
+        };
+        let chemin = match ecrire_sans_ecraser(chemin, &ecrit.octets) {
+            Ok(c) => c,
+            Err(e) => {
+                return Reponse::Echec(format!("ranger : {} — {e}", chemin.display()));
+            }
+        };
+        let mut s = format!(
+            "rangé dans la bibliothèque : {} · {} · {} Ko",
+            nom_de(&chemin),
+            resume_presse(&x.presse),
+            ecrit.octets.len().div_ceil(1024)
+        );
+        for r in &ecrit.remarques {
+            s.push_str(&format!(" · {r}"));
+        }
         Reponse::Note(s)
     }
 

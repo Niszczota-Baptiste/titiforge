@@ -1245,6 +1245,9 @@ pub enum Action {
     /// **Entrer dans la vue en plan, ou en sortir** — F5, la touche qui
     /// change de vue dans le jeu.
     VueEnPlan,
+    /// **Ranger le presse-papiers dans la bibliothèque** — le Ctrl+P
+    /// d'Axiom, qui ouvre son *Create Blueprint*.
+    RangerPlan,
 }
 
 impl Action {
@@ -1298,7 +1301,7 @@ const fn r(touche: Touche, ctrl: bool, action: Action, texte: &'static str) -> R
 /// les deux claviers à la fois — un test le vérifie. Les lettres d'outils
 /// suivent SketchUp quand elles le peuvent (P pousser-tirer, E effacer,
 /// G composant, R rectangle), et le reste s'en déduit du nom.
-pub const RACCOURCIS: [Raccourci; 43] = [
+pub const RACCOURCIS: [Raccourci; 44] = [
     r(
         Touche::Lettre('f'),
         true,
@@ -1341,6 +1344,12 @@ pub const RACCOURCIS: [Raccourci; 43] = [
         true,
         Action::Dupliquer,
         "Dupliquer à côté, vers où l'on regarde",
+    ),
+    r(
+        Touche::Lettre('p'),
+        true,
+        Action::RangerPlan,
+        "Ranger le presse-papiers dans la bibliothèque de plans",
     ),
     r(
         Touche::Lettre('d'),

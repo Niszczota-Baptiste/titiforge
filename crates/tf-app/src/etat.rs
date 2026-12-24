@@ -604,6 +604,25 @@ pub struct Echanges {
     pub monde: Option<std::path::PathBuf>,
 }
 
+/// **La bibliothèque de plans**, telle que l'inspecteur la montre — le
+/// *Blueprint Browser* d'Axiom (`crate::bibliotheque`).
+#[derive(Debug, Clone, Default)]
+pub struct Plans {
+    /// Où elle vit ; `None` quand le système n'a pas de dossier pour
+    /// l'application (ni LOCALAPPDATA, ni HOME). La COQUE la pose : l'état
+    /// ne lit pas l'environnement.
+    pub racine: Option<std::path::PathBuf>,
+    /// Ce que la dernière lecture du dossier a trouvé.
+    pub rayonnage: crate::bibliotheque::Rayonnage,
+    /// Ce qu'on cherche.
+    pub recherche: String,
+    /// Le nom du plan à ranger, quand le rangement est ouvert (Ctrl+P).
+    pub a_ranger: Option<String>,
+    /// Ouvrir la section et donner la main au champ du nom — UNE fois :
+    /// l'interface le consomme.
+    pub montrer: bool,
+}
+
 impl Default for Echanges {
     fn default() -> Self {
         Echanges {
@@ -1070,6 +1089,8 @@ pub struct Etat {
     pub presse: crate::moteur::PressePapiers,
     /// Le panneau des échanges.
     pub echanges: Echanges,
+    /// La bibliothèque de plans.
+    pub plans: Plans,
     /// Ce que gauche et droit font en Édition.
     pub outil_selection: OutilSelection,
     /// **La sélection en CASES**, quand aucune boîte ne la décrit — la
@@ -1156,6 +1177,9 @@ pub struct Etat {
     pub dialogues_natifs: bool,
     /// Le dialogue demandé, que la coque prend (`take`) et ouvre.
     pub parcourir: Option<Parcourir>,
+    /// Un dossier à montrer dans l'explorateur du système — celui de la
+    /// bibliothèque —, que la coque prend (`take`) et ouvre.
+    pub ouvrir_dossier: Option<std::path::PathBuf>,
 }
 
 /// Les arêtes au-delà desquelles le contour d'une sélection en cases se
@@ -1548,6 +1572,7 @@ impl Etat {
             orientation: None,
             presse: crate::moteur::PressePapiers::default(),
             echanges: Echanges::default(),
+            plans: Plans::default(),
             outil_selection: OutilSelection::default(),
             cases: None,
             contour_cases: None,
@@ -1582,6 +1607,7 @@ impl Etat {
             quitter: false,
             dialogues_natifs: false,
             parcourir: None,
+            ouvrir_dossier: None,
         }
     }
 
@@ -1821,6 +1847,84 @@ impl Etat {
         crate::moteur::Commande::Importer {
             chemin: chemin.to_path_buf(),
         }
+    }
+
+    // ── la bibliothèque de plans ────────────────────────────────────────────
+
+    /// Relit le dossier de la bibliothèque — à la demande, au lancement, et
+    /// après chaque réponse qui a pu y écrire.
+    pub fn relire_plans(&mut self) {
+        self.plans.rayonnage = match &self.plans.racine {
+            Some(r) => crate::bibliotheque::parcourir(r),
+            None => crate::bibliotheque::Rayonnage::default(),
+        };
+    }
+
+    /// **Ctrl+P** — le *Create Blueprint* d'Axiom : le rangement s'ouvre sur
+    /// le presse-papiers, sous le nom du fichier d'où il vient. Rien ne part
+    /// encore : c'est Entrée, sur un nom, qui range.
+    pub fn preparer_rangement(&mut self) {
+        if self.presse.taille.is_none() {
+            self.message = "presse-papiers vide : copier une sélection (Ctrl+C) ou importer \
+                            un fichier, puis Ctrl+P"
+                .into();
+            return;
+        }
+        if self.plans.racine.is_none() {
+            self.message = "aucun dossier pour la bibliothèque (ni LOCALAPPDATA, ni HOME)".into();
+            return;
+        }
+        self.plans.a_ranger = Some(crate::bibliotheque::nom_propose(&self.presse.source));
+        self.plans.montrer = true;
+        self.message =
+            "nommer le plan, puis Entrée — « tours/donjon » le range dans le dossier « tours »"
+                .into();
+    }
+
+    /// **Range le presse-papiers sous le nom tapé.** Un nom qui ne se range
+    /// pas garde le rangement ouvert et dit pourquoi. `date_ms` est passée,
+    /// pas lue : l'état ne touche pas à l'horloge.
+    pub fn demande_ranger(&mut self, date_ms: i64) -> Option<crate::moteur::Commande> {
+        let nom = self.plans.a_ranger.clone()?;
+        let racine = self.plans.racine.clone()?;
+        if self.presse.taille.is_none() {
+            self.message = "presse-papiers vide : rien à ranger".into();
+            return None;
+        }
+        let chemin = match crate::bibliotheque::chemin_pour(&racine, &nom) {
+            Ok(c) => c,
+            Err(e) => {
+                self.message = e;
+                return None;
+            }
+        };
+        self.plans.a_ranger = None;
+        let titre = chemin
+            .file_stem()
+            .map(|t| t.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        Some(crate::moteur::Commande::RangerPlan {
+            chemin,
+            meta: tf_formats::Meta {
+                // Les octets d'un presse-papiers venu d'un fichier ont la
+                // forme de SA version, pas de celle du monde.
+                data_version: self
+                    .presse
+                    .data_version
+                    .or(self.echanges.version_monde)
+                    .unwrap_or(DV_PAR_DEFAUT),
+                nom: titre,
+                auteur: "titiforge".into(),
+                description: String::new(),
+                date_ms,
+            },
+        })
+    }
+
+    /// Le plan choisi part au presse-papiers — et l'outil Coller vient en
+    /// main quand le fil l'a publié, comme après un import.
+    pub fn demande_plan(&self, plan: &crate::bibliotheque::Plan) -> crate::moteur::Commande {
+        self.demande_importer(&plan.chemin)
     }
 
     /// La sélection devient le presse-papiers — sa FORME comprise : une
@@ -2865,6 +2969,10 @@ impl Etat {
     pub fn abandonner(&mut self) -> bool {
         if self.pipette_armee {
             self.armer_pipette(false);
+            return true;
+        }
+        if self.plans.a_ranger.take().is_some() {
+            self.message = "rangement abandonné".into();
             return true;
         }
         if self.trait_en_cours.take().is_some() {
@@ -4555,6 +4663,7 @@ impl Etat {
                 }
             }
             Action::Dupliquer => self.demande = self.demande_dupliquer(),
+            Action::RangerPlan => self.preparer_rangement(),
             Action::ToutDeselectionner => {
                 self.poser_cases(None);
                 self.message = "sélection vidée".into();
