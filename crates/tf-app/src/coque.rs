@@ -406,6 +406,18 @@ impl ApplicationHandler for Coque {
                                 (Outil::Tirer | Outil::Deplacer, MouseButton::Right) => {
                                     g.etat.abandonner();
                                 }
+                                // Extruder attrape ce qui est BÂTI : la face
+                                // survolée, relevée à chaque image sur la
+                                // scène. Le droit fait le geste rapide —
+                                // une couche de plus, Ctrl : de moins.
+                                (Outil::Extruder, MouseButton::Left) => {
+                                    if let Some(ndc) = ndc_de_la_souris(g) {
+                                        g.etat.demande = g.etat.cliquer_extruder(&cam, aspect, ndc);
+                                    }
+                                }
+                                (Outil::Extruder, MouseButton::Right) => {
+                                    g.etat.demande = g.etat.clic_droit_extruder(g.ctrl);
+                                }
                                 (Outil::Poser, MouseButton::Left)
                                 | (Outil::Casser, MouseButton::Right) => {
                                     g.etat.demande = g.etat.poser_un_bloc();
@@ -468,6 +480,13 @@ impl ApplicationHandler for Coque {
                     // pour les défaire. Un tirage qui n'a pas bougé reste en
                     // main : le clic-déplacer-clic de SketchUp.
                     g.etat.demande = g.etat.relacher_tirage();
+                } else if state == ElementState::Released
+                    && button == MouseButton::Left
+                    && g.etat.extrusion.is_some()
+                {
+                    // La même règle que le tirage : une face qui n'a pas
+                    // bougé reste en main.
+                    g.etat.demande = g.etat.relacher_extrusion();
                 } else if state == ElementState::Released && g.etat.lasso.is_some() {
                     // **Le lasso se referme au relâchement**, et son relevé
                     // se fait ICI, dans le fil de l'interface : il ne lit que
@@ -498,6 +517,14 @@ impl ApplicationHandler for Coque {
                         [g.config.width, g.config.height],
                     );
                     g.etat.tirer(&cam, aspect, ndc);
+                }
+                if g.etat.extrusion.is_some() && !pris {
+                    let (cam, aspect) = vue_courante(g);
+                    let ndc = tf_render::ndc_du_pixel(
+                        [p.0 as f32, p.1 as f32],
+                        [g.config.width, g.config.height],
+                    );
+                    g.etat.tirer_extrusion(&cam, aspect, ndc);
                 }
                 // Le lasso suit la souris MÊME au-dessus d'un panneau : un
                 // contour qui déborde de la vue reste un contour, et le
@@ -1153,6 +1180,10 @@ fn dessiner(f: &Arc<Window>, g: &mut Gpu, m: &scene::Monde) -> Result<(), String
     g.etat
         .relever_vise(&camera, aspect, curseur, 256.0, &m.solide());
     g.etat.nommer_vise(|c| m.etat_en(c.x, c.y, c.z));
+    // La face que l'Extruder survole : relue seulement quand la scène ou la
+    // case visée la rendent fausse.
+    g.etat
+        .relever_face(m.version(), |c, d, r| m.face(c, d, r.critere, r.limite));
     // Un trait de pinceau suit la visée de CETTE image : il relie la case
     // d'avant à celle-ci, donc un geste rapide reste un trait continu.
     g.etat.prolonger_trait();

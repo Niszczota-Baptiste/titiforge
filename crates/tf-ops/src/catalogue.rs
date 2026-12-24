@@ -480,6 +480,44 @@ pub const OPS: &[Descripteur] = &[
         cout: PAS_DE_FORME,
     },
     Descripteur {
+        id: "extruder",
+        // Pas une commande de WorldEdit : le nom qu'on tape en venant
+        // d'Axiom, dont c'est l'outil « Extrude ». Le chercher sous ce nom
+        // est tout ce que ce champ promet.
+        we: &["//extrude"],
+        label: "Extruder",
+        resume: "Fait AVANCER la face qui regarde vers la direction — la tranche de la \
+                 sélection de ce côté — de N couches : chaque colonne prolonge l'état de \
+                 SA case, dans l'air seulement, et s'arrête à ce qui est bâti. N négatif \
+                 la fait RECULER d'autant, jusqu'au vide. Avec l'outil « Extruder » (X), \
+                 la face est celle qu'on vise : un mur, un sol, un toit, d'un clic.",
+        params: &[
+            Param {
+                nom: "direction",
+                label: "Direction",
+                saisie: Saisie::Direction,
+                defaut: Some(Defaut::Direction(Direction::PlusY)),
+            },
+            Param {
+                nom: "couches",
+                label: "Couches (négatif : la face recule)",
+                saisie: Saisie::Entier {
+                    min: -(crate::extrusion::COUCHES_MAX as i64),
+                    max: crate::extrusion::COUCHES_MAX as i64,
+                },
+                defaut: Some(Defaut::Entier(1)),
+            },
+        ],
+        // Elle lit des COLONNES le long de son axe : pas d'étage palette pour
+        // décider, même si ses passes d'écriture peuvent y descendre.
+        cout: Cout {
+            forme: true,
+            materialise: false,
+            colonne: true,
+            pack: false,
+        },
+    },
+    Descripteur {
         id: "naturaliser",
         we: &["//naturalize"],
         label: "Naturaliser",
@@ -1058,6 +1096,11 @@ pub enum Composee {
     Essence {
         regle: crate::renommer::RegleDeNom,
     },
+    /// La face qui regarde vers `direction` avance (ou recule) de `couches`.
+    Extruder {
+        direction: Direction,
+        couches: i32,
+    },
 }
 
 impl Travail {
@@ -1082,6 +1125,7 @@ impl Travail {
                 Composee::Creuser { .. } => "creuser",
                 Composee::RemplacerEtat { .. } => "remplacer-etat",
                 Composee::Essence { .. } => "essence",
+                Composee::Extruder { .. } => "extruder",
             },
         }
     }
@@ -1220,6 +1264,16 @@ pub fn construire(
                     raison,
                 },
             )?,
+        }),
+        "extruder" => Travail::Composee(Composee::Extruder {
+            direction: match p.get("direction") {
+                Some(Valeur::Direction(d)) => *d,
+                _ => Direction::PlusY,
+            },
+            couches: p.entier("couches").clamp(
+                -(crate::extrusion::COUCHES_MAX as i64),
+                crate::extrusion::COUCHES_MAX as i64,
+            ) as i32,
         }),
         // Inatteignable tant que `OPS` et ce `match` s'accordent — et c'est
         // très exactement ce qu'un test vérifie, pour chaque descripteur.

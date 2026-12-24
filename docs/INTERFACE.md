@@ -77,8 +77,9 @@ d'appoint (historique, palette, presse-papiers, vues…).
 | Ctrl+F remplir, Suppr, Ctrl+C/V, Entrée | Ctrl+F, Suppr, Ctrl+C, Ctrl+V (qui prend l'outil Coller), Ctrl+D, Ctrl+Z/Y, Échap, Entrée, 1 … 9 | ✅ — une seule table (`gestes::RACCOURCIS`), que les menus, les bulles du rail et *Aide › Raccourcis* lisent aussi |
 | Sélections *Box*, *Lasso* ; le *gizmo* qui déplace ; Ctrl+R, Ctrl+X, Ctrl+J | la boîte à deux coins, le pousser-tirer, le **lasso** (ce qui est plein ET VU dans le contour, sur une profondeur réglable ; en plan, les colonnes depuis la coupe), l'outil **Déplacer** (une face attrapée fait glisser la sélection ET sa forme), **Ctrl+X** (copier puis vider, un seul Ctrl+Z) | ✅ lasso, déplacer, couper — le déplacement glisse le long d'UN axe à la fois, celui de la face attrapée, plutôt qu'un gizmo à trois flèches. Ctrl+R et Ctrl+J restent à faire |
 | Pinceau *Paint* | l'outil **Peindre** de la Conception : repeint ce qui est bâti, jamais l'air ; un trait = UNE opération | ✅ |
-| Pinceaux *Sculpt*, *Smooth*, *Extrude* | l'outil **Sculpter** (K) de la Conception : gauche AJOUTE le bloc en main devant la surface, droit CREUSE, Ctrl + gauche LISSE ; un trait = UNE opération, journalisée sous le nom de son geste | ✅ ajouter, creuser, lisser — le trait se voit par son contour, pas encore par son RÉSULTAT ; *Extrude* reste à faire |
-| Une lettre par outil (B, M, N, L…) | C, B, U, L en Édition ; P, V, O, E, I, M, N, H, T, G en Conception ; R bascule le tracé polyligne / rectangle | ✅ — une lettre prend l'outil ET passe dans son mode. Aucune lettre de vol sans Ctrl (ZQSD et WASD, lues par leur position physique) : une touche prise par un raccourci ne vole plus, et un test l'exige |
+| Pinceaux *Sculpt*, *Smooth* | l'outil **Sculpter** (K) de la Conception : gauche AJOUTE le bloc en main devant la surface, droit CREUSE, Ctrl + gauche LISSE ; un trait = UNE opération, journalisée sous le nom de son geste | ✅ ajouter, creuser, lisser — le trait se voit par son contour, pas encore par son RÉSULTAT |
+| [*Extrude*](https://axiomdocs.moulberry.com/tools/manipulation/extrude.html) | l'outil **Extruder** (X) de la Conception : la FACE sous le curseur — les blocs reliés qui regardent du même côté, même bloc, même état ou tout sauf l'air — s'éclaire ; gauche l'attrape, on la tire à la souris ou on tape le nombre de couches, Entrée ou le relâcher l'écrit ; droit ajoute une couche, Ctrl + droit en retire une. Chaque colonne prolonge SON bloc, état compris, et s'arrête sur ce qui est bâti | ✅ — c'est aussi le pousser-tirer de SketchUp sur une face quelconque, et pas seulement sur celle d'une sélection |
+| Une lettre par outil (B, M, N, L…) | C, B, U, L en Édition ; P, V, X, O, E, I, K, M, N, H, T, G en Conception ; R bascule le tracé polyligne / rectangle | ✅ — une lettre prend l'outil ET passe dans son mode. Aucune lettre de vol sans Ctrl (ZQSD et WASD, lues par leur position physique) : une touche prise par un raccourci ne vole plus, et un test l'exige |
 
 **Ce que les sélections d'Axiom deviennent dans le moteur.** Une sélection
 que la baguette ou le pinceau dessinent n'est pas une boîte : c'est un
@@ -203,6 +204,14 @@ TYPÉS, posés sur des NIVEAUX. Dans l'ordre :
    posée DANS un mur typé, qui le perce et le suit quand son type change),
    les toits (deux pans, croupe, appentis, depuis une emprise), la vue en
    plan coupée au niveau.
+6. ~~**Extruder**~~ ✅ — une face quelconque, poussée ou tirée à la souris
+   ou au clavier, en une entrée de journal.
+7. **Placer** : tourner sur place (Ctrl+R), retourner (Ctrl+M), dupliquer
+   (Ctrl+J), comme les [raccourcis d'Axiom](https://axiomdocs.moulberry.com/editor/windows/keybinds.html).
+8. **Mesurer** ([*Ruler*](https://axiomdocs.moulberry.com/tools/utility/ruler.html)),
+   **poser une forme** au clic ([*Shape*](https://axiomdocs.moulberry.com/tools/drawing/shape.html)),
+   la **bibliothèque de plans** ([*Blueprints*](https://axiomdocs.moulberry.com/editor/windows/blueprints.html))
+   et le **texte en blocs** ([*Text*](https://axiomdocs.moulberry.com/tools/drawing/text.html)).
 
 Les phases du rendu (`docs/ROADMAP.md`, phase 8) continuent à côté : elles ne
 touchent pas à la coque.

@@ -297,6 +297,23 @@ pub fn executer<S: RegionSource, O: RegionStore>(
                 staging, dim, folder, sel, regle, opts, interner, &mut cr,
             )?);
         }
+        Composee::Extruder { direction, couches } => {
+            // La FORME est la face : celle que l'outil a trouvée sous le
+            // curseur, ou la tranche de la sélection qui regarde par là.
+            let (rapport, lues) = crate::extrusion::extruder(
+                staging,
+                dim,
+                folder,
+                sel,
+                &opts.forme,
+                *direction,
+                *couches,
+                opts.compter,
+                interner,
+            )?;
+            cr.rapport = rapport;
+            cr.cases_materialisees = lues * crate::edition::OCTETS_COPIE;
+        }
         Composee::Creuser { epaisseur } => {
             // Le creusage a son PROPRE appétit — la copie, les quatre tampons
             // de diffusion, et l'extrait creusé. Vérifier avec celui de

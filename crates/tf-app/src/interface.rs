@@ -510,6 +510,8 @@ fn barre_d_etat(ui: &mut Ui, e: &mut Etat) {
         if !e.saisie.vide() {
             let quoi = if e.tirage.is_some() {
                 "distance"
+            } else if e.extrusion.is_some() {
+                "couches"
             } else if e.mode_de_trace == gestes::ModeDeTrace::Rectangle {
                 "dimensions"
             } else {
@@ -519,6 +521,9 @@ fn barre_d_etat(ui: &mut Ui, e: &mut Etat) {
         }
         if let Some(t) = &e.tirage {
             pastille(ui, &p, &format!("tirage : {} bloc(s)", t.blocs));
+        }
+        if let Some(x) = &e.extrusion {
+            pastille(ui, &p, &format!("extrusion : {} couche(s)", x.couches));
         }
         if let Some(t) = &e.trait_en_cours {
             pastille(ui, &p, &format!("trait : {} cases", t.trait_.cases().len()));
@@ -738,6 +743,7 @@ pub fn icone_outil(o: Outil) -> &'static str {
     match o {
         Outil::Tirer => icone::ARROW_FAT_LINES_UP,
         Outil::Deplacer => icone::ARROWS_OUT_CARDINAL,
+        Outil::Extruder => icone::STACK_PLUS,
         Outil::Poser => icone::CUBE,
         Outil::Casser => icone::HAMMER,
         Outil::Peindre => icone::PAINT_BRUSH_BROAD,
@@ -1573,6 +1579,87 @@ fn affichage(ui: &mut Ui, e: &mut Etat) {
     }
 }
 
+/// **La fiche de l'outil Extruder** : ce qui fait une face, jusqu'où elle se
+/// lit, et ce que le geste vaut pendant qu'on le fait.
+fn fiche_extrusion(ui: &mut Ui, e: &mut Etat) {
+    let p = pal(ui);
+    match &e.extrusion {
+        Some(x) => {
+            let n = x.couches;
+            ui.label(
+                RichText::new(crate::etat::texte_extrusion(x.face.sortie, n)).color(if n >= 0 {
+                    p.ok
+                } else {
+                    p.attention
+                }),
+            );
+            ui.label(
+                RichText::new(if n >= 0 {
+                    "chaque colonne prolonge l'état de SA case, dans l'air seulement"
+                } else {
+                    "la face recule jusqu'au vide : un mur d'une épaisseur est percé, pas creusé au-delà"
+                })
+                .small()
+                .color(p.texte_3),
+            );
+            if !e.saisie.vide() {
+                ui.label(
+                    RichText::new(format!("tapé : {} couche(s) — Entrée", e.saisie.lisible()))
+                        .color(p.ok),
+                );
+            }
+        }
+        None => match &e.face_survolee {
+            Some(f) => {
+                ui.label(
+                    RichText::new(format!(
+                        "face {} : {} case(s)",
+                        f.sortie.nom(),
+                        f.cases.len()
+                    ))
+                    .color(p.ok),
+                );
+                if f.tronquee {
+                    ui.label(
+                        RichText::new(
+                            "coupée à la limite — elle continue au-delà ; monter la limite \
+                             pour la prendre entière",
+                        )
+                        .small()
+                        .color(p.attention),
+                    );
+                }
+            }
+            None => {
+                ui.label(
+                    RichText::new(
+                        "Viser un mur, un sol, un toit : la FACE se dessine en blanc. Gauche \
+                         l'attrape — glisser, ou taper un nombre puis Entrée ; droit la fait \
+                         avancer d'une couche, Ctrl + droit reculer d'une. Échap abandonne.",
+                    )
+                    .small()
+                    .color(p.texte_3),
+                );
+            }
+        },
+    }
+    let r = &mut e.reglage_extrusion;
+    etiquette(ui, &p, "La face continue si");
+    ui.horizontal_wrapped(|ui| {
+        for c in tf_ops::Critere::TOUS {
+            ui.selectable_value(&mut r.critere, c, c.nom());
+        }
+    });
+    ui.add(
+        egui::DragValue::new(&mut r.limite)
+            .speed(1000.0)
+            .range(1..=tf_ops::baguette::LIMITE_MAX)
+            .prefix("au plus ")
+            .suffix(" cases"),
+    )
+    .on_hover_text("Au-delà, la face est COUPÉE — et le dit.");
+}
+
 /// **La fiche de l'outil de Conception choisi** — ce qu'est la fenêtre
 /// « Tool Options » d'Axiom : les réglages de l'outil, et ce qu'il fait
 /// pendant qu'on le fait.
@@ -1600,6 +1687,10 @@ fn fiche_outil(ui: &mut Ui, e: &mut Etat) {
         }
         Outil::Sculpter => {
             fiche_sculpture(ui, e);
+            return;
+        }
+        Outil::Extruder => {
+            fiche_extrusion(ui, e);
             return;
         }
         Outil::Mur | Outil::Dalle | Outil::Toit => {

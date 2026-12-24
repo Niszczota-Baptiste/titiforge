@@ -414,6 +414,11 @@ pub enum Outil {
     /// entière suit, et ce qu'elle contient avec elle — le déplacement à la
     /// souris d'Axiom, le Déplacer de SketchUp.
     Deplacer,
+    /// **Pousser-tirer ce qui est BÂTI** : la face visée — un mur, un sol, un
+    /// toit, de n'importe quel contour — avance ou recule de N couches, et
+    /// chaque colonne prolonge l'état de SA case. L'*Extrude* d'Axiom, le
+    /// pousser-tirer de SketchUp sur le monde au lieu de la sélection.
+    Extruder,
     /// Poser un bloc devant ce qu'on vise, à l'endroit que l'inférence
     /// désigne.
     Poser,
@@ -444,9 +449,10 @@ pub enum Outil {
 }
 
 impl Outil {
-    pub const TOUS: [Outil; 12] = [
+    pub const TOUS: [Outil; 13] = [
         Outil::Tirer,
         Outil::Deplacer,
+        Outil::Extruder,
         Outil::Poser,
         Outil::Casser,
         Outil::Peindre,
@@ -468,6 +474,7 @@ impl Outil {
         match self {
             Outil::Tirer => "Tirer une face",
             Outil::Deplacer => "Déplacer",
+            Outil::Extruder => "Extruder",
             Outil::Poser => "Poser",
             Outil::Casser => "Casser",
             Outil::Composant => "Composant",
@@ -489,6 +496,10 @@ impl Outil {
             Outil::Tirer => "gauche : tirer une FACE · droit : abandonner",
             Outil::Deplacer => {
                 "gauche : attraper la sélection par une face et la faire glisser · droit : abandonner"
+            }
+            Outil::Extruder => {
+                "gauche : attraper la face visée, glisser ou taper des couches · droit : une \
+                 couche de plus (Ctrl : de moins)"
             }
             Outil::Poser => "gauche : poser · droit : casser",
             Outil::Casser => "gauche : casser · droit : poser",
@@ -792,6 +803,67 @@ pub const fn nom_orientation(t: Option<tf_blocks::Transfo>) -> &'static str {
     }
 }
 
+/// **Les réglages de l'outil Extruder** : ce qui fait partie d'une face, et
+/// jusqu'où elle se lit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReglageExtrusion {
+    /// « Même bloc » par défaut : un mur de pierre encadré de chêne avance
+    /// sans son cadre ; « tout sauf l'air » pousse la façade entière.
+    pub critere: tf_ops::Critere,
+    /// Au-delà, la face se coupe — et le dit.
+    pub limite: u64,
+}
+
+impl Default for ReglageExtrusion {
+    fn default() -> Self {
+        ReglageExtrusion {
+            critere: tf_ops::Critere::MemeBloc,
+            limite: tf_ops::extrusion::LIMITE_DEFAUT,
+        }
+    }
+}
+
+/// **La face que l'outil Extruder pousserait**, lue sur la scène.
+#[derive(Debug, Clone)]
+pub struct FaceVisee {
+    /// Vers où elle regarde : le côté d'où on la vise.
+    pub sortie: Direction,
+    pub cases: Arc<Ensemble>,
+    /// Son contour en arêtes fusionnées ; `None` quand il serait trop
+    /// détaillé pour être dessiné — on montre alors sa boîte.
+    pub contour: Option<Arc<Vec<Arete>>>,
+    /// La limite l'a coupée : elle continue au-delà.
+    pub tronquee: bool,
+    /// La version de la scène qui l'a produite, et le réglage. **Elle se
+    /// garde tant que les deux tiennent et que le curseur reste dessus** :
+    /// relire cent mille cases à chaque image pour retrouver la même face
+    /// coûterait des dizaines de millisecondes — et un monde qui a changé
+    /// la fausserait sans rien dire, d'où la version.
+    pub version: u64,
+    pub reglage: ReglageExtrusion,
+}
+
+/// **Une extrusion en cours** : la face attrapée, et de combien la souris
+/// l'emmène.
+#[derive(Debug, Clone)]
+pub struct ExtrusionEnCours {
+    pub face: FaceVisee,
+    /// Le point du monde où le geste a commencé, sur le plan de la face :
+    /// l'origine de la mesure, comme pour un tirage.
+    pub ancre: [f32; 3],
+    /// Couches gagnées (positif) ou perdues (négatif).
+    pub couches: i32,
+}
+
+/// Ce qu'une extrusion de `n` couches fera, en une phrase.
+pub fn texte_extrusion(sortie: Direction, n: i32) -> String {
+    match n {
+        0 => format!("face {} en main", sortie.nom()),
+        n if n > 0 => format!("avancer de {n} couche(s) vers {}", sortie.nom()),
+        n => format!("reculer de {} couche(s)", -n),
+    }
+}
+
 /// **Un pousser-tirer en cours.**
 ///
 /// Le premier tiers de SketchUp, et c'est un GESTE, pas une structure de
@@ -992,6 +1064,12 @@ pub struct Etat {
     pub contour_cases: Option<Arc<Vec<Arete>>>,
     /// Les réglages de la baguette.
     pub reglage_baguette: tf_ops::Reglage,
+    /// Les réglages de l'outil Extruder.
+    pub reglage_extrusion: ReglageExtrusion,
+    /// La face que l'outil Extruder survole, relue quand la scène change.
+    pub face_survolee: Option<FaceVisee>,
+    /// L'extrusion en main, s'il y en a une.
+    pub extrusion: Option<ExtrusionEnCours>,
     /// Le pinceau — celui de la sélection, celui qui peint et celui qui
     /// sculpte.
     pub pinceau: Pinceau,
@@ -1445,6 +1523,9 @@ impl Etat {
             cases: None,
             contour_cases: None,
             reglage_baguette: tf_ops::Reglage::default(),
+            reglage_extrusion: ReglageExtrusion::default(),
+            face_survolee: None,
+            extrusion: None,
             pinceau: Pinceau::default(),
             lissage: catalogue::descripteur(Sculpture::Lisser.op())
                 .expect("le lissage est au catalogue")
@@ -1485,6 +1566,8 @@ impl Etat {
         self.en_plan = None;
         self.selection = Selection::nouvelle();
         self.tirage = None;
+        self.extrusion = None;
+        self.face_survolee = None;
         self.vise = SousLeCurseur::default();
         self.bloc_vise = None;
         self.demande = None;
@@ -2574,6 +2657,11 @@ impl Etat {
             self.message = "lasso abandonné".into();
             return true;
         }
+        if self.extrusion.take().is_some() {
+            self.saisie = gestes::Saisie::default();
+            self.message = "extrusion abandonnée".into();
+            return true;
+        }
         // Le tirage AVANT le tracé : une distance tapée pendant un tirage
         // est dans la même saisie, et Échap doit lâcher la poignée — pas
         // annoncer « tracé abandonné » en la laissant en main.
@@ -2596,6 +2684,261 @@ impl Etat {
         false
     }
 
+    // ── l'extrusion ─────────────────────────────────────────────────────────
+
+    /// **Vers où regarde la face visée** : de la case touchée vers celle d'où
+    /// vient le rayon. `None` sur le plan de référence — il n'y a là aucune
+    /// face à pousser.
+    pub fn sortie_visee(&self) -> Option<Direction> {
+        if self.vise.sur_le_plan {
+            return None;
+        }
+        let (c, p) = (self.vise.case?, self.vise.pose?);
+        let d = [p.x - c.x, p.y - c.y, p.z - c.z];
+        let mut r = None;
+        for (a, v) in d.into_iter().enumerate() {
+            match v {
+                0 => {}
+                1 | -1 if r.is_none() => r = Some(Direction::depuis(a, v > 0)),
+                _ => return None,
+            }
+        }
+        r
+    }
+
+    /// **Relève la face sous le curseur**, pour l'outil Extruder.
+    ///
+    /// `lire` calcule une face depuis la scène (`Monde::face`) ; `version`
+    /// est celle de la scène. La face se GARDE tant que la scène n'a pas
+    /// changé, que le réglage tient et que le curseur reste dessus — et la
+    /// face en main ne suit pas la souris : c'est elle qu'on pousse.
+    pub fn relever_face(
+        &mut self,
+        version: u64,
+        lire: impl FnOnce(BlockPos, Direction, ReglageExtrusion) -> tf_ops::extrusion::Face,
+    ) {
+        if self.mode != Mode::Conception || self.outil != Outil::Extruder {
+            self.face_survolee = None;
+            return;
+        }
+        if self.extrusion.is_some() {
+            return;
+        }
+        // `sortie_visee` refuse déjà le plan de référence : sur lui, il n'y a
+        // aucune face à pousser.
+        let (Some(case), Some(sortie)) = (self.vise.case, self.sortie_visee()) else {
+            self.face_survolee = None;
+            return;
+        };
+        let reglage = self.reglage_extrusion;
+        if self.face_survolee.as_ref().is_some_and(|f| {
+            f.version == version
+                && f.reglage == reglage
+                && f.sortie == sortie
+                && f.cases.contient(case)
+        }) {
+            return;
+        }
+        let f = lire(case, sortie, reglage);
+        if f.cases.is_empty() {
+            self.face_survolee = None;
+            return;
+        }
+        let contour = f.cases.aretes(ARETES_SELECTION).map(Arc::new);
+        self.face_survolee = Some(FaceVisee {
+            sortie,
+            cases: Arc::new(f.cases),
+            contour,
+            tronquee: f.tronquee,
+            version,
+            reglage,
+        });
+    }
+
+    /// **Le clic gauche de l'outil Extruder** : lâche l'extrusion en main
+    /// s'il y en a une, sinon attrape la face survolée.
+    pub fn cliquer_extruder(
+        &mut self,
+        camera: &tf_render::Camera,
+        aspect: f32,
+        curseur: [f32; 2],
+    ) -> Option<Commande> {
+        if self.extrusion.is_some() {
+            if !self.saisie.vide() {
+                return self.finir_extrusion_tapee();
+            }
+            return self.lacher_extrusion();
+        }
+        self.attraper_la_face(camera, aspect, curseur);
+        None
+    }
+
+    /// **Attrape la face survolée.** L'ancre est le point où le rayon du
+    /// curseur coupe le PLAN de la face — le même rayon que celui du
+    /// glissement, sinon la face sauterait au premier mouvement (le piège
+    /// déjà payé par le tirage).
+    pub fn attraper_la_face(
+        &mut self,
+        camera: &tf_render::Camera,
+        aspect: f32,
+        curseur: [f32; 2],
+    ) -> bool {
+        let Some(f) = self.face_survolee.clone() else {
+            self.message = "aucune face sous le curseur — viser un mur, un sol, un toit".into();
+            return false;
+        };
+        let Some(b) = f.cases.bornes() else {
+            return false;
+        };
+        let (o, d) = camera.rayon(curseur, aspect);
+        let a = f.sortie.axe();
+        let lo = [b.min.x, b.min.y, b.min.z];
+        let hi = [b.max.x, b.max.y, b.max.z];
+        // Toutes les cases d'une face partagent leur coordonnée sur l'axe :
+        // son plan est le côté de la case qui regarde vers la sortie.
+        let plan = lo[a] as f32 + if f.sortie.positif() { 1.0 } else { 0.0 };
+        let centre = [
+            (lo[0] + hi[0] + 1) as f32 / 2.0,
+            (lo[1] + hi[1] + 1) as f32 / 2.0,
+            (lo[2] + hi[2] + 1) as f32 / 2.0,
+        ];
+        let t = (plan - o[a]) / d[a];
+        let ancre = if t.is_finite() && t > 0.0 {
+            [o[0] + d[0] * t, o[1] + d[1] * t, o[2] + d[2] * t]
+        } else {
+            let mut c = centre;
+            c[a] = plan;
+            c
+        };
+        self.message = format!(
+            "face {} attrapée — {} case(s){} · glisser, ou taper un nombre de couches puis Entrée",
+            f.sortie.nom(),
+            f.cases.len(),
+            if f.tronquee {
+                " (coupée à la limite)"
+            } else {
+                ""
+            }
+        );
+        self.extrusion = Some(ExtrusionEnCours {
+            face: f,
+            ancre,
+            couches: 0,
+        });
+        true
+    }
+
+    /// Met l'extrusion à jour depuis la souris, en NDC. Rend faux quand le
+    /// rayon est trop parallèle à l'axe : on ne bouge pas plutôt que de
+    /// bouger n'importe comment, et la dernière valeur VALIDE reste.
+    pub fn tirer_extrusion(
+        &mut self,
+        camera: &tf_render::Camera,
+        aspect: f32,
+        ndc: [f32; 2],
+    ) -> bool {
+        let Some(x) = &self.extrusion else {
+            return false;
+        };
+        let (o, d) = camera.rayon(ndc, aspect);
+        let Some(n) = glissement(x.ancre, x.face.sortie, o, d) else {
+            return false;
+        };
+        let m = tf_ops::extrusion::COUCHES_MAX;
+        let n = n.clamp(-m, m);
+        let sortie = x.face.sortie;
+        if let Some(x) = &mut self.extrusion {
+            x.couches = n;
+        }
+        self.message = texte_extrusion(sortie, n);
+        true
+    }
+
+    /// **Le bouton relâché pendant une extrusion** — la règle du tirage : une
+    /// face qui n'a pas bougé RESTE en main (le clic-déplacer-clic de
+    /// SketchUp), des chiffres tapés décident à la place de la souris.
+    pub fn relacher_extrusion(&mut self) -> Option<Commande> {
+        let x = self.extrusion.as_ref()?;
+        if x.couches == 0 && self.saisie.vide() {
+            self.message = format!(
+                "face {} en main — déplacer puis cliquer, ou taper un nombre de couches puis Entrée",
+                x.face.sortie.nom()
+            );
+            return None;
+        }
+        if !self.saisie.vide() {
+            return None;
+        }
+        self.lacher_extrusion()
+    }
+
+    /// **Le nombre de couches TAPÉ** : exactement tant, du côté où l'on
+    /// emmène la face — reculée si on la recule.
+    pub fn finir_extrusion_tapee(&mut self) -> Option<Commande> {
+        let x = self.extrusion.as_ref()?;
+        let Some(n) = self.saisie.valeur() else {
+            self.message = "des couches se comptent à partir de 1".into();
+            self.saisie = gestes::Saisie::default();
+            return None;
+        };
+        self.saisie = gestes::Saisie::default();
+        let n = i32::try_from(n)
+            .unwrap_or(i32::MAX)
+            .min(tf_ops::extrusion::COUCHES_MAX);
+        let couches = if x.couches < 0 { -n } else { n };
+        if let Some(x) = &mut self.extrusion {
+            x.couches = couches;
+        }
+        self.lacher_extrusion()
+    }
+
+    /// Lâche l'extrusion, et rend l'opération à envoyer.
+    pub fn lacher_extrusion(&mut self) -> Option<Commande> {
+        let x = self.extrusion.take()?;
+        self.saisie = gestes::Saisie::default();
+        if x.couches == 0 {
+            self.message = "rien à extruder : la face n'a pas bougé".into();
+            return None;
+        }
+        self.demande_extrusion(&x.face, x.couches)
+    }
+
+    /// **Le clic droit de l'outil Extruder** : abandonne l'extrusion en
+    /// main ; sinon fait avancer la face survolée d'UNE couche — Ctrl : la
+    /// fait reculer d'une. Le geste rapide d'Axiom, pour les retouches.
+    pub fn clic_droit_extruder(&mut self, ctrl: bool) -> Option<Commande> {
+        if self.extrusion.is_some() {
+            self.abandonner();
+            return None;
+        }
+        let Some(f) = self.face_survolee.clone() else {
+            self.message = "aucune face sous le curseur — viser un mur, un sol, un toit".into();
+            return None;
+        };
+        self.demande_extrusion(&f, if ctrl { -1 } else { 1 })
+    }
+
+    /// **La commande qui fait avancer (ou reculer) une face** : l'opération
+    /// « extruder » du catalogue, la face pour FORME — c'est elle, et pas sa
+    /// boîte, qui avance.
+    pub fn demande_extrusion(&mut self, face: &FaceVisee, couches: i32) -> Option<Commande> {
+        let sel = face.cases.bornes()?;
+        let mut params = Params::new();
+        params.poser("direction", Valeur::Direction(face.sortie));
+        params.poser("couches", Valeur::Entier(couches as i64));
+        // Le monde va changer sous elle : la relire au retour.
+        self.face_survolee = None;
+        self.message = texte_extrusion(face.sortie, couches);
+        Some(Commande::Appliquer {
+            op: "extruder",
+            params,
+            sel,
+            forme: Forme::Cases(face.cases.clone()),
+            compter: self.compter,
+            seed: self.seed,
+        })
+    }
+
     /// **Change de mode.** Un tirage en cours se lâche — la poignée suivrait
     /// sinon la souris en Édition, où les clics posent des coins. Un tracé,
     /// lui, attend : il n'écrit rien tant qu'il n'est pas fini, et on le
@@ -2604,6 +2947,9 @@ impl Etat {
         if self.mode != m {
             if let Some(t) = self.tirage.take() {
                 self.selection = t.depart;
+                self.saisie = gestes::Saisie::default();
+            }
+            if self.extrusion.take().is_some() {
                 self.saisie = gestes::Saisie::default();
             }
         }
@@ -3056,6 +3402,8 @@ impl Etat {
             if let Some(t) = self.tirage.take() {
                 self.selection = t.depart;
             }
+            self.extrusion = None;
+            self.face_survolee = None;
         }
         self.outil = o;
         if o.trace() {
@@ -3801,7 +4149,7 @@ impl Etat {
         let trace = self.mode == Mode::Conception
             && self.outil.trace()
             && !self.polyligne.points.is_empty();
-        if (trace || self.tirage.is_some()) && !ctrl {
+        if (trace || self.tirage.is_some() || self.extrusion.is_some()) && !ctrl {
             match t {
                 Touche::Chiffre(c) => {
                     if !self.saisie.chiffre(c) {
@@ -3863,6 +4211,8 @@ impl Etat {
             Action::Finir => {
                 self.demande = if self.tirage.is_some() {
                     self.finir_tirage_tape()
+                } else if self.extrusion.is_some() {
+                    self.finir_extrusion_tapee()
                 } else if self.saisie.vide() {
                     self.finir_trace(false)
                 } else {

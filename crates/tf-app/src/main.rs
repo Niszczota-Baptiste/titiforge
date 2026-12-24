@@ -600,6 +600,7 @@ fn capturer(
     let ndc = curseur.map_or([0.0, 0.0], |p| tf_render::ndc_du_pixel(p, [larg, haut]));
     etat.relever_vise(&camera, aspect, Some(ndc), 256.0, &m.solide());
     etat.nommer_vise(|c| m.etat_en(c.x, c.y, c.z));
+    etat.relever_face(m.version(), |c, d, r| m.face(c, d, r.critere, r.limite));
 
     // **Le même calque que la fenêtre**, par la même fonction : une liste
     // recopiée ici finissait par dessiner autre chose que ce que l'on voit.

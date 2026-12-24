@@ -24,6 +24,7 @@ pub mod edition;
 pub mod elements;
 pub mod ensemble;
 pub mod executer;
+pub mod extrusion;
 pub mod forme;
 pub mod hash;
 pub mod masque;

@@ -59,6 +59,11 @@ pub struct Grille {
     /// appelants du mailleur — bancs, tests — n'en a rien à faire. Les rendre
     /// obligatoires ferait payer un décodage à tout le monde.
     biomes: HashMap<Adresse, Vec<StateId>>,
+    /// **Combien de fois les blocs ont changé** : chaque section posée ou
+    /// retirée l'avance d'un. Ce qui se calcule sur la grille et se GARDE
+    /// d'une image à l'autre — la face qu'un outil survole — se compare à lui
+    /// pour savoir s'il est encore vrai, sans relire une case.
+    version: u64,
 }
 
 impl Grille {
@@ -67,7 +72,14 @@ impl Grille {
     }
 
     pub fn poser(&mut self, chunk_x: i32, chunk_z: i32, s: Section) {
+        self.version = self.version.wrapping_add(1);
         self.sections.insert((chunk_x, chunk_z, s.y), Arc::new(s));
+    }
+
+    /// La version des blocs : elle change à chaque section posée ou retirée,
+    /// et à rien d'autre.
+    pub fn version(&self) -> u64 {
+        self.version
     }
 
     /// **Ce qu'un maillage de ces adresses doit emporter** : leurs sections,
@@ -133,7 +145,11 @@ impl Grille {
     /// donc rien ne l'efface, donc les blocs supprimés restent à l'écran.
     pub fn retirer(&mut self, a: Adresse) -> bool {
         self.biomes.remove(&a);
-        self.sections.remove(&a).is_some()
+        let la = self.sections.remove(&a).is_some();
+        if la {
+            self.version = self.version.wrapping_add(1);
+        }
+        la
     }
 
     pub fn section(&self, a: Adresse) -> Option<&Section> {

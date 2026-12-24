@@ -209,7 +209,7 @@ contre 11 718 ms pour le moteur JS. Voir `docs/RESULTATS.md`.
 ## Commandes
 
 ```bash
-cargo test            # tous les crates (1577 tests aujourd’hui)
+cargo test            # tous les crates (1608 tests aujourd’hui)
 cargo clippy --all-targets
 cargo fmt
 
@@ -435,6 +435,12 @@ crates/
                de « peindre », les trois airs compris) et « lisser » dans
                une FORME — la carte se lit sur toute la sélection élargie,
                la forme ne borne que l'ÉCRITURE
+               EXTRUSION ✅ (`extrusion.rs`, `//extrude`) : une FACE — les
+               cases reliées qui regardent du même côté, exposées —, et
+               des COLONNES qui prolongent chacune son bloc (état compris)
+               jusqu'à ce qui est bâti, ou reculent jusqu'au vide ; une
+               lecture bornée aux colonnes, une passe par état, tout ou
+               rien
   tf-formats/  .schem (Sponge v1–v3) ✅ · .litematic (v4–v7) ✅ · .nbt de
                structure ✅ — entre un fichier et le presse-papiers ; le
                .schematic d'avant 1.13 est refusé et NOMMÉ
@@ -557,6 +563,11 @@ crates/
                  surface (seul geste qui naît sur le plan), droit CREUSE,
                  Ctrl + gauche LISSE ; un trait = UNE opération, journalisée
                  sous le nom de son geste
+               · EXTRUDER ✅ (X) : la face sous le curseur s'éclaire, lue
+                 sur la SCÈNE et relue seulement quand elle peut avoir
+                 changé (`Monde::version`) ; gauche l'attrape, la souris ou
+                 un nombre tapé la pousse ou la tire, droit ± une couche ;
+                 son contour d'arrivée en ambre (avancer) ou rouge (reculer)
                · ÉCHAP N'EST JAMAIS « QUITTER » ✅ : il abandonne le geste en
                  cours ; sur rien, il DIT où l'on ferme (Fichier › Quitter,
                  Alt+F4). Aucune touche ne ferme la fenêtre
@@ -2877,3 +2888,18 @@ propres à ce dépôt.
   l'état », la même saisie gardée. Trouvé en relisant une ligne de
   `docs/ETAT.md` devenue fausse, pas par un test : une page d'état se relit
   comme du code.
+- **Une panne qui frappe aussi le SECOURS ne teste pas le secours.** Pour
+  faire échouer la seconde passe de l'extrusion, j'avais épuisé le BUDGET
+  d'écriture de la source de test : la passe tombait bien, mais l'annulation
+  de la première passe — qui écrit, elle aussi — tombait avec elle. Le test
+  voyait la première passe restée en place et accusait `echouer` d'un défaut
+  qu'il n'avait pas. La panne vise maintenant une RÉGION que la première
+  passe n'a pas touchée : la seconde tombe, le secours passe, et c'est lui
+  qu'on regarde. Une injection de faute se choisit pour ce qu'elle ÉPARGNE
+  autant que pour ce qu'elle casse.
+- **Un second filtre à l'écriture qui redit la lecture ne coûte que du
+  code.** L'extrusion masquait ses écritures (« l'air seulement ») alors que
+  ses colonnes venaient de lire de l'air dans la même copie, un instant plus
+  tôt. La mutation « masque TOUT » survivait — à raison : rien ne pouvait
+  avoir changé entre les deux. Le masque est parti, et le commentaire dit
+  pourquoi, pour que personne ne le remette « par prudence ».

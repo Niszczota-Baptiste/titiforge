@@ -315,6 +315,95 @@ impl Monde {
         b
     }
 
+    /// **La version des blocs de la scène** : elle change à chaque section
+    /// posée ou retirée — une édition, une cellule qui arrive ou qui part.
+    pub fn version(&self) -> u64 {
+        self.grille.version()
+    }
+
+    /// **Lire des cases à la suite**, avec la mémoire d'UNE section de
+    /// [`Monde::plein`] : une face se lit case voisine par case voisine.
+    fn lecteur(&self) -> impl Fn([i32; 3]) -> StateId + '_ {
+        type Memo<'a> = Option<(tf_mesh::chantier::Adresse, Option<&'a tf_anvil::Section>)>;
+        let memo: std::cell::Cell<Memo<'_>> = std::cell::Cell::new(None);
+        move |c| {
+            if !(-2048..2048).contains(&c[1]) {
+                return tf_mesh::chantier::ABSENT;
+            }
+            let a = (
+                c[0].div_euclid(16),
+                c[2].div_euclid(16),
+                c[1].div_euclid(16) as i8,
+            );
+            let section = match memo.get() {
+                Some((m, s)) if m == a => s,
+                _ => {
+                    let s = self.grille.section(a);
+                    memo.set(Some((a, s)));
+                    s
+                }
+            };
+            section
+                .and_then(|s| {
+                    s.get(
+                        c[0].rem_euclid(16) as usize,
+                        c[1].rem_euclid(16) as usize,
+                        c[2].rem_euclid(16) as usize,
+                    )
+                })
+                .unwrap_or(tf_mesh::chantier::ABSENT)
+        }
+    }
+
+    /// **La face sous un clic de l'outil Extruder**, lue sur la scène : les
+    /// cases du plan de `depart` que le critère prend, et qu'aucun bloc
+    /// PLEIN ne cache du côté `sortie` — une fleur ou une torche au pied du
+    /// mur ne coupe pas la face en deux.
+    ///
+    /// Le critère se juge une fois par ÉTAT, pas par case : une face de cent
+    /// mille cases n'en porte que quelques-uns.
+    pub fn face(
+        &self,
+        depart: BlockPos,
+        sortie: tf_world::selection::Direction,
+        critere: tf_ops::Critere,
+        limite: u64,
+    ) -> tf_ops::extrusion::Face {
+        use tf_mesh::forme::Formes;
+        let bloc = self.lecteur();
+        let plein = self.plein(false);
+        let t = &*self.table;
+        // Une face qui part de l'air est vide d'elle-même : `juger` refuse
+        // l'air avant tout critère, donc la case de départ aussi.
+        let id0 = bloc([depart.x, depart.y, depart.z]);
+        let nom_de = |id: StateId| {
+            self.interner
+                .resolve(id)
+                .map(|k| k.split('|').next().unwrap_or(k))
+        };
+        let nom0 = nom_de(id0);
+        let juges: std::cell::RefCell<std::collections::HashMap<StateId, bool>> =
+            Default::default();
+        let juger = |id: StateId| -> bool {
+            if let Some(&v) = juges.borrow().get(&id) {
+                return v;
+            }
+            let v = !Formes::est_air(t, id)
+                && match critere {
+                    tf_ops::Critere::MemeEtat => id == id0,
+                    tf_ops::Critere::MemeBloc => {
+                        id == id0 || (nom0.is_some() && nom_de(id) == nom0)
+                    }
+                    tf_ops::Critere::ToutSaufAir => true,
+                };
+            juges.borrow_mut().insert(id, v);
+            v
+        };
+        let accepte = |c: BlockPos| juger(bloc([c.x, c.y, c.z]));
+        let expose = |c: BlockPos| !plein([c.x, c.y, c.z]);
+        tf_ops::extrusion::face(depart, sortie, &accepte, &expose, limite)
+    }
+
     /// **Ce que le LASSO peut prendre** : ce qui n'est pas de l'air et
     /// OCCUPE sa case — un cube, de verre compris, ou un modèle qui a un
     /// volume, comme un escalier. Une fleur, une herbe, une torche n'en sont
@@ -2414,6 +2503,9 @@ pub fn geste_en_cours(e: &crate::etat::Etat) -> Lignes {
         return l;
     }
 
+    if e.mode == Mode::Conception && e.outil == crate::etat::Outil::Extruder {
+        extrusion_en_cours(e, &mut l);
+    }
     if e.mode == Mode::Conception && e.outil.trace() {
         trace_en_cours(e, &mut l);
     }
@@ -2432,6 +2524,78 @@ pub fn geste_en_cours(e: &crate::etat::Etat) -> Lignes {
         l.contour(min, max, tf_render::rgba(255, 255, 255, 70));
     }
     l
+}
+
+/// **La face que l'outil Extruder pousserait**, d'un trait blanc — ce que le
+/// curseur désigne —, et pendant le geste, la face à l'ARRIVÉE : ambre si
+/// elle avance (de la matière sera posée), rouge si elle recule, reliée à
+/// son départ par les arêtes de sa boîte. Trop détaillée pour être
+/// dessinée, elle se montre par sa boîte.
+fn extrusion_en_cours(e: &crate::etat::Etat, l: &mut Lignes) {
+    let (face, couches) = match &e.extrusion {
+        Some(x) => (&x.face, x.couches),
+        None => match &e.face_survolee {
+            Some(f) => (f, 0),
+            None => return,
+        },
+    };
+    let pas = face.sortie.pas();
+    let d = [pas[0] * couches, pas[1] * couches, pas[2] * couches];
+    let depart = tf_render::rgba(255, 255, 255, if couches == 0 { 200 } else { 90 });
+    let dessiner = |l: &mut Lignes, decalage: [i32; 3], couleur: u32| match &face.contour {
+        Some(a) => l
+            .sommets
+            .extend(aretes_decalees(a, decalage, couleur).sommets),
+        None => {
+            if let Some(b) = face.cases.bornes() {
+                let (min, max) = b.coins();
+                let f = |p: [f32; 3]| {
+                    [
+                        p[0] + decalage[0] as f32,
+                        p[1] + decalage[1] as f32,
+                        p[2] + decalage[2] as f32,
+                    ]
+                };
+                l.contour(f(min), f(max), couleur);
+            }
+        }
+    };
+    dessiner(l, [0; 3], depart);
+    if couches == 0 {
+        return;
+    }
+    let couleur = if couches > 0 {
+        tf_render::rgba(255, 196, 64, 255)
+    } else {
+        tf_render::rgba(255, 120, 120, 255)
+    };
+    dessiner(l, d, couleur);
+    // Les quatre coins de la boîte de la face, reliés à leur arrivée : on
+    // voit le volume que le geste balaie.
+    if let Some(b) = face.cases.bornes() {
+        let (min, max) = b.coins();
+        let a = face.sortie.axe();
+        // La face est plate sur son axe : son plan est le côté de sortie.
+        let plan = if face.sortie.positif() {
+            max[a]
+        } else {
+            min[a]
+        };
+        let (u, v) = ((a + 1) % 3, (a + 2) % 3);
+        for (pu, pv) in [
+            (min[u], min[v]),
+            (max[u], min[v]),
+            (min[u], max[v]),
+            (max[u], max[v]),
+        ] {
+            let mut p = [0.0; 3];
+            p[a] = plan;
+            p[u] = pu;
+            p[v] = pv;
+            let q = [p[0] + d[0] as f32, p[1] + d[1] as f32, p[2] + d[2] as f32];
+            l.segment(p, q, couleur);
+        }
+    }
 }
 
 /// **L'ouverture que le clic percerait** : la boîte qu'elle videra, en ambre
