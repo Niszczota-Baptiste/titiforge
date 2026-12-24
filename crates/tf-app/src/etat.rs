@@ -439,6 +439,10 @@ pub enum Outil {
     /// pyramide, un cube ou un tore, posé d'un clic SUR la face visée — ou
     /// creusé dans la matière.
     Forme,
+    /// Le *Text* d'Axiom : des lettres en blocs, posées sur la face visée —
+    /// debout sur un mur, à l'endroit sur un sol — ou gravées dans la
+    /// matière.
+    Texte,
     /// Le mur de Revit : une polyligne cliquée sur le niveau, une hauteur, une
     /// épaisseur.
     Mur,
@@ -456,7 +460,7 @@ pub enum Outil {
 }
 
 impl Outil {
-    pub const TOUS: [Outil; 15] = [
+    pub const TOUS: [Outil; 16] = [
         Outil::Tirer,
         Outil::Deplacer,
         Outil::Extruder,
@@ -465,6 +469,7 @@ impl Outil {
         Outil::Peindre,
         Outil::Sculpter,
         Outil::Forme,
+        Outil::Texte,
         Outil::Mur,
         Outil::Dalle,
         Outil::Ouverture,
@@ -491,6 +496,7 @@ impl Outil {
             Outil::Peindre => "Peindre",
             Outil::Sculpter => "Sculpter",
             Outil::Forme => "Forme",
+            Outil::Texte => "Texte",
             Outil::Mur => "Mur",
             Outil::Dalle => "Dalle",
             Outil::Ouverture => "Porte ou fenêtre",
@@ -528,6 +534,10 @@ impl Outil {
             }
             Outil::Forme => {
                 "gauche : poser la forme du bloc en main sur la face visée · droit : la creuser \
+                 dans la matière"
+            }
+            Outil::Texte => {
+                "gauche : écrire le texte du bloc en main sur la face visée · droit : le graver \
                  dans la matière"
             }
             Outil::Mur => {
@@ -1120,6 +1130,11 @@ pub struct Etat {
     pub repere_metre: Option<[f32; 2]>,
     /// Les réglages de l'outil Forme : genre, taille, creux, pivot.
     pub reglage_forme: gestes::ReglageForme,
+    /// Les réglages de l'outil Texte : le texte, sa police, sa hauteur.
+    pub reglage_texte: crate::texte::ReglageTexte,
+    /// Le raster de ce texte, refait seulement quand ce qui DESSINE change.
+    /// Une cellule : l'aperçu le lit depuis un `&Etat`, à chaque image.
+    memo_texte: std::cell::RefCell<crate::texte::Memo>,
     /// Le pinceau — celui de la sélection, celui qui peint et celui qui
     /// sculpte.
     pub pinceau: Pinceau,
@@ -1583,6 +1598,8 @@ impl Etat {
             metre: None,
             repere_metre: None,
             reglage_forme: gestes::ReglageForme::default(),
+            reglage_texte: crate::texte::ReglageTexte::default(),
+            memo_texte: Default::default(),
             pinceau: Pinceau::default(),
             lissage: catalogue::descripteur(Sculpture::Lisser.op())
                 .expect("le lissage est au catalogue")
@@ -3789,6 +3806,86 @@ impl Etat {
         if r.liees {
             r.taille = gestes::taille_liee(g, r.taille[0]);
         }
+    }
+
+    // ── le texte en blocs ───────────────────────────────────────────────────
+
+    /// **Le texte réglé, rastérisé** — ses cases et les arêtes de leur bord,
+    /// ou ce qui l'empêche (« Space Mono n'a pas « 한 » »). Refait seulement
+    /// quand le texte, la police, la hauteur, l'alignement ou le contour
+    /// changent : l'aperçu le relit à chaque image.
+    pub fn raster_texte(&self) -> Result<Arc<crate::texte::TexteRasterise>, String> {
+        self.memo_texte.borrow_mut().obtenir(&self.reglage_texte)
+    }
+
+    /// Combien de fois le raster du texte a été refait — ce qui doit rester
+    /// rare se compte.
+    pub fn rasterisations_du_texte(&self) -> u64 {
+        self.memo_texte.borrow().rasterisations
+    }
+
+    /// **Où le texte s'écrirait sous le curseur** — pour poser, ou pour
+    /// graver (`graver`). Le haut des lettres d'un sol ou d'un plafond se
+    /// lit dans l'IMAGE : celle de la caméra que la fenêtre dessine, plan
+    /// compris (`Etat::camera`). `None` si rien n'est visé.
+    pub fn placement_de_texte(&self, graver: bool) -> Option<crate::texte::PlacementTexte> {
+        let (avant, _, haut) = self.camera(&tf_render::Camera::default()).base();
+        crate::texte::placer_texte(
+            self.vise.case?,
+            self.vise.pose?,
+            avant,
+            haut,
+            graver,
+            self.reglage_texte.profondeur,
+        )
+    }
+
+    /// **Écrit le texte réglé du bloc en main — ou le grave** (`graver`).
+    ///
+    /// Comme la forme : l'opération reçoit les CASES des lettres
+    /// (`Forme::Cases`) et leurs bornes exactes, jugées dans le fil. Écrire
+    /// remplit — ou n'écrit que dans l'air si « garder ce qui est bâti » ;
+    /// graver peint de l'air ce qui est bâti. Le journal dit le geste et le
+    /// texte : « Écrire « Minefield » ».
+    pub fn poser_texte(&mut self, graver: bool) -> Option<Commande> {
+        if graver && self.vise.sur_le_plan {
+            self.message = "rien à graver : c'est le plan de référence".into();
+            return None;
+        }
+        let t = match self.raster_texte() {
+            Ok(t) => t,
+            Err(m) => {
+                self.message = format!("texte : {m}");
+                return None;
+            }
+        };
+        let Some(placement) = self.placement_de_texte(graver) else {
+            self.message = "rien sous le curseur : viser une face pour y écrire".into();
+            return None;
+        };
+        let r = &self.reglage_texte;
+        let (op, bloc) = if graver {
+            ("peindre", "minecraft:air".to_string())
+        } else if r.garder {
+            ("ajouter", self.bloc_tirage.clone())
+        } else {
+            ("poser", self.bloc_tirage.clone())
+        };
+        let mut params = Params::new();
+        params.poser("bloc", Valeur::Texte(bloc));
+        let verbe = if graver { "Graver" } else { "Écrire" };
+        Some(Commande::Geste {
+            libelle: format!("{verbe} « {} »", r.extrait()),
+            op,
+            params,
+            trace: crate::moteur::Trace::Texte {
+                raster: t.raster.clone(),
+                placement,
+                monde: self.hauteur_du_monde(),
+            },
+            compter: self.compter,
+            seed: self.seed,
+        })
     }
 
     // ── le mètre ────────────────────────────────────────────────────────────

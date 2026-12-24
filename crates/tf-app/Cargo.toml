@@ -28,6 +28,10 @@ egui-phosphor = "0.7"
 egui-wgpu = "0.29"
 wgpu = { version = "22", default-features = false, features = ["wgsl", "dx12", "metal", "wgc"] }
 pollster = "0.3"
+# Les CONTOURS des lettres de l'outil Texte, rastérisés en cases. Déjà là par
+# egui (epaint s'en sert pour ses propres glyphes) : la même version, rien de
+# neuf à compiler.
+ab_glyph = "0.2"
 
 # La fenêtre est OPTIONNELLE, et c'est le point : la coque doit savoir se
 # dessiner dans une TEXTURE. Un morceau d'interface qui n'existe que derrière

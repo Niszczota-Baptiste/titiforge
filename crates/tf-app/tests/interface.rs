@@ -821,6 +821,65 @@ fn la_bibliotheque_se_dessine_et_dit_ce_qu_elle_montre() {
     }
 }
 
+/// **La fiche du Texte dit ce qu'elle va poser AVANT le clic** — la taille
+/// du texte en blocs et le nombre de blocs — ou ce qui l'empêche, dans les
+/// mots de la police. Et taper dans son champ ne prend aucun outil : la
+/// lettre « f » est un raccourci ailleurs.
+#[test]
+fn la_fiche_du_texte_dit_ce_qu_elle_va_poser() {
+    use tf_app::etat::Outil;
+    use tf_app::texte::Police;
+    let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
+    e.mode = tf_render::controles::Mode::Conception;
+    e.choisir_outil(Outil::Texte);
+    e.reglage_texte.texte = "H".into();
+    e.reglage_texte.hauteur = 12;
+    e.reglage_texte.profondeur = 2;
+    let r = e.raster_texte().unwrap().raster.clone();
+    let t = texte_affiche(&mut e);
+    let attendu = format!(
+        "{} × 12 blocs · {} bloc(s) posé(s)",
+        r.largeur,
+        2 * r.compte()
+    );
+    assert!(t.contains(&attendu), "« {attendu} » absent :\n{t}");
+    for a in [
+        "Pretendard",
+        "Space Mono",
+        "hauteur",
+        "épaisseur",
+        "lettres creuses",
+    ] {
+        assert!(t.contains(a), "« {a} » absent :\n{t}");
+    }
+    assert!(t.contains("viser une face"), "rien n'est visé :\n{t}");
+    e.reglage_texte.police = Police::SpaceMono;
+    e.reglage_texte.texte = "한옥".into();
+    let t = texte_affiche(&mut e);
+    assert!(t.contains("Space Mono n'a pas « 한옥 »"), "{t}");
+    assert!(e.demande.is_none(), "dessiner n'envoie rien");
+
+    // Taper « fy » dans le champ : du texte, pas des outils.
+    let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
+    e.mode = tf_render::controles::Mode::Conception;
+    e.choisir_outil(Outil::Texte);
+    e.reglage_texte.texte.clear();
+    let ctx = egui::Context::default();
+    ctx.memory_mut(|m| m.request_focus(egui::Id::new(tf_app::interface::ID_TEXTE_DE_L_OUTIL)));
+    for _ in 0..2 {
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            tf_app::interface::dessiner(ctx, &mut e)
+        });
+    }
+    let entree = egui::RawInput {
+        events: vec![egui::Event::Text("fy".into())],
+        ..Default::default()
+    };
+    let _ = ctx.run(entree, |ctx| tf_app::interface::dessiner(ctx, &mut e));
+    assert_eq!(e.reglage_texte.texte, "fy");
+    assert_eq!(e.outil, Outil::Texte);
+}
+
 /// **Ctrl+P amène la bibliothèque sous les yeux.** Sous l'historique et la
 /// fiche d'une opération, elle est sous le pli de l'écran, et un champ qui
 /// prend la main sans se montrer reçoit un nom tapé à l'aveugle. Le TÉMOIN —

@@ -625,6 +625,16 @@ fn decimale_ecrit_a_la_francaise() {
     assert_eq!(decimale(1234.56), "1234,6");
 }
 
+/// **Le texte se prend à la lettre Y** — la seule lettre encore libre qui
+/// ne soit pas une lettre de vol.
+#[test]
+fn le_texte_se_prend_a_la_lettre_y() {
+    assert_eq!(
+        tf_app::gestes::action(Touche::Lettre('y'), false),
+        Some(Action::Outil(Outil::Texte))
+    );
+}
+
 /// **Le mètre se prend à la lettre J**, comme les autres outils de
 /// Conception — et la table le dit à l'aide comme aux menus.
 #[test]

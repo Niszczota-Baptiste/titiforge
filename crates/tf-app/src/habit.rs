@@ -291,21 +291,29 @@ pub fn composer(dessus: Color32, dessous: Color32) -> Color32 {
     Color32::from_rgb(m(r, dessous.r()), m(g, dessous.g()), m(b, dessous.b()))
 }
 
+/// Pretendard, telle qu'embarquée — l'interface la dessine, l'outil Texte
+/// en rastérise les contours. Lue, jamais modifiée (`polices/LISEZMOI.md`).
+pub const PRETENDARD_REGULIER: &[u8] = include_bytes!("../polices/Pretendard-Regular.otf");
+/// Pretendard demi-grasse : les titres, et les lettres épaisses de l'outil
+/// Texte.
+pub const PRETENDARD_DEMI_GRAS: &[u8] = include_bytes!("../polices/Pretendard-SemiBold.otf");
+/// Space Mono : les nombres alignés de l'interface, et la chasse fixe de
+/// l'outil Texte.
+pub const SPACE_MONO: &[u8] = include_bytes!("../polices/SpaceMono-Regular.ttf");
+
 /// **Les polices** : les nôtres d'abord, celles d'egui en repli.
 pub fn polices() -> FontDefinitions {
     let mut f = FontDefinitions::default();
     f.font_data.insert(
         "pretendard".into(),
-        FontData::from_static(include_bytes!("../polices/Pretendard-Regular.otf")),
+        FontData::from_static(PRETENDARD_REGULIER),
     );
     f.font_data.insert(
         "pretendard-demi".into(),
-        FontData::from_static(include_bytes!("../polices/Pretendard-SemiBold.otf")),
+        FontData::from_static(PRETENDARD_DEMI_GRAS),
     );
-    f.font_data.insert(
-        "space-mono".into(),
-        FontData::from_static(include_bytes!("../polices/SpaceMono-Regular.ttf")),
-    );
+    f.font_data
+        .insert("space-mono".into(), FontData::from_static(SPACE_MONO));
     // Phosphor RÉDUITE à la zone privée d'Unicode (`polices/LISEZMOI.md`) :
     // Pretendard a 382 glyphes dans cette zone, dont 145 aux codes mêmes
     // des icônes — derrière elle, « refaire » se dessinait « ő ». Et la

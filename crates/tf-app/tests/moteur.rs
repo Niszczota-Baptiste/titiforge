@@ -1245,6 +1245,115 @@ fn une_forme_hors_de_sa_boite_revient_en_echec() {
     assert!(m.historique().entrees.is_empty());
 }
 
+/// **Un texte écrit au clic passe par le fil sous le nom de son GESTE** —
+/// de l'ÉTAT au monde : il écrit les cases de ses lettres et rien d'autre de
+/// sa boîte, à l'épaisseur réglée ; graver les vide ; un Ctrl+Z défait le
+/// texte entier.
+#[test]
+fn un_texte_ecrit_au_clic_se_journalise_sous_son_geste() {
+    use tf_app::etat::{Etat, Outil};
+    let (mut m, _, st) = en_seance();
+    let mut i = tf_anvil::Interner::new();
+    let air = i.intern("minecraft:air");
+    let or = i.intern("minecraft:gold_block");
+    let mut e = Etat::cadre([0.0; 3], [64.0; 3], 1.0);
+    e.mode = tf_render::controles::Mode::Conception;
+    e.choisir_outil(Outil::Texte);
+    e.reglage_texte.texte = "H".into();
+    e.reglage_texte.hauteur = 8;
+    e.reglage_texte.profondeur = 2;
+    e.bloc_tirage = "minecraft:gold_block".into();
+    // La face SUD du bloc (8, −50, 8) : le texte se tient debout, la droite
+    // vers l'est, l'épaisseur vers le sud.
+    e.vise.case = Some(BlockPos::new(8, -50, 8));
+    e.vise.pose = Some(BlockPos::new(8, -50, 9));
+    e.vise.sur_le_plan = false;
+    let r = e.raster_texte().unwrap().raster.clone();
+    let (x0, x1) = (8 + r.min[0], 8 + r.min[0] + r.largeur as i32 - 1);
+    let boite = BBox::new(BlockPos::new(x0, -50, 7), BlockPos::new(x1, -43, 10));
+    let (lx, lz) = ((x1 - x0 + 1) as usize, 4usize);
+    let monde = |k: usize| {
+        let (x, z, y) = (k % lx, (k / lx) % lz, k / (lx * lz));
+        (x0 + x as i32, -50 + y as i32, 7 + z as i32)
+    };
+    // Une case du monde est-elle une lettre, posée (z 9 et 10) ou gravée
+    // (z 8 et 7) ? La rangée du monde −50 + j est celle du raster −1 − j.
+    let lettre = |x: i32, y: i32| r.contient(x - 8, -1 - (y + 50));
+    let avant = contenu(&st, boite, &mut i);
+    assert!(avant.iter().all(|&b| b != or), "pas d'or au départ");
+
+    let c = e.poser_texte(false).expect("un texte");
+    let rep = faire(&mut m, c);
+    let Reponse::Fait { op, .. } = &rep else {
+        panic!("{rep:?}")
+    };
+    assert_eq!(op, "Écrire « H »");
+    let ecrit = contenu(&st, boite, &mut i);
+    let mut poses = 0;
+    for k in 0..ecrit.len() {
+        let (x, y, z) = monde(k);
+        let attendu = if (z == 9 || z == 10) && lettre(x, y) {
+            poses += 1;
+            or
+        } else {
+            avant[k]
+        };
+        assert_eq!(ecrit[k], attendu, "écrire, case {:?}", (x, y, z));
+    }
+    assert_eq!(poses, 2 * r.compte(), "deux couches");
+
+    let c = e.poser_texte(true).expect("un texte gravé");
+    let rep = faire(&mut m, c);
+    let Reponse::Fait { op, .. } = &rep else {
+        panic!("{rep:?}")
+    };
+    assert_eq!(op, "Graver « H »");
+    let grave = contenu(&st, boite, &mut i);
+    for k in 0..grave.len() {
+        let (x, y, z) = monde(k);
+        let attendu = if (z == 7 || z == 8) && lettre(x, y) {
+            air
+        } else {
+            ecrit[k]
+        };
+        assert_eq!(grave[k], attendu, "graver, case {:?}", (x, y, z));
+    }
+    let h = m.historique();
+    let labels: Vec<_> = h.entrees.iter().map(|e| e.label.as_str()).collect();
+    assert_eq!(labels, ["Écrire « H »", "Graver « H »"]);
+    faire(&mut m, Commande::Annuler);
+    faire(&mut m, Commande::Annuler);
+    assert_eq!(
+        contenu(&st, boite, &mut i),
+        avant,
+        "deux Ctrl+Z rendent le monde"
+    );
+}
+
+/// **Un texte hors du monde revient en ÉCHEC**, sous le nom de son geste,
+/// sans rien écrire ni rien journaliser.
+#[test]
+fn un_texte_hors_du_monde_revient_en_echec() {
+    use tf_app::etat::{Etat, Outil};
+    let (mut m, _, _) = en_seance();
+    let mut e = Etat::cadre([0.0; 3], [64.0; 3], 1.0);
+    e.mode = tf_render::controles::Mode::Conception;
+    e.choisir_outil(Outil::Texte);
+    e.vise.case = Some(BlockPos::new(8, 500, 8));
+    e.vise.pose = Some(BlockPos::new(8, 500, 9));
+    e.vise.sur_le_plan = false;
+    let c = e
+        .poser_texte(false)
+        .expect("la commande part : c'est le fil qui juge");
+    let r = faire(&mut m, c);
+    let Reponse::Echec(e) = &r else {
+        panic!("un échec, pas {r:?}")
+    };
+    assert!(e.starts_with("écrire « minefield »"), "{e}");
+    assert!(e.contains("hauteur du monde"), "{e}");
+    assert!(m.historique().entrees.is_empty());
+}
+
 /// **Exporter, importer, coller — par le fil.** Le fichier d'hier n'est
 /// jamais écrasé, ce qui se colle est ce qui s'est copié, un Ctrl+Z le défait,
 /// et seul le collage marque la séance : exporter et importer n'écrivent rien

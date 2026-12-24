@@ -101,6 +101,7 @@ fn lancer() {
     // (`--ranger "tours/donjon"`, après `--importer`).
     let mut plans = false;
     let mut ranger: Option<String> = None;
+    let mut texte: Option<String> = None;
     while let Some(o) = args.next() {
         match o.as_str() {
             "--monde" => monde = args.next(),
@@ -173,6 +174,9 @@ fn lancer() {
             // Coller en main et son contour d'arrivée.
             "--importer" => a_importer = args.next(),
             "--plans" => plans = true,
+            // L'outil TEXTE et son texte — « \n » y commence une ligne, ce
+            // que PowerShell ne sait pas taper autrement.
+            "--texte" => texte = args.next(),
             "--ranger" => ranger = args.next(),
             "--zone" => {
                 let v: Vec<i32> = args
@@ -274,7 +278,7 @@ fn lancer() {
              \x20       titiforge [<assets>] --capture sortie.png [--taille 1400x900]\n\
              \x20                 [--curseur x,y] [--accueil] [--bloc <texte>] [--mode conception] [--theme graphite]\n\
              \x20                 [--outil composant] [--importer <fichier>] [--plans]\n\
-             \x20                 [--ranger <nom>]\n\n\
+             \x20                 [--ranger <nom>] [--texte <texte>]\n\n\
              <assets> : un codex extrait, un pack, ou une INSTALLATION de launcher.\n\
              Le genre se reconnaît au CONTENU — demander de le choisir serait\n\
              demander de connaître nos formats.",
@@ -400,6 +404,7 @@ fn lancer() {
                     forme,
                     plans,
                     ranger,
+                    texte,
                 },
             )
         }
@@ -474,6 +479,8 @@ struct AMontrer {
     plans: bool,
     /// Le rangement ouvert (Ctrl+P), sur ce nom.
     ranger: Option<String>,
+    /// L'outil Texte en main, sur ce texte.
+    texte: Option<String>,
 }
 
 /// Un nom d'outil tel qu'on le TAPE : en minuscules et sans accent —
@@ -550,6 +557,7 @@ fn capturer(
         forme,
         plans,
         ranger,
+        texte,
     } = montrer;
     let app = match Appareil::ouvrir() {
         Ok(a) => a,
@@ -640,6 +648,11 @@ fn capturer(
         etat.outil = o;
     }
     etat.metre = mesure;
+    if let Some(t) = texte {
+        etat.mode = tf_render::controles::Mode::Conception;
+        etat.outil = tf_app::etat::Outil::Texte;
+        etat.reglage_texte.texte = t.replace("\\n", "\n");
+    }
     if let Some((g, taille)) = forme {
         etat.mode = tf_render::controles::Mode::Conception;
         etat.outil = tf_app::etat::Outil::Forme;
@@ -727,6 +740,16 @@ fn capturer(
                 b.min,
                 b.max
             );
+        }
+    }
+    if etat.outil == tf_app::etat::Outil::Texte {
+        match (etat.raster_texte(), etat.placement_de_texte(false)) {
+            (Ok(t), Some(p)) => println!(
+                "  texte : {} × {} cases depuis {:?}, droite {:?}, haut {:?}",
+                t.raster.largeur, t.raster.hauteur, p.origine, p.droite, p.haut
+            ),
+            (Err(m), _) => println!("  texte : {m}"),
+            (Ok(_), None) => println!("  texte : rien sous le curseur"),
         }
     }
     if let Some(b) = etat.contour_d_arrivee() {

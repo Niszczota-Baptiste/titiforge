@@ -2374,6 +2374,7 @@ pub fn calque(e: &crate::etat::Etat, camera: &tf_render::Camera, m: &Monde) -> C
     poser("arrivée", contour_d_arrivee(e.contour_d_arrivee()));
     poser("geste", geste_en_cours(e));
     poser("forme", filaire_de_la_forme(e));
+    poser("texte", apercu_du_texte(e));
     poser("mètre", trait_du_metre(e.metre.as_ref()));
     poser("bloc visé", contour_vise(e.vise.case));
     c
@@ -2399,6 +2400,64 @@ pub fn filaire_de_la_forme(e: &crate::etat::Etat) -> Lignes {
         }
     }
     l
+}
+
+/// **L'aperçu de l'outil Texte** : le contour des lettres qu'un clic GAUCHE
+/// écrirait, en ambre, sur leur face EXTÉRIEURE — en l'air, devant la face
+/// visée — et, sur la face, celui qu'un clic DROIT graverait, en rouge
+/// léger. Le même raster que le clic : l'aperçu ne peut pas montrer une
+/// lettre et en poser une autre.
+pub fn apercu_du_texte(e: &crate::etat::Etat) -> Lignes {
+    let mut l = Lignes::new();
+    if e.mode != tf_render::controles::Mode::Conception || e.outil != crate::etat::Outil::Texte {
+        return l;
+    }
+    let Ok(t) = e.raster_texte() else {
+        return l;
+    };
+    if let Some(p) = e.placement_de_texte(false) {
+        let k = p.profondeur as f32;
+        contour_du_texte(&mut l, &t, &p, k, tf_render::rgba(255, 196, 64, 255));
+    }
+    // Sur le plan de référence, il n'y a rien à graver.
+    if !e.vise.sur_le_plan {
+        if let Some(p) = e.placement_de_texte(true) {
+            // Décollé de la face vers l'EXTÉRIEUR (l'épaisseur d'une gravure
+            // va dedans), sinon le trait se bat avec elle pour la profondeur.
+            contour_du_texte(&mut l, &t, &p, -0.02, tf_render::rgba(255, 120, 120, 110));
+        }
+    }
+    l
+}
+
+/// Le contour d'un texte rastérisé, couché par son placement, sur le plan
+/// d'épaisseur `kappa`. Au-delà de [`crate::texte::ARETES_APERCU_MAX`]
+/// arêtes, la boîte du raster seule : l'aperçu se refait à chaque image.
+pub fn contour_du_texte(
+    l: &mut Lignes,
+    t: &crate::texte::TexteRasterise,
+    p: &crate::texte::PlacementTexte,
+    kappa: f32,
+    couleur: u32,
+) {
+    let r = &t.raster;
+    if t.aretes.len() <= crate::texte::ARETES_APERCU_MAX {
+        for (a, b) in &t.aretes {
+            l.segment(
+                p.coin(a[0], a[1], kappa),
+                p.coin(b[0], b[1], kappa),
+                couleur,
+            );
+        }
+        return;
+    }
+    let (x0, y0) = (r.min[0], r.min[1]);
+    let (x1, y1) = (x0 + r.largeur as i32, y0 + r.hauteur as i32);
+    let coins = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)];
+    for i in 0..4 {
+        let (a, b) = (coins[i], coins[(i + 1) % 4]);
+        l.segment(p.coin(a.0, a.1, kappa), p.coin(b.0, b.1, kappa), couleur);
+    }
 }
 
 /// Les segments d'une courbe fermée ou d'un arc, échantillonnée en `n` pas.

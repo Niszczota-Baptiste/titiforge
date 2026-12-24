@@ -209,7 +209,7 @@ contre 11 718 ms pour le moteur JS. Voir `docs/RESULTATS.md`.
 ## Commandes
 
 ```bash
-cargo test            # tous les crates (1709 tests aujourd’hui)
+cargo test            # tous les crates (1737 tests aujourd’hui)
 cargo clippy --all-targets
 cargo fmt
 
@@ -340,6 +340,9 @@ cargo run --release -p tf-app -- ../titisite/public/codex --capture metre.png --
 # l'outil FORME, sa forme et sa taille liée (sans accent) ; l'aperçu tombe sur
 # la face visée par --curseur
 cargo run --release -p tf-app -- ../titisite/public/codex --capture forme.png --forme "dome 21" --curseur 720,250
+# l'outil TEXTE, son texte (« \n » pour une ligne de plus) et son aperçu sur
+# la face visée par --curseur
+cargo run --release -p tf-app -- ../titisite/public/codex --capture texte.png --texte "Minefield" --curseur 720,250
 # la FICHE d'une opération, champs de bloc tapés comme au clavier
 cargo run --release -p tf-app -- ../titisite/public/codex --capture rempl.png --operation remplacer --param de=grass_block --param vers=dirt
 # l'autre THÈME : « graphite » (Apple, par défaut) ou « nuit » (le site)
@@ -614,6 +617,16 @@ crates/
                  `.schem` (Sponge v3), jamais écrasé ; la recherche lit
                  chaque mot dans le chemin, sans casse ni accent ; un clic
                  remet le plan en main, outil Coller compris
+               · TEXTE ✅ (`texte.rs`, Y) : le *Text* d'Axiom — la police
+                 rastérisée par ses CONTOURS (`ab_glyph`, celui d'egui), une
+                 hauteur de CAPITALE exacte en blocs, plusieurs lignes,
+                 l'alignement, des lettres creuses, l'épaisseur. Gauche
+                 ÉCRIT sur la face visée, droit GRAVE dans la matière ; il
+                 se lit à l'endroit depuis où l'on regarde, sur les six
+                 faces — croisé à `Camera::projeter`, pas à une table. Un
+                 caractère absent de la police est NOMMÉ. Le raster se
+                 garde tant que le DESSIN ne change pas (`Memo`, compté) ;
+                 les cases se rangent dans le fil (`Trace::Texte`)
                · ÉCHAP N'EST JAMAIS « QUITTER » ✅ : il abandonne le geste en
                  cours ; sur rien, il DIT où l'on ferme (Fichier › Quitter,
                  Alt+F4). Aucune touche ne ferme la fenêtre
@@ -693,6 +706,8 @@ couvriront le même terrain.
 | Une erreur qui empêche de DÉMARRER | `fatal` (`tf-app/src/main.rs`) : elle s'imprime ET s'affiche en boîte de dialogue quand personne n'a de console — sous Windows, en release, il n'y en a jamais. Jamais un `eprintln!` suivi d'un `exit` : personne ne le lirait, et l'application « ne s'ouvre pas ». Depuis la fenêtre : `Coque::fatale` puis `evb.exit()`, et `coque::lancer` la rend à `main` |
 | Une boîte de dialogue du SYSTÈME (un fichier, un dossier) | une variante de `Parcourir` (`etat.rs`), sa demande `parcourir_*` — l'ÉTAT décide d'où partir —, son arrivée dans `recevoir_chemin`, qui l'envoie là où irait un chemin TAPÉ, et son ouverture dans `ouvrir_dialogue` (`coque.rs`), dans un fil à elle. Le bouton ne s'affiche que si `dialogues_natifs` : un bouton qui ne fait rien est pire qu'un bouton absent |
 | Ce qu'un RAPPORT de plantage dit | `plantage::rapport` — version, système, fil, lieu dans le CODE, message, pile. Le rapport n'AJOUTE rien de ce que l'utilisateur a ouvert ; le message d'une panique peut en citer, et c'est pour ça que c'est un fichier TEXTE, qu'on relit avant de l'envoyer. Le plafond par processus (`RAPPORTS_PAR_PROCESSUS`) tient une panique qui se répéterait à chaque image |
+| Une POLICE de l'outil Texte | son fichier et sa licence dans `polices/` (sa ligne dans `LISEZMOI.md`), sa constante dans `habit.rs`, puis sa variante de `texte::Police` — `nom`, `octets`, sa place dans `TOUTES`. Le choix dans la fiche et les tests du raster la voient sans une ligne de plus : `un_h_fait_exactement_sa_hauteur` boucle sur `TOUTES`. Jamais une police modifiée ni sous-ensemblée : Pretendard a un nom réservé |
+| Un RÉGLAGE de l'outil Texte | son champ dans `ReglageTexte`, sa ligne dans `cle_du_raster` s'il change le DESSIN — sinon le raster gardé ne se referait pas, et l'aperçu mentirait —, son effet dans `rasteriser` ou `placer_texte`, son champ dans `interface::fiche_texte` |
 | Une capacité de la BIBLIOTHÈQUE de plans (vignettes, étiquettes, auteurs) | `tf-app/src/bibliotheque.rs` (pur, testé sur un dossier temporaire dans `tests/bibliotheque.rs`) et la section `interface::plans`. Le DOSSIER est la vérité : jamais d'index à côté des fichiers — il se désaccorderait au premier plan copié à la main. Ce qui doit voyager AVEC un plan va dans le fichier (`tf_formats::Meta`), ce qui se recalcule (une vignette) va dans un cache qu'on peut effacer sans rien perdre |
 | Un piège rencontré | ici, en disant ce qu'il a COÛTÉ et comment on l'a mesuré |
 
@@ -2963,3 +2978,22 @@ propres à ce dépôt.
   rien prouver. Corollaire egui : une zone défilante place son contenu AVANT
   de lire où on lui demande d'aller, donc un défilement demandé à l'image N
   ne se voit qu'à N + 2 — la capture fait trois passes depuis.
+- **Les bornes d'un contour `ab_glyph` sont déjà RETOURNÉES pour l'écran.**
+  `Outline::bounds.min.y` porte le HAUT du glyphe (le `y_max` de la police)
+  et `max.y` son pied : la hauteur de capitale est `min.y − max.y`, et
+  l'écriture « naturelle » la rendait négative. La garde `> 0` l'a
+  transformée en refus bruyant — les seize tests du raster sont tombés d'un
+  coup sur « n'a pas de « H » pour se mesurer » — au lieu d'un texte
+  retourné ou d'une échelle négative qui aurait eu l'air d'un bug de
+  placement. Une garde sur le SIGNE d'une grandeur qui ne peut pas être
+  négative coûte une ligne et désigne la cause au premier essai.
+- **Un seuil se teste sur la LARGEUR d'un trait, pas sur sa présence.**
+  « Une case est pleine à la moitié » : ramené au quart, il passait tous les
+  tests du texte — un « H » fait toujours sa hauteur, puisque ses bords
+  hauts tombent PILE sur une rangée. Il a fallu une barre droite (le « I »
+  de Pretendard, quatre côtés relevés dans le fichier) : une barre de w
+  blocs couvre ⌊w⌋ ou ⌈w⌉ colonnes, et sur cent hauteurs elle tombe
+  forcément là où un mauvais seuil en ajoute une et demie. Même famille que
+  le centrage arrondi du mauvais côté, invisible tant que les lignes testées
+  avaient toutes une largeur PAIRE : un cas de test qui n'exerce qu'une
+  parité, qu'un seul côté de l'arrondi, ne tranche rien.

@@ -834,6 +834,7 @@ pub fn icone_outil(o: Outil) -> &'static str {
         Outil::Peindre => icone::PAINT_BRUSH_BROAD,
         Outil::Sculpter => icone::MOUNTAINS,
         Outil::Forme => icone::SHAPES,
+        Outil::Texte => icone::TEXT_T,
         Outil::Mur => icone::WALL,
         Outil::Dalle => icone::SQUARE_HALF_BOTTOM,
         Outil::Ouverture => icone::DOOR,
@@ -1375,6 +1376,123 @@ fn fiche_forme(ui: &mut Ui, e: &mut Etat) {
             "Sur la face, la HAUTEUR suit la face visée : sous un plafond la forme \
              pend, contre un mur elle en sort. Centrée, elle reste debout sur le bloc \
              visé. Un clic est UNE opération, qui ne paie que la forme.",
+        )
+        .small()
+        .color(p.texte_3),
+    );
+    bloc_en_main(ui, e);
+}
+
+/// L'identifiant du champ de l'outil Texte : un test y tape comme au
+/// clavier.
+pub const ID_TEXTE_DE_L_OUTIL: &str = "texte-de-l-outil";
+
+/// L'icône d'un alignement de texte.
+fn icone_alignement(a: crate::texte::Alignement) -> &'static str {
+    use crate::texte::Alignement as A;
+    match a {
+        A::Gauche => icone::TEXT_ALIGN_LEFT,
+        A::Centre => icone::TEXT_ALIGN_CENTER,
+        A::Droite => icone::TEXT_ALIGN_RIGHT,
+    }
+}
+
+/// **La fiche de l'outil Texte** : le texte, sa police, sa hauteur en
+/// blocs, son épaisseur, son alignement ; ce que le raster donne, ou ce qui
+/// l'empêche — avant le clic.
+fn fiche_texte(ui: &mut Ui, e: &mut Etat) {
+    use crate::texte::{Alignement, Police, HAUTEUR_MAX, PROFONDEUR_MAX};
+    let p = pal(ui);
+    {
+        let r = &mut e.reglage_texte;
+        ui.add(
+            egui::TextEdit::multiline(&mut r.texte)
+                .id(egui::Id::new(ID_TEXTE_DE_L_OUTIL))
+                .desired_rows(2)
+                .desired_width(f32::INFINITY)
+                .hint_text("le texte à écrire — Entrée pour une ligne de plus"),
+        );
+        ui.horizontal_wrapped(|ui| {
+            for po in Police::TOUTES {
+                ui.selectable_value(&mut r.police, po, po.nom());
+            }
+        });
+        ui.add(
+            egui::Slider::new(&mut r.hauteur, 1..=HAUTEUR_MAX)
+                .logarithmic(true)
+                .text("hauteur"),
+        )
+        .on_hover_text(
+            "La hauteur d'une CAPITALE, en blocs : un « H » de 12 fait 12 blocs. Les \
+             jambages (g, p) descendent dessous, les accents montent dessus.",
+        );
+        ui.add(egui::Slider::new(&mut r.profondeur, 1..=PROFONDEUR_MAX).text("épaisseur"))
+            .on_hover_text(
+                "Combien de couches de blocs : hors de la face pour écrire, dans la \
+                 matière pour graver.",
+            );
+        ui.horizontal_wrapped(|ui| {
+            for a in Alignement::TOUS {
+                ui.selectable_value(
+                    &mut r.alignement,
+                    a,
+                    format!("{}  {}", icone_alignement(a), a.nom()),
+                )
+                .on_hover_text("Où le curseur tombe dans chaque ligne");
+            }
+        });
+        ui.checkbox(&mut r.contour, "lettres creuses")
+            .on_hover_text("Seul le BORD de chaque lettre, d'un bloc d'épaisseur.");
+        ui.checkbox(&mut r.garder, "garder ce qui est bâti")
+            .on_hover_text("N'écrit que dans l'AIR : ce qui est déjà construit reste.");
+    }
+    match e.raster_texte() {
+        Ok(t) => {
+            let r = &t.raster;
+            let posees = r.compte() as u64 * u64::from(e.reglage_texte.profondeur);
+            ui.label(
+                RichText::new(format!(
+                    "{} × {} blocs · {} bloc(s) posé(s)",
+                    r.largeur, r.hauteur, posees
+                ))
+                .color(p.ok),
+            );
+            if t.aretes.len() > crate::texte::ARETES_APERCU_MAX {
+                ui.label(
+                    RichText::new(
+                        "aperçu simplifié : le contour des lettres est trop long à tracer \
+                         à chaque image, la vue n'en montre que la boîte",
+                    )
+                    .small()
+                    .color(p.texte_3),
+                );
+            }
+        }
+        Err(m) => {
+            ui.label(RichText::new(m).color(p.attention));
+        }
+    }
+    if e.placement_de_texte(false).is_none() {
+        ui.label(
+            RichText::new("viser une face : le texte s'y montre avant le clic")
+                .small()
+                .color(p.texte_3),
+        );
+    }
+    for (geste, quoi) in [
+        ("gauche", "ÉCRIT le texte du bloc en main sur la face visée"),
+        ("droit", "le GRAVE dans la matière, de l'épaisseur réglée"),
+    ] {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(geste).strong());
+            ui.label(RichText::new(quoi).small().color(p.texte_2));
+        });
+    }
+    ui.label(
+        RichText::new(
+            "Sur un mur, les lettres se lisent debout ; sur un sol ou un plafond, à \
+             l'endroit depuis où l'on regarde. Le curseur tient le pied de la dernière \
+             ligne. Un clic est UNE opération, qui ne paie que les lettres.",
         )
         .small()
         .color(p.texte_3),
@@ -2047,6 +2165,10 @@ fn fiche_outil(ui: &mut Ui, e: &mut Etat) {
         }
         Outil::Forme => {
             fiche_forme(ui, e);
+            return;
+        }
+        Outil::Texte => {
+            fiche_texte(ui, e);
             return;
         }
         Outil::Extruder => {

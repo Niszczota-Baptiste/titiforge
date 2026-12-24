@@ -41,6 +41,7 @@ pub mod pilote;
 pub mod plantage;
 pub mod regles;
 pub mod scene;
+pub mod texte;
 
 pub use etat::{Etat, Quadrillage, ResumeSelection, SousLeCurseur};
 pub use moteur::{Commande, Moteur, Reponse};

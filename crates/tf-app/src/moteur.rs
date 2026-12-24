@@ -26,6 +26,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
+use std::sync::Arc;
 
 use tf_anvil::Interner;
 use tf_blocks::Transfo;
@@ -106,12 +107,22 @@ pub enum Trace {
         boite: BBox,
         haut: [i32; 3],
     },
+    /// Un texte de l'outil Texte : son raster, couché sur la face visée. Le
+    /// raster vient de l'interface, qui le montre déjà en aperçu ; les CASES
+    /// du monde se rangent ici — jusqu'à seize millions, que l'interface ne
+    /// doit pas attendre.
+    Texte {
+        raster: Arc<crate::texte::Raster>,
+        placement: crate::texte::PlacementTexte,
+        /// La hauteur du monde : ce qui en sort n'est pas posé.
+        monde: Height,
+    },
 }
 
 impl Trace {
     /// Les cases du geste et leurs bornes EXACTES — ce que l'opération
     /// reçoit : elle ne paie que la forme, jamais sa boîte.
-    pub fn cases(&self) -> Result<(BBox, Forme), &'static str> {
+    pub fn cases(&self) -> Result<(BBox, Forme), String> {
         match self {
             Trace::Forme {
                 reglage,
@@ -122,6 +133,14 @@ impl Trace {
                     .cases_dans(boite, *haut)
                     .ok_or("la forme ne tient pas dans sa boîte")?;
                 let bornes = cases.bornes().ok_or("la forme ne contient aucun bloc")?;
+                Ok((bornes, Forme::Cases(std::sync::Arc::new(cases))))
+            }
+            Trace::Texte {
+                raster,
+                placement,
+                monde,
+            } => {
+                let (bornes, cases) = placement.cases(raster, *monde)?;
                 Ok((bornes, Forme::Cases(std::sync::Arc::new(cases))))
             }
         }

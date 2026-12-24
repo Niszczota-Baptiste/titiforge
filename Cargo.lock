@@ -2162,6 +2162,7 @@ dependencies = [
 name = "tf-app"
 version = "0.1.0"
 dependencies = [
+ "ab_glyph",
  "bytemuck",
  "egui",
  "egui-phosphor",
