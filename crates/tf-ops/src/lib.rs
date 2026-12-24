@@ -31,6 +31,7 @@ pub mod masque;
 pub mod mobiles;
 pub mod motif;
 pub mod naturaliser;
+pub mod pivot;
 pub mod plan;
 pub mod poi;
 pub mod presse;
@@ -55,7 +56,7 @@ pub use hash::hash3;
 pub use masque::Masque;
 pub use mobiles::{
     copier_mobiles, copier_mobiles_dans, deplacer_mobiles, deplacer_mobiles_dans, poser_mobiles,
-    transformer_mobile, Approche,
+    transformer_mobile, transformer_mobiles_dans, Approche,
 };
 pub use motif::{Motif, Tirage};
 pub use naturaliser::Naturaliser;

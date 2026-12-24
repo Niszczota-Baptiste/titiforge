@@ -383,6 +383,9 @@ fn toutes_les_actions() -> Vec<Action> {
         | Action::Vider
         | Action::Copier
         | Action::Couper
+        | Action::Tourner
+        | Action::Retourner
+        | Action::Dupliquer
         | Action::ToutDeselectionner
         | Action::Annuler
         | Action::Refaire
@@ -400,6 +403,9 @@ fn toutes_les_actions() -> Vec<Action> {
         Action::Vider,
         Action::Copier,
         Action::Couper,
+        Action::Tourner,
+        Action::Retourner,
+        Action::Dupliquer,
         Action::ToutDeselectionner,
         Action::Annuler,
         Action::Refaire,

@@ -902,6 +902,165 @@ fn tourner_un_extrait_tourne_ses_entites() {
     );
 }
 
+/// **Tourner sur place garde les entités** — les mêmes, pas des copies :
+/// chacune garde son `UUID`, prend la position de la formule des extraits
+/// autour de la boîte, et l'original disparaît.
+#[test]
+fn tourner_sur_place_tourne_les_entites_et_garde_leur_uuid() {
+    let st = monde();
+    let avant = par_uuid(&entites(&st));
+    let mut p = Params::new();
+    p.poser(
+        "transformation",
+        Valeur::Transformation(Some(Transfo::Rot90)),
+    );
+    let cr = lancer(&st, "pivoter", &p, &sel());
+    assert_eq!(cr.rapport.mobiles_poses, 7);
+    assert_eq!(cr.rapport.mobiles_retires, 7);
+
+    let vues = entites(&st);
+    let apres = par_uuid(&vues);
+    assert_eq!(vues.len(), avant.len(), "aucune perdue, aucune doublée");
+    assert_eq!(
+        apres.len(),
+        vues.len(),
+        "deux entités ne partagent pas un UUID"
+    );
+    // La boîte est carrée : elle reste où elle est, et la position tourne
+    // en local autour d'elle — la formule de `copier-vers`, sans décalage.
+    let (sx, sy, sz) = sel().size();
+    let coin = sel().min;
+    for u in emportees() {
+        let a = avant[&u].pos();
+        let local = [
+            a[0] - coin.x as f64,
+            a[1] - coin.y as f64,
+            a[2] - coin.z as f64,
+        ];
+        let t = position_apres(Transfo::Rot90, local, [sx, sy, sz]);
+        assert_eq!(
+            apres[&u].pos(),
+            [
+                t[0] + coin.x as f64,
+                t[1] + coin.y as f64,
+                t[2] + coin.z as f64
+            ],
+            "{}",
+            apres[&u].id()
+        );
+    }
+    let stand = &apres[&STAND].tag;
+    assert_eq!(lacet(stand), 120.0, "le lacet tourne d'un quart");
+    for u in [CADRE_VOISIN, MARCHAND, LAMA, VACHE, CHAUVE_SOURIS] {
+        assert_eq!(apres[&u].tag, avant[&u].tag, "hors forme, rien ne bouge");
+    }
+}
+
+/// **Une boîte qui n'est pas carrée change de COIN en tournant**, et ses
+/// entités arrivent dans la boîte d'ARRIVÉE. Sur une boîte carrée les deux
+/// coins coïncident : c'est ici seulement qu'un coin de départ se verrait.
+#[test]
+fn tourner_une_boite_longue_pose_ses_entites_a_l_arrivee() {
+    let st = monde();
+    let avant = par_uuid(&entites(&st));
+    // 12 × 8 : tournée, elle fait 8 × 12, sur un autre coin.
+    let s = BBox::new(BlockPos::new(2, 60, 4), BlockPos::new(13, 80, 11));
+    let arrivee = tf_ops::pivot::boite_apres(&s, Transfo::Rot90).unwrap();
+    assert_ne!(
+        arrivee.min, s.min,
+        "les deux coins coïncident : rien à prouver"
+    );
+    let mut p = Params::new();
+    p.poser(
+        "transformation",
+        Valeur::Transformation(Some(Transfo::Rot90)),
+    );
+    let cr = lancer(&st, "pivoter", &p, &s);
+    assert_eq!(cr.rapport.mobiles_poses, cr.rapport.mobiles_retires);
+
+    let apres = par_uuid(&entites(&st));
+    let (sx, sy, sz) = s.size();
+    for u in [STAND, VILLAGEOIS] {
+        let a = avant[&u].pos();
+        let local = [
+            a[0] - s.min.x as f64,
+            a[1] - s.min.y as f64,
+            a[2] - s.min.z as f64,
+        ];
+        let t = position_apres(Transfo::Rot90, local, [sx, sy, sz]);
+        assert_eq!(
+            apres[&u].pos(),
+            [
+                t[0] + arrivee.min.x as f64,
+                t[1] + arrivee.min.y as f64,
+                t[2] + arrivee.min.z as f64
+            ],
+            "{}",
+            apres[&u].id()
+        );
+    }
+    // Le cadre du mur nord, le cochon et le piège sont hors de la boîte.
+    for u in [CADRE_MUR, COCHON, CADRE_VOISIN] {
+        assert_eq!(
+            apres[&u].tag, avant[&u].tag,
+            "hors de la boîte, rien ne bouge"
+        );
+    }
+}
+
+/// **Dupliquer un lasso n'emporte que les entités de SES cases** — Ctrl+J
+/// sur une forme libre. Le porte-armure est dans la forme ; ses voisins de
+/// boîte n'y sont pas, et n'ont pas de copie.
+#[test]
+fn copier_vers_une_forme_n_emporte_que_ses_entites() {
+    let st = monde();
+    let avant = par_uuid(&entites(&st));
+    let mut e = tf_ops::Ensemble::new();
+    e.inserer(BlockPos::new(5, 64, 5)); // la case du porte-armure
+    let mut i = Interner::new();
+    let t = construire("copier-vers", &copier_vers([32, 0, 0], None), &mut i).unwrap();
+    let o = Options {
+        forme: tf_ops::Forme::cases(e),
+        ..Options::default()
+    };
+    let cr = executer(&t, &st, &SURFACE, Folder::Region, &sel(), &mut i, &o).unwrap();
+    assert_eq!(cr.mobiles_copies, 1);
+    assert_eq!(cr.rapport.mobiles_poses, 1);
+    let neuves: Vec<Vue> = entites(&st)
+        .into_iter()
+        .filter(|v| !avant.contains_key(&v.uuid()))
+        .collect();
+    assert_eq!(neuves.len(), 1);
+    assert_eq!(neuves[0].id(), "minecraft:armor_stand");
+    assert_eq!(neuves[0].pos(), [5.5 + 32.0, 64.0, 5.5]);
+}
+
+/// **Ce qui ne se reflète pas exactement se DIT**, sur place comme en copie :
+/// les membres d'un porte-armure ne se reflètent pas. Sans le compte rendu,
+/// la coque n'aurait rien à annoncer, et on l'apprendrait en jeu.
+#[test]
+fn un_miroir_annonce_ce_qu_il_approche_sur_place_comme_en_copie() {
+    for op in ["pivoter", "copier-vers"] {
+        let st = monde();
+        let p = if op == "pivoter" {
+            let mut p = Params::new();
+            p.poser(
+                "transformation",
+                Valeur::Transformation(Some(Transfo::MiroirX)),
+            );
+            p
+        } else {
+            copier_vers([32, 0, 0], Some(Transfo::MiroirX))
+        };
+        let cr = lancer(&st, op, &p, &sel());
+        assert!(
+            cr.approches.iter().any(|a| a.id == "minecraft:armor_stand"),
+            "{op} : {:?}",
+            cr.approches
+        );
+    }
+}
+
 #[test]
 fn un_shulker_s_accroche_a_la_face_tournee() {
     let occ = Occupant::nouveau("minecraft:shulker", [2.5, 64.0, 2.5], 0.0, STAND)

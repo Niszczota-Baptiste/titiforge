@@ -717,6 +717,40 @@ pub fn deplacer_mobiles_dans<S: RegionSource, O: RegionStore>(
     ecrire(staging, dim, arrivees)
 }
 
+/// **Tourne ou retourne les entités de la forme SUR PLACE** — le pendant de
+/// [`deplacer_mobiles_dans`] pour une rotation. La boîte d'arrivée a son coin
+/// à `coin` ; chaque entité y prend sa place transformée, son lacet, sa face,
+/// et garde son `UUID` : c'est la même entité, qui a tourné. Son entrée
+/// d'origine part — SI son arrivée est acceptée, comme pour un déplacement.
+///
+/// Ce qui ne se transforme pas exactement s'ajoute à `approches`.
+#[allow(clippy::too_many_arguments)]
+pub fn transformer_mobiles_dans<S: RegionSource, O: RegionStore>(
+    staging: &Staging<S, O>,
+    dim: &Dimension,
+    sel: &BBox,
+    forme: &crate::Forme,
+    t: Transfo,
+    coin: BlockPos,
+    approches: &mut Vec<Approche>,
+) -> Result<RapportRegion, Erreur> {
+    let (sx, sy, sz) = sel.size();
+    let arrivees = relever(staging, dim, sel, forme)?
+        .into_iter()
+        .filter_map(|(m, source)| {
+            let tourne = transformer_mobile(&m, t, [sx, sy, sz], approches);
+            let mobile = vers_monde(&tourne, coin);
+            let chunk = chunk_de(mobile.corps.first()?)?;
+            Some(Arrivee {
+                mobile,
+                chunk,
+                source: Some(source),
+            })
+        })
+        .collect();
+    ecrire(staging, dim, arrivees)
+}
+
 /// Pourquoi une arrivée est refusée.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Refus {

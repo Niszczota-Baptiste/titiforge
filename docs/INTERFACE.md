@@ -75,7 +75,7 @@ d'appoint (historique, palette, presse-papiers, vues…).
 | Sélection *Freehand* | le **pinceau de sélection** (rayon, pointe) | ✅ |
 | Combiner les sélections | gauche remplace, **Ctrl** ajoute, droit retire | ✅ — Ctrl et pas Maj : Maj fait DESCENDRE la caméra, comme dans le jeu |
 | Ctrl+F remplir, Suppr, Ctrl+C/V, Entrée | Ctrl+F, Suppr, Ctrl+C, Ctrl+V (qui prend l'outil Coller), Ctrl+D, Ctrl+Z/Y, Échap, Entrée, 1 … 9 | ✅ — une seule table (`gestes::RACCOURCIS`), que les menus, les bulles du rail et *Aide › Raccourcis* lisent aussi |
-| Sélections *Box*, *Lasso* ; le *gizmo* qui déplace ; Ctrl+R, Ctrl+X, Ctrl+J | la boîte à deux coins, le pousser-tirer, le **lasso** (ce qui est plein ET VU dans le contour, sur une profondeur réglable ; en plan, les colonnes depuis la coupe), l'outil **Déplacer** (une face attrapée fait glisser la sélection ET sa forme), **Ctrl+X** (copier puis vider, un seul Ctrl+Z) | ✅ lasso, déplacer, couper — le déplacement glisse le long d'UN axe à la fois, celui de la face attrapée, plutôt qu'un gizmo à trois flèches. Ctrl+R et Ctrl+J restent à faire |
+| Sélections *Box*, *Lasso* ; le *gizmo* qui déplace ; Ctrl+R, Ctrl+X, Ctrl+J | la boîte à deux coins, le pousser-tirer, le **lasso** (ce qui est plein ET VU dans le contour, sur une profondeur réglable ; en plan, les colonnes depuis la coupe), l'outil **Déplacer** (une face attrapée fait glisser la sélection ET sa forme), **Ctrl+X** (copier puis vider, un seul Ctrl+Z) | ✅ lasso, déplacer, couper, tourner sur place (Ctrl+R), retourner (Ctrl+M), dupliquer (Ctrl+J) — le déplacement glisse le long d'UN axe à la fois, celui de la face attrapée, plutôt qu'un gizmo à trois flèches |
 | Pinceau *Paint* | l'outil **Peindre** de la Conception : repeint ce qui est bâti, jamais l'air ; un trait = UNE opération | ✅ |
 | Pinceaux *Sculpt*, *Smooth* | l'outil **Sculpter** (K) de la Conception : gauche AJOUTE le bloc en main devant la surface, droit CREUSE, Ctrl + gauche LISSE ; un trait = UNE opération, journalisée sous le nom de son geste | ✅ ajouter, creuser, lisser — le trait se voit par son contour, pas encore par son RÉSULTAT |
 | [*Extrude*](https://axiomdocs.moulberry.com/tools/manipulation/extrude.html) | l'outil **Extruder** (X) de la Conception : la FACE sous le curseur — les blocs reliés qui regardent du même côté, même bloc, même état ou tout sauf l'air — s'éclaire ; gauche l'attrape, on la tire à la souris ou on tape le nombre de couches, Entrée ou le relâcher l'écrit ; droit ajoute une couche, Ctrl + droit en retire une. Chaque colonne prolonge SON bloc, état compris, et s'arrête sur ce qui est bâti | ✅ — c'est aussi le pousser-tirer de SketchUp sur une face quelconque, et pas seulement sur celle d'une sélection |
@@ -206,8 +206,15 @@ TYPÉS, posés sur des NIVEAUX. Dans l'ordre :
    plan coupée au niveau.
 6. ~~**Extruder**~~ ✅ — une face quelconque, poussée ou tirée à la souris
    ou au clavier, en une entrée de journal.
-7. **Placer** : tourner sur place (Ctrl+R), retourner (Ctrl+M), dupliquer
-   (Ctrl+J), comme les [raccourcis d'Axiom](https://axiomdocs.moulberry.com/editor/windows/keybinds.html).
+7. ~~**Placer**~~ ✅ — tourner sur place (Ctrl+R), retourner (Ctrl+M),
+   dupliquer (Ctrl+J), comme les [raccourcis d'Axiom](https://axiomdocs.moulberry.com/editor/windows/keybinds.html).
+   Tourner pivote autour du CENTRE de la sélection, en une entrée de journal,
+   états de blocs, coffres et entités compris ; retourner suit l'axe du
+   regard, comme `//flip` ; dupliquer pose la copie juste à côté, vers où
+   l'on regarde, et la sélection la suit — Ctrl+J répété aligne une rangée.
+   Avec Coller ou Composant en main, Ctrl+R et Ctrl+M tournent la POSE. La
+   section Sélection a les mêmes gestes en boutons, plus le sens antihoraire
+   et le miroir d'un axe choisi.
 8. **Mesurer** ([*Ruler*](https://axiomdocs.moulberry.com/tools/utility/ruler.html)),
    **poser une forme** au clic ([*Shape*](https://axiomdocs.moulberry.com/tools/drawing/shape.html)),
    la **bibliothèque de plans** ([*Blueprints*](https://axiomdocs.moulberry.com/editor/windows/blueprints.html))

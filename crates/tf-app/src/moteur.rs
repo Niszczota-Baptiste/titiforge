@@ -171,6 +171,26 @@ pub enum Commande {
         compter: bool,
         seed: u64,
     },
+    /// **Tourne ou retourne la sélection SUR PLACE** (Ctrl+R, Ctrl+M) :
+    /// l'opération « pivoter », journalisée sous le nom du GESTE —
+    /// « Retourner · miroir est-ouest » se lit mieux dans l'historique que
+    /// « Tourner sur place ».
+    Pivoter {
+        transfo: Transfo,
+        sel: BBox,
+        forme: Forme,
+        compter: bool,
+        seed: u64,
+    },
+    /// **Duplique la sélection** à `decalage` d'elle (Ctrl+J) :
+    /// l'opération « copier-vers », journalisée « Dupliquer la sélection ».
+    Dupliquer {
+        decalage: [i32; 3],
+        sel: BBox,
+        forme: Forme,
+        compter: bool,
+        seed: u64,
+    },
     /// **Colle le presse-papiers**, son coin de plus petites coordonnées en
     /// `coin`, dans l'orientation donnée. Une entrée de journal.
     Coller {
@@ -223,6 +243,8 @@ impl Commande {
             Commande::Copier { .. } => "copier".into(),
             Commande::Sculpter { geste, .. } => format!("sculpter · {}", geste.nom()),
             Commande::Couper { .. } => "couper".into(),
+            Commande::Pivoter { transfo, .. } => libelle_pivot(*transfo).to_lowercase(),
+            Commande::Dupliquer { .. } => "dupliquer".into(),
             Commande::Coller { .. } => "coller".into(),
             Commande::Baguette { .. } => "baguette magique".into(),
             Commande::Remonter { .. } => "remonter l'historique".into(),
@@ -249,6 +271,19 @@ impl Commande {
 pub fn libelle_sculpture(g: crate::gestes::Sculpture) -> String {
     format!("Sculpter · {}", g.nom())
 }
+
+/// Le nom qu'une rotation sur place porte dans l'historique : un miroir se
+/// RETOURNE, une rotation TOURNE.
+pub fn libelle_pivot(t: Transfo) -> String {
+    if t.est_miroir() {
+        format!("Retourner · {}", t.nom())
+    } else {
+        format!("Tourner sur place · {}", t.nom())
+    }
+}
+
+/// Le nom d'une duplication dans l'historique.
+pub const LIBELLE_DUPLIQUER: &str = "Dupliquer la sélection";
 
 /// **Le presse-papiers du fil** : l'extrait, sa provenance, et — s'il vient
 /// d'une FORME — les cases qui n'en sont pas.
@@ -1048,6 +1083,8 @@ impl<S: RegionSource, O: RegionStore> Chantier<S, O> {
             Commande::Copier { .. } => "Copier la sélection".into(),
             Commande::Sculpter { geste, .. } => libelle_sculpture(*geste),
             Commande::Couper { .. } => "Couper la sélection".into(),
+            Commande::Pivoter { transfo, .. } => libelle_pivot(*transfo),
+            Commande::Dupliquer { .. } => LIBELLE_DUPLIQUER.into(),
             Commande::Coller { .. } => self.label_coller(),
             Commande::Baguette { .. } => "Baguette magique".into(),
             Commande::Remonter { .. } => "Remonter l'historique".into(),
@@ -1176,6 +1213,44 @@ impl<S: RegionSource, O: RegionStore> Chantier<S, O> {
                 compter,
                 seed,
             } => self.couper(sel, forme, compter, seed),
+            Commande::Pivoter {
+                transfo,
+                sel,
+                forme,
+                compter,
+                seed,
+            } => {
+                let mut p = Params::new();
+                p.poser("transformation", Valeur::Transformation(Some(transfo)));
+                self.appliquer_sous(
+                    "pivoter",
+                    &p,
+                    sel,
+                    forme,
+                    compter,
+                    seed,
+                    Some(libelle_pivot(transfo)),
+                )
+            }
+            Commande::Dupliquer {
+                decalage,
+                sel,
+                forme,
+                compter,
+                seed,
+            } => {
+                let mut p = Params::new();
+                p.poser("decalage", Valeur::Vecteur(decalage));
+                self.appliquer_sous(
+                    "copier-vers",
+                    &p,
+                    sel,
+                    forme,
+                    compter,
+                    seed,
+                    Some(LIBELLE_DUPLIQUER.into()),
+                )
+            }
             Commande::Coller {
                 coin,
                 transfo,

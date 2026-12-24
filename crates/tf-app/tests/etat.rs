@@ -2291,3 +2291,314 @@ fn pendant_un_deplacement_le_contour_glisse_et_le_depart_reste_en_filigrane() {
         "le filigrane part"
     );
 }
+
+// ── tourner, retourner, dupliquer ───────────────────────────────────────────
+
+fn selection_de(min: [i32; 3], max: [i32; 3]) -> Etat {
+    let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
+    e.selection
+        .poser_coin1(BlockPos::new(min[0], min[1], min[2]));
+    e.selection
+        .poser_coin2(BlockPos::new(max[0], max[1], max[2]));
+    e
+}
+
+fn boite(min: [i32; 3], max: [i32; 3]) -> BBox {
+    BBox::new(
+        BlockPos::new(min[0], min[1], min[2]),
+        BlockPos::new(max[0], max[1], max[2]),
+    )
+}
+
+/// **Ctrl+R tourne la sélection SUR PLACE, et la sélection suit tout de
+/// suite** — sans attendre le fil, comme après un déplacement : un second
+/// Ctrl+R tourne ce que le premier vient de poser, et quatre ramènent la
+/// boîte exactement où elle était.
+#[test]
+fn ctrl_r_tourne_sur_place_et_la_selection_suit() {
+    use tf_app::gestes::Action;
+    use tf_blocks::Transfo;
+    let mut e = selection_de([0, 0, 0], [4, 0, 2]);
+    let depart = e.selection.boite().unwrap();
+    assert!(matches!(e.agir(Action::Tourner), Reaction::Prise));
+    let Some(Commande::Pivoter {
+        transfo,
+        sel,
+        forme,
+        ..
+    }) = e.demande.take()
+    else {
+        panic!("Ctrl+R tourne la sélection : {}", e.message)
+    };
+    assert_eq!(transfo, Transfo::Rot90);
+    assert_eq!(sel, depart, "c'est le DÉPART qui tourne");
+    assert!(matches!(forme, tf_ops::Forme::Boite));
+    let tournee = boite([1, 0, -1], [3, 0, 3]);
+    assert_eq!(e.selection.boite(), Some(tournee));
+
+    e.agir(Action::Tourner);
+    let Some(Commande::Pivoter { sel, .. }) = e.demande.take() else {
+        panic!()
+    };
+    assert_eq!(sel, tournee, "le second tourne ce que le premier a posé");
+    for _ in 0..2 {
+        e.agir(Action::Tourner);
+        assert!(e.demande.take().is_some());
+    }
+    assert_eq!(e.selection.boite(), Some(depart), "quatre quarts de tour");
+}
+
+/// **Une forme libre tourne case par case**, par la formule même des blocs
+/// (`pivot::cases_apres`) : le contour tombe sur ce qui a tourné. Et c'est la
+/// forme du DÉPART qui part au moteur.
+#[test]
+fn une_forme_libre_tourne_case_par_case() {
+    use tf_app::gestes::Action;
+    use tf_blocks::Transfo;
+    let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
+    let l: tf_ops::Ensemble = [[0, 0, 0], [1, 0, 0], [1, 0, 1]]
+        .into_iter()
+        .map(|p| BlockPos::new(p[0], p[1], p[2]))
+        .collect();
+    e.poser_cases(Some(l.clone()));
+    let depart = e.selection.boite().unwrap();
+    e.agir(Action::Tourner);
+    let Some(Commande::Pivoter {
+        forme: tf_ops::Forme::Cases(parties),
+        ..
+    }) = e.demande.take()
+    else {
+        panic!("une forme libre part avec sa forme")
+    };
+    assert!(*parties == l, "ce sont les cases du DÉPART qui partent");
+    let attendu = tf_ops::pivot::cases_apres(&l, &depart, Transfo::Rot90).unwrap();
+    assert!(attendu != l, "un L tourné n'est pas le même L");
+    assert!(
+        **e.cases.as_ref().expect("toujours une forme libre") == attendu,
+        "les cases ont tourné avec leur contenu"
+    );
+}
+
+/// **Ctrl+M retourne le long du REGARD**, comme `//flip` : face à l'est ou à
+/// l'ouest, l'est et l'ouest s'échangent ; face au nord ou au sud, le nord et
+/// le sud. Un miroir garde la boîte. En plan, c'est le HAUT de l'image qui dit
+/// où l'on regarde — la vue du vol n'y est pour rien.
+#[test]
+fn ctrl_m_retourne_le_long_du_regard() {
+    use std::f32::consts::{FRAC_PI_2, PI};
+    use tf_app::gestes::Action;
+    use tf_blocks::Transfo::{MiroirX, MiroirZ};
+    let mut e = selection_de([0, 0, 0], [4, 0, 2]);
+    for (cap, attendu) in [
+        (0.0, MiroirX),
+        (PI, MiroirX),
+        (-PI, MiroirX),
+        (FRAC_PI_2, MiroirZ),
+        (-FRAC_PI_2, MiroirZ),
+        (0.7, MiroirX),
+        (0.9, MiroirZ),
+        (2.4, MiroirX),
+    ] {
+        e.vue.cap = cap;
+        assert_eq!(e.miroir_vu(), attendu, "cap {cap}");
+    }
+    let depart = e.selection.boite();
+    e.vue.cap = FRAC_PI_2;
+    e.agir(Action::Retourner);
+    let Some(Commande::Pivoter { transfo, .. }) = e.demande.take() else {
+        panic!("{}", e.message)
+    };
+    assert_eq!(transfo, MiroirZ, "on regarde au sud");
+    assert_eq!(e.selection.boite(), depart, "un miroir garde la boîte");
+
+    e.vue.cap = 0.0;
+    e.agir(Action::VueEnPlan);
+    assert!(e.en_plan.is_some());
+    assert_eq!(e.miroir_vu(), MiroirZ, "nord en haut de l'image");
+}
+
+/// **Ctrl+J duplique JUSTE à côté, vers où l'on regarde** — le pas est la
+/// taille de la sélection le long de cet axe, donc la copie ne chevauche pas
+/// l'original —, et la sélection SUIT la copie : Ctrl+J répété aligne une
+/// rangée.
+#[test]
+fn ctrl_j_duplique_vers_le_regard_et_la_selection_suit() {
+    use std::f32::consts::{FRAC_PI_2, PI};
+    use tf_app::gestes::Action;
+    let mut e = selection_de([0, 0, 0], [4, 2, 2]);
+    let depart = e.selection.boite().unwrap();
+    for (cap, d) in [
+        (0.0, [5, 0, 0]),
+        (PI, [-5, 0, 0]),
+        (FRAC_PI_2, [0, 0, 3]),
+        (-FRAC_PI_2, [0, 0, -3]),
+    ] {
+        e.vue.cap = cap;
+        assert_eq!(e.pas_de_duplication(&depart), d, "cap {cap}");
+    }
+    e.vue.cap = 0.0;
+    e.agir(Action::Dupliquer);
+    let Some(Commande::Dupliquer {
+        decalage,
+        sel,
+        forme,
+        ..
+    }) = e.demande.take()
+    else {
+        panic!("{}", e.message)
+    };
+    assert_eq!(decalage, [5, 0, 0]);
+    assert_eq!(sel, depart, "c'est l'original qui se copie");
+    assert!(matches!(forme, tf_ops::Forme::Boite));
+    assert_eq!(e.selection.boite(), Some(boite([5, 0, 0], [9, 2, 2])));
+
+    e.agir(Action::Dupliquer);
+    let Some(Commande::Dupliquer { sel, .. }) = e.demande.take() else {
+        panic!()
+    };
+    assert_eq!(
+        sel,
+        boite([5, 0, 0], [9, 2, 2]),
+        "chaque copie part de la précédente"
+    );
+    assert_eq!(e.selection.boite(), Some(boite([10, 0, 0], [14, 2, 2])));
+}
+
+/// Une forme libre se duplique pour ce qu'elle est : sa forme part, ses
+/// cases suivent la copie.
+#[test]
+fn dupliquer_une_forme_libre_decale_ses_cases() {
+    use tf_app::gestes::Action;
+    let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
+    let diagonale: tf_ops::Ensemble = (0..4).map(|k| BlockPos::new(k, 0, k)).collect();
+    e.poser_cases(Some(diagonale.clone()));
+    e.vue.cap = std::f32::consts::FRAC_PI_2;
+    e.agir(Action::Dupliquer);
+    let Some(Commande::Dupliquer {
+        decalage,
+        forme: tf_ops::Forme::Cases(parties),
+        ..
+    }) = e.demande.take()
+    else {
+        panic!("{}", e.message)
+    };
+    assert_eq!(decalage, [0, 0, 4]);
+    assert!(*parties == diagonale);
+    assert!(**e.cases.as_ref().unwrap() == diagonale.decale([0, 0, 4]));
+}
+
+/// Sans sélection, aucun geste de placement ne part — et chacun le DIT.
+#[test]
+fn sans_selection_les_gestes_de_placement_le_disent() {
+    use tf_app::gestes::Action;
+    let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
+    for (a, mot) in [
+        (Action::Tourner, "tourner"),
+        (Action::Retourner, "retourner"),
+        (Action::Dupliquer, "dupliquer"),
+    ] {
+        e.agir(a);
+        assert!(e.demande.is_none(), "{a:?}");
+        assert!(
+            e.message.contains(&format!("rien à {mot}")),
+            "{a:?} : {}",
+            e.message
+        );
+    }
+}
+
+/// **Une poignée en main retient le placement.** Tourner la sélection sous
+/// un déplacement en cours ferait lâcher le geste à un endroit que personne
+/// n'a choisi : on refuse, en le disant, et le geste reste en main.
+#[test]
+fn un_geste_en_main_retient_le_placement() {
+    use tf_app::gestes::Action;
+    let (mut e, cam) = devant_un_cube();
+    e.outil = Outil::Deplacer;
+    assert!(e.attraper(&cam, 1.0, CENTRE));
+    let avant = e.selection.boite();
+    for a in [Action::Tourner, Action::Retourner, Action::Dupliquer] {
+        e.agir(a);
+        assert!(e.demande.is_none(), "{a:?}");
+        assert!(e.message.contains("en main"), "{a:?} : {}", e.message);
+        assert_eq!(e.selection.boite(), avant, "{a:?}");
+    }
+    assert!(e.tirage.is_some(), "le geste est toujours là");
+}
+
+/// **Ce qu'on a EN MAIN tourne avant d'être posé** : avec l'outil Coller,
+/// Ctrl+R et Ctrl+M changent l'orientation de la pose — rien ne part au
+/// moteur, la sélection ne bouge pas —, et un second Ctrl+M la remet telle
+/// quelle.
+#[test]
+fn avec_coller_en_main_ctrl_r_et_ctrl_m_tournent_la_pose() {
+    use tf_app::gestes::Action;
+    use tf_blocks::Transfo;
+    let mut e = selection_de([0, 0, 0], [4, 0, 2]);
+    e.mode = Mode::Conception;
+    e.outil = Outil::Coller;
+    let depart = e.selection.boite();
+    e.agir(Action::Tourner);
+    assert!(e.demande.is_none(), "rien ne part au moteur");
+    assert_eq!(e.orientation, Some(Transfo::Rot90));
+    assert_eq!(e.selection.boite(), depart, "la sélection ne bouge pas");
+    e.vue.cap = 0.0;
+    e.agir(Action::Retourner);
+    assert_eq!(e.orientation, Some(Transfo::MiroirX));
+    e.agir(Action::Retourner);
+    assert_eq!(
+        e.orientation, None,
+        "un second Ctrl+M la remet telle quelle"
+    );
+    assert!(e.demande.is_none());
+
+    // Le même outil en ÉDITION ne tient rien en main : Ctrl+R y tourne la
+    // sélection.
+    e.mode = Mode::Edition;
+    e.agir(Action::Tourner);
+    assert!(matches!(e.demande.take(), Some(Commande::Pivoter { .. })));
+
+    // Le Composant tient sa pose comme Coller.
+    let mut e = selection_de([0, 0, 0], [4, 0, 2]);
+    e.mode = Mode::Conception;
+    e.outil = Outil::Composant;
+    e.agir(Action::Tourner);
+    assert!(e.demande.is_none());
+    assert_eq!(e.orientation, Some(Transfo::Rot90));
+}
+
+/// L'historique nomme le GESTE : un miroir se retourne, une rotation tourne.
+#[test]
+fn le_journal_nomme_le_geste_de_placement() {
+    use tf_app::moteur::{libelle_pivot, LIBELLE_DUPLIQUER};
+    use tf_blocks::Transfo;
+    assert_eq!(
+        libelle_pivot(Transfo::Rot90),
+        "Tourner sur place · rotation 90°"
+    );
+    assert_eq!(
+        libelle_pivot(Transfo::Rot270),
+        "Tourner sur place · rotation 270°"
+    );
+    assert_eq!(
+        libelle_pivot(Transfo::MiroirZ),
+        "Retourner · miroir nord-sud"
+    );
+    let c = Commande::Pivoter {
+        transfo: Transfo::MiroirX,
+        sel: boite([0, 0, 0], [1, 1, 1]),
+        forme: tf_ops::Forme::Boite,
+        compter: false,
+        seed: 0,
+    };
+    assert_eq!(c.nom(), "retourner · miroir est-ouest");
+    assert_eq!(LIBELLE_DUPLIQUER, "Dupliquer la sélection");
+    let d = Commande::Dupliquer {
+        decalage: [1, 0, 0],
+        sel: boite([0, 0, 0], [1, 1, 1]),
+        forme: tf_ops::Forme::Boite,
+        compter: false,
+        seed: 0,
+    };
+    assert_eq!(d.nom(), "dupliquer");
+}

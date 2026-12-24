@@ -1740,3 +1740,200 @@ fn l_historique_est_publie_avant_la_reponse_et_se_remonte() {
     );
     assert!(r.echoue(), "{r:?}");
 }
+
+/// **Tourner sur place passe par le fil sous le nom du GESTE** —
+/// « Tourner sur place · rotation 90° », pas le nom de l'opération — et pose
+/// chaque bloc sur la case que la formule lui donne. Ce que la boîte de départ
+/// quitte devient de l'air, et un seul Ctrl+Z rend le monde d'avant, aux deux
+/// endroits.
+#[test]
+fn tourner_sur_place_passe_par_le_fil_sous_son_geste() {
+    use tf_blocks::Transfo;
+    use tf_ops::TransfoBoite;
+    let (mut m, carnet, st) = en_seance();
+    let mut i = tf_anvil::Interner::new();
+    let air = i.intern("minecraft:air");
+    // Cinq de large, trois de profondeur : un quart de tour la rend trois
+    // sur cinq, donc des cases sortent de la boîte et d'autres y entrent.
+    // Loin du bord de la région : la boîte tournée déborde d'un bloc au
+    // nord, et au-delà de z = 0 il n'y a pas de terrain (le fil refuse alors,
+    // et c'est voulu).
+    let sel = BBox::new(BlockPos::new(10, -48, 10), BlockPos::new(14, -48, 12));
+    // Un repère que rien d'autre ne porte, dans un coin : sans lui, la
+    // rotation d'un terrain uniforme passerait pour juste.
+    let r = faire(
+        &mut m,
+        une_case(BlockPos::new(10, -48, 10), "minecraft:gold_block"),
+    );
+    assert!(!r.echoue(), "{}", r.texte());
+    let avant = contenu(&st, sel, &mut i);
+    assert!(avant.iter().all(|&b| b != air), "il faut de la matière");
+    let arrivee = tf_ops::pivot::boite_apres(&sel, Transfo::Rot90).unwrap();
+    assert_eq!(
+        arrivee,
+        BBox::new(BlockPos::new(11, -48, 9), BlockPos::new(13, -48, 13))
+    );
+    let avant_arrivee = contenu(&st, arrivee, &mut i);
+
+    let r = faire(
+        &mut m,
+        Commande::Pivoter {
+            transfo: Transfo::Rot90,
+            sel,
+            forme: Forme::Boite,
+            compter: false,
+            seed: 0,
+        },
+    );
+    let Reponse::Fait { op, .. } = &r else {
+        panic!("{r:?}")
+    };
+    assert_eq!(op, "Tourner sur place · rotation 90°");
+    let h = m.historique();
+    assert_eq!(
+        h.entrees.len(),
+        2,
+        "une entrée pour le repère, une pour tourner"
+    );
+    assert_eq!(h.entrees[1].label, "Tourner sur place · rotation 90°");
+
+    // Le carnet de la séance range l'action sous le même nom que l'historique
+    // — c'est lui que la reprise d'une séance affiche.
+    let lignes = carnet.lignes();
+    assert!(
+        lignes.contains(&"commencer Tourner sur place · rotation 90°".to_string())
+            && lignes.contains(&"entrée Tourner sur place · rotation 90°".to_string()),
+        "{lignes:?}"
+    );
+    let tourne = contenu(&st, arrivee, &mut i);
+    for z in 0..3u32 {
+        for x in 0..5u32 {
+            let (nx, nz) = Transfo::Rot90.case_apres((x, z), (5, 3));
+            assert_eq!(
+                tourne[(nz * 3 + nx) as usize],
+                avant[(z * 5 + x) as usize],
+                "le bloc de ({x}, {z}) arrive en ({nx}, {nz})"
+            );
+        }
+    }
+    // Les deux colonnes que la boîte tournée ne couvre plus : de l'air.
+    let quitte = contenu(&st, sel, &mut i);
+    for z in 0..3usize {
+        for x in [0usize, 4] {
+            assert_eq!(quitte[z * 5 + x], air, "({x}, {z}) a été quittée");
+        }
+    }
+
+    faire(&mut m, Commande::Annuler);
+    assert_eq!(contenu(&st, sel, &mut i), avant, "le départ revient");
+    assert_eq!(
+        contenu(&st, arrivee, &mut i),
+        avant_arrivee,
+        "l'arrivée revient telle qu'elle était"
+    );
+}
+
+/// **Retourner se nomme comme un retournement** — l'historique dit le geste
+/// et l'axe —, et un miroir garde la boîte : il n'y a rien à quitter.
+#[test]
+fn retourner_se_journalise_sous_son_axe() {
+    use tf_blocks::Transfo;
+    let (mut m, _, st) = en_seance();
+    let mut i = tf_anvil::Interner::new();
+    let sel = BBox::new(BlockPos::new(0, -48, 0), BlockPos::new(4, -48, 2));
+    let r = faire(
+        &mut m,
+        une_case(BlockPos::new(0, -48, 0), "minecraft:gold_block"),
+    );
+    assert!(!r.echoue(), "{}", r.texte());
+    let avant = contenu(&st, sel, &mut i);
+    let r = faire(
+        &mut m,
+        Commande::Pivoter {
+            transfo: Transfo::MiroirX,
+            sel,
+            forme: Forme::Boite,
+            compter: false,
+            seed: 0,
+        },
+    );
+    let Reponse::Fait { op, .. } = &r else {
+        panic!("{r:?}")
+    };
+    assert_eq!(op, "Retourner · miroir est-ouest");
+    let apres = contenu(&st, sel, &mut i);
+    for z in 0..3usize {
+        for x in 0..5usize {
+            assert_eq!(apres[z * 5 + (4 - x)], avant[z * 5 + x], "({x}, {z})");
+        }
+    }
+}
+
+/// **Dupliquer pose une copie à côté, en UNE entrée** sous son nom — la
+/// source ne bouge pas —, et une FORME ne copie qu'elle : à l'arrivée, ce
+/// qui est hors de la forme reste ce qu'il était.
+#[test]
+fn dupliquer_pose_une_copie_a_cote_en_une_entree() {
+    let (mut m, carnet, st) = en_seance();
+    let mut i = tf_anvil::Interner::new();
+    let sel = BBox::new(BlockPos::new(0, -48, 0), BlockPos::new(3, -48, 3));
+    let arrivee = BBox::new(BlockPos::new(4, -48, 0), BlockPos::new(7, -48, 3));
+    let r = faire(
+        &mut m,
+        une_case(BlockPos::new(1, -48, 2), "minecraft:gold_block"),
+    );
+    assert!(!r.echoue(), "{}", r.texte());
+    let avant = contenu(&st, sel, &mut i);
+    let avant_arrivee = contenu(&st, arrivee, &mut i);
+    assert_ne!(avant, avant_arrivee, "il faut voir la copie arriver");
+
+    let r = faire(
+        &mut m,
+        Commande::Dupliquer {
+            decalage: [4, 0, 0],
+            sel,
+            forme: Forme::Boite,
+            compter: false,
+            seed: 0,
+        },
+    );
+    let Reponse::Fait { op, .. } = &r else {
+        panic!("{r:?}")
+    };
+    assert_eq!(op, "Dupliquer la sélection");
+    assert!(
+        carnet
+            .lignes()
+            .contains(&"commencer Dupliquer la sélection".to_string()),
+        "{:?}",
+        carnet.lignes()
+    );
+    assert_eq!(contenu(&st, arrivee, &mut i), avant, "la copie est arrivée");
+    assert_eq!(contenu(&st, sel, &mut i), avant, "la source n'a pas bougé");
+    assert_eq!(m.historique().entrees.len(), 2);
+
+    faire(&mut m, Commande::Annuler);
+    assert_eq!(contenu(&st, arrivee, &mut i), avant_arrivee);
+
+    // La diagonale seule.
+    let diagonale: tf_ops::Ensemble = (0..4).map(|k| BlockPos::new(k, -48, k)).collect();
+    let r = faire(
+        &mut m,
+        Commande::Dupliquer {
+            decalage: [4, 0, 0],
+            sel,
+            forme: Forme::cases(diagonale),
+            compter: false,
+            seed: 0,
+        },
+    );
+    assert!(matches!(r, Reponse::Fait { .. }), "{r:?}");
+    let la_bas = contenu(&st, arrivee, &mut i);
+    for z in 0..4usize {
+        for x in 0..4usize {
+            let k = z * 4 + x;
+            let attendu = if x == z { avant[k] } else { avant_arrivee[k] };
+            assert_eq!(la_bas[k], attendu, "({x}, {z})");
+        }
+    }
+}

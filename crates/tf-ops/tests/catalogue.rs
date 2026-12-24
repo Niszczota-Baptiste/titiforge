@@ -73,6 +73,43 @@ fn chaque_descripteur_se_construit() {
     }
 }
 
+/// **Le formulaire ne propose « aucune transformation » que là où
+/// `construire` la prend** — et la propose partout où il la prend. Proposer
+/// une valeur refusée fait un bouton qui échoue ; taire une valeur acceptée,
+/// une possibilité inatteignable. Croisé pour chaque opération qui a un
+/// paramètre de transformation.
+#[test]
+fn aucune_transformation_n_est_proposee_que_si_elle_se_construit() {
+    let mut vus = 0;
+    for d in OPS {
+        for decl in d.params {
+            if decl.saisie != Saisie::Transformation {
+                continue;
+            }
+            vus += 1;
+            let mut p = remplir(d);
+            p.poser(decl.nom, Valeur::Transformation(None));
+            let mut i = Interner::new();
+            let prise = construire(d.id, &p, &mut i).is_ok();
+            assert_eq!(
+                prise,
+                decl.accepte_sans_transformation(),
+                "« {} » : « aucune transformation » pour « {} »",
+                d.id,
+                decl.nom
+            );
+        }
+    }
+    assert!(vus >= 2, "il faut au moins un cas de chaque sorte");
+    let pivoter = descripteur("pivoter").unwrap();
+    assert!(!pivoter.params[0].accepte_sans_transformation());
+    let copier = descripteur("copier-vers").unwrap();
+    assert!(copier
+        .params
+        .iter()
+        .any(|p| p.saisie == Saisie::Transformation && p.accepte_sans_transformation()));
+}
+
 /// L'autre sens : on ne peut RIEN construire sans descripteur. C'est ce qui
 /// met la normalisation sur le chemin au lieu de l'espérer.
 #[test]

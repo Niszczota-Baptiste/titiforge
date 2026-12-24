@@ -190,6 +190,19 @@ pub struct Param {
     pub defaut: Option<Defaut>,
 }
 
+impl Param {
+    /// **« Aucune transformation » est-elle une réponse ?** Oui pour
+    /// copier-vers ou une pose de composant (rien = tel quel), non pour
+    /// tourner sur place, qui n'aurait rien à faire. C'est le défaut qui le
+    /// dit : un paramètre qui part de « aucune » l'accepte, un paramètre qui
+    /// part d'une transformation précise ne l'accepte pas. Le formulaire ne
+    /// propose donc que ce que `construire` prendra — un test croise les deux
+    /// pour chaque opération.
+    pub fn accepte_sans_transformation(&self) -> bool {
+        matches!(self.defaut, Some(Defaut::SansTransformation))
+    }
+}
+
 /// Le défaut d'un paramètre. Un `const` ne peut pas porter de `String` : on
 /// garde la forme statique et `Valeur` naît à la lecture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -200,6 +213,8 @@ pub enum Defaut {
     Direction(Direction),
     /// Aucune transformation.
     SansTransformation,
+    /// Une transformation précise — là où « aucune » n'aurait pas de sens.
+    Transformation(Transfo),
     /// Un mélange vide — il n'y a pas de mélange par défaut qui ait un sens.
     MelangeVide,
 }
@@ -212,6 +227,7 @@ impl Defaut {
             Defaut::Vecteur(v) => Valeur::Vecteur(v),
             Defaut::Direction(d) => Valeur::Direction(d),
             Defaut::SansTransformation => Valeur::Transformation(None),
+            Defaut::Transformation(t) => Valeur::Transformation(Some(t)),
             Defaut::MelangeVide => Valeur::Melange(Vec::new()),
         }
     }
@@ -416,7 +432,8 @@ pub const OPS: &[Descripteur] = &[
         we: &["//copy", "//paste"],
         label: "Copier vers",
         resume: "Copie la sélection, la transforme, la repose décalée. Les \
-                 états de blocs sont réécrits ; les coffres suivent.",
+                 états de blocs sont réécrits ; les coffres suivent. Une forme \
+                 ne copie que ce qu'elle contient.",
         params: &[
             Param {
                 nom: "decalage",
@@ -431,7 +448,8 @@ pub const OPS: &[Descripteur] = &[
                 defaut: Some(Defaut::SansTransformation),
             },
         ],
-        cout: PAS_DE_FORME,
+        // Dupliquer un lasso ou une baguette ne copie qu'eux.
+        cout: AVEC_FORME,
     },
     Descripteur {
         id: "deplacer",
@@ -456,6 +474,22 @@ pub const OPS: &[Descripteur] = &[
         ],
         // Une forme est un VRAI choix ici : déplacer une sphère, un lasso ou
         // une baguette ne déplace qu'eux (`deplacer_dans`).
+        cout: AVEC_FORME,
+    },
+    Descripteur {
+        id: "pivoter",
+        we: &["//rotate", "//flip"],
+        label: "Tourner sur place",
+        resume: "Tourne ou retourne le contenu là où il est, autour du centre \
+                 de la sélection. Les états de blocs sont réécrits ; coffres \
+                 et entités suivent. Une seule entrée de journal.",
+        params: &[Param {
+            nom: "transformation",
+            label: "Transformation",
+            saisie: Saisie::Transformation,
+            defaut: Some(Defaut::Transformation(Transfo::Rot90)),
+        }],
+        // Tourner un lasso ne tourne que lui (`pivot::pivoter`).
         cout: AVEC_FORME,
     },
     Descripteur {
@@ -1101,6 +1135,10 @@ pub enum Composee {
         direction: Direction,
         couches: i32,
     },
+    /// Le contenu tourne (ou se retourne) sur place, autour du centre.
+    Pivoter {
+        transfo: Transfo,
+    },
 }
 
 impl Travail {
@@ -1126,6 +1164,7 @@ impl Travail {
                 Composee::RemplacerEtat { .. } => "remplacer-etat",
                 Composee::Essence { .. } => "essence",
                 Composee::Extruder { .. } => "extruder",
+                Composee::Pivoter { .. } => "pivoter",
             },
         }
     }
@@ -1211,6 +1250,20 @@ pub fn construire(
             decalage: p.vecteur("decalage"),
             remplir: p.texte("remplir").to_string(),
         }),
+        // « Aucune » transformation n'est pas une rotation sur place : c'est
+        // effacer la sélection pour la reposer à l'identique, au prix de deux
+        // passes et d'une entrée de journal. Refusé plutôt que fait pour rien.
+        "pivoter" => match p.get("transformation") {
+            Some(Valeur::Transformation(Some(t))) => {
+                Travail::Composee(Composee::Pivoter { transfo: *t })
+            }
+            _ => {
+                return Err(Erreur::ParamManquant {
+                    op: d.id.into(),
+                    nom: "transformation".into(),
+                })
+            }
+        },
         "empiler" => Travail::Composee(Composee::Empiler {
             fois: p.entier("fois").max(0) as u32,
             direction: match p.get("direction") {

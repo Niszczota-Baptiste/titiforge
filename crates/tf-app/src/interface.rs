@@ -284,6 +284,39 @@ fn menus(ui: &mut Ui, e: &mut Etat) {
             Action::Outil(Outil::Coller),
         );
         ui.separator();
+        // Ce qu'on a en main (Coller, Composant) tourne aussi par ces
+        // touches : l'entrée le dit, plutôt que d'annoncer la sélection.
+        let (tourner, retourner) = if e.pose_en_main() {
+            ("Tourner la pose", "Retourner la pose")
+        } else {
+            ("Tourner sur place", "Retourner sur place")
+        };
+        let en_main = actif && e.pose_en_main();
+        entree_d_action(
+            ui,
+            e,
+            sel || en_main,
+            icone::ARROWS_CLOCKWISE,
+            tourner,
+            Action::Tourner,
+        );
+        entree_d_action(
+            ui,
+            e,
+            sel || en_main,
+            icone::FLIP_HORIZONTAL,
+            retourner,
+            Action::Retourner,
+        );
+        entree_d_action(
+            ui,
+            e,
+            sel,
+            icone::COPY_SIMPLE,
+            "Dupliquer à côté",
+            Action::Dupliquer,
+        );
+        ui.separator();
         let f = format!("Remplir de « {} »", gestes::nom_court(&e.bloc_tirage));
         entree_d_action(ui, e, sel, icone::PAINT_BUCKET, &f, Action::Remplir);
         entree_d_action(ui, e, sel, icone::ERASER, "Vider (de l'air)", Action::Vider);
@@ -1480,6 +1513,7 @@ fn selection(ui: &mut Ui, e: &mut Etat) {
                 .small()
                 .color(if r.alignee_chunk { p.ok } else { p.texte_3 }),
             );
+            placer(ui, e);
             if let Some(rc) = gestes::raccourci_de(Action::ToutDeselectionner) {
                 ui.label(
                     RichText::new(format!("{} : tout désélectionner", rc.combinaison()))
@@ -1488,6 +1522,61 @@ fn selection(ui: &mut Ui, e: &mut Etat) {
                 );
             }
         }
+    }
+}
+
+/// **Tourner, retourner, dupliquer** — les gestes de placement d'Axiom, en
+/// une rangée : les quatre orientations sur place, et la copie à côté. Ici
+/// ils visent TOUJOURS la sélection (Ctrl+R, lui, tourne ce qu'on a en main
+/// quand on tient Coller ou Composant). Le sens antihoraire et le miroir
+/// d'un axe choisi n'ont pas de touche : un bouton suffit.
+fn placer(ui: &mut Ui, e: &mut Etat) {
+    use tf_blocks::Transfo;
+    let actif = e.editable && !e.occupe;
+    let gestes: [(&str, String, Option<Transfo>); 5] = [
+        (
+            icone::ARROW_CLOCKWISE,
+            aide_d_action("Un quart de tour, sens horaire", Action::Tourner),
+            Some(Transfo::Rot90),
+        ),
+        (
+            icone::ARROW_COUNTER_CLOCKWISE,
+            "Un quart de tour, sens antihoraire".into(),
+            Some(Transfo::Rot270),
+        ),
+        (
+            icone::ARROWS_LEFT_RIGHT,
+            format!("Retourner : {}", Transfo::MiroirX.nom()),
+            Some(Transfo::MiroirX),
+        ),
+        (
+            icone::ARROWS_DOWN_UP,
+            format!("Retourner : {}", Transfo::MiroirZ.nom()),
+            Some(Transfo::MiroirZ),
+        ),
+        (
+            icone::COPY_SIMPLE,
+            aide_d_action("Dupliquer à côté, vers où l'on regarde", Action::Dupliquer),
+            None,
+        ),
+    ];
+    let mut choisi = None;
+    ui.horizontal(|ui| {
+        for (ic, aide, geste) in gestes {
+            if ui
+                .add_enabled(actif, bouton_icone(ic))
+                .on_hover_text(aide)
+                .clicked()
+            {
+                choisi = Some(geste);
+            }
+        }
+    });
+    if let Some(g) = choisi {
+        e.demande = match g {
+            Some(t) => e.demande_pivoter(t),
+            None => e.demande_dupliquer(),
+        };
     }
 }
 
@@ -3288,10 +3377,15 @@ pub fn champ(ui: &mut Ui, p: &Param, v: &mut Valeur, aide: Aide) -> bool {
             true
         }
         (Saisie::Transformation, Valeur::Transformation(t)) => {
+            // « Aucune » seulement là où l'opération la prend : tourner sur
+            // place n'aurait rien à faire, et le bouton échouerait.
+            let aucune = p.accepte_sans_transformation();
             egui::ComboBox::from_id_salt(p.nom)
                 .selected_text(nom_transfo(*t))
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(t, None, nom_transfo(None));
+                    if aucune {
+                        ui.selectable_value(t, None, nom_transfo(None));
+                    }
                     for cand in tf_blocks::transfo::TOUTES {
                         ui.selectable_value(t, Some(cand), nom_transfo(Some(cand)));
                     }

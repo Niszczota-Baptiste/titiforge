@@ -1816,6 +1816,174 @@ impl Etat {
         })
     }
 
+    /// **Un geste de placement doit attendre** : une poignée en main
+    /// (déplacer, pousser-tirer, extruder) tient la sélection, et la tourner
+    /// sous elle ferait lâcher un geste à un endroit que personne n'a choisi.
+    fn geste_en_main(&mut self, quoi: &str) -> bool {
+        let tenu = if self.tirage.is_some() {
+            Some("un tirage")
+        } else if self.extrusion.is_some() {
+            Some("une extrusion")
+        } else {
+            None
+        };
+        if let Some(t) = tenu {
+            self.message = format!("{quoi} : {t} est en main — le finir ou l'abandonner (Échap)");
+        }
+        tenu.is_some()
+    }
+
+    /// L'axe HORIZONTAL vers lequel on regarde, `(x, z)` — le cap du vol, ou
+    /// le haut de l'image en plan (mesuré pareil : 0 vers l'est, π/2 vers le
+    /// sud). Ce que `//flip` et un `//stack` sans direction appellent
+    /// « devant soi ».
+    pub fn regard_horizontal(&self) -> [f32; 2] {
+        let cap = self.en_plan.map(|p| p.cap).unwrap_or(self.vue.cap);
+        let (s, c) = cap.sin_cos();
+        [c, s]
+    }
+
+    /// **Le miroir de `//flip`** : le long de l'axe vers lequel on regarde.
+    /// Face à l'est ou à l'ouest, l'est et l'ouest s'échangent ; face au nord
+    /// ou au sud, le nord et le sud. Un regard pile en diagonale tombe sur
+    /// l'est-ouest — un choix, mais toujours le même.
+    pub fn miroir_vu(&self) -> tf_blocks::Transfo {
+        let [x, z] = self.regard_horizontal();
+        if x.abs() >= z.abs() {
+            tf_blocks::Transfo::MiroirX
+        } else {
+            tf_blocks::Transfo::MiroirZ
+        }
+    }
+
+    /// **Tourne ou retourne la sélection SUR PLACE** — autour du centre de
+    /// sa boîte, en une entrée de journal.
+    ///
+    /// La sélection SUIT tout de suite, sans attendre le fil, comme après un
+    /// déplacement : un second Ctrl+R tourne ce que le premier vient de
+    /// poser, et le fil traite les commandes dans l'ordre. Une forme libre
+    /// suit case par case (`pivot::cases_apres`) — c'est la formule même
+    /// des blocs, donc le contour tombe sur ce qui a tourné.
+    pub fn demande_pivoter(&mut self, t: tf_blocks::Transfo) -> Option<crate::moteur::Commande> {
+        let quoi = if t.est_miroir() {
+            "retourner"
+        } else {
+            "tourner"
+        };
+        if self.geste_en_main(quoi) {
+            return None;
+        }
+        let Some(sel) = self.selection.boite() else {
+            self.message = format!("rien à {quoi} : aucune sélection");
+            return None;
+        };
+        let Some(arrivee) = tf_ops::pivot::boite_apres(&sel, t) else {
+            self.message = format!("{quoi} : l'arrivée sortirait des coordonnées du monde");
+            return None;
+        };
+        // La forme se lit AVANT de tourner les cases : c'est celle du départ
+        // qui tourne.
+        let forme = self.forme_de_la_selection(&sel, true);
+        match self.cases.clone() {
+            Some(e) => {
+                let n = tf_ops::pivot::cases_apres(&e, &sel, t)?;
+                self.poser_cases(Some(n));
+            }
+            None => {
+                self.selection.poser_coin1(arrivee.min);
+                self.selection.poser_coin2(arrivee.max);
+            }
+        }
+        Some(crate::moteur::Commande::Pivoter {
+            transfo: t,
+            sel,
+            forme,
+            compter: self.compter,
+            seed: self.seed,
+        })
+    }
+
+    /// **Le décalage d'une duplication** : la taille de la sélection, le
+    /// long de l'axe horizontal vers lequel on regarde — la copie se pose
+    /// JUSTE à côté, sans chevaucher l'original.
+    pub fn pas_de_duplication(&self, sel: &BBox) -> [i32; 3] {
+        let [x, z] = self.regard_horizontal();
+        let (sx, _, sz) = sel.size();
+        // Une sélection ne dépasse jamais `i32` de côté qu'au bord du monde,
+        // où la duplication se refuse de toute façon : borné plutôt que
+        // converti à l'aveugle.
+        let cote = |n: u32| i32::try_from(n).unwrap_or(i32::MAX);
+        if x.abs() >= z.abs() {
+            [if x < 0.0 { -cote(sx) } else { cote(sx) }, 0, 0]
+        } else {
+            [0, 0, if z < 0.0 { -cote(sz) } else { cote(sz) }]
+        }
+    }
+
+    /// **Duplique la sélection à côté d'elle**, vers où l'on regarde — et la
+    /// sélection SUIT la copie : Ctrl+J répété aligne une rangée, comme le
+    /// « ×5 » d'un déplacement-copie de SketchUp, une touche à la fois.
+    pub fn demande_dupliquer(&mut self) -> Option<crate::moteur::Commande> {
+        if self.geste_en_main("dupliquer") {
+            return None;
+        }
+        let Some(sel) = self.selection.boite() else {
+            self.message = "rien à dupliquer : aucune sélection".into();
+            return None;
+        };
+        let d = self.pas_de_duplication(&sel);
+        let decalee = |p: BlockPos| {
+            Some(BlockPos::new(
+                p.x.checked_add(d[0])?,
+                p.y,
+                p.z.checked_add(d[2])?,
+            ))
+        };
+        let (Some(min), Some(max)) = (decalee(sel.min), decalee(sel.max)) else {
+            self.message = "dupliquer : la copie sortirait des coordonnées du monde".into();
+            return None;
+        };
+        let forme = self.forme_de_la_selection(&sel, true);
+        match self.cases.clone() {
+            Some(e) => self.poser_cases(Some(e.decale(d))),
+            None => {
+                self.selection.poser_coin1(min);
+                self.selection.poser_coin2(max);
+            }
+        }
+        Some(crate::moteur::Commande::Dupliquer {
+            decalage: d,
+            sel,
+            forme,
+            compter: self.compter,
+            seed: self.seed,
+        })
+    }
+
+    /// Ce qu'on a EN MAIN se tourne avant d'être posé : le presse-papiers de
+    /// l'outil Coller, l'instance de l'outil Composant. Ailleurs, Ctrl+R et
+    /// Ctrl+M tournent la sélection.
+    pub fn pose_en_main(&self) -> bool {
+        self.mode == Mode::Conception && matches!(self.outil, Outil::Coller | Outil::Composant)
+    }
+
+    /// **Ctrl+M sur ce qu'on a en main** : la pose se retourne le long du
+    /// regard, et un second Ctrl+M la remet telle quelle. Un miroir ne se
+    /// compose pas avec un quart de tour dans les orientations proposées —
+    /// la diagonale qu'il donnerait n'en est pas une —, donc il les remplace.
+    pub fn retourner_la_pose(&mut self) {
+        let m = self.miroir_vu();
+        self.orientation = if self.orientation == Some(m) {
+            None
+        } else {
+            Some(m)
+        };
+        self.message = format!(
+            "orientation de la pose : {}",
+            nom_orientation(self.orientation)
+        );
+    }
+
     /// **Colle le presse-papiers** — son coin de plus petites coordonnées sur
     /// la case de pose, dans l'orientation choisie.
     pub fn coller_ici(&mut self) -> Option<crate::moteur::Commande> {
@@ -4195,6 +4363,21 @@ impl Etat {
                 }
             }
             Action::Couper => self.demande = self.demande_couper(),
+            Action::Tourner => {
+                if self.pose_en_main() {
+                    self.tourner_le_composant();
+                } else {
+                    self.demande = self.demande_pivoter(tf_blocks::Transfo::Rot90);
+                }
+            }
+            Action::Retourner => {
+                if self.pose_en_main() {
+                    self.retourner_la_pose();
+                } else {
+                    self.demande = self.demande_pivoter(self.miroir_vu());
+                }
+            }
+            Action::Dupliquer => self.demande = self.demande_dupliquer(),
             Action::ToutDeselectionner => {
                 self.poser_cases(None);
                 self.message = "sélection vidée".into();

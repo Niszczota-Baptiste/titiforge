@@ -681,6 +681,16 @@ pub enum Action {
     Copier,
     /// Copier, puis vider — UNE entrée de journal : le Ctrl+X d'Axiom.
     Couper,
+    /// **Tourner la sélection d'un quart de tour SUR PLACE**, dans le sens
+    /// des aiguilles d'une montre vu d'en haut — ou ce qu'on a EN MAIN
+    /// (Coller, Composant), qui tourne avant d'être posé.
+    Tourner,
+    /// **Retourner la sélection sur place**, comme `//flip` : le long de
+    /// l'axe vers lequel on regarde.
+    Retourner,
+    /// **Dupliquer la sélection** à côté d'elle, vers où l'on regarde — et
+    /// la sélection suit la copie : Ctrl+J répété aligne une rangée.
+    Dupliquer,
     ToutDeselectionner,
     Annuler,
     Refaire,
@@ -756,7 +766,7 @@ const fn r(touche: Touche, ctrl: bool, action: Action, texte: &'static str) -> R
 /// les deux claviers à la fois — un test le vérifie. Les lettres d'outils
 /// suivent SketchUp quand elles le peuvent (P pousser-tirer, E effacer,
 /// G composant, R rectangle), et le reste s'en déduit du nom.
-pub const RACCOURCIS: [Raccourci; 38] = [
+pub const RACCOURCIS: [Raccourci; 41] = [
     r(
         Touche::Lettre('f'),
         true,
@@ -781,6 +791,24 @@ pub const RACCOURCIS: [Raccourci; 38] = [
         true,
         Action::Outil(crate::etat::Outil::Coller),
         "Coller (prend l'outil)",
+    ),
+    r(
+        Touche::Lettre('r'),
+        true,
+        Action::Tourner,
+        "Tourner d'un quart de tour, sur place",
+    ),
+    r(
+        Touche::Lettre('m'),
+        true,
+        Action::Retourner,
+        "Retourner, sur place, le long du regard",
+    ),
+    r(
+        Touche::Lettre('j'),
+        true,
+        Action::Dupliquer,
+        "Dupliquer à côté, vers où l'on regarde",
     ),
     r(
         Touche::Lettre('d'),

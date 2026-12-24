@@ -24,8 +24,8 @@
 use crate::catalogue::{Composee, Travail};
 use crate::creuser::{creuser, extrait_creuse};
 use crate::edition::{
-    appliquer, coller, copier, copier_blocs, deplacer_dans, empiler, Erreur, Pas, RapportRegion,
-    OCTETS_CREUSAGE,
+    appliquer, coller, copier_blocs, deplacer_dans, empiler, extrait_de_forme, Erreur, Pas,
+    RapportRegion, HORS_FORME, OCTETS_CREUSAGE,
 };
 use crate::forme::Forme;
 use crate::masque::Masque;
@@ -255,29 +255,56 @@ pub fn executer<S: RegionSource, O: RegionStore>(
 
         // ── celles qui passent par un extrait
         Composee::CopierVers { decalage, transfo } => {
-            let mut p = copier(staging, dim, folder, sel, interner)?;
+            // Une forme libre ne copie que ce qu'elle CONTIENT : dupliquer un
+            // lasso pose le lasso, pas sa boîte — et son dehors ne s'écrit
+            // jamais, même quand l'air de la forme écrase l'arrivée.
+            let (mut p, pas) = extrait_de_forme(
+                staging,
+                dim,
+                folder,
+                sel,
+                &opts.forme,
+                pas(*decalage, opts, air),
+                interner,
+            )?;
+            if folder == Folder::Region {
+                p.mobiles = crate::mobiles::copier_mobiles_dans(staging, dim, sel, &opts.forme)?;
+            }
             cr.extrait = Some(p.taille);
             cr.entites_copiees = p.entites.len();
             cr.mobiles_copies = p.mobiles.len();
             if let Some(t) = transfo {
                 cr.sans_regle = opts.regle.is_none();
                 let r = p.transformer(*t, interner, &|cle, t| opts.regle.and_then(|f| f(cle, t)));
-                cr.intacts = r.intacts;
+                // Le marqueur du dehors n'est pas un état que la règle
+                // ignore : le compter annoncerait un trou qui n'existe pas.
+                cr.intacts = r.intacts.into_iter().filter(|&s| s != HORS_FORME).collect();
                 cr.approches = r.approches;
                 p = r.presse;
             }
             // `coller` et non un `Collage` nu : c'est lui qui pose AUSSI les
             // entités de l'extrait. Un collage monté ici les aurait perdues
             // en route — la jonction s'écrit une fois.
-            cr.rapport = coller(
+            cr.rapport = coller(staging, dim, folder, &p, sel.min, pas, interner)?;
+        }
+        Composee::Pivoter { transfo } => {
+            cr.sans_regle = opts.regle.is_none();
+            let r = crate::pivot::pivoter(
                 staging,
                 dim,
                 folder,
-                &p,
-                sel.min,
-                pas(*decalage, opts, air),
+                sel,
+                &opts.forme,
+                *transfo,
+                pas([0; 3], opts, air),
                 interner,
+                &|cle, t| opts.regle.and_then(|f| f(cle, t)),
             )?;
+            cr.extrait = Some(r.taille);
+            cr.entites_copiees = r.entites;
+            cr.intacts = r.intacts;
+            cr.approches = r.approches;
+            cr.rapport = r.rapport;
         }
         Composee::RemplacerEtat { regle } => {
             cr.bilan = Some(renommer(

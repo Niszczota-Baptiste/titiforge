@@ -209,7 +209,7 @@ contre 11 718 ms pour le moteur JS. Voir `docs/RESULTATS.md`.
 ## Commandes
 
 ```bash
-cargo test            # tous les crates (1608 tests aujourd’hui)
+cargo test            # tous les crates (1646 tests aujourd’hui)
 cargo clippy --all-targets
 cargo fmt
 
@@ -441,6 +441,14 @@ crates/
                jusqu'à ce qui est bâti, ou reculent jusqu'au vide ; une
                lecture bornée aux colonnes, une passe par état, tout ou
                rien
+               PIVOT ✅ (`pivot.rs`, `//rotate`, `//flip`) : tourner ou
+               retourner SUR PLACE, autour du centre de la sélection —
+               division TRONQUÉE, donc un geste et son inverse rendent la
+               boîte exacte ; états, coffres et entités (UUID gardés)
+               suivent ; une forme libre tourne pour ce qu'elle est ; la
+               garde du terrain passe AVANT la première écriture, puis
+               effacer, reposer, faire suivre — une entrée de journal.
+               `copier-vers` accepte maintenant une FORME
   tf-formats/  .schem (Sponge v1–v3) ✅ · .litematic (v4–v7) ✅ · .nbt de
                structure ✅ — entre un fichier et le presse-papiers ; le
                .schematic d'avant 1.13 est refusé et NOMMÉ
@@ -568,6 +576,11 @@ crates/
                  changé (`Monde::version`) ; gauche l'attrape, la souris ou
                  un nombre tapé la pousse ou la tire, droit ± une couche ;
                  son contour d'arrivée en ambre (avancer) ou rouge (reculer)
+               · TOURNER / RETOURNER / DUPLIQUER ✅ (Ctrl+R, Ctrl+M, Ctrl+J) :
+                 la sélection SUIT tout de suite, forme libre comprise ;
+                 retourner et dupliquer lisent le REGARD (le haut de l'image
+                 en plan) ; Ctrl+J répété aligne une rangée ; avec Coller ou
+                 Composant en main, Ctrl+R et Ctrl+M tournent la POSE
                · ÉCHAP N'EST JAMAIS « QUITTER » ✅ : il abandonne le geste en
                  cours ; sur rien, il DIT où l'on ferme (Fichier › Quitter,
                  Alt+F4). Aucune touche ne ferme la fenêtre

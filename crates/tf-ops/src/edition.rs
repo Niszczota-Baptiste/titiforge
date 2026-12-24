@@ -266,7 +266,8 @@ pub enum Erreur {
     Incomprise {
         genre: u8,
     },
-    /// Un `//move` arriverait dans du terrain JAMAIS généré.
+    /// Un `//move` — ou une rotation sur place — arriverait dans du terrain
+    /// JAMAIS généré.
     ///
     /// Un collage n'engendre pas de chunk — on ne sait pas générer le terrain
     /// du jeu, et poser un build dans le vide d'un chunk inexistant ne
@@ -297,6 +298,12 @@ pub enum Erreur {
         operation: &'static str,
         pourquoi: &'static str,
     },
+    /// L'arrivée sortirait des coordonnées qu'un bloc peut avoir (±2³¹).
+    /// Bien au-delà de la bordure du jeu (±30 millions), donc jamais sur une
+    /// vraie sélection — mais un nombre qui vient de la souris ne se suppose
+    /// pas, et une addition qui déborde ramène l'écriture à l'autre bout du
+    /// monde.
+    HorsDesCoordonnees,
 }
 
 /// **Une opération qui échoue en route ne laisse rien.** Ce qu'elle a déjà
@@ -377,11 +384,11 @@ impl std::fmt::Display for Erreur {
             ),
             Erreur::TerrainAbsent { absents, exemple } => write!(
                 f,
-                "le déplacement arriverait dans {absents} chunk(s) jamais générés \
+                "l'arrivée tomberait dans {absents} chunk(s) jamais générés \
                  (dont le chunk {}, {} — blocs {}, {}) : un collage n'engendre pas \
                  de terrain, et la source aurait été effacée pour rien. Rien n'a été \
-                 écrit. Générer le terrain en jeu (y passer) avant de déplacer, ou \
-                 déplacer ailleurs",
+                 écrit. Générer ce terrain en jeu (y passer) d'abord, ou viser une \
+                 arrivée dans le terrain existant",
                 exemple.x,
                 exemple.z,
                 exemple.x * 16,
@@ -392,6 +399,10 @@ impl std::fmt::Display for Erreur {
                 "{cause} — et ce qui avait déjà été écrit n'a pas pu être défait \
                  ({defaire}) : la copie de travail garde une partie de l'opération, \
                  sans entrée d'annulation — la vérifier avant d'écrire dans la save"
+            ),
+            Erreur::HorsDesCoordonnees => write!(
+                f,
+                "l'arrivée sortirait des coordonnées du monde. Rien n'a été écrit"
             ),
             Erreur::SansPack {
                 operation,
@@ -1786,11 +1797,77 @@ pub fn deplacer<S: RegionSource, O: RegionStore>(
     )
 }
 
-/// **La case d'un extrait de déplacement qui est HORS de la forme.** Jamais
-/// un état : l'interner numérote à partir de zéro, et il lui faudrait quatre
-/// milliards d'états pour l'atteindre. Elle ne quitte jamais `deplacer_dans`
-/// — le collage la saute, et l'extrait n'est ni transformé ni exporté.
-const HORS_FORME: StateId = StateId::MAX;
+/// **La case d'un extrait qui est HORS de la forme.** Jamais un état :
+/// l'interner numérote à partir de zéro, et il lui faudrait quatre milliards
+/// d'états pour l'atteindre. Elle ne quitte jamais l'opération qui l'a posée
+/// — le collage la saute, et l'extrait n'est pas exporté. Une transformation
+/// la laisse telle quelle (aucun interner ne la résout) : qui transforme un
+/// tel extrait la retire de ses `intacts`, ce n'est pas un état oublié.
+pub(crate) const HORS_FORME: StateId = StateId::MAX;
+
+/// **L'extrait d'une forme, prêt à repartir** : la grille et les block
+/// entities de `sel` — sans les entités, qui suivent par leur propre chemin —,
+/// ce qui sort de la forme marqué pour que le collage le SAUTE, et le pas que
+/// ce collage doit prendre.
+///
+/// Sans l'air, le dehors vaut de l'air, que le collage saute déjà. Avec
+/// l'air, il prend [`HORS_FORME`] et le collage saute CELUI-LÀ à la place :
+/// l'air de la forme s'écrit, le dehors jamais. Une boîte n'a pas de dehors.
+pub(crate) fn extrait_de_forme<S: RegionSource, O: RegionStore>(
+    staging: &Staging<S, O>,
+    dim: &Dimension,
+    folder: Folder,
+    sel: &BBox,
+    forme: &crate::Forme,
+    pas: Pas,
+    interner: &mut Interner,
+) -> Result<(Presse, Pas), Erreur> {
+    let mut presse = copier_blocs(staging, dim, folder, sel, interner)?;
+    let (vide, pas) = match (forme, pas.avec_air) {
+        (crate::Forme::Boite, _) | (_, false) => (pas.air, pas),
+        (_, true) => (
+            HORS_FORME,
+            Pas {
+                avec_air: false,
+                air: HORS_FORME,
+                ..pas
+            },
+        ),
+    };
+    presse.restreindre(sel.min, forme, vide);
+    Ok((presse, pas))
+}
+
+/// **Rien n'est effacé tant qu'on ne sait pas que tout peut arriver.** Une
+/// opération qui efface sa source puis la repose ailleurs — `//move`, la
+/// rotation sur place — perdrait le build si le collage tombait dans un chunk
+/// jamais généré : il n'y écrirait rien. On le décide AVANT la moindre
+/// écriture, sur l'extrait déjà en mémoire.
+///
+/// Seuls comptent les chunks qui recevraient autre chose que de l'air : un
+/// extrait bordé de vide peut déborder sur du terrain absent sans rien y
+/// perdre. Dans un monde vide, le collage CRÉERA ce qui manque — pourvu que
+/// son emprise tienne sous le plafond de création : c'est elle qu'il
+/// vérifiera.
+pub(crate) fn garder_l_arrivee<S: RegionSource, O: RegionStore>(
+    staging: &Staging<S, O>,
+    dim: &Dimension,
+    folder: Folder,
+    arrivee: &crate::presse::Collage<'_>,
+) -> Result<(), Erreur> {
+    let absents = if peut_creer(staging, dim, folder, &arrivee.bornes()).is_some() {
+        Vec::new()
+    } else {
+        chunks_absents(staging, dim, folder, &arrivee.chunks_ecrits())?
+    };
+    match absents.first() {
+        Some(&exemple) => Err(Erreur::TerrainAbsent {
+            absents: absents.len(),
+            exemple,
+        }),
+        None => Ok(()),
+    }
+}
 
 /// `//move` d'une sélection qui n'est pas une boîte : seules les cases de la
 /// FORME partent, et seules elles sont effacées ; ce qui est dans la boîte
@@ -1813,51 +1890,23 @@ pub fn deplacer_dans<S: RegionSource, O: RegionStore>(
     remplissage: StateId,
     interner: &mut Interner,
 ) -> Result<RapportRegion, Erreur> {
-    let mut presse = copier_blocs(staging, dim, folder, sel, interner)?;
-    let (vide, pas) = match (forme, pas.avec_air) {
-        (crate::Forme::Boite, _) | (_, false) => (pas.air, pas),
-        (_, true) => (
-            HORS_FORME,
-            Pas {
-                avec_air: false,
-                air: HORS_FORME,
-                ..pas
+    let (presse, pas) = extrait_de_forme(staging, dim, folder, sel, forme, pas, interner)?;
+    garder_l_arrivee(
+        staging,
+        dim,
+        folder,
+        &crate::presse::Collage {
+            presse: &presse,
+            coin: BlockPos {
+                x: sel.min.x + pas.d[0],
+                y: sel.min.y + pas.d[1],
+                z: sel.min.z + pas.d[2],
             },
-        ),
-    };
-    presse.restreindre(sel.min, forme, vide);
-
-    // **Rien n'est effacé tant qu'on ne sait pas que tout peut arriver.** La
-    // première passe efface la source ; si le collage tombe ensuite dans un
-    // chunk jamais généré, il n'y écrit rien et le build est PERDU. On le
-    // décide ici, sur l'extrait déjà en mémoire, avant la moindre écriture.
-    // Seuls comptent les chunks qui recevraient autre chose que de l'air : un
-    // extrait bordé de vide peut déborder sur du terrain absent sans rien y
-    // perdre.
-    let arrivee = crate::presse::Collage {
-        presse: &presse,
-        coin: BlockPos {
-            x: sel.min.x + pas.d[0],
-            y: sel.min.y + pas.d[1],
-            z: sel.min.z + pas.d[2],
+            avec_air: pas.avec_air,
+            air: pas.air,
+            compter: false,
         },
-        avec_air: pas.avec_air,
-        air: pas.air,
-        compter: false,
-    };
-    // Dans un monde vide, le collage CRÉERA ce qui manque — pourvu que son
-    // emprise tienne sous le plafond de création : c'est elle qu'il vérifiera.
-    let absents = if peut_creer(staging, dim, folder, &arrivee.bornes()).is_some() {
-        Vec::new()
-    } else {
-        chunks_absents(staging, dim, folder, &arrivee.chunks_ecrits())?
-    };
-    if let Some(&exemple) = absents.first() {
-        return Err(Erreur::TerrainAbsent {
-            absents: absents.len(),
-            exemple,
-        });
-    }
+    )?;
 
     let mut total = RapportRegion::default();
 

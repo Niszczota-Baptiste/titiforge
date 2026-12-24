@@ -332,6 +332,89 @@ fn l_executeur_transmet_la_forme_au_deplacement() {
     assert_eq!(restees, 12, "les douze cases hors de la diagonale restent");
 }
 
+/// **Dupliquer un lasso ne pose que le lasso** (`copier-vers` avec une
+/// forme, le chemin de Ctrl+J) — et avec l'air, l'air de la FORME s'écrit
+/// pendant que son dehors, jamais.
+#[test]
+fn copier_vers_une_forme_ne_pose_que_la_forme() {
+    for avec_air in [false, true] {
+        let st = staging();
+        let mut i = Interner::new();
+        let air = i.intern("minecraft:air");
+        let (sel, forme, marque) = diagonale(&st, &mut i);
+        // Une case de la forme vidée : son air voyage — ou non, sans l'air.
+        appliquer(
+            &st,
+            &SURFACE,
+            DOSSIER,
+            &boite((5, -40, 5), (5, -40, 5)),
+            &Plan::nouveau(Masque::Tout, Motif::Bloc(air)),
+            &i,
+        )
+        .unwrap();
+        let arrivee = boite((36, -40, 4), (39, -40, 7));
+        let avant_la_bas = copier(&st, &SURFACE, DOSSIER, &arrivee, &mut i).unwrap();
+
+        let mut p = Params::new();
+        p.poser("decalage", Valeur::Vecteur([32, 0, 0]));
+        let travail = construire("copier-vers", &p, &mut i).unwrap();
+        let opts = Options {
+            forme: Forme::cases(forme),
+            avec_air,
+            ..Options::default()
+        };
+        executer(&travail, &st, &SURFACE, DOSSIER, &sel, &mut i, &opts).unwrap();
+
+        let la_bas = copier(&st, &SURFACE, DOSSIER, &arrivee, &mut i).unwrap();
+        for z in 0..4u32 {
+            for x in 0..4u32 {
+                let attendu = match (x == z, x) {
+                    (true, 1) if avec_air => Some(air),
+                    (true, 1) => avant_la_bas.get(x, 0, z),
+                    (true, _) => Some(marque),
+                    (false, _) => avant_la_bas.get(x, 0, z),
+                };
+                assert_eq!(
+                    la_bas.get(x, 0, z),
+                    attendu,
+                    "avec l'air : {avec_air}, arrivée ({x}, {z})"
+                );
+            }
+        }
+        // Et la source est intacte : c'est une copie.
+        let ici = copier(&st, &SURFACE, DOSSIER, &sel, &mut i).unwrap();
+        assert_eq!(ici.blocs.iter().filter(|&&b| b == marque).count(), 15);
+    }
+}
+
+/// **Le dehors d'une forme n'est pas un état que la règle a oublié.** Avec
+/// l'air, il voyage MARQUÉ dans l'extrait, et une transformation le croise :
+/// une règle qui connaît tout ne doit rien laisser d'intact. Compter le
+/// marqueur annoncerait un trou de la table de rotation qui n'existe pas.
+#[test]
+fn copier_vers_une_forme_tournee_n_annonce_pas_son_dehors() {
+    let st = staging();
+    let mut i = Interner::new();
+    let (sel, forme, _) = diagonale(&st, &mut i);
+    let mut p = Params::new();
+    p.poser("decalage", Valeur::Vecteur([32, 0, 0]));
+    p.poser(
+        "transformation",
+        Valeur::Transformation(Some(tf_blocks::Transfo::Rot180)),
+    );
+    let travail = construire("copier-vers", &p, &mut i).unwrap();
+    let identite = |cle: &str, _: tf_blocks::Transfo| Some(cle.to_string());
+    let opts = Options {
+        forme: Forme::cases(forme),
+        avec_air: true,
+        regle: Some(&identite),
+        ..Options::default()
+    };
+    let cr = executer(&travail, &st, &SURFACE, DOSSIER, &sel, &mut i, &opts).unwrap();
+    assert!(!cr.sans_regle);
+    assert!(cr.intacts.is_empty(), "{:?}", cr.intacts);
+}
+
 // ── décaler un ensemble ─────────────────────────────────────────────────────
 
 /// `decale` contre la définition case par case, sur des cases semées à cheval
