@@ -2373,9 +2373,145 @@ pub fn calque(e: &crate::etat::Etat, camera: &tf_render::Camera, m: &Monde) -> C
     );
     poser("arrivée", contour_d_arrivee(e.contour_d_arrivee()));
     poser("geste", geste_en_cours(e));
+    poser("forme", filaire_de_la_forme(e));
     poser("mètre", trait_du_metre(e.metre.as_ref()));
     poser("bloc visé", contour_vise(e.vise.case));
     c
+}
+
+/// **L'aperçu de l'outil Forme** : la forme qu'un clic GAUCHE poserait, en
+/// ambre — ce qui sera écrit —, et, sur la face, celle qu'un clic DROIT
+/// creuserait, en rouge léger, dans la matière. Rien hors de l'outil.
+pub fn filaire_de_la_forme(e: &crate::etat::Etat) -> Lignes {
+    let mut l = Lignes::new();
+    if e.mode != tf_render::controles::Mode::Conception || e.outil != crate::etat::Outil::Forme {
+        return l;
+    }
+    let r = &e.reglage_forme;
+    if let Some((b, haut)) = e.placement_de_forme(false) {
+        filaire_de_forme(&mut l, r, &b, haut, tf_render::rgba(255, 196, 64, 255));
+    }
+    // Centrée, les deux boutons visent la même boîte : un seul aperçu. Sur
+    // le plan de référence, il n'y a rien à creuser.
+    if r.pivot == crate::gestes::Pivot::SurLaFace && !e.vise.sur_le_plan {
+        if let Some((b, haut)) = e.placement_de_forme(true) {
+            filaire_de_forme(&mut l, r, &b, haut, tf_render::rgba(255, 120, 120, 110));
+        }
+    }
+    l
+}
+
+/// Les segments d'une courbe fermée ou d'un arc, échantillonnée en `n` pas.
+const PAS_DE_COURBE: usize = 48;
+
+/// **Le filaire d'une forme** : quelques courbes tracées sur sa boîte — les
+/// trois grands cercles d'une sphère, la base et les arêtes d'un cône ou
+/// d'une pyramide, les cercles d'un tore. Une centaine de segments par
+/// image QUELLE QUE SOIT la taille : les cases exactes ne se calculent
+/// qu'au clic. La boîte elle-même, d'un trait léger, dit où la forme
+/// s'arrête.
+///
+/// Les courbes vivent dans le repère de la FORME — largeur `u`, hauteur
+/// `v`, profondeur `w`, de 0 à sa taille — puis se couchent comme elle,
+/// par [`crate::gestes::axes_de_forme`] : l'aperçu ne peut pas pencher d'un
+/// côté et les cases de l'autre.
+pub fn filaire_de_forme(
+    l: &mut Lignes,
+    r: &crate::gestes::ReglageForme,
+    b: &BBox,
+    haut: [i32; 3],
+    couleur: u32,
+) {
+    use crate::gestes::GenreDeForme as G;
+    use std::f32::consts::{PI, TAU};
+    let Some((axes, renverse)) = crate::gestes::axes_de_forme(haut) else {
+        return;
+    };
+    let s = r.taille_serree().map(|t| t as f32);
+    let origine = [b.min.x as f32, b.min.y as f32, b.min.z as f32];
+    let monde = |[u, v, w]: [f32; 3]| {
+        let mut p = origine;
+        p[axes[0]] += u;
+        p[axes[1]] += if renverse { s[1] - v } else { v };
+        p[axes[2]] += w;
+        p
+    };
+    let mut courbe = |f: &dyn Fn(f32) -> [f32; 3], t0: f32, t1: f32| {
+        let mut avant = monde(f(t0));
+        for i in 1..=PAS_DE_COURBE {
+            let t = t0 + (t1 - t0) * i as f32 / PAS_DE_COURBE as f32;
+            let p = monde(f(t));
+            l.segment(avant, p, couleur);
+            avant = p;
+        }
+    };
+    let (cu, cv, cw) = (s[0] / 2.0, s[1] / 2.0, s[2] / 2.0);
+    let (h, ru, rw) = (s[1], s[0] / 2.0, s[2] / 2.0);
+    // Un anneau horizontal à la hauteur `v`, de rayon relatif `k`.
+    let anneau = |v: f32, k: f32| move |t: f32| [cu + k * ru * t.cos(), v, cw + k * rw * t.sin()];
+    let sommet = [cu, h, cw];
+    let mut traits: Vec<([f32; 3], [f32; 3])> = Vec::new();
+    match r.genre {
+        G::Sphere => {
+            courbe(&anneau(cv, 1.0), 0.0, TAU);
+            courbe(
+                &|t: f32| [cu + ru * t.cos(), cv + cv * t.sin(), cw],
+                0.0,
+                TAU,
+            );
+            courbe(
+                &|t: f32| [cu, cv + cv * t.sin(), cw + rw * t.cos()],
+                0.0,
+                TAU,
+            );
+        }
+        G::Dome => {
+            courbe(&anneau(0.0, 1.0), 0.0, TAU);
+            courbe(&|t: f32| [cu + ru * t.cos(), h * t.sin(), cw], 0.0, PI);
+            courbe(&|t: f32| [cu, h * t.sin(), cw + rw * t.cos()], 0.0, PI);
+        }
+        G::Cube => {}
+        G::Cylindre => {
+            courbe(&anneau(0.0, 1.0), 0.0, TAU);
+            courbe(&anneau(h, 1.0), 0.0, TAU);
+            for [u, w] in [[0.0, cw], [s[0], cw], [cu, 0.0], [cu, s[2]]] {
+                traits.push(([u, 0.0, w], [u, h, w]));
+            }
+        }
+        G::Cone => {
+            courbe(&anneau(0.0, 1.0), 0.0, TAU);
+            for [u, w] in [[0.0, cw], [s[0], cw], [cu, 0.0], [cu, s[2]]] {
+                traits.push(([u, 0.0, w], sommet));
+            }
+        }
+        G::Pyramide => {
+            let coins = [[0.0, 0.0], [s[0], 0.0], [s[0], s[2]], [0.0, s[2]]];
+            for (i, [u, w]) in coins.iter().copied().enumerate() {
+                let [u2, w2] = coins[(i + 1) % 4];
+                traits.push(([u, 0.0, w], [u2, 0.0, w2]));
+                traits.push(([u, 0.0, w], sommet));
+            }
+        }
+        G::Tore => {
+            let (a, e) = crate::gestes::tore_rayons(r.taille_serree());
+            let (a, e) = (a as f32, e as f32);
+            courbe(&anneau(cv, a + e), 0.0, TAU);
+            courbe(&anneau(cv, a - e), 0.0, TAU);
+            courbe(&anneau(0.0, a), 0.0, TAU);
+            courbe(&anneau(h, a), 0.0, TAU);
+        }
+    }
+    for (p, q) in traits {
+        l.segment(monde(p), monde(q), couleur);
+    }
+    // La boîte : la forme entière pour un cube, un trait léger sinon.
+    let (min, max) = b.coins();
+    let boite = if r.genre == G::Cube {
+        couleur
+    } else {
+        (couleur & 0x00ff_ffff) | (60 << 24)
+    };
+    l.contour(min, max, boite);
 }
 
 /// Les couleurs d'inférence de SketchUp, axe par axe : rouge x, vert y,

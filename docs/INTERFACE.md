@@ -80,7 +80,8 @@ d'appoint (historique, palette, presse-papiers, vues…).
 | Pinceaux *Sculpt*, *Smooth* | l'outil **Sculpter** (K) de la Conception : gauche AJOUTE le bloc en main devant la surface, droit CREUSE, Ctrl + gauche LISSE ; un trait = UNE opération, journalisée sous le nom de son geste | ✅ ajouter, creuser, lisser — le trait se voit par son contour, pas encore par son RÉSULTAT |
 | [*Extrude*](https://axiomdocs.moulberry.com/tools/manipulation/extrude.html) | l'outil **Extruder** (X) de la Conception : la FACE sous le curseur — les blocs reliés qui regardent du même côté, même bloc, même état ou tout sauf l'air — s'éclaire ; gauche l'attrape, on la tire à la souris ou on tape le nombre de couches, Entrée ou le relâcher l'écrit ; droit ajoute une couche, Ctrl + droit en retire une. Chaque colonne prolonge SON bloc, état compris, et s'arrête sur ce qui est bâti | ✅ — c'est aussi le pousser-tirer de SketchUp sur une face quelconque, et pas seulement sur celle d'une sélection |
 | [*Ruler*](https://axiomdocs.moulberry.com/tools/utility/ruler.html) | l'outil **Mètre** (J) de la Conception : gauche pose le premier point, puis fige le second (un troisième recommence), droit efface ; la mesure s'écrit DANS la vue, au milieu du trait, et en entier dans la fiche — chaque axe nommé, les deux points, la distance de centre à centre | ✅ — en blocs BORNES COMPRISES, comme `//size` : un mur de x = 0 à x = 9 fait dix blocs. Le trait prend la couleur de son axe quand il n'en suit qu'un ; figée, la mesure reste d'un outil à l'autre, et Échap l'efface |
-| Une lettre par outil (B, M, N, L…) | C, B, U, L en Édition ; P, V, X, O, E, I, K, M, N, H, T, G, J en Conception ; R bascule le tracé polyligne / rectangle | ✅ — une lettre prend l'outil ET passe dans son mode. Aucune lettre de vol sans Ctrl (ZQSD et WASD, lues par leur position physique) : une touche prise par un raccourci ne vole plus, et un test l'exige |
+| [*Shape*](https://axiomdocs.moulberry.com/tools/drawing/shape.html) | l'outil **Forme** (F) de la Conception : sphère, dôme, cube, cylindre, cône, pyramide ou tore, du bloc en main ; une taille liée (*Diameter*) ou trois séparées (*Separate XYZ*), un creux en blocs (*Hollow*), « garder ce qui est bâti » (*Keep Existing*), et le pivot (*Pivot*) — sur la face visée ou centrée sur le bloc. Gauche POSE, droit CREUSE ; l'aperçu filaire montre les deux avant le clic | ✅ — sur la face, la HAUTEUR suit la normale : un cône sous un plafond pend, une pyramide sur un mur en sort comme une pique, un dôme y fait une abside ; creusée, la forme entre dans la matière (un dôme devient une cuvette). L'opération reçoit les CASES de la forme, donc ne paie qu'elles. Pas encore : l'octaèdre, les polyèdres, le *Metaball*, la rotation libre — une grille de blocs n'a que quatre quarts de tour, que Ctrl+R donne déjà |
+| Une lettre par outil (B, M, N, L…) | C, B, U, L en Édition ; P, V, X, O, E, I, K, F, M, N, H, T, G, J en Conception ; R bascule le tracé polyligne / rectangle | ✅ — une lettre prend l'outil ET passe dans son mode. Aucune lettre de vol sans Ctrl (ZQSD et WASD, lues par leur position physique) : une touche prise par un raccourci ne vole plus, et un test l'exige |
 
 **Ce que les sélections d'Axiom deviennent dans le moteur.** Une sélection
 que la baguette ou le pinceau dessinent n'est pas une boîte : c'est un
@@ -223,8 +224,13 @@ TYPÉS, posés sur des NIVEAUX. Dans l'ordre :
    prend la couleur de son axe (rouge x, vert y, bleu z) quand il n'en suit
    qu'un. Figée, elle reste d'un outil à l'autre — on mesure, puis on
    construit à cette distance.
-9. **Poser une forme** au clic ([*Shape*](https://axiomdocs.moulberry.com/tools/drawing/shape.html)),
-   la **bibliothèque de plans** ([*Blueprints*](https://axiomdocs.moulberry.com/editor/windows/blueprints.html))
+9. ~~**Poser une forme** au clic~~ ✅ ([*Shape*](https://axiomdocs.moulberry.com/tools/drawing/shape.html))
+   — l'outil Forme (F) : sept formes, taille liée ou par axe, creux, pivot.
+   Gauche pose la forme ASSISE sur la face visée, droit la creuse dans la
+   matière ; sa hauteur suit la face, donc elle pend d'un plafond et sort
+   d'un mur. L'aperçu filaire est analytique — une centaine de segments
+   quelle que soit la taille — et croisé aux cases qu'un clic écrirait.
+10. La **bibliothèque de plans** ([*Blueprints*](https://axiomdocs.moulberry.com/editor/windows/blueprints.html))
    et le **texte en blocs** ([*Text*](https://axiomdocs.moulberry.com/tools/drawing/text.html)).
 
 Les phases du rendu (`docs/ROADMAP.md`, phase 8) continuent à côté : elles ne

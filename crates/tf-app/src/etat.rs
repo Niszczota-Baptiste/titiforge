@@ -435,6 +435,10 @@ pub enum Outil {
     /// Les pinceaux de sculpture d'Axiom : changent la FORME de ce qui est
     /// bâti — ajouter, creuser, lisser. Un trait est une opération.
     Sculpter,
+    /// Le *Shape* d'Axiom : une sphère, un dôme, un cylindre, un cône, une
+    /// pyramide, un cube ou un tore, posé d'un clic SUR la face visée — ou
+    /// creusé dans la matière.
+    Forme,
     /// Le mur de Revit : une polyligne cliquée sur le niveau, une hauteur, une
     /// épaisseur.
     Mur,
@@ -452,7 +456,7 @@ pub enum Outil {
 }
 
 impl Outil {
-    pub const TOUS: [Outil; 14] = [
+    pub const TOUS: [Outil; 15] = [
         Outil::Tirer,
         Outil::Deplacer,
         Outil::Extruder,
@@ -460,6 +464,7 @@ impl Outil {
         Outil::Casser,
         Outil::Peindre,
         Outil::Sculpter,
+        Outil::Forme,
         Outil::Mur,
         Outil::Dalle,
         Outil::Ouverture,
@@ -485,6 +490,7 @@ impl Outil {
             Outil::Coller => "Coller",
             Outil::Peindre => "Peindre",
             Outil::Sculpter => "Sculpter",
+            Outil::Forme => "Forme",
             Outil::Mur => "Mur",
             Outil::Dalle => "Dalle",
             Outil::Ouverture => "Porte ou fenêtre",
@@ -519,6 +525,10 @@ impl Outil {
             }
             Outil::Sculpter => {
                 "gauche : ajouter le bloc en main · droit : creuser · Ctrl + gauche : lisser"
+            }
+            Outil::Forme => {
+                "gauche : poser la forme du bloc en main sur la face visée · droit : la creuser \
+                 dans la matière"
             }
             Outil::Mur => {
                 "gauche : un point (le premier ferme, le dernier finit) · droit : retirer un point"
@@ -1087,6 +1097,8 @@ pub struct Etat {
     /// relevé à chaque image avec la caméra : l'interface y écrit la mesure
     /// sans savoir fabriquer une caméra. `None` derrière l'œil.
     pub repere_metre: Option<[f32; 2]>,
+    /// Les réglages de l'outil Forme : genre, taille, creux, pivot.
+    pub reglage_forme: gestes::ReglageForme,
     /// Le pinceau — celui de la sélection, celui qui peint et celui qui
     /// sculpte.
     pub pinceau: Pinceau,
@@ -1545,6 +1557,7 @@ impl Etat {
             extrusion: None,
             metre: None,
             repere_metre: None,
+            reglage_forme: gestes::ReglageForme::default(),
             pinceau: Pinceau::default(),
             lissage: catalogue::descripteur(Sculpture::Lisser.op())
                 .expect("le lissage est au catalogue")
@@ -3599,6 +3612,75 @@ impl Etat {
         };
         let bloc = self.bloc_tirage.clone();
         self.commencer_trait(But::Sculpture { geste, bloc }, droit)
+    }
+
+    // ── la forme posée au clic ──────────────────────────────────────────────
+
+    /// **Où la forme se poserait sous le curseur, et couchée comment** — pour
+    /// poser, ou pour creuser (`creuser`). `None` si rien n'est visé.
+    pub fn placement_de_forme(&self, creuser: bool) -> Option<(BBox, [i32; 3])> {
+        gestes::placer_forme(
+            &self.reglage_forme,
+            self.vise.case?,
+            self.vise.pose?,
+            creuser,
+        )
+    }
+
+    /// **Pose la forme réglée du bloc en main — ou la creuse** (`creuser`).
+    ///
+    /// L'opération reçoit les CASES de la forme (`Forme::Cases`) et ses
+    /// bornes exactes : elle ne paie que la forme, jamais sa boîte. Poser
+    /// remplit — ou n'écrit que dans l'air si « garder ce qui est bâti » ;
+    /// creuser peint de l'air ce qui est bâti, comme le pinceau qui creuse.
+    /// Le journal dit le geste : « Poser une sphère », « Creuser un cône ».
+    pub fn poser_forme(&mut self, creuser: bool) -> Option<Commande> {
+        // Creuser sous le plan de référence ne creuserait que de l'air : un
+        // aller-retour au moteur pour rien, et un « 0 bloc » qui ne dirait
+        // pas pourquoi.
+        if creuser && self.vise.sur_le_plan {
+            self.message = "rien à creuser : c'est le plan de référence".into();
+            return None;
+        }
+        let Some((boite, haut)) = self.placement_de_forme(creuser) else {
+            self.message = "rien sous le curseur : viser une face pour y poser la forme".into();
+            return None;
+        };
+        let r = self.reglage_forme;
+        let (op, bloc) = if creuser {
+            ("peindre", "minecraft:air".to_string())
+        } else if r.garder {
+            ("ajouter", self.bloc_tirage.clone())
+        } else {
+            ("poser", self.bloc_tirage.clone())
+        };
+        let mut params = Params::new();
+        params.poser("bloc", Valeur::Texte(bloc));
+        let verbe = if creuser { "Creuser" } else { "Poser" };
+        Some(Commande::Geste {
+            libelle: format!("{verbe} {}", r.genre.avec_article()),
+            op,
+            params,
+            // Les cases se jugent dans le FIL : seize millions pour une
+            // sphère de 256, que l'interface ne doit pas attendre.
+            trace: crate::moteur::Trace::Forme {
+                reglage: r,
+                boite,
+                haut,
+            },
+            compter: self.compter,
+            seed: self.seed,
+        })
+    }
+
+    /// Change la forme. Tailles liées, la nouvelle prend ses PROPORTIONS :
+    /// un dôme est deux fois moins haut que large, une sphère non.
+    pub fn choisir_genre_de_forme(&mut self, g: gestes::GenreDeForme) {
+        let r = &mut self.reglage_forme;
+        r.genre = g;
+        if r.liees {
+            r.taille = gestes::taille_liee(g, r.taille[0]);
+        }
     }
 
     // ── le mètre ────────────────────────────────────────────────────────────

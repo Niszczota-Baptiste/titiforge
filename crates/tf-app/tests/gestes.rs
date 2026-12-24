@@ -632,3 +632,402 @@ fn le_metre_se_prend_a_la_lettre_j() {
         Some(Action::Outil(Outil::Metre))
     );
 }
+
+// ── la forme posée au clic ──────────────────────────────────────────────────
+
+use tf_app::gestes::{
+    axes_de_forme, placer_forme, taille_liee, taille_monde, GenreDeForme, Pivot, ReglageForme,
+    TAILLE_FORME_MAX,
+};
+
+fn reglage(genre: GenreDeForme, taille: [u32; 3]) -> ReglageForme {
+    ReglageForme {
+        genre,
+        taille,
+        liees: false,
+        ..ReglageForme::default()
+    }
+}
+
+/// Le nombre de cases de chaque ÉTAGE de la forme, de sa base à son sommet.
+fn etages(f: &ReglageForme) -> Vec<u64> {
+    let s = f.taille_serree();
+    (0..s[1])
+        .map(|j| {
+            let mut n = 0;
+            for i in 0..s[0] {
+                for k in 0..s[2] {
+                    n += u64::from(f.contient(i, j, k));
+                }
+            }
+            n
+        })
+        .collect()
+}
+
+fn total(f: &ReglageForme) -> u64 {
+    etages(f).iter().sum()
+}
+
+#[test]
+fn une_sphere_de_taille_impaire_est_celle_de_worldedit() {
+    // La règle est celle du moteur — le CENTRE de la case dans la sphère de
+    // rayon r + ½ —, écrite autrement : croisée case par case, pleine et
+    // creuse. Aucune case n'est sur la frontière (Σd² entier contre
+    // (r + ½)² qui ne l'est pas), donc l'égalité est exacte.
+    for r in 0..=12u32 {
+        let t = 2 * r + 1;
+        for creux in 0..=r {
+            let mut f = reglage(GenreDeForme::Sphere, [t; 3]);
+            f.creux = creux;
+            let c = r as i32;
+            let mut moteur = tf_ops::Forme::sphere([c; 3], f64::from(r));
+            if creux > 0 {
+                moteur = moteur.creuse(f64::from(creux));
+            }
+            for i in 0..t {
+                for j in 0..t {
+                    for k in 0..t {
+                        assert_eq!(
+                            f.contient(i, j, k),
+                            moteur.contient(i as i32, j as i32, k as i32),
+                            "rayon {r}, creux {creux}, case ({i}, {j}, {k})"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn chaque_etage_d_un_cylindre_est_le_disque_de_worldedit() {
+    for r in 0..=10u32 {
+        let t = 2 * r + 1;
+        let f = reglage(GenreDeForme::Cylindre, [t, 3, t]);
+        let c = r as i32;
+        let moteur = tf_ops::Forme::cylindre([c, 1, c], f64::from(r), 2.0);
+        for i in 0..t {
+            for j in 0..3 {
+                for k in 0..t {
+                    assert_eq!(
+                        f.contient(i, j, k),
+                        moteur.contient(i as i32, j as i32, k as i32),
+                        "rayon {r}, case ({i}, {j}, {k})"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn une_pyramide_monte_par_marches_d_un_bloc() {
+    use GenreDeForme::Pyramide;
+    // Neuf de large, cinq de haut : la pente d'un escalier, une marche par
+    // côté et par étage.
+    assert_eq!(
+        etages(&reglage(Pyramide, [9, 5, 9])),
+        vec![81, 49, 25, 9, 1]
+    );
+    // En largeur PAIRE, la pointe est un carré de quatre — pas un vide.
+    assert_eq!(etages(&reglage(Pyramide, [8, 4, 8])), vec![64, 36, 16, 4]);
+    // Les tailles liées donnent exactement la première.
+    let mut f = reglage(Pyramide, taille_liee(Pyramide, 9));
+    f.liees = true;
+    assert_eq!(etages(&f), vec![81, 49, 25, 9, 1]);
+}
+
+#[test]
+fn une_pointe_ne_disparait_jamais() {
+    // Quelles que soient largeur et hauteur, aucun étage d'un cône ou d'une
+    // pyramide n'est vide, et chacun tient dans celui du dessous.
+    for g in [GenreDeForme::Cone, GenreDeForme::Pyramide] {
+        for l in 1..=18 {
+            for h in 1..=18 {
+                let f = reglage(g, [l, h, l]);
+                let e = etages(&f);
+                assert!(e.iter().all(|&n| n > 0), "{g:?} {l} × {h} : {e:?}");
+                for j in 1..h {
+                    for i in 0..l {
+                        for k in 0..l {
+                            assert!(
+                                !f.contient(i, j, k) || f.contient(i, j - 1, k),
+                                "{g:?} {l} × {h} : ({i}, {j}, {k}) flotte"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn chaque_forme_est_symetrique() {
+    // Le centre d'une case se calcule (2c + 1 − s) / s : une case et sa
+    // symétrique donnent deux opposés EXACTS, donc aucune forme ne penche
+    // d'un ulp. Une forme qui pencherait se verrait sur un dôme de cent
+    // blocs, jamais dans un test d'égalité de comptes.
+    use GenreDeForme::*;
+    for g in GenreDeForme::TOUS {
+        for taille in [
+            [1, 1, 1],
+            [2, 3, 2],
+            [7, 5, 9],
+            [8, 8, 8],
+            [10, 4, 6],
+            [13, 13, 13],
+        ] {
+            for creux in [0, 1, 2] {
+                let mut f = reglage(g, taille);
+                f.creux = creux;
+                let s = f.taille_serree();
+                for i in 0..s[0] {
+                    for j in 0..s[1] {
+                        for k in 0..s[2] {
+                            let v = f.contient(i, j, k);
+                            let ctx = format!("{g:?} {taille:?} creux {creux} ({i}, {j}, {k})");
+                            assert_eq!(v, f.contient(s[0] - 1 - i, j, k), "{ctx}");
+                            assert_eq!(v, f.contient(i, j, s[2] - 1 - k), "{ctx}");
+                            if matches!(g, Sphere | Cube | Cylindre | Tore) && !f.a_une_base() {
+                                assert_eq!(v, f.contient(i, s[1] - 1 - j, k), "{ctx}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn une_coque_a_l_epaisseur_demandee() {
+    use GenreDeForme::*;
+    let mut f = reglage(Cube, [10, 10, 10]);
+    f.creux = 2;
+    f.ouverte = false;
+    assert_eq!(total(&f), 1000 - 6 * 6 * 6);
+    // Ouverte, l'intérieur descend jusqu'à la base : plus de plancher.
+    f.ouverte = true;
+    assert_eq!(total(&f), 1000 - 6 * 8 * 6);
+    assert_eq!(etages(&f)[0], 100 - 36);
+    // Une sphère n'a pas de base : « ouverte » ne la change pas.
+    let mut s = reglage(Sphere, [11; 3]);
+    s.creux = 2;
+    let fermee = total(&s);
+    s.ouverte = false;
+    assert_eq!(total(&s), fermee);
+    // Un creux plus épais que la forme ne la vide pas : elle reste pleine.
+    let mut p = reglage(Cube, [4, 4, 4]);
+    p.creux = 2;
+    assert_eq!(total(&p), 64);
+    // Un dôme creux ouvert : sa base est un ANNEAU, pas un disque.
+    let mut d = reglage(Dome, [15, 8, 15]);
+    let plein = etages(&d)[0];
+    d.creux = 2;
+    let anneau = etages(&d)[0];
+    assert!(anneau > 0 && anneau < plein, "{anneau} sur {plein}");
+}
+
+#[test]
+fn une_forme_se_couche_le_long_de_la_face() {
+    // Un cône : ses étages vont de la face vers la pointe le long de `haut`,
+    // quelle que soit la face — une tranche du monde à la distance j de la
+    // face porte exactement l'étage j.
+    let mut f = reglage(GenreDeForme::Cone, [9, 5, 7]);
+    f.creux = 1;
+    let attendus = etages(&f);
+    for haut in [
+        [1, 0, 0],
+        [-1, 0, 0],
+        [0, 1, 0],
+        [0, -1, 0],
+        [0, 0, 1],
+        [0, 0, -1],
+    ] {
+        let w = taille_monde(f.taille_serree(), haut).unwrap();
+        let min = BlockPos::new(100, -20, 7);
+        let b = BBox::new(
+            min,
+            BlockPos::new(
+                min.x + w[0] as i32 - 1,
+                min.y + w[1] as i32 - 1,
+                min.z + w[2] as i32 - 1,
+            ),
+        );
+        let e = f.cases_dans(&b, haut).unwrap();
+        assert_eq!(e.len(), total(&f), "{haut:?}");
+        let (axes, renverse) = axes_de_forme(haut).unwrap();
+        let a = axes[1];
+        let bas = [b.min.x, b.min.y, b.min.z][a];
+        let haut_ = [b.max.x, b.max.y, b.max.z][a];
+        for (j, &n) in attendus.iter().enumerate() {
+            let pos = if renverse {
+                haut_ - j as i32
+            } else {
+                bas + j as i32
+            };
+            let compte = e.cases().filter(|p| [p.x, p.y, p.z][a] == pos).count() as u64;
+            assert_eq!(compte, n, "{haut:?}, étage {j}");
+        }
+        // La largeur reste horizontale tant qu'elle le peut.
+        assert_ne!(axes[0], 1, "{haut:?}");
+    }
+}
+
+#[test]
+fn une_forme_refuse_une_boite_qui_n_est_pas_la_sienne() {
+    let f = reglage(GenreDeForme::Sphere, [5, 5, 5]);
+    let b = BBox::new(BlockPos::new(0, 0, 0), BlockPos::new(4, 4, 5));
+    assert!(f.cases_dans(&b, [0, 1, 0]).is_none());
+    let b = BBox::new(BlockPos::new(0, 0, 0), BlockPos::new(4, 4, 4));
+    assert!(f.cases_dans(&b, [0, 2, 0]).is_none());
+    assert!(f.cases_dans(&b, [1, 1, 0]).is_none());
+    assert_eq!(f.cases_dans(&b, [0, 1, 0]).unwrap().len(), total(&f));
+}
+
+#[test]
+fn la_forme_s_assied_sur_la_face_visee() {
+    let mut f = reglage(GenreDeForme::Sphere, [9, 9, 9]);
+    let case = BlockPos::new(10, 64, -3);
+    let dessus = BlockPos::new(10, 65, -3);
+    // Posée : elle part de la case d'AVANT et monte.
+    let (b, haut) = placer_forme(&f, case, dessus, false).unwrap();
+    assert_eq!(haut, [0, 1, 0]);
+    assert_eq!(
+        b,
+        BBox::new(BlockPos::new(6, 65, -7), BlockPos::new(14, 73, 1))
+    );
+    // Creusée : elle part de la case VISÉE et descend dans la matière.
+    let (b, haut) = placer_forme(&f, case, dessus, true).unwrap();
+    assert_eq!(haut, [0, -1, 0]);
+    assert_eq!(
+        b,
+        BBox::new(BlockPos::new(6, 56, -7), BlockPos::new(14, 64, 1))
+    );
+    // Centrée : autour de la case visée, debout, pour les deux boutons.
+    f.pivot = Pivot::Centree;
+    for creuser in [false, true] {
+        let (b, haut) = placer_forme(&f, case, dessus, creuser).unwrap();
+        assert_eq!(haut, [0, 1, 0]);
+        assert_eq!(
+            b,
+            BBox::new(BlockPos::new(6, 60, -7), BlockPos::new(14, 68, 1))
+        );
+    }
+    // En taille paire, la case de plus va du côté positif.
+    let f = reglage(GenreDeForme::Cube, [8, 8, 8]);
+    let (b, _) = placer_forme(&f, case, dessus, false).unwrap();
+    assert_eq!((b.min.x, b.max.x), (7, 14));
+    assert_eq!((b.min.z, b.max.z), (-6, 1));
+}
+
+#[test]
+fn contre_un_mur_la_forme_en_sort_et_sous_un_plafond_elle_pend() {
+    let f = reglage(GenreDeForme::Cone, [9, 5, 7]);
+    let case = BlockPos::new(0, 0, 0);
+    // Face est : la hauteur part vers +x, la largeur reste horizontale (z).
+    let (b, haut) = placer_forme(&f, case, BlockPos::new(1, 0, 0), false).unwrap();
+    assert_eq!(haut, [1, 0, 0]);
+    assert_eq!(b.size(), (5, 7, 9));
+    assert_eq!((b.min.x, b.max.x), (1, 5));
+    // Face ouest : vers −x.
+    let (b, _) = placer_forme(&f, case, BlockPos::new(-1, 0, 0), false).unwrap();
+    assert_eq!((b.min.x, b.max.x), (-5, -1));
+    // Dessous d'un plafond : la boîte descend depuis la case d'avant, et la
+    // pointe est en BAS.
+    let (b, haut) = placer_forme(&f, case, BlockPos::new(0, -1, 0), false).unwrap();
+    assert_eq!(haut, [0, -1, 0]);
+    assert_eq!((b.min.y, b.max.y), (-5, -1));
+    let e = f.cases_dans(&b, haut).unwrap();
+    let pointe = e.cases().filter(|p| p.y == -5).count();
+    let base = e.cases().filter(|p| p.y == -1).count();
+    assert!(pointe < base, "pointe {pointe}, base {base}");
+}
+
+#[test]
+fn placer_une_forme_au_bout_du_monde_ne_deborde_pas() {
+    let f = reglage(GenreDeForme::Sphere, [9, 9, 9]);
+    let case = BlockPos::new(i32::MAX - 1, 0, 0);
+    let pose = BlockPos::new(i32::MAX, 0, 0);
+    assert!(placer_forme(&f, case, pose, false).is_none());
+    // Deux cases qui ne sont pas voisines : ni panique, ni forme.
+    let loin = BlockPos::new(i32::MIN, 0, 0);
+    assert!(placer_forme(&f, loin, pose, false).is_none());
+    assert!(placer_forme(&f, case, BlockPos::new(i32::MAX - 1, 2, 0), false).is_none());
+    // La plus grande forme, au bord du domaine, rend None sans paniquer.
+    let g = reglage(GenreDeForme::Cube, [TAILLE_FORME_MAX; 3]);
+    let bord = BlockPos::new(i32::MIN, i32::MIN, i32::MIN);
+    let dessous = BlockPos::new(i32::MIN, i32::MIN + 1, i32::MIN);
+    assert!(placer_forme(&g, dessous, bord, false).is_none());
+}
+
+#[test]
+fn les_tailles_liees_gardent_les_proportions() {
+    use GenreDeForme::*;
+    assert_eq!(taille_liee(Sphere, 9), [9, 9, 9]);
+    assert_eq!(taille_liee(Cube, 4), [4, 4, 4]);
+    assert_eq!(taille_liee(Cylindre, 6), [6, 6, 6]);
+    assert_eq!(taille_liee(Dome, 9), [9, 5, 9]);
+    assert_eq!(taille_liee(Cone, 10), [10, 5, 10]);
+    assert_eq!(taille_liee(Pyramide, 8), [8, 4, 8]);
+    assert_eq!(taille_liee(Tore, 9), [9, 3, 9]);
+    assert_eq!(taille_liee(Tore, 2), [2, 1, 2]);
+    assert_eq!(taille_liee(Sphere, 0), [1, 1, 1]);
+    assert_eq!(taille_liee(Cube, 10_000), [TAILLE_FORME_MAX; 3]);
+}
+
+#[test]
+fn un_tore_a_un_trou_et_un_tube_rond() {
+    let f = reglage(GenreDeForme::Tore, [15, 5, 15]);
+    // Le centre est vide — c'est un tore, pas un disque.
+    assert!(!f.contient(7, 2, 7));
+    // Le tube passe au milieu de la hauteur, à mi-chemin du bord.
+    assert!(f.contient(2, 2, 7) && f.contient(12, 2, 7));
+    // Rond en blocs : aussi épais qu'il est haut, à mi-hauteur.
+    let rangee: Vec<bool> = (0..15).map(|i| f.contient(i, 2, 7)).collect();
+    let tube = rangee[..7].iter().filter(|&&b| b).count();
+    assert_eq!(tube, 5, "{rangee:?}");
+}
+
+#[test]
+fn la_forme_se_prend_a_la_lettre_f() {
+    assert_eq!(
+        tf_app::gestes::action(Touche::Lettre('f'), false),
+        Some(Action::Outil(Outil::Forme))
+    );
+    // Ctrl + F reste « Remplir ».
+    assert_eq!(
+        tf_app::gestes::action(Touche::Lettre('f'), true),
+        Some(Action::Remplir)
+    );
+}
+
+#[test]
+fn un_dome_s_assied_sur_un_disque_plein() {
+    // Sa base est le disque entier du cylindre de même largeur, et chaque
+    // étage est plus petit que celui du dessous — une coupole, pas une
+    // sphère posée sur sa pointe.
+    let d = etages(&reglage(GenreDeForme::Dome, [9, 5, 9]));
+    let disque = etages(&reglage(GenreDeForme::Cylindre, [9, 1, 9]))[0];
+    assert_eq!(d[0], disque, "{d:?}");
+    assert!(d.windows(2).all(|w| w[0] > w[1]), "{d:?}");
+}
+
+#[test]
+fn la_base_d_un_cone_ou_d_une_pyramide_est_entiere() {
+    // Quelle que soit la hauteur — une pyramide PLATE comprise —, la base a
+    // toute sa largeur : carrée pour la pyramide, le disque du cylindre pour
+    // le cône. Prendre le rayon d'un étage en son MILIEU rognerait l'anneau
+    // extérieur dès que la forme est plus large que deux fois sa hauteur.
+    for l in 1..=20u32 {
+        let disque = etages(&reglage(GenreDeForme::Cylindre, [l, 1, l]))[0];
+        for h in 1..=20 {
+            let p = etages(&reglage(GenreDeForme::Pyramide, [l, h, l]));
+            assert_eq!(p[0], u64::from(l * l), "pyramide {l} × {h}");
+            let c = etages(&reglage(GenreDeForme::Cone, [l, h, l]));
+            assert_eq!(c[0], disque, "cône {l} × {h}");
+        }
+    }
+}

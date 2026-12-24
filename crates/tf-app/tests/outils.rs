@@ -2648,3 +2648,242 @@ fn le_calque_du_metre_montre_le_trait_et_ses_cases() {
     // Pâle tant que le second point suit la souris.
     assert_eq!(l.sommets[0].couleur, tf_render::rgba(r, g, b, 170));
 }
+
+// ── la forme posée au clic ──────────────────────────────────────────────────
+
+use tf_app::gestes::{GenreDeForme, Pivot};
+
+/// L'outil Forme, la souris sur le dessus d'un sol bâti en (10, 64, 10).
+fn forme() -> Etat {
+    let mut e = conception(Outil::Forme);
+    assert_eq!(e.outil, Outil::Forme);
+    viser(&mut e, 10, 64, 10);
+    e.vise.pose = Some(BlockPos::new(10, 65, 10));
+    e.bloc_tirage = "minecraft:stone".into();
+    e
+}
+
+/// Le geste, et ses cases telles que le FIL les jugera.
+fn geste(c: &Commande) -> (&str, &'static str, &Valeur, BBox, Forme) {
+    match c {
+        Commande::Geste {
+            libelle,
+            op,
+            params,
+            trace,
+            ..
+        } => {
+            let (sel, forme) = trace.cases().expect("des cases");
+            (
+                libelle,
+                op,
+                params.get("bloc").expect("un bloc"),
+                sel,
+                forme,
+            )
+        }
+        autre => panic!("un geste attendu, pas {autre:?}"),
+    }
+}
+
+/// **Gauche pose, droit creuse, et le journal dit lequel** — une forme qui
+/// part avec ses CASES et ses bornes exactes, jamais sa boîte.
+#[test]
+fn la_forme_se_pose_et_se_creuse_par_ses_cases() {
+    let mut e = forme();
+    let c = e.poser_forme(false).expect("une forme posée");
+    let (libelle, op, bloc, sel, f) = geste(&c);
+    assert_eq!(libelle, "Poser une sphère");
+    assert_eq!(op, "poser");
+    assert_eq!(bloc, &Valeur::Texte("minecraft:stone".into()));
+    // Assise sur le sol : de y = 65 à 73, centrée sur la colonne visée.
+    assert_eq!(sel, b([6, 65, 6], [14, 73, 14]));
+    let Forme::Cases(cases) = f else {
+        panic!("les cases de la forme, pas {f:?}")
+    };
+    assert_eq!(cases.bornes(), Some(sel));
+    assert!(cases.contient(BlockPos::new(10, 69, 10)));
+    assert!(
+        !cases.contient(BlockPos::new(6, 65, 6)),
+        "le coin de la boîte"
+    );
+
+    // Droit : de l'air peint dans la matière, sous la surface.
+    let c = e.poser_forme(true).expect("une forme creusée");
+    let (libelle, op, bloc, sel, _) = geste(&c);
+    assert_eq!(libelle, "Creuser une sphère");
+    assert_eq!(op, "peindre");
+    assert_eq!(bloc, &Valeur::Texte("minecraft:air".into()));
+    assert_eq!(sel, b([6, 56, 6], [14, 64, 14]));
+
+    // « Garder ce qui est bâti » : n'écrire que dans l'air.
+    e.reglage_forme.garder = true;
+    let c = e.poser_forme(false).unwrap();
+    assert_eq!(geste(&c).1, "ajouter");
+}
+
+#[test]
+fn la_forme_refuse_le_vide_et_ne_creuse_pas_le_plan() {
+    let mut e = forme();
+    e.vise.case = None;
+    e.vise.pose = None;
+    assert!(e.poser_forme(false).is_none());
+    assert!(e.message.contains("viser une face"), "{}", e.message);
+
+    // Sur le plan de référence, poser part de la case au-dessus du plan ;
+    // creuser n'aurait que de l'air à creuser.
+    let mut e = forme();
+    e.vise.sur_le_plan = true;
+    assert!(e.poser_forme(false).is_some());
+    assert!(e.poser_forme(true).is_none());
+    assert!(e.message.contains("plan de référence"), "{}", e.message);
+}
+
+#[test]
+fn changer_de_forme_garde_les_proportions_des_tailles_liees() {
+    let mut e = forme();
+    assert!(e.reglage_forme.liees);
+    e.choisir_genre_de_forme(GenreDeForme::Dome);
+    assert_eq!(e.reglage_forme.taille, [9, 5, 9]);
+    let c = e.poser_forme(false).unwrap();
+    assert_eq!(geste(&c).0, "Poser un dôme");
+    // Tailles séparées : la forme change, les tailles restent.
+    e.reglage_forme.liees = false;
+    e.reglage_forme.taille = [4, 12, 6];
+    e.choisir_genre_de_forme(GenreDeForme::Cylindre);
+    assert_eq!(e.reglage_forme.taille, [4, 12, 6]);
+}
+
+/// **L'aperçu dit ce que FERA chaque bouton** : ambre pour poser, rouge léger
+/// pour creuser — un seul quand les deux visent la même boîte, aucun hors de
+/// l'outil.
+#[test]
+fn le_calque_de_la_forme_montre_les_deux_boutons() {
+    use tf_app::scene::filaire_de_la_forme;
+    let ambre = tf_render::rgba(255, 196, 64, 255);
+    let mut e = forme();
+    let l = filaire_de_la_forme(&e);
+    assert!(l.len() > 100, "{} segments", l.len());
+    let poses = l.sommets.iter().filter(|s| s.couleur == ambre).count();
+    let creuses = l.sommets.iter().filter(|s| s.couleur >> 24 == 110).count();
+    assert!(poses > 0 && creuses > 0, "{poses} / {creuses}");
+    // L'aperçu de la pose reste dans sa boîte : du sol à neuf blocs au-dessus.
+    for s in l.sommets.iter().filter(|s| s.couleur == ambre) {
+        let [x, y, z] = s.position;
+        assert!((6.0..=15.0).contains(&x) && (65.0..=74.0).contains(&y));
+        assert!((6.0..=15.0).contains(&z));
+    }
+
+    e.reglage_forme.pivot = Pivot::Centree;
+    let l = filaire_de_la_forme(&e);
+    assert!(l
+        .sommets
+        .iter()
+        .all(|s| s.couleur == ambre || s.couleur >> 24 == 60));
+
+    // Un cube n'a que sa boîte : douze arêtes par aperçu.
+    e.choisir_genre_de_forme(GenreDeForme::Cube);
+    assert_eq!(filaire_de_la_forme(&e).len(), 12);
+
+    e.choisir_outil(Outil::Poser);
+    assert_eq!(filaire_de_la_forme(&e).len(), 0);
+    let mut e = forme();
+    e.mode = Mode::Edition;
+    assert_eq!(filaire_de_la_forme(&e).len(), 0);
+}
+
+/// **L'aperçu et les cases ne peuvent pas se contredire** : chaque case
+/// posée tombe dans la boîte de l'aperçu, pour chaque forme et chaque face.
+#[test]
+fn l_apercu_couvre_les_cases_posees() {
+    use tf_app::scene::filaire_de_la_forme;
+    for g in GenreDeForme::TOUS {
+        for (case, pose) in [
+            ([10, 64, 10], [10, 65, 10]),
+            ([10, 64, 10], [10, 63, 10]),
+            ([10, 64, 10], [11, 64, 10]),
+            ([10, 64, 10], [10, 64, 9]),
+        ] {
+            let mut e = forme();
+            e.choisir_genre_de_forme(g);
+            viser(&mut e, case[0], case[1], case[2]);
+            e.vise.pose = Some(BlockPos::new(pose[0], pose[1], pose[2]));
+            let ambre = tf_render::rgba(255, 196, 64, 255);
+            let l = filaire_de_la_forme(&e);
+            let mut lo = [f32::MAX; 3];
+            let mut hi = [f32::MIN; 3];
+            for s in l
+                .sommets
+                .iter()
+                .filter(|s| s.couleur & 0x00ff_ffff == ambre & 0x00ff_ffff)
+            {
+                for k in 0..3 {
+                    lo[k] = lo[k].min(s.position[k]);
+                    hi[k] = hi[k].max(s.position[k]);
+                }
+            }
+            let c = e.poser_forme(false).unwrap();
+            let Forme::Cases(cases) = geste(&c).4 else {
+                panic!()
+            };
+            for p in cases.cases() {
+                let q = [p.x as f32, p.y as f32, p.z as f32];
+                for k in 0..3 {
+                    assert!(
+                        q[k] >= lo[k] - 1e-3 && q[k] + 1.0 <= hi[k] + 1e-3,
+                        "{g:?} {pose:?} : {p:?} hors de l'aperçu {lo:?}..{hi:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// **L'aperçu se couche comme les cases** : sous un plafond, le cône pend —
+/// son anneau en HAUT, contre le plafond, sa pointe en bas. Et sur le plan
+/// de référence, il n'y a rien à creuser, donc pas d'aperçu rouge.
+#[test]
+fn l_apercu_d_un_cone_pend_sous_un_plafond() {
+    use tf_app::scene::filaire_de_la_forme;
+    let mut e = forme();
+    e.choisir_genre_de_forme(GenreDeForme::Cone);
+    e.vise.pose = Some(BlockPos::new(10, 63, 10));
+    let (b, _) = e.placement_de_forme(false).unwrap();
+    let ambre = tf_render::rgba(255, 196, 64, 255);
+    let l = filaire_de_la_forme(&e);
+    let courbes: Vec<[f32; 3]> = l
+        .sommets
+        .iter()
+        .filter(|s| s.couleur == ambre)
+        .map(|s| s.position)
+        .collect();
+    let haut = b.max.y as f32 + 1.0;
+    let bas = b.min.y as f32;
+    let etendue = |y: f32| {
+        let xs: Vec<f32> = courbes
+            .iter()
+            .filter(|p| (p[1] - y).abs() < 1e-3)
+            .map(|p| p[0])
+            .collect();
+        xs.iter().cloned().fold(f32::MIN, f32::max) - xs.iter().cloned().fold(f32::MAX, f32::min)
+    };
+    assert!(
+        etendue(haut) > 8.0,
+        "l'anneau contre le plafond : {}",
+        etendue(haut)
+    );
+    assert!(
+        etendue(bas).abs() < 1e-3,
+        "la pointe en bas : {}",
+        etendue(bas)
+    );
+
+    let mut e = forme();
+    e.vise.sur_le_plan = true;
+    let l = filaire_de_la_forme(&e);
+    assert!(!l.is_empty());
+    assert!(
+        l.sommets.iter().all(|s| s.couleur >> 24 != 110),
+        "rien à creuser"
+    );
+}

@@ -825,6 +825,7 @@ pub fn icone_outil(o: Outil) -> &'static str {
         Outil::Casser => icone::HAMMER,
         Outil::Peindre => icone::PAINT_BRUSH_BROAD,
         Outil::Sculpter => icone::MOUNTAINS,
+        Outil::Forme => icone::SHAPES,
         Outil::Mur => icone::WALL,
         Outil::Dalle => icone::SQUARE_HALF_BOTTOM,
         Outil::Ouverture => icone::DOOR,
@@ -1210,6 +1211,142 @@ fn fiche_sculpture(ui: &mut Ui, e: &mut Etat) {
             }
         }
     }
+}
+
+/// L'icône d'une forme de l'outil Forme.
+pub fn icone_forme(g: gestes::GenreDeForme) -> &'static str {
+    use gestes::GenreDeForme as G;
+    match g {
+        G::Sphere => icone::SPHERE,
+        G::Dome => icone::MOSQUE,
+        G::Cube => icone::CUBE,
+        G::Cylindre => icone::CYLINDER,
+        G::Cone => icone::TRAFFIC_CONE,
+        G::Pyramide => icone::TRIANGLE,
+        G::Tore => icone::LIFEBUOY,
+    }
+}
+
+/// **L'outil Forme** — le *Shape* d'Axiom : la forme, sa taille (liée ou
+/// axe par axe), son creux, et où elle se pose.
+fn fiche_forme(ui: &mut Ui, e: &mut Etat) {
+    let p = pal(ui);
+    let mut genre = e.reglage_forme.genre;
+    ui.horizontal_wrapped(|ui| {
+        for g in gestes::GenreDeForme::TOUS {
+            ui.selectable_value(&mut genre, g, format!("{}  {}", icone_forme(g), g.nom()));
+        }
+    });
+    if genre != e.reglage_forme.genre {
+        e.choisir_genre_de_forme(genre);
+    }
+    let max = gestes::TAILLE_FORME_MAX;
+    {
+        let r = &mut e.reglage_forme;
+        if r.liees {
+            let mut d = r.taille[0];
+            if ui
+                .add(
+                    egui::Slider::new(&mut d, 1..=max)
+                        .logarithmic(true)
+                        .text("taille"),
+                )
+                .changed()
+            {
+                r.taille = gestes::taille_liee(r.genre, d);
+            }
+        } else {
+            egui::Grid::new("taille_de_la_forme")
+                .num_columns(2)
+                .show(ui, |ui| {
+                    for (k, nom) in ["largeur", "hauteur", "profondeur"].into_iter().enumerate() {
+                        ui.label(nom);
+                        ui.add(
+                            egui::DragValue::new(&mut r.taille[k])
+                                .range(1..=max)
+                                .suffix(" bloc(s)"),
+                        );
+                        ui.end_row();
+                    }
+                });
+        }
+        let mut separees = !r.liees;
+        if ui
+            .checkbox(&mut separees, "tailles séparées")
+            .on_hover_text(
+                "Décoché, un seul nombre règle la forme et elle garde ses proportions. \
+                 Coché, largeur, hauteur et profondeur se règlent chacune.",
+            )
+            .changed()
+        {
+            r.liees = !separees;
+            if r.liees {
+                r.taille = gestes::taille_liee(r.genre, r.taille[0]);
+            }
+        }
+        let s = r.taille_serree();
+        let plus_petit = s.iter().copied().min().unwrap_or(1);
+        let creux_max = plus_petit.div_ceil(2).max(1);
+        r.creux = r.creux.min(creux_max);
+        ui.add(egui::Slider::new(&mut r.creux, 0..=creux_max).text("creux"))
+            .on_hover_text("0 : pleine. Sinon, l'épaisseur de la coque, en blocs.");
+        if r.creux > 0 && r.a_une_base() {
+            ui.checkbox(&mut r.ouverte, "ouverte sur sa base")
+                .on_hover_text(
+                    "La coque reste ouverte du côté de la face où elle se pose : un dôme \
+                 sans plancher, une tour sans fond, une pièce adossée au mur.",
+                );
+        }
+        ui.checkbox(&mut r.garder, "garder ce qui est bâti")
+            .on_hover_text("Ne remplit que l'AIR : ce qui est déjà construit reste.");
+        ui.horizontal(|ui| {
+            ui.label("pivot");
+            for pv in gestes::Pivot::TOUS {
+                ui.selectable_value(&mut r.pivot, pv, pv.nom());
+            }
+        });
+    }
+    match e.placement_de_forme(false) {
+        Some((b, _)) => {
+            let (x, y, z) = b.size();
+            ui.label(
+                RichText::new(format!(
+                    "{x} × {y} × {z} blocs, de ({}, {}, {}) à ({}, {}, {})",
+                    b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z
+                ))
+                .color(p.ok),
+            );
+        }
+        None => {
+            ui.label(
+                RichText::new("viser une face : la forme s'y montre avant le clic")
+                    .small()
+                    .color(p.texte_3),
+            );
+        }
+    }
+    for (geste, quoi) in [
+        (
+            "gauche",
+            "POSE la forme du bloc en main, assise sur la face visée",
+        ),
+        ("droit", "la CREUSE dans la matière : sa base à la surface"),
+    ] {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(geste).strong());
+            ui.label(RichText::new(quoi).small().color(p.texte_2));
+        });
+    }
+    ui.label(
+        RichText::new(
+            "Sur la face, la HAUTEUR suit la face visée : sous un plafond la forme \
+             pend, contre un mur elle en sort. Centrée, elle reste debout sur le bloc \
+             visé. Un clic est UNE opération, qui ne paie que la forme.",
+        )
+        .small()
+        .color(p.texte_3),
+    );
+    bloc_en_main(ui, e);
 }
 
 fn reglage_pinceau(ui: &mut Ui, e: &mut Etat) {
@@ -1873,6 +2010,10 @@ fn fiche_outil(ui: &mut Ui, e: &mut Etat) {
         }
         Outil::Sculpter => {
             fiche_sculpture(ui, e);
+            return;
+        }
+        Outil::Forme => {
+            fiche_forme(ui, e);
             return;
         }
         Outil::Extruder => {

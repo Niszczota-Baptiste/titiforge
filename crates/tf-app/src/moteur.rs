@@ -91,6 +91,43 @@ impl Carnet for Seance {
     }
 }
 
+/// **Ce qu'un geste d'outil écrit**, et que le FIL juge case par case.
+///
+/// L'état décide OÙ — la boîte, le sens —, le fil calcule QUOI. Une sphère
+/// de 256 blocs a seize millions de cases à juger, 70 à 80 ms mesurés
+/// (`cargo run --release -p tf-app --example forme`) : cinq images figées
+/// si l'interface s'en chargeait au clic, et l'interface n'attend jamais.
+#[derive(Debug, Clone)]
+pub enum Trace {
+    /// Une forme de l'outil Forme, posée dans sa boîte, sa hauteur le long
+    /// de `haut`.
+    Forme {
+        reglage: crate::gestes::ReglageForme,
+        boite: BBox,
+        haut: [i32; 3],
+    },
+}
+
+impl Trace {
+    /// Les cases du geste et leurs bornes EXACTES — ce que l'opération
+    /// reçoit : elle ne paie que la forme, jamais sa boîte.
+    pub fn cases(&self) -> Result<(BBox, Forme), &'static str> {
+        match self {
+            Trace::Forme {
+                reglage,
+                boite,
+                haut,
+            } => {
+                let cases = reglage
+                    .cases_dans(boite, *haut)
+                    .ok_or("la forme ne tient pas dans sa boîte")?;
+                let bornes = cases.bornes().ok_or("la forme ne contient aucun bloc")?;
+                Ok((bornes, Forme::Cases(std::sync::Arc::new(cases))))
+            }
+        }
+    }
+}
+
 /// Ce qu'on demande au moteur.
 #[derive(Debug, Clone)]
 pub enum Commande {
@@ -159,6 +196,18 @@ pub enum Commande {
         params: Params,
         sel: BBox,
         forme: Forme,
+        compter: bool,
+        seed: u64,
+    },
+    /// **Le geste d'un OUTIL** : une opération du catalogue, journalisée sous
+    /// le nom du geste — « Poser une sphère » est un remplissage dans une
+    /// forme, mais l'historique doit dire ce que l'utilisateur a fait. Ses
+    /// cases se jugent ICI, dans le fil ([`Trace`]).
+    Geste {
+        libelle: String,
+        op: &'static str,
+        params: Params,
+        trace: Trace,
         compter: bool,
         seed: u64,
     },
@@ -242,6 +291,7 @@ impl Commande {
             Commande::Importer { .. } => "importer".into(),
             Commande::Copier { .. } => "copier".into(),
             Commande::Sculpter { geste, .. } => format!("sculpter · {}", geste.nom()),
+            Commande::Geste { libelle, .. } => libelle.to_lowercase(),
             Commande::Couper { .. } => "couper".into(),
             Commande::Pivoter { transfo, .. } => libelle_pivot(*transfo).to_lowercase(),
             Commande::Dupliquer { .. } => "dupliquer".into(),
@@ -1082,6 +1132,7 @@ impl<S: RegionSource, O: RegionStore> Chantier<S, O> {
             Commande::Importer { chemin } => format!("Importer « {} »", nom_de(chemin)),
             Commande::Copier { .. } => "Copier la sélection".into(),
             Commande::Sculpter { geste, .. } => libelle_sculpture(*geste),
+            Commande::Geste { libelle, .. } => libelle.clone(),
             Commande::Couper { .. } => "Couper la sélection".into(),
             Commande::Pivoter { transfo, .. } => libelle_pivot(*transfo),
             Commande::Dupliquer { .. } => LIBELLE_DUPLIQUER.into(),
@@ -1207,6 +1258,19 @@ impl<S: RegionSource, O: RegionStore> Chantier<S, O> {
                 seed,
                 Some(libelle_sculpture(geste)),
             ),
+            Commande::Geste {
+                libelle,
+                op,
+                params,
+                trace,
+                compter,
+                seed,
+            } => match trace.cases() {
+                Ok((sel, forme)) => {
+                    self.appliquer_sous(op, &params, sel, forme, compter, seed, Some(libelle))
+                }
+                Err(e) => Reponse::Echec(format!("{} : {e}", libelle.to_lowercase())),
+            },
             Commande::Couper {
                 sel,
                 forme,

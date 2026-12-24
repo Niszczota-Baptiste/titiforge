@@ -94,6 +94,9 @@ fn lancer() {
     // séparées de virgules ou d'espaces (PowerShell recolle les unes en les
     // autres, les deux se lisent).
     let mut mesure: Option<tf_app::gestes::Mesure> = None;
+    // La FORME de l'outil Forme, et sa taille liée : `--forme "dome 15"` —
+    // le nom se tape sans accent ; l'outil est pris avec.
+    let mut forme: Option<(tf_app::gestes::GenreDeForme, Option<u32>)> = None;
     while let Some(o) = args.next() {
         match o.as_str() {
             "--monde" => monde = args.next(),
@@ -202,6 +205,22 @@ fn lancer() {
                         })
                     }
                     _ => eprintln!("--mesure attend deux cases : x,y,z x,y,z"),
+                }
+            }
+            "--forme" => {
+                let texte = args.next().unwrap_or_default();
+                let mut mots = texte.split(|c: char| c == ',' || c.is_whitespace());
+                let nom = sans_accent(mots.next().unwrap_or_default());
+                let taille = mots.find_map(|m| m.trim().parse::<u32>().ok());
+                match tf_app::gestes::GenreDeForme::TOUS
+                    .into_iter()
+                    .find(|g| sans_accent(g.nom()) == nom)
+                {
+                    Some(g) => forme = Some((g, taille)),
+                    None => eprintln!(
+                        "forme inconnue : « {texte} » (sphere, dome, cube, cylindre, cone, \
+                         pyramide, tore)"
+                    ),
                 }
             }
             "--curseur" => {
@@ -371,6 +390,7 @@ fn lancer() {
                     theme,
                     vue,
                     mesure,
+                    forme,
                 },
             )
         }
@@ -439,6 +459,8 @@ struct AMontrer {
     vue: VueDeCapture,
     /// Une mesure du mètre, figée.
     mesure: Option<tf_app::gestes::Mesure>,
+    /// La forme de l'outil Forme, et sa taille liée.
+    forme: Option<(tf_app::gestes::GenreDeForme, Option<u32>)>,
 }
 
 /// Un nom d'outil tel qu'on le TAPE : en minuscules et sans accent —
@@ -512,6 +534,7 @@ fn capturer(
         theme,
         vue,
         mesure,
+        forme,
     } = montrer;
     let app = match Appareil::ouvrir() {
         Ok(a) => a,
@@ -598,6 +621,14 @@ fn capturer(
         etat.outil = o;
     }
     etat.metre = mesure;
+    if let Some((g, taille)) = forme {
+        etat.mode = tf_render::controles::Mode::Conception;
+        etat.outil = tf_app::etat::Outil::Forme;
+        etat.choisir_genre_de_forme(g);
+        if let Some(d) = taille {
+            etat.reglage_forme.taille = tf_app::gestes::taille_liee(g, d);
+        }
+    }
     // Le premier composant du monde est choisi : ses instances s'éclairent.
     etat.composant_choisi = composants.projet.definitions.first().map(|d| d.id);
     etat.suivre_composants(composants);
@@ -661,6 +692,16 @@ fn capturer(
     }
     if let Some(m) = etat.metre {
         println!("  mètre : {} (repère {:?})", m.texte(), etat.repere_metre);
+    }
+    if etat.outil == tf_app::etat::Outil::Forme {
+        if let Some((b, haut)) = etat.placement_de_forme(false) {
+            println!(
+                "  forme : {} {:?} → {:?} (hauteur le long de {haut:?})",
+                etat.reglage_forme.genre.nom(),
+                b.min,
+                b.max
+            );
+        }
     }
     if let Some(b) = etat.contour_d_arrivee() {
         println!("  arrivée : {:?} → {:?}", b.min, b.max);

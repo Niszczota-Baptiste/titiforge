@@ -209,7 +209,7 @@ contre 11 718 ms pour le moteur JS. Voir `docs/RESULTATS.md`.
 ## Commandes
 
 ```bash
-cargo test            # tous les crates (1664 tests aujourd’hui)
+cargo test            # tous les crates (1688 tests aujourd’hui)
 cargo clippy --all-targets
 cargo fmt
 
@@ -236,6 +236,8 @@ cargo run --release -p tf-app --example vol -- --gpu synchro
 cargo run --release -p tf-app --example residence
 # ce qu'un LASSO coûte, avec et sans l'emprise — et qu'ils rendent les MÊMES cases
 cargo run --release -p tf-app --example lasso
+# ce que juger les cases d'une FORME coûte, de 9 à 256 blocs — d'où le fil moteur
+cargo run --release -p tf-app --example forme
 # ce que DÉCIDER coûte : le croisement demande × résidence, à l'échelle
 cargo run --release -p tf-world --example demande
 
@@ -335,6 +337,9 @@ cargo run --release -p tf-app -- ../titisite/public/codex --capture concep.png -
 # une MESURE du mètre, figée, et son étiquette dans la vue (deux cases ; le
 # nom d'outil se tape sans accent)
 cargo run --release -p tf-app -- ../titisite/public/codex --capture metre.png --outil metre --mesure "0,-10,63 62,-10,63"
+# l'outil FORME, sa forme et sa taille liée (sans accent) ; l'aperçu tombe sur
+# la face visée par --curseur
+cargo run --release -p tf-app -- ../titisite/public/codex --capture forme.png --forme "dome 21" --curseur 720,250
 # la FICHE d'une opération, champs de bloc tapés comme au clavier
 cargo run --release -p tf-app -- ../titisite/public/codex --capture rempl.png --operation remplacer --param de=grass_block --param vers=dirt
 # l'autre THÈME : « graphite » (Apple, par défaut) ou « nuit » (le site)
@@ -589,6 +594,15 @@ crates/
                  au milieu du trait (`Etat::repere_metre`, relevé avec la
                  caméra) ; le trait prend la couleur de son axe ; figée, la
                  mesure reste d'un outil à l'autre
+               · FORME ✅ (F) : le *Shape* d'Axiom — sphère, dôme, cube,
+                 cylindre, cône, pyramide, tore ; taille liée ou par axe,
+                 creux (ouvert sur sa base ou non), garder ce qui est bâti,
+                 pivot. Gauche POSE assise sur la face visée, droit CREUSE
+                 dans la matière ; la HAUTEUR suit la face (`axes_de_forme`).
+                 Les cases se jugent dans le FIL (`moteur::Trace`) : 80 ms
+                 pour une sphère creuse de 256, cinq images si l'interface
+                 s'en chargeait ; l'aperçu est un filaire analytique, couché
+                 par la même règle
                · ÉCHAP N'EST JAMAIS « QUITTER » ✅ : il abandonne le geste en
                  cours ; sur rien, il DIT où l'on ferme (Fichier › Quitter,
                  Alt+F4). Aucune touche ne ferme la fenêtre
@@ -650,6 +664,7 @@ couvriront le même terrain.
 | Un champ au document des composants | `Projet::encoder` / `lire_definition` / `lire_instance`, À LA FIN du blob de la définition ou de l'instance — c'est ce que l'enveloppe permet. Un champ qui change le SENS du document demande une version de plus : `decoder` refuse ce qui est plus récent que lui |
 | Un champ de GABARIT (un mur ou une dalle typés) | son champ dans `GabaritMur` / `GabaritDalle` (`tf-ops/src/elements.rs`), sa règle dans `Gabarit::normaliser` — qui REFUSE ce qu'il ne sait pas tenir, en le nommant —, son encodage À LA FIN du blob du type (même règle que les composants), son effet dans `rendre`, et ses valeurs dans `modeles`. Côté coque, son champ dans la fiche (`interface::type_d_element`) et rien d'autre : `etat_du_type` compare des gabarits NORMALISÉS, il le verra sans une ligne |
 | Une CATÉGORIE d'élément typé (poteau, escalier…) | `Categorie` — sa variante, son `code` écrit À LA MAIN, `depuis_code`, `TOUTES`, `nom` et `article` —, son `Gabarit` et son `Implantation`, son rendu dans `rendre` et `contient` (croisés l'un à l'autre dans `tests/elements.rs`). Une catégorie HÉBERGÉE (comme `Ouverture`) ne se rend pas seule : son hôte la rend, donc on passe par `Document::rendu`, `emprise` et `contient`, jamais `rendre` sur l'élément ; et le décodeur vérifie que l'hôte existe, est posé AVANT elle, dans la même dimension. Un document qui la porte monte de version (`VERSION_OUVERTURES`, `VERSION_TOITS`) — sans elle, il s'écrit dans l'ancienne. Ce qui doit valoir pour CHAQUE catégorie — oublier les numéros à un changement de monde, suivre le document — se boucle sur `Categorie::TOUTES`, jamais sur une liste recopiée. Côté coque : son outil (`Etat::outil_de`), et son `TypeEnMain` dans `Etat` (`type_en_main`) |
+| Une FORME de l'outil Forme (octaèdre, arche…) | `GenreDeForme` (`tf-app/src/gestes.rs`) : sa variante, `nom`, `avec_article`, sa place dans `TOUS`, son cas dans `dedans` — en coordonnées NORMALISÉES de −1 à 1, au centre de la case, et sans rien qui ne soit symétrique en largeur et en profondeur (un test l'exige) —, ses proportions dans `taille_liee`, `a_une_base` si sa coque peut rester ouverte, son filaire dans `scene::filaire_de_forme` (croisé aux cases par `l_apercu_couvre_les_cases_posees`) et son icône dans `interface::icone_forme` |
 | Un GESTE de sculpture (aplatir, gonfler…) | `Sculpture` (`tf-app/src/gestes.rs`) — sa variante, son `nom`, son `op` : une opération du CATALOGUE qui accepte une forme (un test l'exige ; sans elle, le trait s'écrirait dans sa BOÎTE) —, sa place dans `TOUTES`, son bouton dans `Etat::commencer_sculpture`, ses paramètres dans `finir_trait`, la case qu'il suit dans `case_du_trait` (`pose` s'il fait avancer la matière, `case` s'il travaille ce qui est bâti — et alors il ne commence pas sur le plan), et la couleur de son trait dans `scene::geste_en_cours`. Le journal le nomme par `libelle_sculpture`, rien à écrire |
 | Un paramètre de bloc qui devient un MASQUE d'état exact | sa ligne dans `MASQUES_EXACTS` (`tf-ops/src/catalogue.rs`), avec l'opération qui vise le même bloc par son NOM et prend les mêmes clés. Un test la relie, dans les deux sens, au masque que `construire` fabrique ; la coque en tire le conseil « tapé sans état » et son bouton (`Etat::conseil_d_etat`) sans une ligne de plus |
 | Une opération qui décide sur le NOM d'un état (« tout ce qui est en chêne ») | `Operation::appliquer_nommee` : elle reçoit l'interner de TRAVAIL du fil, le seul où vivent les états que ce chunk fait découvrir — ce qu'elle y interne ne sort pas du fil, et n'a pas à en sortir, le fichier porte des noms. Si elle doit savoir quels blocs EXISTENT, `Cout::pack` dans son descripteur : l'hôte attend alors les règles et les passe en `Options::noms` (`tf-app/src/moteur.rs`). Si une block entity doit survivre à la réécriture de sa case, `garde_entites` — la jonction ne l'orphelinera plus. Croisée case par case à sa règle pure, comme `tests/renommer.rs` |

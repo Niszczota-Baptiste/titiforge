@@ -1142,6 +1142,109 @@ fn un_trait_de_sculpture_se_journalise_sous_son_geste() {
     );
 }
 
+/// **Une forme posée au clic passe par le fil sous le nom de son GESTE** —
+/// de l'ÉTAT au monde, sans recomposer la commande à la main : elle écrit
+/// ses cases et rien d'autre de sa boîte, creuser les vide, et un Ctrl+Z
+/// défait la forme entière.
+#[test]
+fn une_forme_posee_au_clic_se_journalise_sous_son_geste() {
+    use tf_app::etat::{Etat, Outil};
+    use tf_app::gestes::{GenreDeForme, Pivot};
+    let (mut m, _, st) = en_seance();
+    let mut i = tf_anvil::Interner::new();
+    let air = i.intern("minecraft:air");
+    let or = i.intern("minecraft:gold_block");
+    let mut e = Etat::cadre([0.0; 3], [64.0; 3], 1.0);
+    e.mode = tf_render::controles::Mode::Conception;
+    e.choisir_outil(Outil::Forme);
+    e.reglage_forme.genre = GenreDeForme::Sphere;
+    e.reglage_forme.taille = [5, 5, 5];
+    e.reglage_forme.pivot = Pivot::Centree;
+    e.bloc_tirage = "minecraft:gold_block".into();
+    e.vise.case = Some(BlockPos::new(8, -50, 8));
+    e.vise.pose = Some(BlockPos::new(8, -49, 8));
+    e.vise.sur_le_plan = false;
+
+    let boite = BBox::new(BlockPos::new(6, -52, 6), BlockPos::new(10, -48, 10));
+    let avant = contenu(&st, boite, &mut i);
+    assert!(avant.iter().all(|&b| b != or), "pas d'or au départ");
+    let reglage = e.reglage_forme;
+    let dans = |k: usize| {
+        let (x, z, y) = (k % 5, (k / 5) % 5, k / 25);
+        reglage.contient(x as u32, y as u32, z as u32)
+    };
+
+    let c = e.poser_forme(false).expect("une sphère");
+    let r = faire(&mut m, c);
+    let Reponse::Fait { op, .. } = &r else {
+        panic!("{r:?}")
+    };
+    assert_eq!(op, "Poser une sphère");
+    let pose = contenu(&st, boite, &mut i);
+    for k in 0..pose.len() {
+        let attendu = if dans(k) { or } else { avant[k] };
+        assert_eq!(pose[k], attendu, "poser, case {k}");
+    }
+
+    let c = e.poser_forme(true).expect("une sphère creusée");
+    let r = faire(&mut m, c);
+    let Reponse::Fait { op, .. } = &r else {
+        panic!("{r:?}")
+    };
+    assert_eq!(op, "Creuser une sphère");
+    let creuse = contenu(&st, boite, &mut i);
+    for k in 0..creuse.len() {
+        let attendu = if dans(k) { air } else { avant[k] };
+        assert_eq!(creuse[k], attendu, "creuser, case {k}");
+    }
+
+    let h = m.historique();
+    let labels: Vec<_> = h.entrees.iter().map(|e| e.label.as_str()).collect();
+    assert_eq!(labels, ["Poser une sphère", "Creuser une sphère"]);
+    faire(&mut m, Commande::Annuler);
+    faire(&mut m, Commande::Annuler);
+    assert_eq!(
+        contenu(&st, boite, &mut i),
+        avant,
+        "deux Ctrl+Z rendent le monde"
+    );
+}
+
+/// **Une forme qui ne tient pas dans sa boîte revient en ÉCHEC**, sous le
+/// nom de son geste, sans rien écrire ni rien journaliser : c'est le fil qui
+/// juge les cases, donc c'est lui qui dit quand il n'y en a pas.
+#[test]
+fn une_forme_hors_de_sa_boite_revient_en_echec() {
+    use tf_app::gestes::ReglageForme;
+    use tf_app::moteur::Trace;
+    let (mut m, _, _) = en_seance();
+    let mut params = tf_ops::catalogue::Params::new();
+    params.poser(
+        "bloc",
+        tf_ops::catalogue::Valeur::Texte("minecraft:gold_block".into()),
+    );
+    // Une sphère de neuf dans une boîte de huit.
+    let c = Commande::Geste {
+        libelle: "Poser une sphère".into(),
+        op: "poser",
+        params,
+        trace: Trace::Forme {
+            reglage: ReglageForme::default(),
+            boite: BBox::new(BlockPos::new(0, -50, 0), BlockPos::new(7, -43, 7)),
+            haut: [0, 1, 0],
+        },
+        compter: false,
+        seed: 0,
+    };
+    let r = faire(&mut m, c);
+    let Reponse::Echec(e) = &r else {
+        panic!("un échec, pas {r:?}")
+    };
+    assert!(e.starts_with("poser une sphère"), "{e}");
+    assert!(e.contains("ne tient pas"), "{e}");
+    assert!(m.historique().entrees.is_empty());
+}
+
 /// **Exporter, importer, coller — par le fil.** Le fichier d'hier n'est
 /// jamais écrasé, ce qui se colle est ce qui s'est copié, un Ctrl+Z le défait,
 /// et seul le collage marque la séance : exporter et importer n'écrivent rien

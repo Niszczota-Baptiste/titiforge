@@ -465,6 +465,12 @@ impl ApplicationHandler for Coque {
                                 (Outil::Ouverture, MouseButton::Right) => {
                                     g.etat.retourner_ouverture();
                                 }
+                                (Outil::Forme, MouseButton::Left) => {
+                                    g.etat.demande = g.etat.poser_forme(false);
+                                }
+                                (Outil::Forme, MouseButton::Right) => {
+                                    g.etat.demande = g.etat.poser_forme(true);
+                                }
                                 // Le mètre ne demande rien au moteur : il
                                 // LIT ce qu'on vise, et le dit.
                                 (Outil::Metre, MouseButton::Left) => {

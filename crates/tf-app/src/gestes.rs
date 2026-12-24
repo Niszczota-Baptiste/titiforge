@@ -748,6 +748,424 @@ pub fn decimale(v: f64) -> String {
     }
 }
 
+// ── la forme posée au clic ──────────────────────────────────────────────────
+
+/// **Les formes de l'outil Forme** — celles du *Shape* d'Axiom qu'un
+/// constructeur prend le plus souvent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum GenreDeForme {
+    Sphere,
+    /// La moitié HAUTE d'une sphère, posée sur sa base : la coupole d'une
+    /// arène, le toit d'une tour.
+    Dome,
+    Cube,
+    /// L'axe est vertical.
+    Cylindre,
+    /// Pointe en haut.
+    Cone,
+    /// Base carrée, pointe en haut.
+    Pyramide,
+    /// Un anneau autour de l'axe vertical.
+    Tore,
+}
+
+impl GenreDeForme {
+    pub const TOUS: [GenreDeForme; 7] = [
+        GenreDeForme::Sphere,
+        GenreDeForme::Dome,
+        GenreDeForme::Cube,
+        GenreDeForme::Cylindre,
+        GenreDeForme::Cone,
+        GenreDeForme::Pyramide,
+        GenreDeForme::Tore,
+    ];
+
+    pub const fn nom(self) -> &'static str {
+        match self {
+            GenreDeForme::Sphere => "sphère",
+            GenreDeForme::Dome => "dôme",
+            GenreDeForme::Cube => "cube",
+            GenreDeForme::Cylindre => "cylindre",
+            GenreDeForme::Cone => "cône",
+            GenreDeForme::Pyramide => "pyramide",
+            GenreDeForme::Tore => "tore",
+        }
+    }
+
+    /// Le nom précédé de son article — « une sphère », « un cône » : le
+    /// journal dit « Poser une sphère ».
+    pub const fn avec_article(self) -> &'static str {
+        match self {
+            GenreDeForme::Sphere => "une sphère",
+            GenreDeForme::Dome => "un dôme",
+            GenreDeForme::Cube => "un cube",
+            GenreDeForme::Cylindre => "un cylindre",
+            GenreDeForme::Cone => "un cône",
+            GenreDeForme::Pyramide => "une pyramide",
+            GenreDeForme::Tore => "un tore",
+        }
+    }
+
+    /// **Le centre de la case `(u, v, w)` est-il dedans ?** Coordonnées
+    /// NORMALISÉES : la boîte va de −1 à 1 sur chaque axe, `v` vers le haut.
+    /// `pas_v` est la hauteur d'une case dans cette mesure (`2 / hauteur`) :
+    /// les formes qui s'effilent en ont besoin pour garder une pointe.
+    fn dedans(self, u: f64, v: f64, w: f64, pas: [f64; 3], taille: [u32; 3]) -> bool {
+        // La hauteur depuis la BASE, de 0 à 1, au centre de la case.
+        let t = (v + 1.0) / 2.0;
+        match self {
+            GenreDeForme::Sphere => u * u + v * v + w * w <= 1.0,
+            GenreDeForme::Dome => u * u + t * t + w * w <= 1.0,
+            GenreDeForme::Cube => true,
+            GenreDeForme::Cylindre => u * u + w * w <= 1.0,
+            GenreDeForme::Cone | GenreDeForme::Pyramide => {
+                // Le rayon de l'étage se prend à son BAS : la base a toute sa
+                // largeur, la dernière rangée garde un pas. Et la case du
+                // centre (les quatre, en largeur paire) est TOUJOURS dedans —
+                // sans elle, une pointe de largeur paire tomberait entre
+                // quatre cases et l'étage du haut sortirait vide.
+                let rayon = 1.0 - (t - pas[1] / 4.0);
+                let centre = u.abs() <= pas[0] / 2.0 && w.abs() <= pas[2] / 2.0;
+                centre
+                    || if self == GenreDeForme::Cone {
+                        u * u + w * w <= rayon * rayon
+                    } else {
+                        u.abs().max(w.abs()) <= rayon
+                    }
+            }
+            GenreDeForme::Tore => {
+                let (a, b) = tore_rayons(taille);
+                let rho = (u * u + w * w).sqrt();
+                let d = (rho - a) / b;
+                d * d + v * v <= 1.0
+            }
+        }
+    }
+}
+
+/// **La taille d'une forme aux tailles liées** : un seul nombre, la
+/// largeur, et les PROPORTIONS de la forme. Un dôme, un cône et une pyramide
+/// sont deux fois moins hauts que larges — une pyramide de neuf monte en
+/// cinq marches, la pente d'un escalier ; un tore est épais d'un tiers de sa
+/// largeur.
+pub fn taille_liee(g: GenreDeForme, d: u32) -> [u32; 3] {
+    let d = d.clamp(1, TAILLE_FORME_MAX);
+    let h = match g {
+        GenreDeForme::Sphere | GenreDeForme::Cube | GenreDeForme::Cylindre => d,
+        GenreDeForme::Dome | GenreDeForme::Cone | GenreDeForme::Pyramide => d.div_ceil(2),
+        GenreDeForme::Tore => (d / 3).max(1),
+    };
+    [d, h, d]
+}
+
+/// **Les deux rayons d'un tore** dans sa boîte de taille `s`, relatifs à sa
+/// demi-largeur : celui du cercle que suit le centre du tube, et celui du
+/// tube. Le tube est rond en BLOCS quand la boîte le permet — son
+/// demi-diamètre horizontal vaut la demi-hauteur —, sans jamais dépasser
+/// la moitié de la demi-largeur : au-delà, il passerait de l'autre côté de
+/// l'axe. Une seule règle : les cases et l'aperçu la lisent tous les deux.
+pub fn tore_rayons(s: [u32; 3]) -> (f64, f64) {
+    let b = (f64::from(s[1].max(1)) / f64::from(s[0].min(s[2]).max(1))).min(0.5);
+    (1.0 - b, b)
+}
+
+/// Le côté le plus grand qu'on accepte pour une forme, en blocs. Une forme
+/// se construit case par case, à la souris : au-delà, c'est un `//set`.
+pub const TAILLE_FORME_MAX: u32 = 256;
+
+/// Où la forme se pose par rapport à la case visée — le *Pivot* d'Axiom.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pivot {
+    /// Elle SORT de la face visée : posée sur le sol, elle s'y assied ;
+    /// contre un mur, elle s'y adosse. Creusée, elle entre dans la matière.
+    SurLaFace,
+    /// Elle se CENTRE sur la case : à moitié dans le sol — un cratère, une
+    /// bulle enfoncée.
+    Centree,
+}
+
+impl Pivot {
+    pub const TOUS: [Pivot; 2] = [Pivot::SurLaFace, Pivot::Centree];
+
+    pub const fn nom(self) -> &'static str {
+        match self {
+            Pivot::SurLaFace => "sur la face",
+            Pivot::Centree => "centrée",
+        }
+    }
+}
+
+/// **Les réglages de l'outil Forme.**
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReglageForme {
+    pub genre: GenreDeForme,
+    /// Largeur (x), hauteur (y), profondeur (z), en blocs — n'importe quelle
+    /// taille, PAIRE comprise : une tour de huit est une tour de huit.
+    pub taille: [u32; 3],
+    /// Les trois tailles vont ensemble (le *Diameter* d'Axiom) ; décoché,
+    /// chacune se règle seule (*Separate XYZ*).
+    pub liees: bool,
+    /// L'épaisseur de la coque, en blocs ; 0 = pleine.
+    pub creux: u32,
+    /// Creuse, la coque reste OUVERTE sur sa base — du côté de la face où
+    /// elle se pose : un dôme sans plancher, une tour sans fond, une pièce
+    /// adossée au mur qui la porte. Sans effet sur la sphère et le tore,
+    /// qui n'ont pas de base.
+    pub ouverte: bool,
+    /// Ne remplir que l'AIR : ce qui est bâti reste (*Keep Existing*).
+    pub garder: bool,
+    pub pivot: Pivot,
+}
+
+impl Default for ReglageForme {
+    fn default() -> Self {
+        ReglageForme {
+            genre: GenreDeForme::Sphere,
+            taille: [9, 9, 9],
+            liees: true,
+            creux: 0,
+            ouverte: true,
+            garder: false,
+            pivot: Pivot::SurLaFace,
+        }
+    }
+}
+
+impl ReglageForme {
+    /// La taille SERRÉE : de 1 à [`TAILLE_FORME_MAX`] sur chaque axe.
+    pub fn taille_serree(&self) -> [u32; 3] {
+        self.taille.map(|t| t.clamp(1, TAILLE_FORME_MAX))
+    }
+
+    /// **La case locale `(i, j, k)` — de 0 à la taille exclue — est-elle de la
+    /// forme ?** Une case l'est quand son CENTRE est dedans : c'est la
+    /// convention de `//sphere`, et une sphère de taille impaire tombe case
+    /// pour case sur celle de WorldEdit (croisé au moteur dans les tests).
+    ///
+    /// Creuse, c'est la même forme MOINS elle-même posée dans la boîte
+    /// rétrécie de `creux` de chaque côté : la coque a l'épaisseur demandée
+    /// le long de chaque axe, plancher et plafond compris. Ouverte, la boîte
+    /// intérieure descend jusqu'à la base : plus de plancher.
+    pub fn contient(&self, i: u32, j: u32, k: u32) -> bool {
+        let s = self.taille_serree();
+        if i >= s[0] || j >= s[1] || k >= s[2] {
+            return false;
+        }
+        if !dedans_la_boite(self.genre, [i, j, k], s) {
+            return false;
+        }
+        let e = self.creux;
+        if e == 0 {
+            return true;
+        }
+        let bas = if self.ouverte && self.a_une_base() {
+            0
+        } else {
+            e
+        };
+        let interieur = [
+            s[0].saturating_sub(2 * e),
+            s[1].saturating_sub(e.saturating_add(bas)),
+            s[2].saturating_sub(2 * e),
+        ];
+        if interieur.contains(&0) {
+            return true;
+        }
+        match [i.checked_sub(e), j.checked_sub(bas), k.checked_sub(e)] {
+            [Some(a), Some(b), Some(c)] => !dedans_la_boite(self.genre, [a, b, c], interieur),
+            _ => true,
+        }
+    }
+
+    /// La forme a-t-elle une BASE plate, en bas de sa boîte — ce qu'une
+    /// coque peut laisser ouvert ? La sphère et le tore n'en ont pas.
+    pub const fn a_une_base(&self) -> bool {
+        !matches!(self.genre, GenreDeForme::Sphere | GenreDeForme::Tore)
+    }
+
+    /// **Les cases de la forme posée dans `boite`, sa hauteur le long de
+    /// `haut`.** Ligne par ligne le long de x : chaque suite de cases dedans
+    /// part d'un coup (`inserer_rangee`), donc une forme pleine coûte ses
+    /// rangées et pas ses cases.
+    ///
+    /// `None` si `haut` n'est pas un pas unitaire, ou si la boîte n'a pas la
+    /// taille de la forme couchée ainsi — les deux viennent de
+    /// [`placer_forme`], qui ne peut pas se tromper ; un appelant qui
+    /// fabriquerait l'un sans l'autre, si.
+    pub fn cases_dans(&self, boite: &BBox, haut: [i32; 3]) -> Option<Ensemble> {
+        let (axes, renverse) = axes_de_forme(haut)?;
+        let s = self.taille_serree();
+        let w = taille_monde(s, haut)?;
+        let (bx, by, bz) = boite.size();
+        if [bx, by, bz] != w {
+            return None;
+        }
+        let mut e = Ensemble::new();
+        for y in 0..w[1] {
+            for z in 0..w[2] {
+                let mut debut: Option<u32> = None;
+                for x in 0..=w[0] {
+                    let pris = x < w[0] && {
+                        let o = [x, y, z];
+                        let j = o[axes[1]];
+                        let j = if renverse { s[1] - 1 - j } else { j };
+                        self.contient(o[axes[0]], j, o[axes[2]])
+                    };
+                    match (pris, debut) {
+                        (true, None) => debut = Some(x),
+                        (false, Some(d)) => {
+                            // Dans la boîte, qui est une `BBox` valide : les
+                            // sommes tiennent en `i32`.
+                            e.inserer_rangee(
+                                boite.min.y + y as i32,
+                                boite.min.z + z as i32,
+                                boite.min.x + d as i32,
+                                boite.min.x + x as i32 - 1,
+                            );
+                            debut = None;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        Some(e)
+    }
+}
+
+/// **Les axes du MONDE que prennent la largeur, la hauteur et la profondeur
+/// d'une forme dont la hauteur suit `haut`** — et si elle y est renversée.
+///
+/// Posée sur un sol, rien ne change. Sous un plafond, la hauteur descend : un
+/// cône PEND. Contre un mur, elle sort du mur : une pyramide y pointe comme
+/// une pique, un dôme y fait une abside. La largeur reste horizontale tant
+/// qu'elle le peut, la profondeur prend ce qui reste.
+///
+/// `None` si `haut` n'est pas un pas unitaire le long d'un axe.
+pub fn axes_de_forme(haut: [i32; 3]) -> Option<([usize; 3], bool)> {
+    let (axe, positif) = match haut {
+        [n, 0, 0] if n.abs() == 1 => (0, n > 0),
+        [0, n, 0] if n.abs() == 1 => (1, n > 0),
+        [0, 0, n] if n.abs() == 1 => (2, n > 0),
+        _ => return None,
+    };
+    let axes = match axe {
+        0 => [2, 0, 1],
+        1 => [0, 1, 2],
+        _ => [0, 2, 1],
+    };
+    Some((axes, !positif))
+}
+
+/// La taille dans le MONDE — x, y, z — d'une forme de `taille` (largeur,
+/// hauteur, profondeur) couchée le long de `haut`.
+pub fn taille_monde(taille: [u32; 3], haut: [i32; 3]) -> Option<[u32; 3]> {
+    let (axes, _) = axes_de_forme(haut)?;
+    let mut w = [0; 3];
+    for (k, a) in axes.into_iter().enumerate() {
+        w[a] = taille[k];
+    }
+    Some(w)
+}
+
+/// **Où la forme se pose, et couchée comment** : sa boîte dans le monde et
+/// la direction de sa hauteur.
+///
+/// - `case` est la case visée, `pose` celle d'avant — la voisine par la face
+///   touchée ; `dehors = pose − case` sort donc de la matière.
+/// - Sur la face, POSER part de `pose` et monte le long de `dehors` : la
+///   forme s'assied sur ce qu'on vise. CREUSER part de `case` et entre dans
+///   la matière : sa base est à la surface, sa pointe au fond — un dôme
+///   creusé dans le sol est une cuvette, un cône un entonnoir.
+/// - Centrée, la boîte se centre sur `case`, debout.
+///
+/// `None` si les deux cases ne sont pas voisines par une face, ou si la boîte
+/// sortait des coordonnées qu'un bloc peut avoir.
+pub fn placer_forme(
+    r: &ReglageForme,
+    case: tf_world::coords::BlockPos,
+    pose: tf_world::coords::BlockPos,
+    creuser: bool,
+) -> Option<(BBox, [i32; 3])> {
+    let dehors = [
+        pose.x.checked_sub(case.x)?,
+        pose.y.checked_sub(case.y)?,
+        pose.z.checked_sub(case.z)?,
+    ];
+    let (appui, haut) = match r.pivot {
+        Pivot::SurLaFace if creuser => (case, dehors.map(|d| -d)),
+        Pivot::SurLaFace => (pose, dehors),
+        Pivot::Centree => (case, [0, 1, 0]),
+    };
+    let taille = taille_monde(r.taille_serree(), haut)?;
+    Some((boite_de_forme(taille, appui, haut, r.pivot)?, haut))
+}
+
+/// La case `c` d'une boîte de taille `s` est-elle dans la forme PLEINE ?
+/// Hors de la boîte, jamais : un cube ou un cylindre ne lisent pas toutes
+/// les coordonnées, et l'intérieur d'une coque déborderait de la sienne.
+fn dedans_la_boite(g: GenreDeForme, c: [u32; 3], s: [u32; 3]) -> bool {
+    if c[0] >= s[0] || c[1] >= s[1] || c[2] >= s[2] {
+        return false;
+    }
+    // Le centre de la case, de −1 à 1 : `(2c + 1 − s) / s`. Exactement
+    // symétrique — `c` et `s − 1 − c` donnent deux opposés exacts, donc la
+    // forme l'est aussi, sans un ulp de travers.
+    let n = |c: u32, s: u32| (2.0 * f64::from(c) + 1.0 - f64::from(s)) / f64::from(s);
+    let pas = s.map(|t| 2.0 / f64::from(t));
+    g.dedans(n(c[0], s[0]), n(c[1], s[1]), n(c[2], s[2]), pas, s)
+}
+
+/// **La boîte où la forme se pose** — `taille` est sa taille dans le MONDE
+/// (x, y, z), `appui` la case d'où elle part, `normale` le pas unitaire le
+/// long duquel elle s'éloigne.
+///
+/// Sur la face, elle commence à `appui` et s'éloigne le long de la normale ;
+/// sur les deux autres axes, elle se centre sur lui — en taille paire, la
+/// case de plus va du côté positif. Centrée, elle se centre sur les trois.
+///
+/// `None` si elle sortait des coordonnées qu'un bloc peut avoir, ou si la
+/// normale n'est pas un pas unitaire le long d'un axe.
+pub fn boite_de_forme(
+    taille: [u32; 3],
+    appui: tf_world::coords::BlockPos,
+    normale: [i32; 3],
+    pivot: Pivot,
+) -> Option<BBox> {
+    let axe = match normale {
+        [n, 0, 0] if n.abs() == 1 => 0,
+        [0, n, 0] if n.abs() == 1 => 1,
+        [0, 0, n] if n.abs() == 1 => 2,
+        _ => return None,
+    };
+    let a = [appui.x, appui.y, appui.z].map(i64::from);
+    let s = taille.map(|t| i64::from(t.clamp(1, TAILLE_FORME_MAX)));
+    let mut min = [0i64; 3];
+    for k in 0..3 {
+        min[k] = if pivot == Pivot::SurLaFace && k == axe {
+            if normale[k] > 0 {
+                a[k]
+            } else {
+                a[k] - (s[k] - 1)
+            }
+        } else {
+            a[k] - (s[k] - 1) / 2
+        };
+    }
+    let c = |v: i64| i32::try_from(v).ok();
+    let p = |v: [i64; 3]| -> Option<tf_world::coords::BlockPos> {
+        Some(tf_world::coords::BlockPos::new(
+            c(v[0])?,
+            c(v[1])?,
+            c(v[2])?,
+        ))
+    };
+    Some(BBox::new(
+        p(min)?,
+        p([min[0] + s[0] - 1, min[1] + s[1] - 1, min[2] + s[2] - 1])?,
+    ))
+}
+
 // ── le clavier ──────────────────────────────────────────────────────────────
 
 /// **Une touche, telle que les gestes la comprennent.** La coque la traduit
@@ -880,7 +1298,7 @@ const fn r(touche: Touche, ctrl: bool, action: Action, texte: &'static str) -> R
 /// les deux claviers à la fois — un test le vérifie. Les lettres d'outils
 /// suivent SketchUp quand elles le peuvent (P pousser-tirer, E effacer,
 /// G composant, R rectangle), et le reste s'en déduit du nom.
-pub const RACCOURCIS: [Raccourci; 42] = [
+pub const RACCOURCIS: [Raccourci; 43] = [
     r(
         Touche::Lettre('f'),
         true,
@@ -1009,6 +1427,12 @@ pub const RACCOURCIS: [Raccourci; 42] = [
         false,
         Action::Outil(crate::etat::Outil::Sculpter),
         "Conception · sculpter : ajouter, creuser, lisser",
+    ),
+    r(
+        Touche::Lettre('f'),
+        false,
+        Action::Outil(crate::etat::Outil::Forme),
+        "Conception · forme : sphère, dôme, cylindre… posée d'un clic",
     ),
     r(
         Touche::Lettre('x'),
