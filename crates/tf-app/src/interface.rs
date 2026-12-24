@@ -96,8 +96,8 @@ pub fn dessiner(ctx: &egui::Context, e: &mut Etat) {
     // l'écran désignerait un endroit où rien ne se passe.
     barre_de_blocs(ctx, e);
     trace_du_lasso(ctx, e);
-    if e.accueil.ouvert {
-        accueil(ctx, &mut e.accueil);
+    if e.accueil.ouvert && accueil(ctx, &mut e.accueil, e.dialogues_natifs) {
+        e.parcourir_monde();
     }
     // La case active de la barre RETIENT le bloc en main, d'où qu'il vienne
     // — un champ tapé, la pipette. C'est l'état qui le fait ; l'appeler ici
@@ -235,6 +235,20 @@ fn menus(ui: &mut Ui, e: &mut Etat) {
             ui.separator();
             etiquette(ui, &pal(ui), "Écrire dans la save");
             ecrire_contenu(ui, e);
+        }
+        ui.separator();
+        // Pas de raccourci : aucune touche ne quitte (`Reaction`). Le
+        // travail non écrit reste dans la copie, et se reprend.
+        if ui
+            .button(format!("{}  Quitter", icone::SIGN_OUT))
+            .on_hover_text(
+                "Fermer titiforge. Ce qui n'est pas écrit dans la save reste dans \
+                 la copie de travail, et se reprend au prochain lancement.",
+            )
+            .clicked()
+        {
+            e.quitter = true;
+            ui.close_menu();
         }
     });
     ui.menu_button("Édition", |ui| {
@@ -2623,9 +2637,17 @@ fn echanges(ui: &mut Ui, e: &mut Etat) {
         ui.label("dans");
         ui.add(
             egui::TextEdit::singleline(&mut e.echanges.dossier)
-                .desired_width(230.0)
+                .desired_width(if e.dialogues_natifs { 190.0 } else { 230.0 })
                 .hint_text("un dossier"),
         );
+        if e.dialogues_natifs
+            && ui
+                .small_button("…")
+                .on_hover_text("Choisir le dossier d'export dans l'explorateur")
+                .clicked()
+        {
+            e.parcourir_export();
+        }
     });
     match e.chemin_d_export() {
         Some(c) => {
@@ -2719,7 +2741,7 @@ fn echanges(ui: &mut Ui, e: &mut Etat) {
     ui.horizontal(|ui| {
         ui.add(
             egui::TextEdit::singleline(&mut e.echanges.a_importer)
-                .desired_width(200.0)
+                .desired_width(if e.dialogues_natifs { 160.0 } else { 200.0 })
                 .hint_text("chemin d'un .litematic, .schem, .nbt"),
         );
         let tape = e.echanges.a_importer.trim().to_string();
@@ -2728,6 +2750,14 @@ fn echanges(ui: &mut Ui, e: &mut Etat) {
             .clicked()
         {
             choisi = Some(tape.into());
+        }
+        if e.dialogues_natifs
+            && ui
+                .add_enabled(actif, egui::Button::new("…").small())
+                .on_hover_text("Choisir le fichier à importer dans l'explorateur")
+                .clicked()
+        {
+            e.parcourir_import();
         }
     });
     ui.label(
@@ -3253,9 +3283,12 @@ fn nom_transfo(t: Option<tf_blocks::Transfo>) -> &'static str {
 
 /// **L'écran d'ouverture d'un monde.** Il LIT l'accueil et y pose ce qu'on
 /// choisit ; c'est la coque qui ouvre.
-fn accueil(ctx: &egui::Context, a: &mut crate::accueil::Accueil) {
+/// Rend vrai quand on a demandé « Parcourir… » — c'est l'état qui décide d'où
+/// partir (`Etat::parcourir_monde`), pas le dessin.
+fn accueil(ctx: &egui::Context, a: &mut crate::accueil::Accueil, natifs: bool) -> bool {
     let p = habit::palette_de(ctx);
     let mut ouvert = a.ouvert;
+    let mut parcourir = false;
     egui::Window::new("Ouvrir un monde")
         .open(&mut ouvert)
         // Pas de fondu : une capture ne dessine que deux images, et
@@ -3283,11 +3316,15 @@ fn accueil(ctx: &egui::Context, a: &mut crate::accueil::Accueil) {
                     }
                     if a.nombre_de_saves() == 0 {
                         ui.label(
-                            RichText::new(
+                            RichText::new(if natifs {
+                                "Aucune save trouvée dans une installation de Minecraft. \
+                                 Coller le chemin d'un monde ci-dessous, le choisir avec \
+                                 « Parcourir… », ou glisser son dossier sur la fenêtre."
+                            } else {
                                 "Aucune save trouvée dans une installation de Minecraft. \
                                  Coller le chemin d'un monde ci-dessous, ou glisser son \
-                                 dossier sur la fenêtre.",
-                            )
+                                 dossier sur la fenêtre."
+                            })
                             .color(p.attention),
                         );
                     }
@@ -3325,6 +3362,14 @@ fn accueil(ctx: &egui::Context, a: &mut crate::accueil::Accueil) {
                 if ui.button("Ouvrir").clicked() || entree {
                     a.choisir_texte();
                 }
+                if natifs
+                    && ui
+                        .button(format!("{}  Parcourir…", icone::FOLDER_OPEN))
+                        .on_hover_text("Choisir le dossier du monde dans l'explorateur")
+                        .clicked()
+                {
+                    parcourir = true;
+                }
             });
             ui.label(
                 RichText::new("On peut aussi glisser le dossier d'une save sur la fenêtre.")
@@ -3336,6 +3381,7 @@ fn accueil(ctx: &egui::Context, a: &mut crate::accueil::Accueil) {
             }
         });
     a.ouvert = ouvert;
+    parcourir
 }
 
 /// Une save dans la liste. Rend vrai si on l'a choisie.

@@ -9,10 +9,11 @@
 //! l'utilisateur* — ne peut pas se produire : la caméra a un bouton à elle,
 //! qu'aucun outil ne prend.
 
+use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::sync::Arc;
 
 use tf_app::accueil::Depart;
-use tf_app::etat::{Etat, Outil, Reaction};
+use tf_app::etat::{Etat, Outil, Parcourir, Reaction};
 use tf_app::gestes::{But, Combinaison, OutilSelection, Touche};
 use tf_app::moteur::Moteur;
 use tf_app::pilote::{Pilote, CELLULES_PAR_IMAGE};
@@ -36,6 +37,13 @@ const PAS_AVANT: f32 = 2.0;
 /// Les bornes de hauteur du monde, telles que la scène les lit.
 const HAUTEUR: (i32, i32) = (-64, 319);
 
+/// **Ouvre la fenêtre et la fait vivre**, jusqu'à ce qu'on la ferme.
+///
+/// Une erreur qui l'empêche de vivre — pas de serveur graphique, pas de
+/// carte, une fenêtre refusée — REMONTE au lieu d'être imprimée ici : sous
+/// Windows la version publiée n'a pas de console, et c'est `main` qui sait
+/// la dire dans une boîte de dialogue. Elle remonte APRÈS la boucle, donc
+/// après l'arrêt du fil moteur : la séance est rangée avant qu'on parle.
 pub fn lancer(
     ouvert: scene::Ouvert,
     seance: Option<(tf_world::Seance, tf_world::journal::Journal)>,
@@ -43,12 +51,13 @@ pub fn lancer(
     larg: u32,
     haut: u32,
     rayon: u32,
-) {
+) -> Result<(), String> {
     let boucle = match EventLoop::new() {
         Ok(b) => b,
         Err(e) => {
-            eprintln!("pas de serveur graphique ({e}) — utiliser --capture pour une image");
-            std::process::exit(1);
+            return Err(format!(
+                "pas de serveur graphique ({e}) — utiliser --capture pour une image"
+            ));
         }
     };
     boucle.set_control_flow(ControlFlow::Poll);
@@ -99,9 +108,15 @@ pub fn lancer(
         taille: (larg, haut),
         fenetre: None,
         gpu: None,
+        fatale: None,
+        dialogue: None,
     };
     if let Err(e) = boucle.run_app(&mut app) {
-        eprintln!("boucle interrompue : {e}");
+        return Err(format!("boucle interrompue : {e}"));
+    }
+    match app.fatale.take() {
+        Some(e) => Err(e),
+        None => Ok(()),
     }
 }
 
@@ -170,6 +185,12 @@ struct Coque {
     taille: (u32, u32),
     fenetre: Option<Arc<Window>>,
     gpu: Option<Gpu>,
+    /// Ce qui a empêché la fenêtre de vivre — dit par `main`, après la
+    /// boucle, jamais imprimé ici (`lancer`).
+    fatale: Option<String>,
+    /// La boîte de dialogue ouverte, UNE à la fois : elle vit dans son fil,
+    /// et sa réponse arrive ici.
+    dialogue: Option<Receiver<(Parcourir, Option<std::path::PathBuf>)>>,
 }
 
 impl ApplicationHandler for Coque {
@@ -191,7 +212,7 @@ impl ApplicationHandler for Coque {
         let f = match evb.create_window(attrs) {
             Ok(f) => Arc::new(f),
             Err(e) => {
-                eprintln!("fenêtre impossible : {e}");
+                self.fatale = Some(format!("fenêtre impossible : {e}"));
                 evb.exit();
                 return;
             }
@@ -203,6 +224,7 @@ impl ApplicationHandler for Coque {
                 }
                 g.etat.nuancier = tf_app::nuancier::Nuancier::new(self.ouvert.assets.noms());
                 g.etat.familles = self.ouvert.assets.familles();
+                g.etat.dialogues_natifs = cfg!(windows);
                 if let Some(t) = self
                     .depart
                     .seances
@@ -232,7 +254,11 @@ impl ApplicationHandler for Coque {
                 self.fenetre = Some(f);
             }
             Err(e) => {
-                eprintln!("{e}");
+                self.fatale = Some(format!(
+                    "{e} — titiforge a besoin d'une carte graphique et de son \
+                     pilote (DirectX 12, Vulkan ou OpenGL) ; mettre le pilote à jour \
+                     suffit souvent"
+                ));
                 evb.exit();
             }
         }
@@ -294,7 +320,6 @@ impl ApplicationHandler for Coque {
                 if bas && !pris {
                     if let Some(t) = touche_de(&event) {
                         match g.etat.touche(t, g.ctrl, event.repeat) {
-                            Reaction::Quitter => evb.exit(),
                             Reaction::Prise => prise = true,
                             Reaction::Rien => {}
                         }
@@ -532,6 +557,31 @@ impl ApplicationHandler for Coque {
                     .suivre_monde(o.rechargements, o.monde.etats(), o.monde.nb_etats());
                 if let Err(e) = dessiner(f, g, &self.ouvert.monde) {
                     eprintln!("image perdue : {e}");
+                }
+                // Fichier › Quitter. La copie de travail et l'annulation
+                // restent sur le disque : la séance se reprend au lancement
+                // suivant, comme après la croix de la fenêtre.
+                if g.etat.quitter {
+                    evb.exit();
+                    return;
+                }
+                // « Parcourir… » : la boîte s'ouvre dans SON fil — la fenêtre
+                // continue de se dessiner derrière —, et le chemin rendu
+                // passe par l'état, comme un chemin tapé.
+                if let Some(q) = g.etat.parcourir.take() {
+                    if self.dialogue.is_none() {
+                        self.dialogue = Some(ouvrir_dialogue(q));
+                    }
+                }
+                if let Some(rx) = &self.dialogue {
+                    match rx.try_recv() {
+                        Ok((q, Some(chemin))) => {
+                            g.etat.recevoir_chemin(&q, chemin);
+                            self.dialogue = None;
+                        }
+                        Ok((_, None)) | Err(TryRecvError::Disconnected) => self.dialogue = None,
+                        Err(TryRecvError::Empty) => {}
+                    }
                 }
                 // Ce que l'interface a décidé pendant le dessin part
                 // maintenant : le fil travaillera pendant l'image suivante.
@@ -1167,4 +1217,63 @@ fn dessiner(f: &Arc<Window>, g: &mut Gpu, m: &scene::Monde) -> Result<(), String
         g.peintre.free_texture(id);
     }
     Ok(())
+}
+
+/// **Ouvre une boîte de dialogue du système**, dans un fil à elle : la
+/// fenêtre continue de se dessiner pendant qu'on choisit, et la réponse —
+/// `None` si l'on a annulé — revient par le canal.
+#[cfg(windows)]
+fn ouvrir_dialogue(q: Parcourir) -> Receiver<(Parcourir, Option<std::path::PathBuf>)> {
+    let (tx, rx) = channel();
+    let lance = std::thread::Builder::new()
+        .name("dialogue".into())
+        .spawn(move || {
+            let depuis = match &q {
+                Parcourir::Monde { depuis }
+                | Parcourir::Importer { depuis }
+                | Parcourir::DossierDExport { depuis } => depuis.clone(),
+            };
+            let mut d = rfd::FileDialog::new();
+            if let Some(p) = depuis.filter(|p| p.is_dir()) {
+                d = d.set_directory(p);
+            }
+            let choisi = match &q {
+                Parcourir::Monde { .. } => d
+                    .set_title("Ouvrir un monde — le dossier qui contient level.dat")
+                    .pick_folder(),
+                Parcourir::Importer { .. } => {
+                    let mut ext: Vec<&str> = tf_formats::Format::TOUS
+                        .iter()
+                        .map(|f| f.extension())
+                        .collect();
+                    ext.sort_unstable();
+                    ext.dedup();
+                    d.set_title("Importer un fichier d'échange")
+                        .add_filter("Fichiers d'échange", &ext)
+                        .add_filter("Tous les fichiers", &["*"])
+                        .pick_file()
+                }
+                Parcourir::DossierDExport { .. } => {
+                    d.set_title("Exporter dans le dossier…").pick_folder()
+                }
+            };
+            let _ = tx.send((q, choisi));
+        });
+    if lance.is_err() {
+        // Pas de fil, pas de dialogue : le canal se ferme, et la coque oublie
+        // la demande au lieu d'attendre une réponse qui ne viendra pas.
+        let (_, rx) = channel();
+        return rx;
+    }
+    rx
+}
+
+/// Ailleurs que sous Windows, il n'y a pas de dialogue — et pas de bouton
+/// (`Etat::dialogues_natifs`). Si une demande arrive quand même, elle
+/// revient annulée.
+#[cfg(not(windows))]
+fn ouvrir_dialogue(q: Parcourir) -> Receiver<(Parcourir, Option<std::path::PathBuf>)> {
+    let (tx, rx) = channel();
+    let _ = tx.send((q, None));
+    rx
 }

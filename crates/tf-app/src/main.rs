@@ -1,5 +1,13 @@
 //! **titiforge — la coque.**
 //!
+//! **Sous Windows, la version publiée n'ouvre pas de console** : un double
+//! clic donne la fenêtre et rien d'autre. Lancée depuis un terminal, elle
+//! s'accroche à SA console (`plateforme::preparer`), donc `--capture` et les
+//! messages restent lisibles ; et une erreur qui arrête tout s'affiche dans
+//! une boîte de dialogue quand aucune console n'est là pour la montrer
+//! (`fatal`) — sinon un double clic sans Minecraft installé ne montrait
+//! RIEN, et rien ne disait pourquoi.
+//!
 //! ```text
 //! titiforge                                   (un double clic suffit)
 //! titiforge [<assets>] [--monde <dossier>] [--zone "cx0,cz0,cx1,cz1"]
@@ -18,11 +26,36 @@
 //! pas d'écran. Un morceau d'interface qui n'existe que derrière un serveur
 //! graphique ne se teste pas.
 
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 use tf_app::etat::Etat;
 use tf_app::{interface, scene};
 use tf_render::{Appareil, AtlasGpu, Cible, Scene};
 
 fn main() {
+    plateforme::preparer();
+    // Le crochet AVANT tout le reste : une panique pendant l'ouverture du
+    // monde doit laisser son rapport comme une panique en plein vol.
+    tf_app::plantage::installer(tf_app::plantage::dossier_par_defaut());
+    // **Une panique de la fenêtre se DIT.** Le fil moteur rattrape les
+    // siennes et continue ; celle-ci arrête tout, donc c'est la dernière
+    // chose que l'utilisateur verra — et sans console, il ne verrait rien.
+    if std::panic::catch_unwind(lancer).is_err() {
+        let p = tf_app::plantage::derniere();
+        fatal(101, &tf_app::plantage::texte_d_arret(p.as_ref()));
+    }
+}
+
+/// **Une erreur qui arrête tout**, dite là où quelqu'un la verra : sur la
+/// sortie d'erreur toujours, et dans une boîte de dialogue quand il n'y a
+/// pas de console (`plateforme::alerter`).
+fn fatal(code: i32, texte: &str) -> ! {
+    eprintln!("{texte}");
+    plateforme::alerter(texte);
+    std::process::exit(code);
+}
+
+fn lancer() {
     let mut args = std::env::args().skip(1).peekable();
     // **Les assets sont facultatifs.** Sans eux, on prend l'installation de
     // Minecraft qu'on trouve sur la machine — c'est ce qui permet d'ouvrir
@@ -172,20 +205,22 @@ fn main() {
         .map(|p| p.display().to_string())
     }) {
         Some(r) => r,
-        None => {
-            eprintln!(
-                "aucune installation de Minecraft trouvée — désigner des assets :\n\n\
-                 usage : titiforge [<assets>] [--monde <dossier>] [--zone \"cx0,cz0,cx1,cz1\"]\n\
-                 \x20       [--rayon <cellules>]\n\
-                 \x20       titiforge [<assets>] --capture sortie.png [--taille 1400x900]\n\
-                 \x20                 [--curseur x,y] [--accueil] [--bloc <texte>] [--mode conception] [--theme graphite]\n\
-                 \x20                 [--outil composant] [--importer <fichier>]\n\n\
-                 <assets> : un codex extrait, un pack, ou une INSTALLATION de launcher.\n\
-                 Le genre se reconnaît au CONTENU — demander de le choisir serait\n\
-                 demander de connaître nos formats."
-            );
-            std::process::exit(2);
-        }
+        None => fatal(
+            2,
+            "aucune installation de Minecraft trouvée sur cette machine.\n\n\
+             titiforge lit les textures du jeu INSTALLÉ — il ne les embarque pas. \
+             Lancer le jeu une fois depuis son launcher (pour Minefield : le \
+             dossier %APPDATA%\\.minefield_1_18), puis relancer titiforge ; ou lui \
+             désigner des assets : titiforge <dossier ou .zip>.\n\n\
+             usage : titiforge [<assets>] [--monde <dossier>] [--zone \"cx0,cz0,cx1,cz1\"]\n\
+             \x20       [--rayon <cellules>]\n\
+             \x20       titiforge [<assets>] --capture sortie.png [--taille 1400x900]\n\
+             \x20                 [--curseur x,y] [--accueil] [--bloc <texte>] [--mode conception] [--theme graphite]\n\
+             \x20                 [--outil composant] [--importer <fichier>]\n\n\
+             <assets> : un codex extrait, un pack, ou une INSTALLATION de launcher.\n\
+             Le genre se reconnaît au CONTENU — demander de le choisir serait\n\
+             demander de connaître nos formats.",
+        ),
     };
     // Ce que `level.dat` dit du monde : où l'on joue, et s'il est vide.
     let niveau = monde
@@ -208,13 +243,12 @@ fn main() {
     let ouvert = match ouvert {
         Ok(o) => o,
         Err(e) => {
-            eprintln!("{e}");
             // La séance vient de s'ouvrir sur un monde qu'on ne montrera pas :
             // la refermer, sinon son dossier reste — vide, mais là.
             if let Some((s, _, _)) = seance {
                 let _ = s.fermer();
             }
-            std::process::exit(1);
+            fatal(1, &e.to_string());
         }
     };
     println!(
@@ -331,18 +365,15 @@ fn main() {
 /// sur le même monde, une save introuvable.
 fn ouvrir_seance(dir: &str) -> (tf_world::Seance, tf_world::Journal, tf_world::Reprise) {
     let Some(racine) = tf_world::session::racine_par_defaut() else {
-        eprintln!(
+        fatal(
+            1,
             "aucun dossier où ranger la séance (ni LOCALAPPDATA, ni HOME) — définir \
-             TITIFORGE_SEANCES"
+             TITIFORGE_SEANCES",
         );
-        std::process::exit(1);
     };
     match tf_world::Seance::ouvrir(&racine, std::path::Path::new(dir)) {
         Ok(s) => s,
-        Err(e) => {
-            eprintln!("{e}");
-            std::process::exit(1);
-        }
+        Err(e) => fatal(1, &e.to_string()),
     }
 }
 
@@ -380,14 +411,9 @@ enum VueDeCapture {
 /// Le presse-papiers qu'un fichier donnerait — lu par le MÊME lecteur que le
 /// moteur, pour que la capture montre ce que la fenêtre montrerait.
 fn presse_de(fichier: &str) -> tf_app::moteur::PressePapiers {
-    let octets = std::fs::read(fichier).unwrap_or_else(|e| {
-        eprintln!("{fichier} : {e}");
-        std::process::exit(1);
-    });
-    let lu = tf_formats::lire(&octets, &mut tf_anvil::Interner::new()).unwrap_or_else(|e| {
-        eprintln!("{fichier} : {e}");
-        std::process::exit(1);
-    });
+    let octets = std::fs::read(fichier).unwrap_or_else(|e| fatal(1, &format!("{fichier} : {e}")));
+    let lu = tf_formats::lire(&octets, &mut tf_anvil::Interner::new())
+        .unwrap_or_else(|e| fatal(1, &format!("{fichier} : {e}")));
     println!("presse-papiers : {} · {:?}", lu.lecture, lu.presse.taille);
     tf_app::moteur::PressePapiers {
         taille: Some(lu.presse.taille),
@@ -427,14 +453,14 @@ fn capturer(
     } = montrer;
     let app = match Appareil::ouvrir() {
         Ok(a) => a,
-        Err(e) => {
-            eprintln!("pas d'adaptateur graphique : {e}");
-            std::process::exit(1);
-        }
+        Err(e) => fatal(1, &format!("pas d'adaptateur graphique : {e}")),
     };
     println!("adaptateur : {}", app.decrire());
     let aspect = larg as f32 / haut as f32;
     let mut etat = Etat::cadre(m.min, m.max, aspect);
+    // La capture montre la coque telle que WINDOWS la donne — la cible —,
+    // boutons « Parcourir… » compris, sur quelque machine qu'on la prenne.
+    etat.dialogues_natifs = true;
     // Le plan de référence d'un monde vide, et le cadrage de ce plan quand il
     // n'y a rien d'autre à cadrer — ce que la fenêtre fait en ouvrant.
     etat.regler_pour_le_monde(niveau.as_ref());
@@ -714,8 +740,7 @@ fn fenetre(
     _h: u32,
     _r: u32,
 ) {
-    eprintln!("compilé sans la fenêtre — utiliser --capture");
-    std::process::exit(2);
+    fatal(2, "compilé sans la fenêtre — utiliser --capture");
 }
 
 #[cfg(feature = "fenetre")]
@@ -727,8 +752,109 @@ fn fenetre(
     haut: u32,
     rayon: u32,
 ) {
-    crate::coque::lancer(o, seance, depart, larg, haut, rayon);
+    if let Err(e) = crate::coque::lancer(o, seance, depart, larg, haut, rayon) {
+        fatal(1, &e);
+    }
 }
 
 #[cfg(feature = "fenetre")]
 mod coque;
+
+/// **Ce que Windows demande, et rien ailleurs.** Deux appels système, déclarés
+/// ici plutôt que tirés d'une dépendance : c'est tout ce qu'il en faut, et la
+/// bibliothèque reste `forbid(unsafe_code)`.
+mod plateforme {
+    #[cfg(windows)]
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    /// Vrai quand rien ne lit la sortie d'erreur : lancée d'un double clic,
+    /// la version publiée n'a ni console ni sortie redirigée.
+    #[cfg(windows)]
+    static SANS_CONSOLE: AtomicBool = AtomicBool::new(false);
+
+    /// **S'accroche à la console du terminal qui lance**, s'il y en a un et
+    /// si la sortie n'est pas déjà redirigée. Sans ça, `titiforge --capture`
+    /// tapé dans PowerShell n'écrirait rien du tout.
+    #[cfg(windows)]
+    pub fn preparer() {
+        if !win::sortie_d_erreur_valide() && !win::attacher_console() {
+            SANS_CONSOLE.store(true, Ordering::Relaxed);
+        }
+    }
+
+    #[cfg(not(windows))]
+    pub fn preparer() {}
+
+    /// **Montre une erreur qui arrête tout** — dans une boîte de dialogue,
+    /// et seulement quand personne ne lirait la sortie d'erreur.
+    #[cfg(windows)]
+    pub fn alerter(texte: &str) {
+        if SANS_CONSOLE.load(Ordering::Relaxed) {
+            win::boite_d_erreur(texte);
+        }
+    }
+
+    #[cfg(not(windows))]
+    pub fn alerter(_texte: &str) {}
+
+    #[cfg(windows)]
+    mod win {
+        use std::ffi::c_void;
+
+        /// `(DWORD)-1` : la console du processus PARENT.
+        const ATTACH_PARENT_PROCESS: u32 = u32::MAX;
+        /// `(DWORD)-12`.
+        const STD_ERROR_HANDLE: u32 = (-12i32) as u32;
+        const MB_ICONERROR: u32 = 0x0000_0010;
+        const MB_SETFOREGROUND: u32 = 0x0001_0000;
+
+        #[allow(non_snake_case)]
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn AttachConsole(processus: u32) -> i32;
+            fn GetStdHandle(quelle: u32) -> *mut c_void;
+        }
+
+        #[allow(non_snake_case)]
+        #[link(name = "user32")]
+        extern "system" {
+            fn MessageBoxW(
+                parent: *mut c_void,
+                texte: *const u16,
+                titre: *const u16,
+                genre: u32,
+            ) -> i32;
+        }
+
+        /// La sortie d'erreur mène-t-elle quelque part ? Une sortie redirigée
+        /// vers un fichier est valide sans console — et s'accrocher à celle du
+        /// parent ne doit pas la lui voler.
+        pub fn sortie_d_erreur_valide() -> bool {
+            // SAFETY : `GetStdHandle` n'a pas de précondition ; sans sortie,
+            // il rend NULL ou INVALID_HANDLE_VALUE (−1).
+            let h = unsafe { GetStdHandle(STD_ERROR_HANDLE) };
+            !h.is_null() && h as isize != -1
+        }
+
+        pub fn attacher_console() -> bool {
+            // SAFETY : `AttachConsole` n'a pas de précondition ; il échoue
+            // proprement quand le parent n'a pas de console (un double clic).
+            unsafe { AttachConsole(ATTACH_PARENT_PROCESS) != 0 }
+        }
+
+        pub fn boite_d_erreur(texte: &str) {
+            let large = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+            let (texte, titre) = (large(texte), large("titiforge"));
+            // SAFETY : deux chaînes UTF-16 terminées par un zéro, vivantes
+            // pendant tout l'appel ; aucune fenêtre parente.
+            unsafe {
+                MessageBoxW(
+                    std::ptr::null_mut(),
+                    texte.as_ptr(),
+                    titre.as_ptr(),
+                    MB_ICONERROR | MB_SETFOREGROUND,
+                );
+            }
+        }
+    }
+}

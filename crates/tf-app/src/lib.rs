@@ -20,6 +20,8 @@
 //! - `pilote` : la boucle caméra → demande → fil → scène. Dans la
 //!   bibliothèque et non dans la fenêtre, pour qu'un test puisse faire VOLER
 //!   une caméra et vérifier que le monde arrive.
+//! - `plantage` : ce qu'une panique laisse — un rapport sur le disque, et de
+//!   quoi le citer à l'utilisateur. Sans fenêtre, donc testable.
 
 #![forbid(unsafe_code)]
 
@@ -33,6 +35,7 @@ pub mod lasso;
 pub mod moteur;
 pub mod nuancier;
 pub mod pilote;
+pub mod plantage;
 pub mod regles;
 pub mod scene;
 

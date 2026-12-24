@@ -409,6 +409,11 @@ pub struct Panne {
     pub budget: Option<usize>,
     /// Ce fichier du monde ne s'écrit pas.
     pub meta: Option<String>,
+    /// Toute écriture de région PANIQUE au lieu d'échouer : ce que ferait un
+    /// défaut du programme en pleine opération. C'est ce qui rend vérifiable
+    /// qu'un fil qui rattrape une panique continue de servir — une erreur
+    /// rendue ne passe jamais par ce chemin-là.
+    pub paniquer: bool,
 }
 
 impl MemorySource {
@@ -543,6 +548,16 @@ impl RegionSink for MemorySource {
     ) -> Result<()> {
         if self.read_only {
             return Err(SourceError::ReadOnly);
+        }
+        // Lu HORS de tout verrou tenu : une panique sous `write()` empoisonnerait
+        // le verrou, et chaque écriture suivante paniquerait à son tour — la
+        // panne ne se réparerait plus.
+        let paniquer = self.panne.read().unwrap().paniquer;
+        if paniquer {
+            panic!(
+                "panne provoquée : panique à l'écriture de la région {}, {}",
+                pos.x, pos.z
+            );
         }
         {
             let mut p = self.panne.write().unwrap();

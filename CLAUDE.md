@@ -209,7 +209,7 @@ contre 11 718 ms pour le moteur JS. Voir `docs/RESULTATS.md`.
 ## Commandes
 
 ```bash
-cargo test            # tous les crates (1559 tests aujourd’hui)
+cargo test            # tous les crates (1568 tests aujourd’hui)
 cargo clippy --all-targets
 cargo fmt
 
@@ -546,6 +546,18 @@ crates/
                · DÉPLACER ✅ (V) : une face attrapée fait glisser la
                  sélection et sa FORME, le départ en filigrane ; COUPER ✅
                  (Ctrl+X) : copier puis vider, un seul Ctrl+Z
+               · ÉCHAP N'EST JAMAIS « QUITTER » ✅ : il abandonne le geste en
+                 cours ; sur rien, il DIT où l'on ferme (Fichier › Quitter,
+                 Alt+F4). Aucune touche ne ferme la fenêtre
+               · UNE PANIQUE NE TUE PLUS LE MOTEUR ✅ (`plantage.rs`) : chaque
+                 commande sous `catch_unwind` ; la commande rend un échec qui
+                 nomme l'opération et cite le rapport écrit à côté des
+                 séances, et le fil continue
+               · WINDOWS ✅ : pas de console derrière la fenêtre ; une erreur
+                 qui empêche de démarrer s'affiche en boîte de dialogue, ou
+                 dans le terminal d'où l'on a lancé (`fatal`, `main.rs`) ;
+                 « Parcourir… » ouvre les dialogues du système dans leur
+                 fil, et le chemin rendu suit celui d'un chemin TAPÉ
                Elle sait se dessiner dans une TEXTURE (`--capture`) : ce
                n'est pas un mode dégradé, c'est ce qui la rend vérifiable
   tf-bench/    criterion + générateurs de fixtures  ✅ phase 0
@@ -607,6 +619,9 @@ couvriront le même terrain.
 | Ce que vise un rayon qui ne touche AUCUN bloc | `PlanDeReference` (`tf-app/src/etat.rs`) et `viser_plan` (`tf-render/src/viser.rs`). Un REPLI : un bloc gagne toujours. La touche a la forme d'une touche de bloc (`case`, `avant`, `face`), donc tout ce qui vise s'en sert sans le savoir ; ce qui ne doit pas agir sur le plan (casser, nommer) lit `SousLeCurseur::sur_le_plan` |
 | Un bloc plein d'eau SANS propriété qui le dise | `TOUJOURS_INONDES` (`tf-assets/src/fluides.rs`). Un bloc qui porte `waterlogged` — `minefield:*` compris — n'a rien à y faire : l'état le dit |
 | Une chose que la surface d'un fluide LIT (une case de plus, un voisin de plus) | d'abord la référence indépendante (`tf-mesh/tests/fluides.rs`, qui transcrit le jeu), puis la passe (`fluides.rs`) : c'est leur croisement qui tranche. Si elle lit à plus d'UN bloc, `voisines_fluides` (`chantier.rs`) doit s'élargir d'autant — les deux tests de remaillage avec de l'eau rougiront sinon |
+| Une erreur qui empêche de DÉMARRER | `fatal` (`tf-app/src/main.rs`) : elle s'imprime ET s'affiche en boîte de dialogue quand personne n'a de console — sous Windows, en release, il n'y en a jamais. Jamais un `eprintln!` suivi d'un `exit` : personne ne le lirait, et l'application « ne s'ouvre pas ». Depuis la fenêtre : `Coque::fatale` puis `evb.exit()`, et `coque::lancer` la rend à `main` |
+| Une boîte de dialogue du SYSTÈME (un fichier, un dossier) | une variante de `Parcourir` (`etat.rs`), sa demande `parcourir_*` — l'ÉTAT décide d'où partir —, son arrivée dans `recevoir_chemin`, qui l'envoie là où irait un chemin TAPÉ, et son ouverture dans `ouvrir_dialogue` (`coque.rs`), dans un fil à elle. Le bouton ne s'affiche que si `dialogues_natifs` : un bouton qui ne fait rien est pire qu'un bouton absent |
+| Ce qu'un RAPPORT de plantage dit | `plantage::rapport` — version, système, fil, lieu dans le CODE, message, pile. Le rapport n'AJOUTE rien de ce que l'utilisateur a ouvert ; le message d'une panique peut en citer, et c'est pour ça que c'est un fichier TEXTE, qu'on relit avant de l'envoyer. Le plafond par processus (`RAPPORTS_PAR_PROCESSUS`) tient une panique qui se répéterait à chaque image |
 | Un piège rencontré | ici, en disant ce qu'il a COÛTÉ et comment on l'a mesuré |
 
 ## Pièges déjà rencontrés
@@ -2808,3 +2823,31 @@ propres à ce dépôt.
   même dehors. Même famille que l'emprise du lasso qui masquait la coupe :
   une optimisation en amont rend une garde en aval invérifiable, et il faut
   un test qui passe À TRAVERS elle.
+- **Une documentation qui annonce une garde ne prouve pas qu'elle existe.**
+  L'en-tête de `moteur.rs` disait que chaque commande s'exécutait sous
+  `catch_unwind`. Il n'y en avait aucun : la première panique d'une opération
+  tuait le fil, et l'éditeur devenait inerte jusqu'au redémarrage —
+  Appliquer, Annuler et Écrire répondaient « le moteur s'est arrêté ». Aucun
+  test ne pouvait le voir, parce qu'aucun ne faisait PANIQUER une opération :
+  la panne de la source en mémoire savait faire ÉCHOUER une écriture, pas la
+  faire paniquer. Il a fallu lui ajouter ce mode (`Panne::paniquer`) pour que
+  le test existe, et la mutation qui retire la garde meurt dessus. Un
+  commentaire qui décrit une protection se lit exactement comme une
+  protection.
+- **Échap fermait l'éditeur.** C'est la touche qu'on presse par réflexe pour
+  abandonner un geste, souvent deux fois : la seconde, sur rien, fermait la
+  fenêtre. Rien n'était perdu — la séance garde la copie de travail —, mais on
+  perdait sa vue, son outil et le fil de ce qu'on faisait. Aucune touche ne
+  ferme plus ; Échap sur rien DIT où l'on ferme. Pas de Ctrl+Q : Q est une
+  touche de vol au clavier AZERTY, et la cible est un clavier français.
+- **Retirer la console de Windows rend MUETTE toute erreur de démarrage.**
+  `windows_subsystem = "windows"` fait partir la fenêtre noire derrière
+  l'application — et avec elle `eprintln!`, dont Rust jette les écritures
+  sur un handle invalide sans rien dire. « Aucune installation trouvée »,
+  « pas de pilote graphique » : l'application ne s'ouvrirait simplement
+  pas, ce qui se lit « le .exe est cassé ». Les messages passent donc par
+  `fatal`, qui ouvre une boîte de dialogue quand personne n'a de console et
+  s'attache à celle du terminal d'où l'on a lancé (`AttachConsole`) — Rust
+  relit le handle à chaque écriture, donc s'attacher APRÈS le démarrage
+  suffit. Compilé et passé à clippy pour la cible Windows ; pas encore
+  exécuté sur Windows.

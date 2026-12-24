@@ -14,7 +14,7 @@ use tf_ops::catalogue::{Params, Valeur};
 use tf_ops::Forme;
 use tf_world::coords::{BBox, BlockPos, RegionPos};
 use tf_world::journal::{Journal, Record};
-use tf_world::source::{Dimension, Folder, MemorySource, RegionSource};
+use tf_world::source::{Dimension, Folder, MemorySource, Panne, RegionSource};
 use tf_world::Staging;
 
 const SURFACE: Dimension = Dimension::Overworld;
@@ -179,6 +179,48 @@ fn une_commande_fautive_revient_en_echec_et_le_fil_survit() {
     assert!(m.envoyer(poser("minecraft:dirt")));
     let r = attendre(&mut m);
     assert!(!r.echoue(), "{}", r.texte());
+}
+
+/// **Une PANIQUE en pleine écriture rend un échec, et le fil continue.**
+///
+/// La documentation du fil l'annonçait depuis le début ; le code ne le
+/// faisait pas — la première panique tuait le moteur jusqu'au redémarrage, et
+/// l'interface restait vivante devant un moteur mort. Seule une panique
+/// PROVOQUÉE pouvait le montrer : une erreur rendue (le test d'au-dessus) ne
+/// passe jamais par ce chemin-là.
+#[test]
+fn une_panique_rend_un_echec_et_le_fil_continue() {
+    let src = MemorySource::new();
+    src.put_region(SURFACE, Folder::Region, ZERO, region(&Terrain::petite()));
+    let st = Arc::new(Staging::new(src, MemorySource::new()));
+    let mut m = Moteur::lancer(st.clone(), SURFACE, Journal::new(), None);
+
+    st.overlay().tomber_en_panne(Panne {
+        paniquer: true,
+        ..Default::default()
+    });
+    assert!(m.envoyer(poser("minecraft:dirt")));
+    let r = attendre(&mut m);
+    assert!(r.echoue(), "{r:?}");
+    let t = r.texte();
+    assert!(t.contains("erreur interne"), "{t}");
+    // Ce que la panique a dit, et pendant QUOI — sous le nom que l'interface
+    // lui donne, pas son identifiant.
+    assert!(t.contains("panique à l'écriture"), "{t}");
+    let nom = tf_ops::catalogue::descripteur("poser").unwrap().label;
+    assert!(t.contains(nom), "« {nom} » absent de : {t}");
+    assert!(m.vivant(), "le fil est mort de la panique");
+
+    // Réparée, la même commande passe — et c'est la SEULE entrée du journal :
+    // la panique n'y a rien laissé.
+    st.overlay().tomber_en_panne(Panne::default());
+    assert!(m.envoyer(poser("minecraft:dirt")));
+    let r = attendre(&mut m);
+    assert!(!r.echoue(), "{}", r.texte());
+    let h = m.historique();
+    assert_eq!(h.entrees.len(), 1, "{:?}", h.entrees);
+    assert!(m.envoyer(Commande::Annuler));
+    assert!(!attendre(&mut m).echoue());
 }
 
 /// Une opération qui ne change rien n'est pas un échec — et le taire ferait

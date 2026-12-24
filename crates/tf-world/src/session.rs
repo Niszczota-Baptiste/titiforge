@@ -423,10 +423,21 @@ pub fn racine_selon(env: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Option<
     // Une variable VIDE vaut absente — c'est la règle XDG, et la seule sûre :
     // `XDG_DATA_HOME=` prise au mot rangerait les séances dans un chemin
     // RELATIF, c'est-à-dire là où l'application a été lancée.
-    let var = |n: &str| env(n).filter(|v| !v.is_empty()).map(PathBuf::from);
-    if let Some(p) = var("TITIFORGE_SEANCES") {
-        return Some(p);
+    if let Some(p) = env("TITIFORGE_SEANCES").filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(p));
     }
+    Some(dossier_de_l_application_selon(env)?.join("seances"))
+}
+
+/// **Le dossier de l'application** — `%LOCALAPPDATA%\titiforge` sous Windows,
+/// `~/Library/Application Support/titiforge` sous macOS, la règle XDG
+/// ailleurs. Les séances y vivent (`seances/`), les rapports de plantage
+/// aussi (`plantages/`) : UNE règle pour les deux, sinon le jour où l'une
+/// change, l'autre range ailleurs sans que rien ne le dise.
+pub fn dossier_de_l_application_selon(
+    env: &dyn Fn(&str) -> Option<std::ffi::OsString>,
+) -> Option<PathBuf> {
+    let var = |n: &str| env(n).filter(|v| !v.is_empty()).map(PathBuf::from);
     let base = if cfg!(windows) {
         var("LOCALAPPDATA")
     } else if cfg!(target_os = "macos") {
@@ -434,7 +445,7 @@ pub fn racine_selon(env: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Option<
     } else {
         var("XDG_DATA_HOME").or_else(|| var("HOME").map(|h| h.join(".local/share")))
     }?;
-    Some(base.join("titiforge").join("seances"))
+    Some(base.join("titiforge"))
 }
 
 /// **Le dossier de la séance d'une save** : son nom, lisible, et l'empreinte

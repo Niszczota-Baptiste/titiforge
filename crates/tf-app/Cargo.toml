@@ -38,6 +38,13 @@ egui-winit = { version = "0.29", optional = true, default-features = false }
 png = "0.17"
 bytemuck = "1"
 
+# Les boîtes de dialogue du système (« Parcourir… »), sous WINDOWS seulement —
+# la cible. Elle n'y tire rien de neuf : `windows-sys` et `raw-window-handle`
+# sont déjà là par `winit`. Ailleurs il faudrait GTK ou un portail D-Bus, et le
+# bouton ne s'affiche pas (`Etat::dialogues_natifs`).
+[target.'cfg(windows)'.dependencies]
+rfd = { version = "0.18", default-features = false, optional = true }
+
 [dev-dependencies]
 # Les fixtures de monde : le fil moteur se teste sur un VRAI round-trip Anvil,
 # en mémoire et sans écran.
@@ -45,7 +52,7 @@ tf-bench = { path = "../tf-bench" }
 
 [features]
 default = ["fenetre"]
-fenetre = ["dep:winit", "dep:egui-winit"]
+fenetre = ["dep:winit", "dep:egui-winit", "dep:rfd"]
 
 [[bin]]
 name = "titiforge"

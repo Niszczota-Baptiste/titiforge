@@ -969,15 +969,22 @@ fn une_touche_tenue_ne_rejoue_que_ce_qui_se_repete() {
     assert!(matches!(e.demande, Some(Commande::Annuler)));
 }
 
-/// Échap abandonne ce qui est en cours, et ne quitte que quand il n'y a plus
-/// rien à abandonner.
+/// **Échap abandonne ce qui est en cours, et ne quitte JAMAIS.** Il quittait
+/// quand il n'y avait plus rien à abandonner : deux Échap de trop pour lâcher
+/// un geste, et la fenêtre disparaissait. Sans rien à lâcher, il le DIT — et
+/// dit comment fermer.
 #[test]
-fn echap_abandonne_d_abord_et_quitte_ensuite() {
+fn echap_abandonne_et_ne_quitte_jamais() {
     let mut e = conception(Outil::Mur);
     cliquer(&mut e, 0, 0);
     assert_eq!(e.touche(Touche::Echap, false, false), Reaction::Prise);
     assert!(e.polyligne.points.is_empty());
-    assert_eq!(e.touche(Touche::Echap, false, false), Reaction::Quitter);
+    for _ in 0..3 {
+        assert_eq!(e.touche(Touche::Echap, false, false), Reaction::Prise);
+        assert!(!e.quitter, "Échap ne doit jamais fermer la fenêtre");
+        assert!(e.message.contains("rien à abandonner"), "{}", e.message);
+        assert!(e.message.contains("Quitter"), "{}", e.message);
+    }
 }
 
 #[test]

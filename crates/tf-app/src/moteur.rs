@@ -18,9 +18,11 @@
 //!
 //! Une opération qui panique tuerait le moteur en silence : l'interface
 //! resterait vivante, les boutons répondraient, et plus rien n'arriverait. Le
-//! fil attrape donc ce qu'il peut (`catch_unwind` autour de l'exécution) et
-//! rend un `Echec` — puis continue. Un moteur mort se dit ; il ne se devine
-//! pas.
+//! fil attrape donc ce qu'il peut (`catch_unwind` autour de CHAQUE commande)
+//! et rend un `Echec` qui nomme la panique et son rapport — puis continue. Un
+//! moteur mort se dit ; il ne se devine pas. (Cette phrase a précédé le code
+//! d'une bonne vingtaine de commits : le fil mourait bel et bien à la première
+//! panique, et seul un test qui en PROVOQUE une l'a montré.)
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
@@ -192,6 +194,29 @@ pub enum Commande {
 }
 
 impl Commande {
+    /// **Ce qu'on dit qu'elle faisait**, quand elle a cassé : le nom que
+    /// l'utilisateur lui connaît, pas sa variante.
+    pub fn nom(&self) -> String {
+        match self {
+            Commande::Appliquer { op, .. } => tf_ops::catalogue::descripteur(op)
+                .map(|d| d.label.to_string())
+                .unwrap_or_else(|| op.to_string()),
+            Commande::Annuler => "annuler".into(),
+            Commande::Refaire => "refaire".into(),
+            Commande::Ecrire { .. } => "écrire dans la save".into(),
+            Commande::Composant(_) => "composant".into(),
+            Commande::Element(_) => "élément typé".into(),
+            Commande::Exporter { .. } => "exporter".into(),
+            Commande::Importer { .. } => "importer".into(),
+            Commande::Copier { .. } => "copier".into(),
+            Commande::Couper { .. } => "couper".into(),
+            Commande::Coller { .. } => "coller".into(),
+            Commande::Baguette { .. } => "baguette magique".into(),
+            Commande::Remonter { .. } => "remonter l'historique".into(),
+            Commande::Arreter => "arrêter".into(),
+        }
+    }
+
     /// Écrit-elle dans la copie de travail ? Seules celles-là marquent la
     /// séance « action en cours » : un export interrompu n'a rien laissé à
     /// réparer, et la reprise ne doit pas prétendre le contraire.
@@ -602,7 +627,24 @@ impl Moteur {
                     if matches!(cmd, Commande::Arreter) {
                         break;
                     }
-                    let r = c.traiter(cmd);
+                    // **Une panique ne tue pas le fil.** Elle rend un échec
+                    // qui la nomme, et la commande suivante part : sans
+                    // cette garde, la première panique laissait l'interface
+                    // vivante et le moteur mort jusqu'au redémarrage. Ce
+                    // qu'elle a pu écrire dans la copie est DIT, pas deviné
+                    // (`plantage::dire`) — le journal, lui, n'en a rien
+                    // reçu : il n'enregistre qu'après coup.
+                    let quoi = cmd.nom();
+                    let r = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        c.traiter(cmd)
+                    })) {
+                        Ok(r) => r,
+                        Err(charge) => Reponse::Echec(crate::plantage::dire(
+                            &quoi,
+                            charge.as_ref(),
+                            crate::plantage::derniere().as_ref(),
+                        )),
+                    };
                     // AVANT la réponse : la coque qui la reçoit doit trouver
                     // l'historique déjà à jour, sinon la liste retarde d'une
                     // action sur le message qui l'annonce.

@@ -224,3 +224,74 @@ fn les_assets_viennent_de_l_installation_du_monde() {
     );
     assert_eq!(assets_par_defaut(&trois, None), Some(vanilla));
 }
+
+/// **« Parcourir… » part de là où sont les mondes**, et ce que la boîte rend
+/// suit EXACTEMENT le chemin d'un chemin tapé : vérifié comme lui, refusé
+/// comme lui. Un dialogue qui aurait son propre chemin d'ouverture finirait
+/// par ouvrir ce qu'un chemin collé refuse.
+#[test]
+fn parcourir_part_des_saves_et_rend_comme_un_chemin_tape() {
+    use tf_app::etat::{Etat, Parcourir};
+    use tf_app::moteur::Commande;
+
+    let j = Jetable::neuf("accueil-parcourir");
+    // Une installation SANS save d'abord : on part de la première qui en a.
+    let vide = j.chemin().join(".vide");
+    fs::create_dir_all(vide.join("versions")).unwrap();
+    version(&vide, "1.18.2");
+    let inst = installation(j.chemin());
+    let mut e = Etat::cadre([0.0; 3], [16.0; 3], 1.0);
+    e.accueil = Accueil::explorer(&[vide, inst.clone()], None, &[]);
+
+    e.parcourir_monde();
+    assert_eq!(
+        e.parcourir,
+        Some(Parcourir::Monde {
+            depuis: Some(inst.join("saves"))
+        })
+    );
+    let q = e.parcourir.take().unwrap();
+    // Un dossier qui n'est pas un monde : refusé, comme tapé.
+    e.recevoir_chemin(&q, inst.join("saves").join("captures"));
+    assert_eq!(e.accueil.demande, None);
+    assert!(e.accueil.erreur.is_some());
+    // Un monde : choisi. Et `level.dat` lui-même désigne son dossier.
+    e.recevoir_chemin(&q, inst.join("saves").join("Ville").join("level.dat"));
+    assert_eq!(e.accueil.demande, Some(inst.join("saves").join("Ville")));
+
+    // Sans installation, on ne prétend pas savoir d'où partir.
+    let mut nu = Etat::cadre([0.0; 3], [16.0; 3], 1.0);
+    nu.parcourir_monde();
+    assert_eq!(nu.parcourir, Some(Parcourir::Monde { depuis: None }));
+
+    // Importer : depuis le dossier d'échange proposé, et le fichier choisi
+    // part comme un import tapé.
+    e.echanges.dossier = j.chemin().display().to_string();
+    e.parcourir_import();
+    let q = e.parcourir.take().unwrap();
+    assert_eq!(
+        q,
+        Parcourir::Importer {
+            depuis: Some(j.chemin().to_path_buf())
+        }
+    );
+    let f = j.chemin().join("porte.litematic");
+    e.recevoir_chemin(&q, f.clone());
+    assert!(
+        matches!(&e.demande, Some(Commande::Importer { chemin }) if *chemin == f),
+        "{:?}",
+        e.demande.is_some()
+    );
+    assert_eq!(e.echanges.a_importer, f.display().to_string());
+
+    // Le dossier d'export remplace le champ ; un champ vide ne propose rien.
+    e.echanges.dossier = "  ".into();
+    e.parcourir_export();
+    let q = e.parcourir.take().unwrap();
+    assert_eq!(q, Parcourir::DossierDExport { depuis: None });
+    e.recevoir_chemin(&q, j.chemin().join("exports"));
+    assert_eq!(
+        e.echanges.dossier,
+        j.chemin().join("exports").display().to_string()
+    );
+}

@@ -501,6 +501,23 @@ pub struct Trouve {
     pub octets: u64,
 }
 
+/// **Une boîte de dialogue du système à ouvrir** — demandée par un bouton
+/// « Parcourir… », ouverte par la coque, qui rend un chemin à
+/// [`Etat::recevoir_chemin`].
+///
+/// L'état dit QUOI chercher et D'OÙ partir ; il ne sait pas quel système
+/// répond. C'est ce qui le garde testable sans fenêtre, et ce qui fait qu'un
+/// chemin choisi au dialogue suit EXACTEMENT le chemin d'un chemin tapé.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Parcourir {
+    /// Le dossier d'un monde — celui qui contient `level.dat`.
+    Monde { depuis: Option<std::path::PathBuf> },
+    /// Un fichier d'échange à importer (`.litematic`, `.schem`, `.nbt`).
+    Importer { depuis: Option<std::path::PathBuf> },
+    /// Le dossier où exporter.
+    DossierDExport { depuis: Option<std::path::PathBuf> },
+}
+
 /// **Ce que le panneau des échanges retient** — exporter la sélection,
 /// importer un fichier.
 #[derive(Debug, Clone, PartialEq)]
@@ -990,6 +1007,15 @@ pub struct Etat {
     pub saisie: gestes::Saisie,
     /// L'historique, tel que le fil l'a publié.
     pub historique: crate::moteur::Historique,
+    /// Fermer la fenêtre, demandé par le menu. La coque le lit après chaque
+    /// image ; aucune touche ne le pose (voir `Reaction`).
+    pub quitter: bool,
+    /// La coque sait-elle ouvrir les boîtes de dialogue du système ? Sinon,
+    /// pas de bouton « Parcourir… » — un bouton qui ne fait rien est pire
+    /// qu'un bouton absent.
+    pub dialogues_natifs: bool,
+    /// Le dialogue demandé, que la coque prend (`take`) et ouvre.
+    pub parcourir: Option<Parcourir>,
 }
 
 /// Les arêtes au-delà desquelles le contour d'une sélection en cases se
@@ -1002,14 +1028,18 @@ pub const ARETES_SELECTION: usize = 60_000;
 pub const DV_HAUTEUR_MODERNE: i32 = 2834;
 
 /// Ce qu'une touche a produit, pour la coque.
+///
+/// **Aucune touche ne QUITTE.** Échap sans rien à abandonner fermait la
+/// fenêtre : deux Échap de trop pour lâcher un geste, et l'application
+/// disparaissait sous les doigts. Quitter passe par le menu Fichier, la croix
+/// ou Alt+F4 — des gestes qu'on ne fait pas par réflexe. Et pas Ctrl+Q : sur un
+/// AZERTY, Q est la touche de vol à GAUCHE.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reaction {
     /// Rien : la touche n'est pas un raccourci — elle peut servir au vol.
     Rien,
     /// La touche a été prise.
     Prise,
-    /// Échap sans rien à abandonner : quitter.
-    Quitter,
 }
 
 /// La face que `viser` rend, dite dans le vocabulaire de la sélection.
@@ -1350,6 +1380,9 @@ impl Etat {
             barre: Barre::default(),
             saisie: gestes::Saisie::default(),
             historique: crate::moteur::Historique::default(),
+            quitter: false,
+            dialogues_natifs: false,
+            parcourir: None,
         }
     }
 
@@ -1495,6 +1528,55 @@ impl Etat {
     }
 
     /// Importe un fichier dans le presse-papiers.
+    /// **« Parcourir… » sur l'accueil** : partir des saves de la première
+    /// installation qui en a — c'est là que sont les mondes qu'on cherche.
+    pub fn parcourir_monde(&mut self) {
+        let depuis = self
+            .accueil
+            .installations
+            .iter()
+            .find(|i| !i.saves.is_empty())
+            .map(|i| i.racine.join("saves"));
+        self.parcourir = Some(Parcourir::Monde { depuis });
+    }
+
+    /// **« Parcourir… » pour importer** : partir du dossier d'échange proposé
+    /// — là où l'outil qui écrit ce format range ses fichiers.
+    pub fn parcourir_import(&mut self) {
+        self.parcourir = Some(Parcourir::Importer {
+            depuis: self.dossier_d_echange(),
+        });
+    }
+
+    /// **« Parcourir… » pour le dossier d'export**, depuis celui qui est
+    /// proposé.
+    pub fn parcourir_export(&mut self) {
+        self.parcourir = Some(Parcourir::DossierDExport {
+            depuis: self.dossier_d_echange(),
+        });
+    }
+
+    fn dossier_d_echange(&self) -> Option<std::path::PathBuf> {
+        let d = self.echanges.dossier.trim();
+        (!d.is_empty()).then(|| std::path::PathBuf::from(d))
+    }
+
+    /// **Le chemin que le dialogue a rendu**, envoyé là où un chemin TAPÉ
+    /// irait : l'accueil le vérifie comme un chemin collé, un import part
+    /// comme un import tapé, un dossier d'export remplace le champ.
+    pub fn recevoir_chemin(&mut self, q: &Parcourir, chemin: std::path::PathBuf) {
+        match q {
+            Parcourir::Monde { .. } => self.accueil.choisir(chemin),
+            Parcourir::Importer { .. } => {
+                self.echanges.a_importer = chemin.display().to_string();
+                self.demande = Some(self.demande_importer(&chemin));
+            }
+            Parcourir::DossierDExport { .. } => {
+                self.echanges.dossier = chemin.display().to_string();
+            }
+        }
+    }
+
     pub fn demande_importer(&self, chemin: &std::path::Path) -> crate::moteur::Commande {
         crate::moteur::Commande::Importer {
             chemin: chemin.to_path_buf(),
@@ -3575,7 +3657,9 @@ impl Etat {
             Action::Refaire => self.demande = Some(Commande::Refaire),
             Action::Abandonner => {
                 if !self.abandonner() {
-                    return Reaction::Quitter;
+                    self.message = "rien à abandonner — pour fermer : Fichier › Quitter, \
+                                    ou Alt+F4"
+                        .into();
                 }
             }
             Action::Finir => {
