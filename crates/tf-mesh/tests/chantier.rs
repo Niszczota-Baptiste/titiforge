@@ -204,6 +204,33 @@ fn le_chantier_est_deterministe() {
     }
 }
 
+/// **Une hauteur hors de ce qu'une adresse désigne ne s'enroule pas.** Une
+/// hauteur de section tient sur un `i8` — de −2 048 à 2 047 en blocs.
+/// Convertie sans garde, y = 4 100 tombait dans la section de y = 4 : un mur
+/// se relisait 4 096 blocs plus haut, à la visée comme à la pipette. Les deux
+/// bouts se lisent, et rien au-delà, dans un sens comme dans l'autre.
+#[test]
+fn une_hauteur_hors_des_sections_ne_s_enroule_pas() {
+    let mut g = Grille::new();
+    for sy in [0, -128, 127] {
+        g.poser(0, 0, pleine(sy, PIERRE));
+    }
+    assert_eq!(g.bloc(3, 4, 5), PIERRE, "témoin");
+    assert_eq!(g.bloc(3, -2048, 5), PIERRE, "la plus basse section");
+    assert_eq!(g.bloc(3, 2047, 5), PIERRE, "la plus haute");
+    // Chacune de ces hauteurs s'enroulait sur une section posée.
+    for y in [2048, 2052, 4100, -2049, -6140, i32::MIN] {
+        assert_eq!(g.bloc(3, y, 5), tf_mesh::ABSENT, "y = {y}");
+        assert_eq!(tf_mesh::chantier::adresse_de(3, y, 5), None, "y = {y}");
+    }
+    assert_eq!(g.bloc(3, i32::MAX, 5), tf_mesh::ABSENT);
+    assert_eq!(
+        tf_mesh::chantier::adresse_de(-1, -2048, 16),
+        Some((-1, 1, -128)),
+        "plancher sur les trois axes"
+    );
+}
+
 #[test]
 fn les_coordonnees_negatives_tombent_dans_le_bon_chunk() {
     // Division PLANCHER : le bloc −1 est dans le chunk −1, pas le chunk 0.

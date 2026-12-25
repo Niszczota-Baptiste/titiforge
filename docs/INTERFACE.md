@@ -65,7 +65,7 @@ d'appoint (historique, palette, presse-papiers, vues…).
 | Axiom | titiforge | État |
 |---|---|---|
 | *Main Menu Bar* (File, Edit, Select, View, Operations, Windows) | **Fichier**, **Édition**, **Affichage**, **Aide** | ✅ quatre menus ; *Sélection*, *Opérations* et *Fenêtres* viendront avec ce qu'ils contiendront |
-| Fenêtre *Tools* | le **rail d'outils** à gauche, par mode | ✅ — en Édition : Boîte, Baguette, Pinceau de sélection, Lasso. En Conception, les outils vont par GROUPES — Façonner, Blocs, Peinture, Sculpter, Générer, Construire, Placer, Mètre, Symétrie. Quand l'écran est trop bas pour tout montrer sans défiler, les groupes se REPLIENT un par un, juste assez, comme les boutons déroulants du ruban de Revit : le bouton montre l'outil choisi du groupe, un petit triangle dit qu'il en cache d'autres, le clic droit les liste avec leurs raccourcis, et le groupe retient le dernier pris. Les lettres et les raccourcis prennent toujours chaque outil directement |
+| Fenêtre *Tools* | le **rail d'outils** à gauche, par mode | ✅ — en Édition : Boîte, Baguette, Pinceau de sélection, Lasso. En Conception, les outils vont par GROUPES — Façonner, Blocs, Peinture, Sculpter, Générer, Construire, Placer, Annoter (le mètre et la note), Symétrie. Quand l'écran est trop bas pour tout montrer sans défiler, les groupes se REPLIENT un par un, juste assez, comme les boutons déroulants du ruban de Revit : le bouton montre l'outil choisi du groupe, un petit triangle dit qu'il en cache d'autres, le clic droit les liste avec leurs raccourcis, et le groupe retient le dernier pris. Les lettres et les raccourcis prennent toujours chaque outil directement |
 | *Tool Options* | la section **Outil** de l'inspecteur | ✅ |
 | *Lower bar* : aides de touches, sélection, vitesse de vol | la **barre d'état** : ce que font les DEUX boutons de l'outil en main, le message de la dernière action, la case visée, la longueur tapée, le trait en cours, l'état du moteur | ✅ — la vitesse de vol reste à mettre |
 | *Style Editor* (thèmes) | *Affichage › Thème* | ✅ deux thèmes, Graphite par défaut |
@@ -225,6 +225,22 @@ TYPÉS, posés sur des NIVEAUX. Dans l'ordre :
    plan. Dupliquer et retourner y lisent la DROITE de l'image — le regard
    traverse l'écran, et une copie posée derrière l'original serait cachée
    par lui.
+9. **Les annotations** (les *notes de texte* de Revit, avec leur ligne de
+   repère) — ✅ l'outil **Note** (Ctrl+N), dans le groupe *Annoter* avec le
+   mètre. On tape le texte dans la fiche — une ligne, 80 caractères, refusée
+   AVANT le clic si elle ne tient pas —, et un clic gauche le pose sur la
+   face visée : sa flèche pointe le MILIEU de la face, son étiquette se pose
+   à côté. L'étiquette se glisse où l'on veut ; un clic la choisit, et son
+   texte se change dans la fiche ; le clic droit sur elle propose de la
+   modifier ou de la retirer, et le clic droit de l'outil retire les notes de
+   la case visée. La vue la garde à sa place quand on vole, en plan comme en
+   élévation ; la coupe ôte celles qu'elle ôte, et une note que quelque chose
+   CACHE reste à l'écran — elle dit où est la note —, pâlie, sa flèche en
+   tirets : un trait plein désignerait une face qu'on ne voit pas d'ici.
+   *Affichage › Notes* les cache toutes. Elles se gardent par monde, à côté
+   des séances, et ne vont jamais dans la save : ce sont des notes de
+   travail, pas des blocs. Écarts assumés avec Revit : pas de texte sur
+   plusieurs lignes, et une note pointe une FACE, jamais un point libre.
 
 ## 4. L'ordre proposé pour la suite
 
@@ -328,8 +344,12 @@ TYPÉS, posés sur des NIVEAUX. Dans l'ordre :
    voisines épinglées. Le clic droit donne le suivant ; la rangée part au
    dégradé, au bruit ou dans la barre de blocs. La couleur d'un bloc se
    calcule une fois à l'ouverture du pack, depuis ses textures et sa forme.
-20. Les annotations : un texte et une flèche posés dans le monde, que la vue
-   garde à leur place, comme les étiquettes de Revit.
+20. ~~Les **annotations**~~ ✅ — les notes de Revit (§ 3, point 9) : un
+   texte et sa flèche posés sur une face, que la vue garde à leur place, qui
+   pâlissent derrière un mur et se gardent d'une séance à l'autre.
+21. Le **navigateur de projet** (§ 3, point 5) : les niveaux, les types, les
+   éléments, les composants, les vues et les notes d'un monde dans un arbre,
+   et un clic qui y amène.
 
 Les phases du rendu (`docs/ROADMAP.md`, phase 8) continuent à côté : elles ne
 touchent pas à la coque.

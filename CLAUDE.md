@@ -209,7 +209,7 @@ contre 11 718 ms pour le moteur JS. Voir `docs/RESULTATS.md`.
 ## Commandes
 
 ```bash
-cargo test            # tous les crates (1997 tests aujourd’hui)
+cargo test            # tous les crates (2029 tests aujourd’hui)
 cargo clippy --all-targets
 cargo fmt
 
@@ -236,6 +236,9 @@ cargo run --release -p tf-app --example vol -- --gpu synchro
 cargo run --release -p tf-app --example residence
 # ce qu'un LASSO coûte, avec et sans l'emprise — et qu'ils rendent les MÊMES cases
 cargo run --release -p tf-app --example lasso
+# ce que le relevé des NOTES coûte à chaque image, du cas courant au pire —
+# et les cases qu'il lit, qui disent pourquoi
+cargo run --release -p tf-app --example notes
 # ce que juger les cases d'une FORME coûte, de 9 à 256 blocs — d'où le fil moteur
 cargo run --release -p tf-app --example forme
 # ce que ranger les cases d'un CHEMIN coûte, du trait d'un bloc au tube le
@@ -377,6 +380,9 @@ cargo run --release -p tf-app -- ../titisite/public/codex --capture niveaux.png 
 # les VUES enregistrées, en onglets : des noms séparés par « ; », une étoile
 # à la fin épingle la vue
 cargo run --release -p tf-app -- ../titisite/public/codex --capture vues.png --vues "Tour nord;Pont*;Cour"
+# des NOTES, séparées par « ; » : la case, la face (sans accent), le texte ;
+# l'outil Note en main, sauf --outil
+cargo run --release -p tf-app -- ../titisite/public/codex --capture notes.png --notes "0,-10,0 haut Porte du donjon;8,-10,3 nord À finir"
 # la FICHE d'une opération, champs de bloc tapés comme au clavier
 cargo run --release -p tf-app -- ../titisite/public/codex --capture rempl.png --operation remplacer --param de=grass_block --param vers=dirt
 # l'autre THÈME : « graphite » (Apple, par défaut) ou « nuit » (le site)
@@ -776,6 +782,17 @@ crates/
                  texture ; la rangée part au dégradé, au bruit ou dans la
                  barre. Pur, testé sans écran ; résolue une fois tant que ni
                  la rangée ni la table ne changent (`calculs_de_gamme`)
+               · NOTES ✅ (`notes.rs`, Ctrl+N) : les notes de texte de Revit
+                 — un texte d'une ligne posé sur la FACE visée, sa flèche au
+                 milieu de la face, son étiquette à un décalage en points
+                 qu'on glisse ; un clic la choisit (son texte se change dans
+                 la fiche), le clic droit la retire. Relevées avec la caméra
+                 (`Etat::reperes_de_notes`) : la coupe ôte ce qu'elle ôte, et
+                 une note que quelque chose CACHE pâlit, sa flèche en tirets
+                 — le rayon de son pixel, lu par la règle de la visée
+                 (`pointe_cachee`, `rencontre`), ne lit que les cases d'avant
+                 la pointe, compté. Un fichier par monde à côté des séances
+                 (`fichier_de_monde`, partagé avec les vues), jamais la save
                · ÉCHAP N'EST JAMAIS « QUITTER » ✅ : il abandonne le geste en
                  cours ; sur rien, il DIT où l'on ferme (Fichier › Quitter,
                  Alt+F4). Aucune touche ne ferme la fenêtre
@@ -822,6 +839,7 @@ couvriront le même terrain.
 | Un OUTIL de Conception | `Outil` (`tf-app/src/etat.rs`) : sa variante, son `nom`, sa `legende`, son cas dans le `match` du clic (`coque.rs`), et son `GroupeOutils` (voir « Un outil dans le RAIL »). Un test exige que chaque outil dise ce que font les DEUX boutons |
 | Un tampon que la scène GPU TIENT | un `Tampon` dans `Scene` (`tf-render/src/scene.rs`), rempli par `Scene::envoyer` depuis les plages sales de l'arène — jamais une reconstruction. Un tampon lu par `arrayLength` se lie à sa taille EXACTE, et sa liaison se refait quand son nombre change, pas seulement quand il grandit |
 | Une chose que la scène TIENT en mémoire | son terme dans `Ouvert::peser` (`tf-app/src/scene.rs`) ET dans `octets_residents`, jamais dans l'un seul : c'est leur ÉGALITÉ qu'un test vérifie à l'octet près, et une comptabilité qui ne se compare à rien est une comptabilité qu'on peut tenir en se trompant |
+| Un PRÉDICAT de cases sur la scène (viser, entourer, juger une face) | une méthode de `Monde` (`tf-app/src/scene.rs`) qui lit par `lecteur` — la mémoire d'UNE section, comme `solide` et `plein` —, jamais par `grille.bloc` dans une boucle : un rayon traverse des dizaines de cases dans la même section, et la table de hachage consultée à chaque case coûtait 4,2 ms d'image aux notes (`examples/notes.rs`). Une adresse de section se calcule par `adresse_de` (`tf-mesh`), la seule qui refuse ce qu'un `i8` ne tient pas. Ce qu'une mémoire ne doit pas changer se croise case par case à une fermeture NEUVE, dans un ordre mélangé (`la_memoire_d_une_section_ne_change_rien_a_ce_qu_on_lit`) |
 | Une case dont une ENTITÉ se souvient (lit, ruche, laisse…) | les tables de `tf-anvil/src/mobiles.rs` (`TRIPLETS`, `COMPOUNDS_CASE`, `TABLEAUX_CASE`) — par son NOM et sa forme exacte, jamais devinée sur l'allure d'un `{X, Y, Z}` — et un cas dans `tf-ops/tests/mobiles.rs`. Elle ne suivra que si le bloc qu'elle désigne suit |
 | Un type d'entité ORIENTÉ (`Facing` qu'on sait lire) | `genre` dans `tf-ops/src/mobiles.rs`. Sans ça, son orientation reste telle quelle et elle est annoncée APPROCHÉE — jamais devinée |
 | Une métadonnée de la copie de travail | `encoder_etat` / `decoder_etat` (`tf-world/src/staging.rs`, format `TFC1`) — le décodeur rend `None` AU MOINDRE DOUTE : une table à moitié comprise donnerait des bases fausses, pire que pas de base du tout |
@@ -867,9 +885,10 @@ couvriront le même terrain.
 | Un paramètre de POSITION (un point du monde) | `Saisie::Point`, jamais `Saisie::Vecteur` : la symétrie réfléchit un point comme une CASE, un vecteur par sa seule partie linéaire. Confondus, le dégradé d'une image partirait de l'autre côté de l'origine du monde. Le champ de la fiche est le même |
 | Un geste qui doit se RÉPÉTER en symétrie | sa commande passe par `Etat::symetriser` là où l'état la CONSTRUIT — jamais dans un bouton —, son outil dans `Outil::repete_en_symetrie` (l'aperçu des images et la pastille le lisent), et si c'est une variante de `Commande` neuve, son bras dans `Chantier::symetrique` (`moteur.rs`) : sans lui, il part UNE fois. Ses images dans la vue : rien à écrire, `scene::images_de_symetrie` les tire de ses aperçus |
 | Un GÉNÉRATEUR de symétrie (un miroir diagonal, haut-bas) | `Image` et `Symetrie::nouvelle` (`tf-ops/src/symetrie.rs`) — le groupe se ferme tout seul ; un miroir haut-bas demande d'abord une règle d'état qui sache renverser (`half=top`), sinon il poserait des escaliers à l'envers. Côté coque : un champ de `ReglageSymetrie` et sa case dans `interface::fiche_symetrie` |
-| Un fichier PAR MONDE qui doit survivre aux séances (vues, réglages d'un monde) | à côté des séances, sous la clé de `tf_world::session::dossier_de` (comme `vues::fichier_de`) — jamais DANS le dossier de séance, que `Seance::fermer` efface quand rien n'attend d'être écrit. Écrit d'un coup (un voisin, puis renommé) ; relu en `None` au moindre doute ; mis de côté s'il ne se relit pas ; jamais écrasé s'il n'a pas pu se LIRE (`vues::Lecture::laisse_ecrire`) |
+| Un fichier PAR MONDE qui doit survivre aux séances (vues, notes, réglages d'un monde) | `fichier_de_monde.rs`, et rien d'autre : `chemin` le range à côté des séances, sous la clé de `tf_world::session::dossier_de` — jamais DANS le dossier de séance, que `Seance::fermer` efface quand rien n'attend d'être écrit —, `ecrire` l'écrit d'un coup (un voisin, puis renommé), `lire` le relit par SON décodeur, qui rend `None` au moindre doute, et met de côté ce qui ne se relit pas ; un fichier qu'on n'a pas pu LIRE ne s'écrase jamais (`Lecture::laisse_ecrire`). Le module n'a que le décodeur à fournir : `vues.rs` et `notes.rs` en sont deux exemples |
+| Ce qu'une NOTE retient de plus (une couleur, un lien) | un champ de `notes::Note`, posé par `Notes::ajouter` ; son encodage AVANT le texte, qui prend le reste de la ligne, avec une version d'en-tête de plus ; sa lecture dans `note_de_ligne`, qui REFUSE ce qu'elle ne sait pas tenir. `le_fichier_rend_les_memes_notes_au_bit_pres` et `au_moindre_doute_le_fichier_ne_se_relit_pas` le tiennent |
 | Ce qu'une VUE enregistrée retient de plus | un champ de `vues::Cadrage`, rempli par `Etat::cadrage` et rendu par `prendre_cadrage` ; son encodage juste AVANT le nom, qui prend le reste de la ligne, avec une version d'en-tête de plus ; sa lecture dans `vue_de_ligne`, qui REFUSE ce qu'elle ne sait pas tenir. `le_fichier_rend_les_memes_vues_au_bit_pres` le tient |
-| Un REPÈRE par-dessus la vue (une étiquette, une ligne de niveau, une cote) | son relevé dans `Etat::relever_vise`, AVEC la caméra — comme `repere_metre` et `lignes_de_niveau` : l'interface ne sait pas fabriquer une caméra —, puis son dessin dans `interface::dessiner`, rogné à la vue libre (`ctx.available_rect()`). Ce qui répond à la main est une zone d'egui (`egui::Area`) : le clic ne part alors pas aux outils. Un glisser se mesure depuis la PRESSION (`press_origin`) |
+| Un REPÈRE par-dessus la vue (une étiquette, une ligne de niveau, une cote) | son relevé dans `Etat::relever_vise`, AVEC la caméra — comme `repere_metre`, `lignes_de_niveau` et `reperes_de_notes` : l'interface ne sait pas fabriquer une caméra ; s'il doit savoir ce qui le CACHE, `pointe_cachee`, qui lit le monde par la règle de la visée (`rencontre`, `portee_de`) —, puis son dessin dans `interface::dessiner`, rogné à la vue libre (`ctx.available_rect()`). Ce qui répond à la main est une zone d'egui (`egui::Area`) : le clic ne part alors pas aux outils. Un glisser se mesure depuis la PRESSION (`press_origin`) |
 | Un FILTRE de l'assistant de dégradé (*Solid*, une famille de blocs…) | son drapeau dans `CouleurDeBloc` (`tf-assets/src/couleur.rs`), calculé dans `couleur_du_modele` depuis ce que le pack DIT — jamais une liste de noms —, son champ dans `Filtres` et son terme dans `Filtres::admet` (`tf-app/src/gamme.rs`), sa case dans `interface::assistant_de_degrade`. Un test qui croise le drapeau à ce qu'il veut dire (`tests/couleur.rs`), un qui le voit trier (`les_filtres_ne_trient_que_ce_qui_est_propose`) |
 | Ce que pèse la COULEUR d'un bloc (une face, une teinte, un autre espace de comparaison) | `couleur_du_modele` (`tf-assets/src/couleur.rs`) : en LINÉAIRE, chaque face pesée par son aire et ce que sa texture couvre — jamais une moyenne d'octets sRGB. Un espace de comparaison se croise à une voie INDÉPENDANTE (`la_voie_par_xyz_rend_la_table_d_ottosson`), jamais à ses propres constantes recopiées |
 | Un piège rencontré | ici, en disant ce qu'il a COÛTÉ et comment on l'a mesuré |
@@ -3439,3 +3458,16 @@ propres à ce dépôt.
   jamais proposé, sans un mot. Or le pack ne borne pas ses coordonnées : 1e39
   se lit en f32 comme l'infini. La garde dit ce qu'elle veut
   (`!w.is_finite()`), et un test lui donne une face NaN et une face infinie.
+- **Trois copies d'un calcul d'adresse, et une seule sans garde.** Une
+  hauteur de section se range sur un `i8`. Le lecteur de la scène et le
+  prédicat du lasso refusaient ce qui dépasse ±2 048 blocs, `Grille::bloc`
+  non : la case y = 4 100 se lisait dans la section de y = 4, et la visée
+  comme la pipette relisaient un mur 4 096 blocs plus haut. Personne ne vole
+  si haut, donc rien ne l'avait montré — c'est une question de VITESSE qui
+  l'a sorti : les notes lancent jusqu'à deux cents rayons par image, la
+  visée consultait la table de hachage de la grille à chaque case, et le
+  pire cas coûtait 4,2 ms. Branchée sur le lecteur à mémoire d'une section
+  (`Monde::solide`), 1,1 ms pour les mêmes 71 506 cases lues. Le calcul vit
+  maintenant à un seul endroit (`adresse_de`, `tf-mesh`) : cinquième forme
+  de « deux implémentations d'une même règle divergent », et cette fois les
+  copies avaient divergé AVANT qu'on les regarde.

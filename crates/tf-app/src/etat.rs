@@ -353,6 +353,29 @@ pub struct LigneDeNiveau {
     pub porte_le_plan: bool,
 }
 
+/// **Une note à l'écran** — relevée avec la caméra à chaque image, comme
+/// les lignes de niveau : l'interface la dessine sans savoir fabriquer une
+/// caméra.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RepereDeNote {
+    /// Son rang dans `Notes::liste` : ce que l'étiquette rend quand on la
+    /// clique, la glisse ou la retire.
+    pub note: usize,
+    /// Où tombe la POINTE de sa flèche, en coordonnées normalisées : −1 en
+    /// bas et à gauche de l'image, 1 en haut et à droite.
+    pub ndc: [f32; 2],
+    /// L'étiquette, en points d'écran depuis la pointe (y vers le bas).
+    pub decalage: [i32; 2],
+    pub texte: String,
+    /// La note choisie : la fiche la montre, prête à changer.
+    pub choisie: bool,
+    /// Quelque chose se tient entre l'œil et la pointe : la face annotée ne
+    /// se voit pas d'ici. L'étiquette reste — elle dit où est la note —,
+    /// pâlie, sa flèche en tirets : un trait plein désignerait une face
+    /// qu'on ne voit pas.
+    pub cachee: bool,
+}
+
 /// Ce que le CURSEUR désigne, tel que la dernière image l'a trouvé.
 ///
 /// **Sous la souris, pas au centre de l'écran.** La souris est libre — la
@@ -568,6 +591,58 @@ impl Note {
     }
 }
 
+/// Ce qu'un rayon laisse avant la pointe d'une note : elle est SUR une
+/// frontière de cases, et la case annotée commence pile là. Un bloc posé
+/// devant la face, lui, se traverse sur au moins un demi-bloc — le rayon
+/// finit au milieu de la face —, bien plus que cette marge.
+const MARGE_DE_POINTE: f32 = 0.01;
+
+/// **Ce qu'un rayon de la vue rencontre** : une case pleine que la coupe
+/// laisse voir — la règle du shader (`Coupe::laisse_voir`), pour toute
+/// coupe. La visée, le lasso et l'occultation des notes la lisent : trois
+/// copies finiraient par diverger.
+fn rencontre<'a>(
+    coupe: Option<tf_render::Coupe>,
+    plein: &'a dyn Fn([i32; 3]) -> bool,
+) -> impl Fn([i32; 3]) -> bool + 'a {
+    move |q| coupe.is_none_or(|c| c.laisse_voir(q)) && plein(q)
+}
+
+/// **Jusqu'où porte un rayon de la vue** : en orthogonale, toute la
+/// profondeur que l'image montre — le plan regarde de plus haut que ne porte
+/// le vol. La visée et l'occultation des notes la lisent.
+fn portee_de(camera: &tf_render::Camera, portee: f32) -> f32 {
+    match camera.ortho {
+        Some(_) => portee.max(camera.loin),
+        None => portee,
+    }
+}
+
+/// **Quelque chose se tient-il entre l'œil et la pointe ?** Le rayon du
+/// pixel de la pointe — celui que la souris lancerait là, plan et élévation
+/// compris (`Camera::rayon`) — s'arrête-t-il AVANT elle ? Entré par la face
+/// annotée, il l'atteint pile à sa distance et ne s'arrête pas avant ; un
+/// bloc posé devant la face, ou la case elle-même vue de l'autre côté,
+/// l'arrête.
+///
+/// Au-delà de la portée de la visée — ou si la distance n'a pas de sens —,
+/// on ne sait pas : on ne l'affirme pas cachée, et ce rayon-là ne coûte
+/// rien. En deçà, il ne lit que les cases qui séparent l'œil de la pointe ;
+/// une pointe plus proche que la marge laisse une portée nulle, et `viser`
+/// ne vise rien.
+pub fn pointe_cachee(
+    camera: &tf_render::Camera,
+    aspect: f32,
+    ndc: [f32; 2],
+    pointe: [f32; 3],
+    portee: f32,
+    visible: &dyn Fn([i32; 3]) -> bool,
+) -> bool {
+    let (o, d) = camera.rayon(ndc, aspect);
+    let t: f32 = (0..3).map(|k| (pointe[k] - o[k]) * d[k]).sum();
+    t <= portee && tf_render::viser::viser(o, d, t - MARGE_DE_POINTE, visible).is_some()
+}
+
 /// Des octets, dits comme un humain les lit.
 pub fn octets(n: u64) -> String {
     const UNITES: [&str; 4] = ["o", "ko", "Mo", "Go"];
@@ -670,6 +745,10 @@ pub enum Outil {
     /// Le mètre de SketchUp, la règle d'Axiom : deux cases, et ce qui les
     /// sépare — en blocs, bornes comprises, et de centre à centre.
     Metre,
+    /// Les étiquettes de Revit, le texte à repère de SketchUp : une NOTE
+    /// posée sur la face visée, sa flèche et son texte, que la vue garde à
+    /// leur place (`crate::notes`).
+    Note,
     /// Le *Setup Symmetry* d'Axiom : un NŒUD posé sur une face, une arête ou
     /// un coin, des miroirs, une rotation — et chaque geste d'outil se
     /// répète sur ses images, en UNE entrée de journal.
@@ -677,7 +756,7 @@ pub enum Outil {
 }
 
 impl Outil {
-    pub const TOUS: [Outil; 20] = [
+    pub const TOUS: [Outil; 21] = [
         Outil::Tirer,
         Outil::Deplacer,
         Outil::Extruder,
@@ -697,6 +776,7 @@ impl Outil {
         Outil::Composant,
         Outil::Coller,
         Outil::Metre,
+        Outil::Note,
         Outil::Symetrie,
     ];
 
@@ -746,6 +826,7 @@ impl Outil {
             Outil::Ouverture => "Porte ou fenêtre",
             Outil::Toit => "Toit",
             Outil::Metre => "Mètre",
+            Outil::Note => "Note",
             Outil::Symetrie => "Symétrie",
         }
     }
@@ -810,6 +891,10 @@ impl Outil {
                 "gauche : le premier point, puis le second (un troisième recommence) · droit : \
                  effacer la mesure"
             }
+            Outil::Note => {
+                "gauche : poser une note du texte de la fiche sur la face visée · droit : \
+                 retirer les notes de la case visée"
+            }
             Outil::Symetrie => {
                 "gauche : poser le nœud au milieu de la face visée, d'une arête ou sur un coin \
                  · droit : le retirer · Ctrl+M : les miroirs · Ctrl+R : la rotation"
@@ -840,7 +925,8 @@ pub enum GroupeOutils {
     Construire,
     /// Ce qu'on pose depuis ailleurs : un composant, le presse-papiers.
     Placer,
-    Metre,
+    /// L'onglet *Annoter* de Revit : mesurer, et laisser un mot.
+    Annoter,
     Symetrie,
 }
 
@@ -853,16 +939,18 @@ impl GroupeOutils {
         GroupeOutils::Generer,
         GroupeOutils::Construire,
         GroupeOutils::Placer,
-        GroupeOutils::Metre,
+        GroupeOutils::Annoter,
         GroupeOutils::Symetrie,
     ];
 
     /// **L'ordre de REPLI** : d'abord ce qui coûte le moins à replier —
-    /// poser et casser sont déjà l'un sous le clic droit de l'autre —, en
-    /// dernier les gestes de SketchUp, qu'on enchaîne sans cesse. Un groupe
-    /// d'un seul outil n'a rien à replier et n'y est pas (un test l'exige).
-    pub const REPLI: [GroupeOutils; 6] = [
+    /// poser et casser sont déjà l'un sous le clic droit de l'autre, et l'on
+    /// n'annote pas à chaque geste —, en dernier les gestes de SketchUp,
+    /// qu'on enchaîne sans cesse. Un groupe d'un seul outil n'a rien à
+    /// replier et n'y est pas (un test l'exige).
+    pub const REPLI: [GroupeOutils; 7] = [
         GroupeOutils::Blocs,
+        GroupeOutils::Annoter,
         GroupeOutils::Peinture,
         GroupeOutils::Generer,
         GroupeOutils::Placer,
@@ -879,7 +967,7 @@ impl GroupeOutils {
             GroupeOutils::Generer => &[Outil::Forme, Outil::Texte, Outil::Chemin],
             GroupeOutils::Construire => &[Outil::Mur, Outil::Dalle, Outil::Ouverture, Outil::Toit],
             GroupeOutils::Placer => &[Outil::Composant, Outil::Coller],
-            GroupeOutils::Metre => &[Outil::Metre],
+            GroupeOutils::Annoter => &[Outil::Metre, Outil::Note],
             GroupeOutils::Symetrie => &[Outil::Symetrie],
         }
     }
@@ -893,7 +981,7 @@ impl GroupeOutils {
             GroupeOutils::Generer => "Générer",
             GroupeOutils::Construire => "Construire",
             GroupeOutils::Placer => "Placer",
-            GroupeOutils::Metre => "Mètre",
+            GroupeOutils::Annoter => "Annoter",
             GroupeOutils::Symetrie => "Symétrie",
         }
     }
@@ -1721,6 +1809,24 @@ pub struct Etat {
     /// savoir fabriquer une caméra. Vide hors de l'élévation : en plan, un
     /// niveau est le plan lui-même ; en vol, Revit n'en trace pas non plus.
     pub lignes_de_niveau: Vec<LigneDeNiveau>,
+    /// **Les notes du monde** — un texte et sa flèche sur une face
+    /// (`crate::notes`). Hors de la save : un fichier par monde, à côté des
+    /// séances, comme les vues.
+    pub notes: crate::notes::Notes,
+    /// Les notes ont changé depuis la dernière écriture : la coque les
+    /// écrit, et remet le drapeau.
+    pub notes_a_ecrire: bool,
+    /// Le texte de la PROCHAINE note — ce que le clic gauche de l'outil pose.
+    pub texte_de_note: String,
+    /// La note choisie : la fiche montre son texte, prêt à changer.
+    pub note_choisie: Option<usize>,
+    /// Le texte de la note choisie tel qu'on le tape ; il ne part qu'en
+    /// quittant le champ (`valider_saisie_de_note`).
+    pub saisie_de_note: String,
+    /// Les notes se dessinent dans la vue (*Affichage › Notes*).
+    pub montrer_notes: bool,
+    /// Les notes de CETTE image, relevées avec la caméra.
+    pub reperes_de_notes: Vec<RepereDeNote>,
     /// Les réglages de l'outil Forme : genre, taille, creux, pivot.
     pub reglage_forme: gestes::ReglageForme,
     /// Les réglages de l'outil Texte : le texte, sa police, sa hauteur.
@@ -2240,6 +2346,13 @@ impl Etat {
             metre: None,
             repere_metre: None,
             lignes_de_niveau: Vec::new(),
+            notes: crate::notes::Notes::default(),
+            notes_a_ecrire: false,
+            texte_de_note: String::new(),
+            note_choisie: None,
+            saisie_de_note: String::new(),
+            montrer_notes: true,
+            reperes_de_notes: Vec::new(),
             reglage_forme: gestes::ReglageForme::default(),
             reglage_texte: crate::texte::ReglageTexte::default(),
             memo_texte: Default::default(),
@@ -2313,6 +2426,13 @@ impl Etat {
         self.vues = crate::vues::Vues::principale(self.cadrage());
         self.renommage_vue = None;
         self.vues_a_ecrire = false;
+        // Ses notes aussi : celles du nouveau arrivent de leur fichier
+        // (`reprendre_notes`).
+        self.notes = crate::notes::Notes::default();
+        self.notes_a_ecrire = false;
+        self.note_choisie = None;
+        self.saisie_de_note.clear();
+        self.reperes_de_notes.clear();
         self.selection = Selection::nouvelle();
         self.tirage = None;
         self.extrusion = None;
@@ -3444,6 +3564,51 @@ impl Etat {
         self.suivre_metre();
         self.repere_metre = self.metre.and_then(|m| camera.projeter(m.milieu(), aspect));
         self.relever_lignes_de_niveau(camera, aspect);
+        self.relever_notes(camera, aspect, portee, solide);
+    }
+
+    /// **Les notes de CETTE image** : celles dont la pointe tombe dans
+    /// l'image et que la coupe n'a pas ôtée — la même règle que les shaders
+    /// (`Coupe::ote`) : une note sur une face qu'on ne voit pas désignerait
+    /// ce qui n'est pas à l'écran. Une pointe hors de l'image n'est pas collée
+    /// au bord, pour la même raison.
+    ///
+    /// Chacune dit aussi si quelque chose la CACHE ([`pointe_cachee`]), avec
+    /// ce que la visée voit : la coupe ôte ce qu'elle ôte, et un bloc qu'elle
+    /// a retiré ne cache rien.
+    fn relever_notes(
+        &mut self,
+        camera: &tf_render::Camera,
+        aspect: f32,
+        portee: f32,
+        solide: &dyn Fn([i32; 3]) -> bool,
+    ) {
+        self.reperes_de_notes.clear();
+        if !self.montrer_notes {
+            return;
+        }
+        let visible = rencontre(camera.coupe, solide);
+        let portee = portee_de(camera, portee);
+        for (i, n) in self.notes.liste().iter().enumerate() {
+            let p = n.pointe();
+            if camera.coupe.is_some_and(|c| c.ote(p)) {
+                continue;
+            }
+            let Some(ndc) = camera.projeter(p, aspect) else {
+                continue;
+            };
+            if ndc[0].abs() > 1.0 || ndc[1].abs() > 1.0 {
+                continue;
+            }
+            self.reperes_de_notes.push(RepereDeNote {
+                note: i,
+                ndc,
+                decalage: n.decalage,
+                texte: n.texte.clone(),
+                choisie: self.note_choisie == Some(i),
+                cachee: pointe_cachee(camera, aspect, ndc, p, portee, &visible),
+            });
+        }
     }
 
     /// Les lignes de niveau de CETTE image : celles qui tombent dans l'image,
@@ -3489,18 +3654,12 @@ impl Etat {
         // et partent de points différents — un rayon parti de l'œil viserait
         // le centre de l'image quel que soit le curseur.
         let (o, d) = camera.rayon(ndc, aspect);
-        // Le plan regarde de plus haut que ne porte le vol : sa portée est
-        // toute la hauteur qu'il montre.
-        let portee = match camera.ortho {
-            Some(_) => portee.max(camera.loin),
-            None => portee,
-        };
+        let portee = portee_de(camera, portee);
         // **Ce que la coupe a ôté ne se vise pas.** Un bloc entièrement
         // de son côté n'est pas à l'écran : le toucher ferait casser, poser
         // ou sélectionner ce qu'on ne voit pas. La règle est celle du
         // shader (`Coupe::laisse_voir`), pour toute coupe.
-        let coupe = camera.coupe;
-        let visible = |q: [i32; 3]| coupe.is_none_or(|c| c.laisse_voir(q)) && solide(q);
+        let visible = rencontre(camera.coupe, solide);
         // Le niveau d'abord, et quoi qu'il y ait devant : un tracé se pose
         // SUR le plan, même derrière un mur qui le cache à moitié. Plan
         // éteint, rien : un tracé posé sur une hauteur qu'on ne voit pas
@@ -4436,7 +4595,7 @@ impl Etat {
             return false;
         };
         let coupe = camera.coupe;
-        let visible = |q: [i32; 3]| coupe.is_none_or(|c| c.laisse_voir(q)) && plein(q);
+        let visible = rencontre(coupe, plein);
         // De l'autre côté de la coupe, rien n'est visible : l'emprise s'y
         // arrête, et une colonne vue en plan ne traverse plus ce qui est
         // tranché.
@@ -5642,6 +5801,175 @@ impl Etat {
                 m.b = c;
             }
         }
+    }
+
+    // ── les notes ───────────────────────────────────────────────────────────
+
+    /// **Pose une note** sur la face visée, du texte de la fiche — le clic
+    /// gauche de l'outil Note. Son étiquette se tient en haut à droite de la
+    /// pointe ; on la glisse ensuite où l'on veut. Elle se choisit aussitôt :
+    /// la fiche montre ce qu'on vient de poser.
+    pub fn poser_note(&mut self) {
+        let face = self
+            .vise
+            .case
+            .zip(self.vise.pose)
+            .and_then(|(c, p)| Some((c, crate::notes::face_entre(c, p)?)));
+        let Some((case, face)) = face else {
+            self.message = "rien sous le curseur où poser une note".into();
+            return;
+        };
+        let pose = self.notes.ajouter(
+            case,
+            face,
+            crate::notes::DECALAGE_PAR_DEFAUT,
+            &self.texte_de_note,
+        );
+        match pose {
+            Ok(i) => {
+                self.notes_a_ecrire = true;
+                self.choisir_note(i);
+                self.message = format!(
+                    "note posée sur la face {} de {}, {}, {} : « {} »",
+                    face.nom(),
+                    case.x,
+                    case.y,
+                    case.z,
+                    self.notes.liste()[i].texte
+                );
+            }
+            Err(e) => self.message = format!("note : {e}"),
+        }
+    }
+
+    /// Le clic droit de l'outil Note : les notes de la case visée s'en vont,
+    /// quelle que soit leur face.
+    pub fn retirer_notes_visees(&mut self) {
+        let Some(case) = self.vise.case else {
+            self.message = "rien sous le curseur".into();
+            return;
+        };
+        match self.notes.retirer_de(case) {
+            0 => self.message = "aucune note sur cette case".into(),
+            n => {
+                // Les rangs ont glissé : un choix gardé désignerait une autre
+                // note.
+                self.note_choisie = None;
+                self.notes_a_ecrire = true;
+                self.message = if n == 1 {
+                    "note retirée".into()
+                } else {
+                    format!("{n} notes retirées")
+                };
+            }
+        }
+    }
+
+    /// **Choisit la note `i`** : l'outil Note passe en main, et la fiche
+    /// montre son texte, prêt à changer — ce que fait un clic sur son
+    /// étiquette, comme une étiquette de Revit qu'on sélectionne.
+    pub fn choisir_note(&mut self, i: usize) {
+        let Some(texte) = self.notes.liste().get(i).map(|n| n.texte.clone()) else {
+            return;
+        };
+        if self.outil != Outil::Note || self.mode != Mode::Conception {
+            self.agir(gestes::Action::Outil(Outil::Note));
+        }
+        self.note_choisie = Some(i);
+        self.saisie_de_note = texte;
+    }
+
+    /// **Le texte de la note choisie**, quand on quitte son champ. Refusé, il
+    /// reprend l'ancien, et le message dit pourquoi ; inchangé, rien ne
+    /// s'écrit.
+    pub fn valider_saisie_de_note(&mut self) {
+        let Some(i) = self.note_choisie else { return };
+        let Some(ancien) = self.notes.liste().get(i).map(|n| n.texte.clone()) else {
+            self.note_choisie = None;
+            return;
+        };
+        if self.saisie_de_note.trim() == ancien {
+            return;
+        }
+        match self.notes.modifier(i, &self.saisie_de_note) {
+            Ok(()) => {
+                self.saisie_de_note = self.notes.liste()[i].texte.clone();
+                self.notes_a_ecrire = true;
+                self.message = format!("note : « {} »", self.saisie_de_note);
+            }
+            Err(e) => {
+                self.saisie_de_note = ancien;
+                self.message = format!("note : {e}");
+            }
+        }
+    }
+
+    /// Retire la note `i` — le menu de son étiquette, ou la fiche.
+    pub fn retirer_note(&mut self, i: usize) {
+        let Some(n) = self.notes.retirer(i) else {
+            return;
+        };
+        self.notes_a_ecrire = true;
+        self.note_choisie = match self.note_choisie {
+            Some(j) if j == i => None,
+            Some(j) if j > i => Some(j - 1),
+            autre => autre,
+        };
+        self.message = format!("note retirée : « {} »", n.texte);
+    }
+
+    /// **Glisse l'étiquette de la note `i`** : `decalage` est l'écart, en
+    /// points d'écran, entre sa pointe et là où la souris l'amène — borné.
+    pub fn glisser_note(&mut self, i: usize, decalage: [f32; 2]) {
+        if self
+            .notes
+            .deplacer(i, crate::notes::borner_decalage(decalage))
+        {
+            self.notes_a_ecrire = true;
+        }
+    }
+
+    /// **Les notes du monde qu'on vient d'ouvrir**, relues de leur fichier.
+    /// Un fichier illisible a été mis de côté, un fichier inaccessible est
+    /// laissé tel quel — et on le DIT, à la suite de ce que l'ouverture
+    /// vient de dire.
+    pub fn reprendre_notes(&mut self, lu: crate::notes::Lecture) {
+        use crate::fichier_de_monde::Lecture;
+        let note = match lu {
+            Lecture::Lues(n) => {
+                self.notes = n;
+                None
+            }
+            Lecture::Absent => {
+                self.notes = crate::notes::Notes::default();
+                None
+            }
+            Lecture::Illisible(de_cote) => Some(format!(
+                "les notes de ce monde ne se relisent pas : mises de côté dans {}",
+                de_cote.display()
+            )),
+            Lecture::Inaccessible(err) => Some(format!(
+                "les notes de ce monde ne s'ouvrent pas ({err}) : le fichier reste tel \
+                 quel, et rien ne s'écrira par-dessus"
+            )),
+        };
+        if let Some(note) = note {
+            self.notes = crate::notes::Notes::default();
+            self.message = if self.message.is_empty() {
+                note
+            } else {
+                format!("{} · {note}", self.message)
+            };
+        }
+        self.note_choisie = None;
+        self.saisie_de_note.clear();
+        self.notes_a_ecrire = false;
+    }
+
+    /// **Les notes à écrire, si elles ont changé** depuis la dernière fois —
+    /// la coque l'appelle à chaque image, et n'écrit que si `Some`.
+    pub fn notes_a_garder(&mut self) -> Option<String> {
+        std::mem::take(&mut self.notes_a_ecrire).then(|| crate::notes::encoder(&self.notes))
     }
 
     // ── la symétrie ─────────────────────────────────────────────────────────

@@ -278,11 +278,16 @@ impl Monde {
     /// **La couture vers le monde, pour viser.** Un prédicat, comme le
     /// mailleur en prend un : la coque demande « cette case arrête-t-elle le
     /// rayon ? » et ne sait rien d'autre.
+    ///
+    /// **Une mémoire d'UNE section**, comme [`Monde::plein`] : la visée lance
+    /// un rayon par image, mais le relevé des notes en lance un par note
+    /// visible, et chaque rayon traverse des dizaines de cases dans la même
+    /// section. Mesuré (`examples/notes.rs`), deux cents notes à la portée
+    /// entière : la table de hachage consultée à chaque case coûtait le
+    /// gros de l'image.
     pub fn solide(&self) -> impl Fn([i32; 3]) -> bool + '_ {
-        move |c| {
-            let id = self.grille.bloc(c[0], c[1], c[2]);
-            !tf_mesh::forme::Formes::est_air(&*self.table, id)
-        }
+        let lire = self.lecteur();
+        move |c| !tf_mesh::forme::Formes::est_air(&*self.table, lire(c))
     }
 
     /// **L'emprise de ce qui peut être plein** : la boîte des sections dont la
@@ -327,14 +332,9 @@ impl Monde {
         type Memo<'a> = Option<(tf_mesh::chantier::Adresse, Option<&'a tf_anvil::Section>)>;
         let memo: std::cell::Cell<Memo<'_>> = std::cell::Cell::new(None);
         move |c| {
-            if !(-2048..2048).contains(&c[1]) {
+            let Some(a) = tf_mesh::chantier::adresse_de(c[0], c[1], c[2]) else {
                 return tf_mesh::chantier::ABSENT;
-            }
-            let a = (
-                c[0].div_euclid(16),
-                c[2].div_euclid(16),
-                c[1].div_euclid(16) as i8,
-            );
+            };
             let section = match memo.get() {
                 Some((m, s)) if m == a => s,
                 _ => {
@@ -419,16 +419,11 @@ impl Monde {
         type Memo<'a> = Option<(tf_mesh::chantier::Adresse, Option<&'a tf_anvil::Section>)>;
         let memo: std::cell::Cell<Memo<'_>> = std::cell::Cell::new(None);
         move |c| {
-            // Une section se range sur un `i8` : au-delà, rien n'existe — et
-            // la conversion s'enroulerait sur une autre hauteur.
-            if !(-2048..2048).contains(&c[1]) {
+            // Au-delà de ce qu'une adresse désigne, rien n'existe
+            // (`adresse_de`).
+            let Some(a) = tf_mesh::chantier::adresse_de(c[0], c[1], c[2]) else {
                 return false;
-            }
-            let a = (
-                c[0].div_euclid(16),
-                c[2].div_euclid(16),
-                c[1].div_euclid(16) as i8,
-            );
+            };
             let section = match memo.get() {
                 Some((m, s)) if m == a => s,
                 _ => {

@@ -27,6 +27,21 @@ use crate::voisinage::{Voisinage, COTE};
 /// Où vit une section : coordonnées de chunk MONDE, et hauteur de section.
 pub type Adresse = (i32, i32, i8);
 
+/// **L'adresse de la section qui porte la case `(x, y, z)`**, ou `None` hors
+/// de ce qu'une adresse sait désigner.
+///
+/// Une hauteur de section se range sur un `i8`, donc de −2 048 à 2 047 en
+/// blocs. Au-delà, la conversion s'ENROULE : y = 4 100 tombait dans la
+/// section de y = 4, et un mur se relisait 4 096 blocs plus haut — à la
+/// visée comme à la pipette. La seule écriture de la règle : la grille, le
+/// lecteur de la scène et le prédicat du lasso la lisent.
+#[inline]
+pub fn adresse_de(x: i32, y: i32, z: i32) -> Option<Adresse> {
+    (-2048..2048)
+        .contains(&y)
+        .then(|| (x.div_euclid(16), z.div_euclid(16), y.div_euclid(16) as i8))
+}
+
 /// **Ce que vaut une case que la grille ne porte pas** : une section absente,
 /// un chunk non chargé, un indice de palette corrompu.
 ///
@@ -194,7 +209,9 @@ impl Grille {
     /// erreurs on prend celle qui se voit.
     #[inline]
     pub fn bloc(&self, x: i32, y: i32, z: i32) -> StateId {
-        let a = (x.div_euclid(16), z.div_euclid(16), y.div_euclid(16) as i8);
+        let Some(a) = adresse_de(x, y, z) else {
+            return ABSENT;
+        };
         match self.sections.get(&a) {
             Some(s) => s
                 .get(

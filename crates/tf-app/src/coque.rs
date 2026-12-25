@@ -111,6 +111,7 @@ pub fn lancer(
         fatale: None,
         dialogue: None,
         vues: None,
+        notes: None,
     };
     if let Err(e) = boucle.run_app(&mut app) {
         return Err(format!("boucle interrompue : {e}"));
@@ -196,6 +197,9 @@ struct Coque {
     /// `None` pour la fixture, qui n'a pas de save — ses vues vivent le temps
     /// de la fenêtre.
     vues: Option<std::path::PathBuf>,
+    /// Le fichier des notes du monde ouvert (`notes::fichier_de`), sous les
+    /// mêmes règles : `None` pour la fixture, ou s'il n'a pas pu se lire.
+    notes: Option<std::path::PathBuf>,
 }
 
 impl ApplicationHandler for Coque {
@@ -255,6 +259,12 @@ impl ApplicationHandler for Coque {
                         .as_deref()
                         .and_then(|s| tf_app::vues::fichier_de(s, &chemin));
                     self.vues = reprendre_vues(&mut g.etat, fichier);
+                    let fichier = self
+                        .depart
+                        .seances
+                        .as_deref()
+                        .and_then(|s| tf_app::notes::fichier_de(s, &chemin));
+                    self.notes = reprendre_notes(&mut g.etat, fichier);
                     g.etat.situer_echanges(
                         tf_app::accueil::installation_de(&chemin),
                         Some(chemin),
@@ -289,6 +299,7 @@ impl ApplicationHandler for Coque {
         match ev {
             WindowEvent::CloseRequested => {
                 garder_vues(&mut g.etat, self.vues.as_deref(), true);
+                garder_notes(&mut g.etat, self.notes.as_deref());
                 evb.exit()
             }
             // **Glisser le dossier d'une save sur la fenêtre l'ouvre** ; un
@@ -521,6 +532,14 @@ impl ApplicationHandler for Coque {
                                 (Outil::Metre, MouseButton::Right) => {
                                     g.etat.effacer_metre();
                                 }
+                                // Une note non plus : elle vit hors de la
+                                // save, dans le fichier des notes du monde.
+                                (Outil::Note, MouseButton::Left) => {
+                                    g.etat.poser_note();
+                                }
+                                (Outil::Note, MouseButton::Right) => {
+                                    g.etat.retirer_notes_visees();
+                                }
                                 // La symétrie non plus : elle RÈGLE ce que
                                 // les gestes suivants feront.
                                 (Outil::Symetrie, MouseButton::Left) => {
@@ -666,10 +685,12 @@ impl ApplicationHandler for Coque {
                 // suivant, comme après la croix de la fenêtre.
                 if g.etat.quitter {
                     garder_vues(&mut g.etat, self.vues.as_deref(), true);
+                    garder_notes(&mut g.etat, self.notes.as_deref());
                     evb.exit();
                     return;
                 }
                 garder_vues(&mut g.etat, self.vues.as_deref(), false);
+                garder_notes(&mut g.etat, self.notes.as_deref());
                 // « Parcourir… » : la boîte s'ouvre dans SON fil — la fenêtre
                 // continue de se dessiner derrière —, et le chemin rendu
                 // passe par l'état, comme un chemin tapé.
@@ -845,10 +866,13 @@ impl Coque {
             f.set_title(&titre(&self.ouvert));
         }
         let mut vues = tf_app::vues::fichier_de(&racine, &chemin);
+        let mut notes = tf_app::notes::fichier_de(&racine, &chemin);
         if let Some(g) = self.gpu.as_mut() {
             // Les vues de l'ANCIEN monde d'abord : la caméra est encore la
-            // sienne, et la vue active doit retenir où l'on était.
+            // sienne, et la vue active doit retenir où l'on était. Ses notes
+            // aussi : `recadrer` les oublie.
             garder_vues(&mut g.etat, self.vues.as_deref(), true);
+            garder_notes(&mut g.etat, self.notes.as_deref());
             let aspect = g.config.width as f32 / g.config.height.max(1) as f32;
             let m = &self.ouvert.monde;
             g.etat.recadrer(m.min, m.max, aspect);
@@ -866,6 +890,7 @@ impl Coque {
             });
             // APRÈS le message : un fichier de vues illisible doit se lire.
             vues = reprendre_vues(&mut g.etat, vues);
+            notes = reprendre_notes(&mut g.etat, notes);
             g.etat.accueil.ouvert = false;
             g.etat.accueil.erreur = None;
             g.etat.situer_echanges(
@@ -877,6 +902,7 @@ impl Coque {
             regarnir(g, &mut self.ouvert);
         }
         self.vues = vues;
+        self.notes = notes;
     }
 
     /// Dit quelque chose — dans l'accueil aussi quand c'est lui qui a demandé,
@@ -918,6 +944,31 @@ fn garder_vues(e: &mut Etat, fichier: Option<&std::path::Path>, en_partant: bool
     if let (Some(f), Some(t)) = (fichier, texte) {
         if let Err(err) = tf_app::vues::ecrire(f, &t) {
             e.message = format!("vues : {} — {err}", f.display());
+        }
+    }
+}
+
+/// **Les notes du monde qu'on ouvre**, relues de leur fichier, et le
+/// fichier où les garder — `None` s'il n'a pas pu se lire, comme les vues.
+fn reprendre_notes(
+    e: &mut Etat,
+    fichier: Option<std::path::PathBuf>,
+) -> Option<std::path::PathBuf> {
+    let lu = fichier.as_deref().map_or(
+        tf_app::fichier_de_monde::Lecture::Absent,
+        tf_app::notes::lire,
+    );
+    let garder = lu.laisse_ecrire();
+    e.reprendre_notes(lu);
+    fichier.filter(|_| garder)
+}
+
+/// **Écrit les notes si elles ont changé.** Un échec se DIT, comme pour les
+/// vues.
+fn garder_notes(e: &mut Etat, fichier: Option<&std::path::Path>) {
+    if let (Some(f), Some(t)) = (fichier, e.notes_a_garder()) {
+        if let Err(err) = tf_app::notes::ecrire(f, &t) {
+            e.message = format!("notes : {} — {err}", f.display());
         }
     }
 }

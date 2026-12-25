@@ -1879,3 +1879,371 @@ fn l_assistant_de_degrade_se_dessine_et_repond() {
         Some(&Valeur::Melange(bandes(&e.gamme_resolue())))
     );
 }
+
+/// Un mur plein en x = 20, et deux notes sur sa face ouest, l'œil à vingt
+/// blocs vers l'est — relevées pour une image de `larg × haut`.
+fn deux_notes(larg: f32, haut: f32) -> Etat {
+    use tf_world::selection::Direction;
+    let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
+    e.vue = tf_render::controles::Vue::nouvelle([0.5, 70.5, 0.5], 0.0, 0.0);
+    e.notes
+        .ajouter(
+            BlockPos::new(20, 70, 0),
+            Direction::MoinsX,
+            [60, -40],
+            "Porte du donjon",
+        )
+        .unwrap();
+    e.notes
+        .ajouter(
+            BlockPos::new(20, 74, -5),
+            Direction::MoinsX,
+            [-80, 30],
+            "Tour",
+        )
+        .unwrap();
+    relever_les_notes(&mut e, larg, haut);
+    e
+}
+
+fn relever_les_notes(e: &mut Etat, larg: f32, haut: f32) {
+    relever_les_notes_dans(e, larg, haut, &|_| false);
+}
+
+fn relever_les_notes_dans(e: &mut Etat, larg: f32, haut: f32, solide: &dyn Fn([i32; 3]) -> bool) {
+    let c = e.camera(&tf_render::Camera {
+        fov: 50f32.to_radians(),
+        proche: 0.1,
+        loin: 4096.0,
+        ..Default::default()
+    });
+    e.relever_vise(&c, larg / haut, None, 256.0, solide);
+}
+
+/// **Les étiquettes des notes se posent à leur décalage, et répondent à la
+/// main** — le CENTRE de l'étiquette est la pointe plus le décalage, la
+/// pointe là où la caméra la met ; glisser déplace l'étiquette de ce que la
+/// souris a parcouru, pas jusqu'à la souris ; un clic la choisit, le clic
+/// droit propose de la retirer — et la retire.
+#[test]
+fn les_etiquettes_des_notes_se_posent_et_repondent() {
+    use tf_app::etat::Outil;
+    let ctx = egui::Context::default();
+    ctx.style_mut(|s| s.animation_time = 0.0);
+    let (larg, haut) = (1400.0_f32, 900.0_f32);
+    let ecran = || egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(larg, haut),
+        )),
+        ..Default::default()
+    };
+    let mut e = deux_notes(larg, haut);
+    assert_eq!(e.reperes_de_notes.len(), 2, "témoin : les deux à l'écran");
+    let mut v = Vec::new();
+    for _ in 0..2 {
+        v = textes_places(&ctx, &mut e, ecran());
+    }
+    let boite = |i: usize| {
+        egui::AreaState::load(&ctx, egui::Id::new(("note", i)))
+            .expect("une étiquette est une zone d'egui")
+            .rect()
+    };
+    for r in &e.reperes_de_notes {
+        let pointe = egui::pos2((r.ndc[0] + 1.0) * 0.5 * larg, (1.0 - r.ndc[1]) * 0.5 * haut);
+        let attendu = pointe + egui::vec2(r.decalage[0] as f32, r.decalage[1] as f32);
+        let b = boite(r.note);
+        assert!(
+            (b.center() - attendu).length() <= 1.0,
+            "{} : centrée en {:?}, attendue en {attendu:?}",
+            r.texte,
+            b.center()
+        );
+        let texte = place(&v, &r.texte).expect("le texte s'affiche");
+        assert!(
+            b.contains(texte.center()),
+            "{} : le texte dans sa boîte",
+            r.texte
+        );
+    }
+
+    // Glisser « Porte du donjon », attrapée à droite de son centre, de
+    // (50, 30) : son décalage passe de (60, −40) à (110, −10).
+    let prise = boite(0).center() + egui::vec2(12.0, 2.0);
+    let etapes = [
+        (prise, Some(true)),
+        (prise + egui::vec2(20.0, 10.0), None),
+        (prise + egui::vec2(50.0, 30.0), None),
+        (prise + egui::vec2(50.0, 30.0), Some(false)),
+    ];
+    for (ou, bouton) in etapes {
+        let mut entree = ecran();
+        entree.events = vec![egui::Event::PointerMoved(ou)];
+        if let Some(presse) = bouton {
+            entree.events.push(egui::Event::PointerButton {
+                pos: ou,
+                button: egui::PointerButton::Primary,
+                pressed: presse,
+                modifiers: egui::Modifiers::NONE,
+            });
+        }
+        textes_places(&ctx, &mut e, entree);
+        relever_les_notes(&mut e, larg, haut);
+    }
+    assert_eq!(
+        e.notes.liste()[0].decalage,
+        [110, -10],
+        "de ce que la souris a parcouru"
+    );
+    assert_eq!(e.note_choisie, None, "glisser ne choisit pas");
+    assert!(e.notes_a_garder().is_some());
+
+    // Un clic sur « Tour » la choisit : l'outil Note en main.
+    textes_places(&ctx, &mut e, ecran());
+    let tour = boite(1).center();
+    for presse in [true, false] {
+        let mut entree = ecran();
+        entree.events = vec![
+            egui::Event::PointerMoved(tour),
+            egui::Event::PointerButton {
+                pos: tour,
+                button: egui::PointerButton::Primary,
+                pressed: presse,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ];
+        textes_places(&ctx, &mut e, entree);
+    }
+    assert_eq!(e.note_choisie, Some(1));
+    assert_eq!(
+        (e.mode, e.outil),
+        (tf_render::controles::Mode::Conception, Outil::Note)
+    );
+
+    // Le clic droit sur « Porte du donjon » : son menu, puis « Retirer ».
+    relever_les_notes(&mut e, larg, haut);
+    textes_places(&ctx, &mut e, ecran());
+    let porte = boite(0).center();
+    let menu = cliquer_en(&ctx, &mut e, porte, egui::PointerButton::Secondary);
+    assert!(
+        place(&menu, "Modifier le texte").is_some(),
+        "le menu propose de changer le texte"
+    );
+    let retirer = menu
+        .iter()
+        .filter(|(t, r)| t.ends_with("Retirer") && r.center().x < 1000.0)
+        .map(|(_, r)| *r)
+        .next()
+        .expect("« Retirer » dans le menu de l'étiquette");
+    cliquer_en(&ctx, &mut e, retirer.center(), egui::PointerButton::Primary);
+    assert_eq!(e.notes.len(), 1);
+    assert_eq!(e.notes.liste()[0].texte, "Tour");
+    assert_eq!(
+        e.note_choisie,
+        Some(0),
+        "toujours « Tour », un rang plus bas"
+    );
+}
+
+/// **La fiche de la Note dit ce qu'un clic posera** — le texte de la
+/// prochaine note, ce qui ne va pas avec lui, la note choisie et son lieu,
+/// la liste des notes du monde ; sans rien poser d'elle-même.
+#[test]
+fn la_fiche_de_la_note_dit_ce_qu_un_clic_posera() {
+    use tf_app::etat::Outil;
+    let mut e = deux_notes(1400.0, 900.0);
+    e.agir(tf_app::gestes::Action::Outil(Outil::Note));
+    let t = texte_affiche(&mut e);
+    for a in [
+        "Texte de la prochaine note",
+        "Tapez le texte",
+        "2 notes dans ce monde",
+        "Porte du donjon",
+        "Tour",
+        "Montrer les notes dans la vue",
+    ] {
+        assert!(t.contains(a), "« {a} » absent :\n{t}");
+    }
+    assert!(!t.contains("Note choisie"), "rien de choisi :\n{t}");
+
+    e.texte_de_note = "à\tfinir".into();
+    let t = texte_affiche(&mut e);
+    assert!(
+        t.contains("sans tabulation"),
+        "le refus se lit avant le clic :\n{t}"
+    );
+    e.texte_de_note = "À finir".into();
+    let t = texte_affiche(&mut e);
+    assert!(t.contains("Clic gauche sur une face"), "{t}");
+
+    e.choisir_note(0);
+    let t = texte_affiche(&mut e);
+    assert!(t.contains("Note choisie · 20, 70, 0 · face ouest"), "{t}");
+    assert_eq!(e.notes.len(), 2, "dessiner ne pose rien");
+    assert!(e.notes_a_garder().is_none(), "ni n'écrit");
+}
+
+/// **Une note dont la pointe tombe sous un panneau n'a pas d'étiquette** :
+/// elle désignerait ce qu'on ne voit pas. La pointe est DANS l'image — c'est
+/// l'inspecteur qui la couvre, pas le bord de la vue —, donc le relevé la
+/// garde et c'est le dessin qui doit la taire.
+#[test]
+fn une_note_sous_l_inspecteur_n_a_pas_d_etiquette() {
+    use tf_world::selection::Direction;
+    let (larg, haut) = (1400.0_f32, 900.0_f32);
+    let mut e = deux_notes(larg, haut);
+    // Vers le sud, donc à droite de l'image quand on regarde l'est : à 13
+    // blocs de l'axe pour 19,5 de profondeur, ndc x ≈ 0,92.
+    e.notes
+        .ajouter(
+            BlockPos::new(20, 70, 13),
+            Direction::MoinsX,
+            [0, -30],
+            "Sous l'inspecteur",
+        )
+        .unwrap();
+    relever_les_notes(&mut e, larg, haut);
+    let r = e
+        .reperes_de_notes
+        .iter()
+        .find(|r| r.texte == "Sous l'inspecteur")
+        .expect("dans l'image, le relevé la garde")
+        .clone();
+    let ctx = egui::Context::default();
+    let entree = || egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(larg, haut),
+        )),
+        ..Default::default()
+    };
+    let _ = ctx.run(entree(), |ctx| tf_app::interface::dessiner(ctx, &mut e));
+    let mut zone = egui::Rect::NOTHING;
+    let sortie = ctx.run(entree(), |ctx| {
+        tf_app::interface::dessiner(ctx, &mut e);
+        zone = ctx.available_rect();
+    });
+    let pointe = egui::pos2((r.ndc[0] + 1.0) * 0.5 * larg, (1.0 - r.ndc[1]) * 0.5 * haut);
+    assert!(
+        pointe.x < larg && !zone.contains(pointe),
+        "témoin : la pointe {pointe:?} est dans l'image et hors de la vue libre {zone:?}"
+    );
+    fn textes(s: &egui::Shape, v: &mut Vec<String>) {
+        match s {
+            egui::Shape::Text(t) => v.push(t.galley.text().to_string()),
+            egui::Shape::Vec(l) => l.iter().for_each(|s| textes(s, v)),
+            _ => {}
+        }
+    }
+    let mut v = Vec::new();
+    for s in &sortie.shapes {
+        textes(&s.shape, &mut v);
+    }
+    assert!(v.iter().any(|t| t == "Porte du donjon"), "témoin : {v:?}");
+    assert!(v.iter().any(|t| t == "Tour"), "témoin : {v:?}");
+    assert!(
+        !v.iter().any(|t| t == "Sous l'inspecteur"),
+        "une étiquette pour une pointe qu'on ne voit pas : {v:?}"
+    );
+    assert!(
+        egui::AreaState::load(&ctx, egui::Id::new(("note", r.note))).is_none(),
+        "ni de zone qui répondrait à la main"
+    );
+}
+
+/// **Une note CACHÉE pâlit, et sa flèche passe en tirets** — l'étiquette
+/// reste, elle dit où est la note ; mais un trait plein désignerait une face
+/// qu'on ne voit pas d'ici. Mesuré contre un TÉMOIN : la même image, rien
+/// devant.
+#[test]
+fn une_note_cachee_palit_et_sa_fleche_passe_en_tirets() {
+    use egui::Color32;
+    type Traits = Vec<(f32, Color32)>;
+    type Textes = Vec<(String, Color32)>;
+    /// Ce qu'une image dessine : chaque trait (épaisseur, couleur), et la
+    /// couleur de chaque texte.
+    fn image(e: &mut Etat, larg: f32, haut: f32) -> (Traits, Textes) {
+        fn recueillir(s: &egui::Shape, traits: &mut Traits, textes: &mut Textes) {
+            match s {
+                egui::Shape::LineSegment { stroke, .. } => {
+                    if let egui::epaint::ColorMode::Solid(c) = stroke.color {
+                        traits.push((stroke.width, c));
+                    }
+                }
+                egui::Shape::Text(t) => {
+                    let c = t
+                        .galley
+                        .job
+                        .sections
+                        .first()
+                        .map_or(t.fallback_color, |s| s.format.color);
+                    textes.push((t.galley.text().to_string(), c));
+                }
+                egui::Shape::Vec(v) => v.iter().for_each(|s| recueillir(s, traits, textes)),
+                _ => {}
+            }
+        }
+        let ctx = egui::Context::default();
+        let entree = || egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(larg, haut),
+            )),
+            ..Default::default()
+        };
+        // La première image mesure les zones sans les montrer.
+        let _ = ctx.run(entree(), |ctx| tf_app::interface::dessiner(ctx, e));
+        let sortie = ctx.run(entree(), |ctx| tf_app::interface::dessiner(ctx, e));
+        let (mut traits, mut textes) = (Vec::new(), Vec::new());
+        for s in &sortie.shapes {
+            recueillir(&s.shape, &mut traits, &mut textes);
+        }
+        (traits, textes)
+    }
+    let (larg, haut) = (1400.0_f32, 900.0_f32);
+    let mut e = deux_notes(larg, haut);
+    let (traits0, textes0) = image(&mut e, larg, haut);
+    // Un bloc sur la ligne de l'œil à la pointe de « Tour », (20 ; 74,5 ;
+    // −4,5) : à 45 % du chemin, le rayon passe en (9,3 ; 72,3 ; −1,75).
+    relever_les_notes_dans(&mut e, larg, haut, &|q| q == [9, 72, -2]);
+    assert_eq!(
+        e.reperes_de_notes
+            .iter()
+            .map(|r| r.cachee)
+            .collect::<Vec<_>>(),
+        [false, true],
+        "témoin : « Tour » seule est cachée"
+    );
+    let (traits, textes) = image(&mut e, larg, haut);
+    let p = e.habit.palette();
+    let pale = |c: Color32| c.gamma_multiply(0.55);
+    let compte =
+        |t: &Traits, l: f32, c: Color32| t.iter().filter(|(w, k)| *w == l && *k == c).count();
+    assert_eq!(
+        compte(&traits0, 1.5, pale(p.texte)),
+        0,
+        "témoin : rien de pâle sans rien devant"
+    );
+    assert_eq!(
+        compte(&traits, 1.5, p.texte) + 1,
+        compte(&traits0, 1.5, p.texte),
+        "un trait plein de moins"
+    );
+    assert_eq!(
+        compte(&traits, 3.5, p.fenetre) + 1,
+        compte(&traits0, 3.5, p.fenetre),
+        "et son liseré"
+    );
+    assert!(
+        compte(&traits, 1.5, pale(p.texte)) >= 3,
+        "des tirets : {traits:?}"
+    );
+    let couleur = |t: &Textes, x: &str| t.iter().find(|(s, _)| s == x).map(|(_, c)| *c);
+    assert_eq!(couleur(&textes0, "Tour"), Some(p.texte), "témoin");
+    assert_eq!(couleur(&textes, "Tour"), Some(pale(p.texte)), "pâlie");
+    assert_eq!(
+        couleur(&textes, "Porte du donjon"),
+        Some(p.texte),
+        "l'autre, non"
+    );
+}

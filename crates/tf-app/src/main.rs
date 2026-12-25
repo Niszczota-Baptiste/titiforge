@@ -105,6 +105,10 @@ fn lancer() {
     // épinglée. Elles naissent là où la capture regarde ; la dernière est
     // l'active.
     let mut vues: Vec<(String, bool)> = Vec::new();
+    // Des NOTES posées, pour voir leurs étiquettes : `--notes "0,-10,0 haut
+    // Porte du donjon;8,-10,3 nord À finir"` — la case, la face, le texte.
+    // L'outil Note est pris avec, sauf si un autre est demandé.
+    let mut notes: Option<tf_app::notes::Notes> = None;
     // Des NIVEAUX nommés, pour voir leurs lignes dans l'élévation :
     // `--niveaux "Sol:-10;Étage 1:-5*"` — un nom et sa hauteur par niveau,
     // `*` au bout de celui où l'on bâtit (il allume le plan).
@@ -356,6 +360,10 @@ fn lancer() {
                     })
                     .collect();
             }
+            "--notes" => match tf_app::notes::depuis_texte(&args.next().unwrap_or_default()) {
+                Ok(n) => notes = Some(n),
+                Err(m) => eprintln!("--notes : {m}"),
+            },
             "--niveaux" => {
                 match tf_app::gestes::Niveaux::depuis_texte(&args.next().unwrap_or_default()) {
                     Ok(n) => niveaux = Some(n),
@@ -577,6 +585,7 @@ fn lancer() {
                     mesure,
                     symetrie,
                     vues,
+                    notes,
                     niveaux,
                     forme,
                     plans,
@@ -660,6 +669,8 @@ struct AMontrer {
     symetrie: Option<tf_app::gestes::ReglageSymetrie>,
     /// Des vues enregistrées en plus de la principale : nom, épinglée.
     vues: Vec<(String, bool)>,
+    /// Des notes posées dans le monde.
+    notes: Option<tf_app::notes::Notes>,
     /// Des niveaux nommés, et celui où l'on bâtit s'il est désigné.
     niveaux: Option<(tf_app::gestes::Niveaux, Option<usize>)>,
     /// La forme de l'outil Forme, et sa taille liée.
@@ -778,6 +789,7 @@ fn capturer(
         mesure,
         symetrie,
         vues,
+        notes,
         niveaux,
         forme,
         plans,
@@ -894,6 +906,13 @@ fn capturer(
         }
         if epinglee {
             etat.epingler_vue(i);
+        }
+    }
+    if let Some(n) = notes {
+        etat.mode = tf_render::controles::Mode::Conception;
+        etat.notes = n;
+        if !outil_demande {
+            etat.outil = tf_app::etat::Outil::Note;
         }
     }
     if let Some(r) = symetrie {

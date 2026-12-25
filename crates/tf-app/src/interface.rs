@@ -20,6 +20,7 @@ use tf_world::selection::DIRECTIONS;
 use crate::etat::{Etat, EtatDuType, GroupeOutils, Note, Outil, TypeEnMain, PLAN_Y};
 use crate::gestes::{self, Action, OutilSelection};
 use crate::habit::{self, Allure, Palette, Sections, Theme, Titres};
+use crate::notes;
 use crate::nuancier::Nuancier;
 use crate::vues;
 use tf_ops::elements::{self, Categorie, Gabarit};
@@ -98,6 +99,7 @@ pub fn dessiner(ctx: &egui::Context, e: &mut Etat) {
     barre_de_blocs(ctx, e);
     onglets_de_vues(ctx, e);
     lignes_de_niveau(ctx, e);
+    etiquettes_de_notes(ctx, e);
     trace_du_lasso(ctx, e);
     etiquette_du_metre(ctx, e);
     if e.accueil.ouvert && accueil(ctx, &mut e.accueil, e.dialogues_natifs) {
@@ -198,6 +200,163 @@ fn lignes_de_niveau(ctx: &egui::Context, e: &mut Etat) {
     match geste {
         Some(GesteDeNiveau::Activer(i)) => e.activer_niveau(i),
         Some(GesteDeNiveau::Glisser(i, ndc_y)) => e.glisser_niveau(i, ndc_y, aspect),
+        None => {}
+    }
+}
+
+/// Ce qu'une étiquette de note demande — appliqué APRÈS la boucle : on ne
+/// retire pas une note de la liste qu'on est en train de dessiner.
+enum GesteDeNote {
+    Choisir(usize),
+    Glisser(usize, [f32; 2]),
+    Retirer(usize),
+}
+
+/// La largeur où le texte d'une étiquette passe à la ligne, en points : une
+/// note de quatre-vingts caractères tient en trois lignes, sans couvrir la
+/// moitié de la vue.
+const LARGEUR_D_ETIQUETTE: f32 = 200.0;
+
+/// **Les notes dans la vue** — les étiquettes de Revit, le texte à repère de
+/// SketchUp : une flèche dont la pointe est sur la face annotée, et le texte
+/// à son décalage d'écran. Les repères viennent de l'état, relevés avec la
+/// caméra (`Etat::reperes_de_notes`) : l'interface ne fabrique pas de
+/// caméra.
+///
+/// La flèche se peint sous les panneaux, rognée à la vue, avec un liseré qui
+/// la détache de n'importe quel bloc ; l'étiquette est une zone d'egui, donc
+/// un clic sur elle ne part pas aux outils. Glisser la place, un clic la
+/// choisit (la fiche montre son texte), le clic droit propose de la retirer.
+fn etiquettes_de_notes(ctx: &egui::Context, e: &mut Etat) {
+    if e.reperes_de_notes.is_empty() {
+        return;
+    }
+    let p = e.habit.palette();
+    let a = e.habit.allure();
+    let ecran = ctx.screen_rect();
+    let zone = ctx.available_rect();
+    let peintre = ctx
+        .layer_painter(egui::LayerId::new(
+            egui::Order::Background,
+            egui::Id::new("flèches des notes"),
+        ))
+        .with_clip_rect(zone);
+    let liseré = egui::Stroke::new(3.5_f32, p.fenetre);
+    let mut geste = None;
+    for r in &e.reperes_de_notes {
+        let pointe = egui::pos2(
+            ecran.left() + (r.ndc[0] + 1.0) * 0.5 * ecran.width(),
+            ecran.top() + (1.0 - r.ndc[1]) * 0.5 * ecran.height(),
+        );
+        // Une pointe sous un panneau désignerait ce qu'on ne voit pas.
+        if !zone.contains(pointe) {
+            continue;
+        }
+        // Cachée, elle pâlit : elle dit où est la note sans prétendre qu'on
+        // en voit la face.
+        let pale = |c: Color32| if r.cachee { c.gamma_multiply(0.55) } else { c };
+        let couleur = pale(if r.choisie { p.accent } else { p.texte });
+        // Le décalage désigne le CENTRE de l'étiquette : elle se place d'un
+        // côté ou de l'autre de sa pointe sans qu'aucun bord ne la désigne.
+        let centre = pointe + egui::vec2(r.decalage[0] as f32, r.decalage[1] as f32);
+        let id = egui::Id::new(("note", r.note));
+        let etiquette = egui::Area::new(id)
+            .pivot(egui::Align2::CENTER_CENTER)
+            .fixed_pos(centre)
+            .constrain_to(zone)
+            .show(ctx, |ui| {
+                egui::Frame::none()
+                    .fill(pale(p.fenetre))
+                    .stroke(egui::Stroke::new(
+                        habit::TRAIT,
+                        pale(if r.choisie { p.accent } else { p.ligne_forte }),
+                    ))
+                    .rounding(a.rayon)
+                    .inner_margin(egui::Margin::symmetric(7.0, 3.0))
+                    .show(ui, |ui| {
+                        ui.set_max_width(LARGEUR_D_ETIQUETTE);
+                        ui.add(
+                            egui::Label::new(RichText::new(&r.texte).small().color(pale(p.texte)))
+                                .wrap()
+                                .selectable(false),
+                        )
+                    })
+                    .response
+            })
+            .inner
+            .interact(egui::Sense::click_and_drag())
+            .on_hover_text(if r.cachee {
+                "derrière quelque chose : sa face ne se voit pas d'ici\nglisser : placer \
+                 l'étiquette · clic : choisir · clic droit : retirer"
+            } else {
+                "glisser : placer l'étiquette · clic : choisir · clic droit : retirer"
+            });
+        // L'écart entre la souris et le centre, pris là où le bouton s'est
+        // ENFONCÉ — comme la tête d'un niveau : sans lui, l'étiquette
+        // sauterait sous la souris au premier mouvement.
+        if etiquette.drag_started() {
+            if let Some(o) = ctx.input(|i| i.pointer.press_origin()) {
+                ctx.data_mut(|d| d.insert_temp(id, o - centre));
+            }
+        }
+        if etiquette.dragged() {
+            if let Some(m) = etiquette.interact_pointer_pos() {
+                let ecart = ctx
+                    .data(|d| d.get_temp::<egui::Vec2>(id))
+                    .unwrap_or_default();
+                let d = m - ecart - pointe;
+                geste = Some(GesteDeNote::Glisser(r.note, [d.x, d.y]));
+            }
+        } else if etiquette.clicked() {
+            geste = Some(GesteDeNote::Choisir(r.note));
+        }
+        etiquette.context_menu(|ui| {
+            if ui
+                .button(format!("{}  Modifier le texte", icone::PENCIL_SIMPLE))
+                .clicked()
+            {
+                geste = Some(GesteDeNote::Choisir(r.note));
+                ui.close_menu();
+            }
+            if ui.button(format!("{}  Retirer", icone::TRASH)).clicked() {
+                geste = Some(GesteDeNote::Retirer(r.note));
+                ui.close_menu();
+            }
+        });
+        // La flèche, de l'étiquette à la pointe : son trait part du point du
+        // cadre le plus proche, et s'arrête au talon de la tête, pour que la
+        // pointe reste nette. Une étiquette posée SUR sa pointe n'en a pas.
+        let bord = etiquette.rect.clamp(pointe);
+        let longueur = (pointe - bord).length();
+        if longueur > 1.0 {
+            let sens = (pointe - bord) / longueur;
+            let tete = longueur.min(9.0);
+            let talon = pointe - sens * tete;
+            let travers = egui::vec2(-sens.y, sens.x) * (tete * 0.45);
+            if r.cachee {
+                peintre.extend(egui::Shape::dashed_line(
+                    &[bord, talon],
+                    egui::Stroke::new(1.5_f32, couleur),
+                    5.0,
+                    4.0,
+                ));
+            } else {
+                peintre.line_segment([bord, talon], liseré);
+                peintre.line_segment([bord, talon], egui::Stroke::new(1.5_f32, couleur));
+            }
+            peintre.add(egui::Shape::convex_polygon(
+                vec![pointe, talon + travers, talon - travers],
+                couleur,
+                egui::Stroke::new(1.0_f32, p.fenetre),
+            ));
+        } else {
+            peintre.circle(pointe, 3.5, couleur, egui::Stroke::new(1.5_f32, p.fenetre));
+        }
+    }
+    match geste {
+        Some(GesteDeNote::Choisir(i)) => e.choisir_note(i),
+        Some(GesteDeNote::Glisser(i, d)) => e.glisser_note(i, d),
+        Some(GesteDeNote::Retirer(i)) => e.retirer_note(i),
         None => {}
     }
 }
@@ -1213,6 +1372,7 @@ pub fn icone_outil(o: Outil) -> &'static str {
         Outil::Composant => icone::PUZZLE_PIECE,
         Outil::Coller => icone::CLIPBOARD_TEXT,
         Outil::Metre => icone::RULER,
+        Outil::Note => icone::NOTE_PENCIL,
         Outil::Symetrie => icone::FLIP_HORIZONTAL,
     }
 }
@@ -3405,6 +3565,16 @@ fn affichage(ui: &mut Ui, e: &mut Etat) {
         "pas de niveau : le plan est une vue de dessus, sans coupe".to_string()
     };
     ui.label(RichText::new(aide).small().color(p.texte_3));
+    let n = e.notes.len();
+    ui.checkbox(
+        &mut e.montrer_notes,
+        if n == 0 {
+            "Notes".to_string()
+        } else {
+            format!("Notes ({n})")
+        },
+    )
+    .on_hover_text("les notes posées avec l'outil Note — Ctrl+N");
 
     ui.separator();
     etiquette(ui, &p, "Thème");
@@ -3597,6 +3767,146 @@ fn fiche_metre(ui: &mut Ui, e: &mut Etat) {
     );
 }
 
+/// Ce que la liste des notes de la fiche demande — appliqué après elle.
+enum GesteDeListe {
+    Choisir(usize),
+    Retirer(usize),
+}
+
+/// Un texte de note pour une ligne de liste : ses premiers caractères, et
+/// « … » s'il en a plus. La bulle montre le texte entier.
+fn resume_de_note(texte: &str) -> String {
+    const N: usize = 34;
+    let mut s: String = texte.chars().take(N).collect();
+    if texte.chars().count() > N {
+        s.push('…');
+    }
+    s
+}
+
+/// **La fiche de la Note** — les étiquettes de Revit : le texte de la
+/// PROCHAINE note (ce que le clic gauche pose), la note choisie et son texte,
+/// prêt à changer, puis toutes les notes du monde. Rien ne se décide ici :
+/// chaque geste passe par l'état (`poser_note`, `valider_saisie_de_note`,
+/// `retirer_note`…).
+fn fiche_note(ui: &mut Ui, e: &mut Etat) {
+    let p = pal(ui);
+    ui.label(RichText::new("Texte de la prochaine note").color(p.texte_2));
+    ui.add(
+        egui::TextEdit::singleline(&mut e.texte_de_note)
+            .hint_text("porte du donjon, à finir…")
+            .char_limit(notes::TEXTE_MAX)
+            .desired_width(f32::INFINITY),
+    );
+    let (aide, couleur) = if e.texte_de_note.trim().is_empty() {
+        (
+            "Tapez le texte, puis clic gauche sur une face : la note s'y pose, sa flèche sur \
+             la face, son texte à côté. Elle vit hors de la save, dans le fichier des notes \
+             du monde."
+                .to_string(),
+            p.texte_3,
+        )
+    } else {
+        match notes::verifier_texte(&e.texte_de_note) {
+            Ok(_) => (
+                "Clic gauche sur une face : la note s'y pose. Clic droit : les notes de la \
+                 case visée s'en vont."
+                    .to_string(),
+                p.texte_3,
+            ),
+            Err(m) => (m, p.attention),
+        }
+    };
+    ui.label(RichText::new(aide).small().color(couleur));
+
+    if let Some(n) = e.note_choisie.and_then(|i| e.notes.liste().get(i).cloned()) {
+        let i = e.note_choisie.unwrap_or_default();
+        ui.separator();
+        ui.label(
+            RichText::new(format!(
+                "Note choisie · {}, {}, {} · face {}",
+                n.case.x,
+                n.case.y,
+                n.case.z,
+                n.face.nom()
+            ))
+            .color(p.texte_2),
+        );
+        let r = ui.add(
+            egui::TextEdit::singleline(&mut e.saisie_de_note)
+                .char_limit(notes::TEXTE_MAX)
+                .desired_width(f32::INFINITY),
+        );
+        if r.lost_focus() {
+            e.valider_saisie_de_note();
+        }
+        ui.horizontal(|ui| {
+            if ui.button(format!("{}  Retirer", icone::TRASH)).clicked() {
+                e.retirer_note(i);
+            }
+            if ui.button("Oublier le choix").clicked() {
+                e.valider_saisie_de_note();
+                e.note_choisie = None;
+            }
+        });
+    }
+
+    if !e.notes.is_empty() {
+        ui.separator();
+        let n = e.notes.len();
+        ui.label(
+            RichText::new(if n == 1 {
+                "1 note dans ce monde".to_string()
+            } else {
+                format!("{n} notes dans ce monde")
+            })
+            .color(p.texte_2),
+        );
+        let mut geste = None;
+        egui::ScrollArea::vertical()
+            .id_salt("liste des notes")
+            .max_height(200.0)
+            .show(ui, |ui| {
+                for (i, n) in e.notes.liste().iter().enumerate() {
+                    ui.horizontal(|ui| {
+                        let lieu = format!(
+                            "{}, {}, {} · face {}",
+                            n.case.x,
+                            n.case.y,
+                            n.case.z,
+                            n.face.nom()
+                        );
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new(format!("{}  Retirer", icone::TRASH)).small(),
+                                )
+                                .frame(false),
+                            )
+                            .on_hover_text("retirer cette note")
+                            .clicked()
+                        {
+                            geste = Some(GesteDeListe::Retirer(i));
+                        }
+                        if ui
+                            .selectable_label(e.note_choisie == Some(i), resume_de_note(&n.texte))
+                            .on_hover_text(format!("{}\n{lieu}", n.texte))
+                            .clicked()
+                        {
+                            geste = Some(GesteDeListe::Choisir(i));
+                        }
+                    });
+                }
+            });
+        match geste {
+            Some(GesteDeListe::Choisir(i)) => e.choisir_note(i),
+            Some(GesteDeListe::Retirer(i)) => e.retirer_note(i),
+            None => {}
+        }
+    }
+    ui.checkbox(&mut e.montrer_notes, "Montrer les notes dans la vue");
+}
+
 /// **La fiche de la Symétrie** — le *Setup Symmetry* d'Axiom : le nœud, les
 /// miroirs, la rotation. Chaque changement passe par
 /// `Etat::regler_symetrie`, qui refuse ce qui ne tiendrait pas : l'écran ne
@@ -3734,6 +4044,10 @@ fn fiche_outil(ui: &mut Ui, e: &mut Etat) {
         }
         Outil::Metre => {
             fiche_metre(ui, e);
+            return;
+        }
+        Outil::Note => {
+            fiche_note(ui, e);
             return;
         }
         Outil::Symetrie => {

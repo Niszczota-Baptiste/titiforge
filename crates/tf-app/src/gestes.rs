@@ -1369,7 +1369,7 @@ const fn r(touche: Touche, ctrl: bool, action: Action, texte: &'static str) -> R
 /// les deux claviers à la fois — un test le vérifie. Les lettres d'outils
 /// suivent SketchUp quand elles le peuvent (P pousser-tirer, E effacer,
 /// G composant, R rectangle), et le reste s'en déduit du nom.
-pub const RACCOURCIS: [Raccourci; 60] = [
+pub const RACCOURCIS: [Raccourci; 61] = [
     r(
         Touche::Lettre('f'),
         true,
@@ -1582,6 +1582,13 @@ pub const RACCOURCIS: [Raccourci; 60] = [
         false,
         Action::Outil(crate::etat::Outil::Metre),
         "Conception · mètre : mesurer entre deux cases",
+    ),
+    // Ctrl+N : N comme « note ». N seul reste la dalle.
+    r(
+        Touche::Lettre('n'),
+        true,
+        Action::Outil(crate::etat::Outil::Note),
+        "Conception · note : un texte et sa flèche sur une face",
     ),
     // Ctrl+E : E comme « en miroir ». Ctrl+M est déjà « retourner », et
     // c'est lui qui change les miroirs une fois l'outil en main.

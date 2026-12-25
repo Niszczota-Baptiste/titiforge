@@ -410,3 +410,89 @@ fn l_emprise_du_lasso_couvre_tout_ce_qui_est_plein() {
         "chaque face de l'emprise touche du plein à moins d'une section : {au_bord:?}"
     );
 }
+
+/// **La mémoire d'une section ne change rien à ce qu'on lit.** La visée et
+/// le lasso gardent la dernière section lue : une même fermeture qui
+/// parcourt les cases dans un ordre MÉLANGÉ — un saut de section presque à
+/// chaque pas — doit rendre, case par case, ce qu'une fermeture neuve rend.
+/// Et une case 4 096 blocs au-dessus d'un mur n'est pas un mur : une hauteur
+/// de section tient sur un `i8`, et la conversion s'enroulait — la visée
+/// s'arrêtait sur un mur fantôme, la pipette y lisait le vrai.
+#[test]
+fn la_memoire_d_une_section_ne_change_rien_a_ce_qu_on_lit() {
+    let j = Jetable::neuf("codex");
+    let pack = codex(j.chemin(), &[]);
+    let m = Jetable::neuf("monde");
+    semer_build(m.chemin(), 2);
+    let o = Ouvert::ouvrir(&pack, Some(m.texte()), [0, 0, 1, 1]).expect("monde ouvert");
+    // Une boîte à cheval sur des frontières de section dans les trois axes.
+    let mut cases = Vec::new();
+    for y in HAUTEUR.0..=HAUTEUR.1 {
+        for z in 10..22 {
+            for x in 10..22 {
+                cases.push([x, y, z]);
+            }
+        }
+    }
+    // Mélangées par une graine fixe : l'ordre de lecture n'est jamais
+    // celui des sections.
+    let mut g: u64 = 0x9e37_79b9_7f4a_7c15;
+    for i in (1..cases.len()).rev() {
+        g = g
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        cases.swap(i, (g >> 33) as usize % (i + 1));
+    }
+    let solide = o.monde.solide();
+    let plein = o.monde.plein(false);
+    let (mut pleines, mut sauts) = (0usize, 0usize);
+    let mut avant = None;
+    for &c in &cases {
+        assert_eq!(solide(c), (o.monde.solide())(c), "{c:?}");
+        assert_eq!(plein(c), (o.monde.plein(false))(c), "{c:?}");
+        pleines += usize::from(solide(c));
+        let s = (
+            c[0].div_euclid(16),
+            c[1].div_euclid(16),
+            c[2].div_euclid(16),
+        );
+        sauts += usize::from(avant.is_some_and(|a| a != s));
+        avant = Some(s);
+    }
+    assert!(
+        pleines > 100 && pleines < cases.len(),
+        "témoin : du plein et du vide, {pleines} sur {}",
+        cases.len()
+    );
+    assert!(sauts * 2 > cases.len(), "témoin : {sauts} sauts de section");
+
+    // L'enroulement, sur DEUX mondes. Sur le bâti, l'état 0 de la table est
+    // de l'air : une case hors adresse lue comme l'identifiant 0 au lieu
+    // d'`ABSENT` ne s'y distinguerait de rien. Sur le terrain, comme sur une
+    // vraie save, l'état 0 est la roche du fond.
+    let t = Jetable::neuf("terrain");
+    semer(t.chemin(), 1, 2);
+    let terrain = Ouvert::ouvrir(&pack, Some(t.texte()), [0, 0, 1, 1]).expect("terrain ouvert");
+    let premier = terrain.monde.etats().next().map(str::to_owned);
+    assert!(
+        premier.as_deref().is_some_and(|e| e != "minecraft:air"),
+        "témoin : l'état 0 du terrain est {premier:?}"
+    );
+    for monde in [&o.monde, &terrain.monde] {
+        let (solide, plein) = (monde.solide(), monde.plein(false));
+        let mur = *cases
+            .iter()
+            .find(|&&c| plein(c))
+            .expect("témoin : un bloc qui occupe sa case");
+        for dy in [4096, -4096, 8192, -8192] {
+            let fantome = [mur[0], mur[1] + dy, mur[2]];
+            assert!(!solide(fantome), "la visée s'arrête en {fantome:?}");
+            assert!(!plein(fantome), "le lasso prend {fantome:?}");
+            assert_eq!(
+                monde.etat_en(fantome[0], fantome[1], fantome[2]),
+                "minecraft:air",
+                "la pipette lit {fantome:?}"
+            );
+        }
+    }
+}

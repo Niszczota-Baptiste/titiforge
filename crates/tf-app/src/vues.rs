@@ -27,17 +27,11 @@ use tf_render::controles::{Vue, PENTE_MAX};
 use tf_world::selection::Direction;
 
 /// **Le fichier des vues d'un monde** : `<données>/titiforge/vues/`, sous la
-/// clé du dossier de séance du même monde — son nom lisible et l'empreinte
-/// de son chemin canonique (`tf_world::session::dossier_de`).
-///
-/// À CÔTÉ des séances, jamais DEDANS : une séance qui n'a plus rien à
-/// reprendre efface son dossier en se fermant (`Seance::fermer`), donc les
-/// vues partiraient à chaque « Écrire dans la save ». Une vue décrit un
-/// ENDROIT ; elle vaut tant que le monde existe, travail en cours ou non.
+/// clé du dossier de séance du même monde — à côté des séances, jamais
+/// dedans (`crate::fichier_de_monde::chemin`). Une vue décrit un ENDROIT ;
+/// elle vaut tant que le monde existe, travail en cours ou non.
 pub fn fichier_de(seances: &Path, monde: &Path) -> Option<PathBuf> {
-    let vues = seances.parent()?.join("vues");
-    // La clé n'a ni point ni séparateur : l'extension s'AJOUTE.
-    Some(tf_world::session::dossier_de(&vues, monde).with_extension("txt"))
+    crate::fichier_de_monde::chemin(seances, monde, "vues")
 }
 
 /// Un nom de vue tient dans un onglet.
@@ -462,67 +456,19 @@ fn vue_de_ligne(l: &str, version: u32) -> Option<VueEnregistree> {
 
 // ── le disque ───────────────────────────────────────────────────────────────
 
-/// Ce que la lecture du fichier des vues a trouvé.
-#[derive(Debug)]
-pub enum Lecture {
-    /// Pas de fichier : un monde qu'on ouvre pour la première fois.
-    Absent,
-    Lues(Vues),
-    /// Un fichier qui ne se relit pas — mis de côté sous ce nom plutôt
-    /// qu'écrasé à la prochaine écriture : c'est peut-être le travail de
-    /// quelqu'un, tapé à la main ou écrit par une version plus récente.
-    Illisible(PathBuf),
-    /// Un fichier qu'on n'a pas pu OUVRIR — verrouillé par un autre
-    /// programme, interdit, un dossier à sa place —, ou pas pu mettre de
-    /// côté. Rien ne dit qu'il est abîmé : on n'y touche pas, et on
-    /// n'écrira pas par-dessus ([`Lecture::laisse_ecrire`]).
-    Inaccessible(String),
-}
-
-impl Lecture {
-    /// **Peut-on écrire le fichier ensuite ?** Pas s'il n'a pas pu se lire :
-    /// écrire par-dessus un fichier qu'on n'a pas lu, c'est perdre les vues
-    /// qu'il portait — et sous Windows, l'antivirus qui l'ouvre au mauvais
-    /// moment suffit.
-    pub fn laisse_ecrire(&self) -> bool {
-        !matches!(self, Lecture::Inaccessible(_))
-    }
-}
+/// Ce que la lecture du fichier des vues a trouvé — les règles de tout
+/// fichier de monde (`crate::fichier_de_monde`).
+pub type Lecture = crate::fichier_de_monde::Lecture<Vues>;
 
 /// **Relit les vues d'un monde.** Absent n'est pas une faute ; illisible, le
 /// fichier part à côté (`….txt.illisible`) et le monde s'ouvre sur sa vue
 /// principale ; inaccessible, il reste où il est, intact.
 pub fn lire(fichier: &Path) -> Lecture {
-    let octets = match std::fs::read(fichier) {
-        Ok(o) => o,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Lecture::Absent,
-        Err(e) => return Lecture::Inaccessible(e.to_string()),
-    };
-    // Des octets qui ne sont pas du texte sont un CONTENU fautif, pas un
-    // accès refusé : ils partent à côté comme le reste.
-    if let Some(v) = std::str::from_utf8(&octets).ok().and_then(decoder) {
-        return Lecture::Lues(v);
-    }
-    let mut de_cote = fichier.as_os_str().to_owned();
-    de_cote.push(".illisible");
-    let de_cote = PathBuf::from(de_cote);
-    match std::fs::rename(fichier, &de_cote) {
-        Ok(()) => Lecture::Illisible(de_cote),
-        Err(e) => Lecture::Inaccessible(e.to_string()),
-    }
+    crate::fichier_de_monde::lire(fichier, decoder)
 }
 
 /// **Écrit les vues d'un monde**, d'un coup : dans un fichier voisin, puis
-/// renommé par-dessus. Une coupure en pleine écriture laisse l'ANCIEN
-/// fichier, jamais une moitié du nouveau — que [`lire`] mettrait de côté,
-/// et les vues seraient perdues.
+/// renommé par-dessus (`crate::fichier_de_monde::ecrire`).
 pub fn ecrire(fichier: &Path, texte: &str) -> std::io::Result<()> {
-    if let Some(d) = fichier.parent() {
-        std::fs::create_dir_all(d)?;
-    }
-    let mut tmp = fichier.as_os_str().to_owned();
-    tmp.push(".tmp");
-    let tmp = PathBuf::from(tmp);
-    std::fs::write(&tmp, texte)?;
-    std::fs::rename(&tmp, fichier)
+    crate::fichier_de_monde::ecrire(fichier, texte)
 }
