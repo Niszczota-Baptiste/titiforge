@@ -17,7 +17,7 @@ use tf_ops::catalogue::{self, Param, Saisie, Valeur};
 use tf_render::controles::Mode;
 use tf_world::selection::DIRECTIONS;
 
-use crate::etat::{Etat, EtatDuType, Note, Outil, TypeEnMain, PLAN_Y};
+use crate::etat::{Etat, EtatDuType, GroupeOutils, Note, Outil, TypeEnMain, PLAN_Y};
 use crate::gestes::{self, Action, OutilSelection};
 use crate::habit::{self, Allure, Palette, Sections, Theme, Titres};
 use crate::nuancier::Nuancier;
@@ -633,7 +633,27 @@ fn barre_d_etat(ui: &mut Ui, e: &mut Etat) {
         // La répartition de la caméra est FIXE, et écrite là où on la lit
         // sans chercher : la caméra a un bouton à elle, qu'aucun outil ne
         // prend.
-        if let Some(v) = &e.en_plan {
+        if let Some(v) = &e.en_elevation {
+            let axe = ["x", "y", "z"][v.regard().axe()];
+            pastille(
+                ui,
+                &p,
+                &format!(
+                    "élévation {} · coupe {axe} {} · {:.0} blocs de haut",
+                    v.facade().nom(),
+                    v.profondeur(),
+                    2.0 * v.demi
+                ),
+            );
+            ui.label(
+                RichText::new(
+                    "· molette enfoncée : quart de tour · +Maj : glisser · rouler : zoomer · \
+                     Z/W, S : pousser la coupe",
+                )
+                .small()
+                .color(p.texte_3),
+            );
+        } else if let Some(v) = &e.en_plan {
             let coupe = match e.hauteur_de_coupe() {
                 Some(c) => format!("coupe y {c}"),
                 None => "sans coupe".into(),
@@ -715,9 +735,102 @@ fn barre_d_etat(ui: &mut Ui, e: &mut Etat) {
 
 /// **Le rail d'outils**, à gauche comme dans Axiom et SketchUp : les outils
 /// du MODE en haut, ce qu'on allume ou éteint dans la vue en bas.
-/// Les boutons du bas du rail : la vue en plan, le plan de référence, les
-/// fichiers .mca, les chunks.
-pub const BOUTONS_DE_VUE: usize = 4;
+/// Combien de boutons le bas du rail porte — LU dans la table, jamais
+/// recopié : le rail se mesure sur ce nombre, et quand c'était une
+/// constante à part, le bouton de l'élévation l'a laissée à quatre — les
+/// outils d'un écran de portable passaient sous les boutons de vue.
+pub const BOUTONS_DE_VUE: usize = BoutonDeVue::TOUS.len();
+
+/// **Les boutons du bas du rail**, de bas en haut : ce qu'on allume ou
+/// éteint dans la vue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BoutonDeVue {
+    /// La vue en plan — F5.
+    Plan,
+    /// L'élévation — F6.
+    Elevation,
+    /// Le plan de référence.
+    Reference,
+    /// Le quadrillage des fichiers .mca.
+    Mca,
+    /// Le quadrillage des chunks.
+    Chunks,
+}
+
+impl BoutonDeVue {
+    /// Tous, dans l'ordre du rail : le premier est tout en bas.
+    pub const TOUS: [BoutonDeVue; 5] = [
+        BoutonDeVue::Plan,
+        BoutonDeVue::Elevation,
+        BoutonDeVue::Reference,
+        BoutonDeVue::Mca,
+        BoutonDeVue::Chunks,
+    ];
+
+    pub fn icone(self) -> &'static str {
+        match self {
+            BoutonDeVue::Plan => icone::BLUEPRINT,
+            BoutonDeVue::Elevation => icone::BUILDING_OFFICE,
+            BoutonDeVue::Reference => icone::STACK,
+            BoutonDeVue::Mca => icone::GRID_FOUR,
+            BoutonDeVue::Chunks => icone::SQUARES_FOUR,
+        }
+    }
+
+    fn allume(self, e: &Etat) -> bool {
+        match self {
+            BoutonDeVue::Plan => e.en_plan.is_some(),
+            BoutonDeVue::Elevation => e.en_elevation.is_some(),
+            BoutonDeVue::Reference => e.plan.actif,
+            BoutonDeVue::Mca => e.quadrillage.mca.is_some(),
+            BoutonDeVue::Chunks => e.quadrillage.chunks.is_some(),
+        }
+    }
+
+    fn aide(self) -> String {
+        match self {
+            BoutonDeVue::Plan => aide_d_action(
+                "Vue en plan, coupée au niveau — ou retour au vol",
+                Action::VueEnPlan,
+            ),
+            BoutonDeVue::Elevation => aide_d_action(
+                "Élévation face au regard, coupée verticalement — ou retour au vol",
+                Action::VueEnElevation,
+            ),
+            BoutonDeVue::Reference => {
+                "Plan de référence — ce que vise un rayon qui ne touche aucun bloc".into()
+            }
+            BoutonDeVue::Mca => "Fichiers .mca (512 blocs)".into(),
+            BoutonDeVue::Chunks => "Chunks (16 blocs)".into(),
+        }
+    }
+
+    /// Les deux vues passent par `agir`, comme F5 et F6 : un bouton qui
+    /// basculerait à sa façon finirait par ne pas cadrer pareil.
+    fn basculer(self, e: &mut Etat) {
+        match self {
+            BoutonDeVue::Plan => {
+                e.agir(Action::VueEnPlan);
+            }
+            BoutonDeVue::Elevation => {
+                e.agir(Action::VueEnElevation);
+            }
+            BoutonDeVue::Reference => e.plan.actif = !e.plan.actif,
+            BoutonDeVue::Mca => {
+                e.quadrillage.mca = match e.quadrillage.mca {
+                    Some(_) => None,
+                    None => Some(1),
+                }
+            }
+            BoutonDeVue::Chunks => {
+                e.quadrillage.chunks = match e.quadrillage.chunks {
+                    Some(_) => None,
+                    None => Some(2),
+                }
+            }
+        }
+    }
+}
 
 /// Un bouton du rail à sa taille normale, l'écart entre deux, la taille de
 /// son icône — puis ce qu'ils deviennent au plus serré.
@@ -785,6 +898,26 @@ impl MesureRail {
     }
 }
 
+/// **Combien de groupes d'outils replier**, et la mesure du rail qui en
+/// résulte : AUCUN tant que le rail tient sans défiler — chaque outil reste
+/// alors à un clic, comme avant les groupes —, puis dans l'ordre de
+/// [`GroupeOutils::REPLI`] jusqu'à ce qu'il tienne. `autres` compte la
+/// pipette et les boutons de vue. Rétrécir les boutons passe AVANT de
+/// replier : c'est ce que `MesureRail` fait déjà, et le rail d'un écran où
+/// tout tenait ne change pas.
+pub fn replis_du_rail(hauteur: f32, autres: usize, plancher: f32) -> (usize, MesureRail) {
+    let mut boutons = Outil::TOUS.len() + autres;
+    let mut m = MesureRail::pour(hauteur, boutons, plancher);
+    for (n, g) in GroupeOutils::REPLI.iter().enumerate() {
+        if !m.defiler {
+            return (n, m);
+        }
+        boutons -= g.outils().len() - 1;
+        m = MesureRail::pour(hauteur, boutons, plancher);
+    }
+    (GroupeOutils::REPLI.len(), m)
+}
+
 /// La hauteur sous laquelle un bouton du rail ne tient plus son icône la
 /// plus petite : la ligne de la police à cette taille et la marge du
 /// bouton, mesurées avec les VRAIES polices. La hauteur de contrôle du
@@ -806,16 +939,16 @@ fn rail(ui: &mut Ui, e: &mut Etat) {
     // une ligne de texte, faisaient défiler le rail dès 700 points de haut.
     ui.spacing_mut().button_padding.y = MARGE_RAIL;
     ui.spacing_mut().interact_size.y = 0.0;
-    let outils = match e.mode {
-        Mode::Edition => OutilSelection::TOUS.len(),
-        Mode::Conception => Outil::TOUS.len(),
-    };
     // Les outils, la pipette, et les boutons de vue.
-    let m = MesureRail::pour(
-        ui.available_height(),
-        outils + 1 + BOUTONS_DE_VUE,
-        plancher_du_rail(ui),
-    );
+    let (hauteur, plancher) = (ui.available_height(), plancher_du_rail(ui));
+    let autres = 1 + BOUTONS_DE_VUE;
+    let (replis, m) = match e.mode {
+        Mode::Edition => (
+            0,
+            MesureRail::pour(hauteur, OutilSelection::TOUS.len() + autres, plancher),
+        ),
+        Mode::Conception => replis_du_rail(hauteur, autres, plancher),
+    };
     // Le bas d'abord : ce qui reste au-dessus est la place des outils, et
     // ils ne peuvent plus passer dessous.
     ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
@@ -826,16 +959,17 @@ fn rail(ui: &mut Ui, e: &mut Etat) {
                 egui::ScrollArea::vertical()
                     .id_salt("rail")
                     .auto_shrink([false, false])
-                    .show(ui, |ui| outils_du_rail(ui, e, &p, m));
+                    .show(ui, |ui| outils_du_rail(ui, e, &p, m, replis));
             } else {
-                outils_du_rail(ui, e, &p, m);
+                outils_du_rail(ui, e, &p, m, replis);
             }
         });
     });
 }
 
-/// Les outils du mode, puis la pipette.
-fn outils_du_rail(ui: &mut Ui, e: &mut Etat, p: &Palette, m: MesureRail) {
+/// Les outils du mode, puis la pipette ; en Conception, les `replis`
+/// premiers groupes de [`GroupeOutils::REPLI`] repliés.
+fn outils_du_rail(ui: &mut Ui, e: &mut Etat, p: &Palette, m: MesureRail, replis: usize) {
     match e.mode {
         // En Édition, l'outil est la sélection : gauche et droit en posent
         // les deux coins, comme WorldEdit.
@@ -860,22 +994,21 @@ fn outils_du_rail(ui: &mut Ui, e: &mut Etat, p: &Palette, m: MesureRail) {
             }
         }
         Mode::Conception => {
-            for o in Outil::TOUS {
-                if bouton_outil(
-                    ui,
-                    p,
-                    m,
-                    icone_outil(o),
-                    e.outil == o,
-                    &format!(
-                        "{} — {}",
-                        aide_d_action(o.nom(), Action::Outil(o)),
-                        o.legende()
-                    ),
-                )
-                .clicked()
-                {
-                    e.agir(Action::Outil(o));
+            let replies = &GroupeOutils::REPLI[..replis];
+            for g in GroupeOutils::TOUS {
+                if replies.contains(&g) {
+                    bouton_de_groupe(ui, e, p, m, g);
+                } else {
+                    for &o in g.outils() {
+                        let aide = format!(
+                            "{} — {}",
+                            aide_d_action(o.nom(), Action::Outil(o)),
+                            o.legende()
+                        );
+                        if bouton_outil(ui, p, m, icone_outil(o), e.outil == o, &aide).clicked() {
+                            e.agir(Action::Outil(o));
+                        }
+                    }
                 }
             }
         }
@@ -898,68 +1031,68 @@ fn outils_du_rail(ui: &mut Ui, e: &mut Etat, p: &Palette, m: MesureRail) {
     }
 }
 
+/// **Un groupe d'outils replié** : un bouton, son outil du moment — l'outil
+/// en main s'il en est, sinon le dernier qu'on y a pris —, un petit
+/// triangle au coin comme chez Photoshop, et le groupe entier au clic
+/// droit, raccourcis compris.
+fn bouton_de_groupe(ui: &mut Ui, e: &mut Etat, p: &Palette, m: MesureRail, g: GroupeOutils) {
+    let id = egui::Id::new(("groupe d'outils", g.nom()));
+    let montre = if g.outils().contains(&e.outil) {
+        ui.data_mut(|d| d.insert_temp(id, e.outil));
+        e.outil
+    } else {
+        ui.data(|d| d.get_temp::<Outil>(id))
+            .unwrap_or(g.outils()[0])
+    };
+    let autres: Vec<String> = g
+        .outils()
+        .iter()
+        .filter(|&&o| o != montre)
+        .map(|&o| aide_d_action(o.nom(), Action::Outil(o)))
+        .collect();
+    let aide = format!(
+        "{} — {}\nGroupe « {} » : aussi {} — clic droit pour les choisir",
+        aide_d_action(montre.nom(), Action::Outil(montre)),
+        montre.legende(),
+        g.nom(),
+        autres.join(", ")
+    );
+    let r = bouton_outil(ui, p, m, icone_outil(montre), e.outil == montre, &aide);
+    let coin = r.rect.right_bottom() - egui::vec2(4.0, 4.0);
+    let t = (m.icone * 0.3).max(3.0);
+    ui.painter().add(egui::Shape::convex_polygon(
+        vec![coin, coin - egui::vec2(0.0, t), coin - egui::vec2(t, 0.0)],
+        p.texte_3,
+        egui::Stroke::NONE,
+    ));
+    if r.clicked() {
+        e.agir(Action::Outil(montre));
+    }
+    r.context_menu(|ui| {
+        for &o in g.outils() {
+            let raccourci = gestes::raccourci_de(Action::Outil(o))
+                .map(|k| k.combinaison())
+                .unwrap_or_default();
+            let b = egui::Button::new(format!("{}  {}", icone_outil(o), o.nom()))
+                .selected(o == e.outil)
+                .shortcut_text(raccourci);
+            if ui.add(b).clicked() {
+                // Retenu TOUT DE SUITE : un autre outil pris avant la
+                // prochaine image ne doit pas le faire oublier.
+                ui.data_mut(|d| d.insert_temp(id, o));
+                e.agir(Action::Outil(o));
+                ui.close_menu();
+            }
+        }
+    });
+}
+
 /// Les boutons de vue, rangés depuis le BAS du rail.
 fn boutons_de_vue(ui: &mut Ui, e: &mut Etat, p: &Palette, m: MesureRail) {
-    // La vue en plan passe par `agir`, comme F5 : un bouton qui
-    // basculerait à sa façon finirait par ne pas cadrer pareil.
-    if bouton_outil(
-        ui,
-        p,
-        m,
-        icone::BLUEPRINT,
-        e.en_plan.is_some(),
-        &aide_d_action(
-            "Vue en plan, coupée au niveau — ou retour au vol",
-            Action::VueEnPlan,
-        ),
-    )
-    .clicked()
-    {
-        e.agir(Action::VueEnPlan);
-    }
-    if bouton_outil(
-        ui,
-        p,
-        m,
-        icone::STACK,
-        e.plan.actif,
-        "Plan de référence — ce que vise un rayon qui ne touche aucun bloc",
-    )
-    .clicked()
-    {
-        e.plan.actif = !e.plan.actif;
-    }
-    if bouton_outil(
-        ui,
-        p,
-        m,
-        icone::GRID_FOUR,
-        e.quadrillage.mca.is_some(),
-        "Fichiers .mca (512 blocs)",
-    )
-    .clicked()
-    {
-        e.quadrillage.mca = if e.quadrillage.mca.is_some() {
-            None
-        } else {
-            Some(1)
-        };
-    }
-    if bouton_outil(
-        ui,
-        p,
-        m,
-        icone::SQUARES_FOUR,
-        e.quadrillage.chunks.is_some(),
-        "Chunks (16 blocs)",
-    )
-    .clicked()
-    {
-        e.quadrillage.chunks = if e.quadrillage.chunks.is_some() {
-            None
-        } else {
-            Some(2)
-        };
+    for b in BoutonDeVue::TOUS {
+        if bouton_outil(ui, p, m, b.icone(), b.allume(e), &b.aide()).clicked() {
+            b.basculer(e);
+        }
     }
 }
 
@@ -2757,10 +2890,19 @@ fn affichage(ui: &mut Ui, e: &mut Etat) {
     if r.changed() {
         e.agir(Action::VueEnPlan);
     }
+    let mut en_elevation = e.en_elevation.is_some();
+    let r = ui.checkbox(&mut en_elevation, "Élévation, coupée verticalement");
+    let r = match gestes::raccourci_de(Action::VueEnElevation) {
+        Some(k) => r.on_hover_text(format!("{} — {}", k.combinaison(), k.texte)),
+        None => r,
+    };
+    if r.changed() {
+        e.agir(Action::VueEnElevation);
+    }
     // La coupe a besoin d'un NIVEAU : sans lui, rien ne dit où couper.
     let niveau = e.plan.hauteur().is_some();
     ui.add_enabled(
-        niveau && e.en_plan.is_none(),
+        niveau && e.en_plan.is_none() && e.en_elevation.is_none(),
         egui::Checkbox::new(&mut e.coupe_3d, "Couper la vue 3D au niveau"),
     );
     let aide = if niveau {

@@ -1,5 +1,7 @@
-//! La VUE EN PLAN, vérifiée au pixel : une projection orthogonale vue de
-//! dessus, coupée à une hauteur, et ce que la coupe tranche rempli d'un aplat.
+//! La VUE EN PLAN et l'ÉLÉVATION, vérifiées au pixel : une projection
+//! orthogonale vue de dessus ou de face, coupée à une hauteur ou à une
+//! profondeur, et ce que la coupe tranche rempli d'un aplat hachuré DANS le
+//! plan de coupe.
 //!
 //! Chaque propriété a son TÉMOIN — la même scène sans la chose qu'on teste —,
 //! sinon un test vert ne dirait pas qu'il a mesuré quoi que ce soit : une
@@ -9,7 +11,7 @@ use tf_anvil::{bits_for, pack, Packing, Section, StateId};
 use tf_mesh::forme::{Cuboide, Formes};
 use tf_mesh::{Grille, TableFormes};
 use tf_render::{
-    faces_de, ndc_du_pixel, viser, Appareil, Arene, AreneModeles, AtlasGpu, Camera, Cible,
+    faces_de, ndc_du_pixel, viser, Appareil, Arene, AreneModeles, AtlasGpu, Camera, Cible, Coupe,
     HabillageFaces, Scene,
 };
 
@@ -129,7 +131,7 @@ fn plan(x: f32, z: f32, coupe: Option<f32>) -> Camera {
         ortho: Some(DEMI),
         proche: 0.0,
         loin: 80.0,
-        coupe,
+        coupe: coupe.map(Coupe::horizontale),
         ..Camera::default()
     }
 }
@@ -158,6 +160,12 @@ fn dessines(p: &[u8], x0: u32, x1: u32) -> u32 {
     }
     n
 }
+
+/// Les cases pleines d'une scène de test, par leurs coordonnées.
+type Pleine = fn(i32, i32, i32) -> bool;
+
+/// La caméra qui tranche la couche `k`.
+type CoupeA = fn(i32) -> Camera;
 
 /// Un aplat de coupe : gris, sombre — rien d'autre dans ces scènes ne l'est.
 fn est_poche(c: [u8; 3]) -> bool {
@@ -271,7 +279,7 @@ fn la_coupe_vaut_aussi_en_perspective() {
         &app,
         &s,
         &Camera {
-            coupe: Some(4.0),
+            coupe: Some(Coupe::horizontale(4.0)),
             ..cam
         },
     );
@@ -520,4 +528,305 @@ fn un_bloc_modele_tranche_se_remplit_et_un_plat_jamais() {
             );
         }
     }
+}
+
+/// L'ÉLÉVATION de la coque : orthogonale, le regard vers le NORD (−Z), le
+/// haut du monde en haut de l'image, l'œil À la coupe en `z` et le plan
+/// proche loin derrière lui — ce qui dépasse de la coupe vers l'œil serait
+/// dessiné, sans la coupe.
+fn elevation(x: f32, y: f32, z: f32, coupe: bool) -> Camera {
+    let oeil = [x, y, z];
+    let regard = [0.0, 0.0, -1.0];
+    Camera {
+        oeil,
+        cible: [x, y, z - 1.0],
+        haut: [0.0, 1.0, 0.0],
+        ortho: Some(DEMI),
+        proche: -80.0,
+        loin: 80.0,
+        coupe: coupe.then(|| Coupe::verticale(oeil, regard)),
+        ..Camera::default()
+    }
+}
+
+/// **Une coupe VERTICALE retire ce qui est entre l'œil et elle, et remplit
+/// ce qu'elle tranche** — d'un aplat hachuré dans SON plan. Un mur d'une
+/// couche (z = 8, de x 4 à 12 et de y 4 à 12) coupé en son milieu : son
+/// emprise devient un aplat, de la même taille exactement ; un bloc DEVANT
+/// la coupe disparaît ; un bloc derrière ne change pas d'un pixel. Sans la
+/// coupe — le témoin —, la face du mur est claire et le bloc de devant est
+/// là.
+///
+/// Les hachures suivent `x + y` : elles changent le long d'une LIGNE et
+/// d'une COLONNE de pixels. Des hachures de plan (`x + z`, la normale prise
+/// pour verticale) seraient constantes le long d'une colonne, puisque `z`
+/// ne varie pas sur le mur.
+#[test]
+fn une_coupe_verticale_remplit_ce_qu_elle_tranche_dans_son_plan() {
+    let Some(app) = app() else { return };
+    let s = scene(&app, |x, y, z| match (x, y, z) {
+        (4..=11, 4..=11, 8) => CUBE,
+        (2, 2, 10) => CUBE,
+        (13, 13, 5) => CUBE,
+        _ => AIR,
+    });
+    let entier = rendre(&app, &s, &elevation(8.0, 8.0, 8.5, false));
+    let coupe = rendre(&app, &s, &elevation(8.0, 8.0, 8.5, true));
+    let fond = pixel(&coupe, 0, 0);
+
+    // Le mur : x de 4 à 12 → pixels 64 à 192 ; y de 4 à 12 → pixels 192
+    // (en bas) à 64 (en haut).
+    let c = pixel(&entier, 128, 128);
+    assert!(
+        c != fond && !est_poche(c),
+        "témoin : la face du mur est claire ({c:?})"
+    );
+    let mut tranche = 0;
+    for y in 64..192 {
+        for x in 64..192 {
+            let c = pixel(&coupe, x, y);
+            assert!(
+                est_poche(c),
+                "en ({x}, {y}) : {c:?} n'est pas un aplat de coupe"
+            );
+            tranche += 1;
+        }
+    }
+    assert_eq!(tranche, 128 * 128);
+    // Rien hors de l'emprise du mur n'est un aplat.
+    for y in 0..COTE {
+        for x in 0..COTE {
+            let dedans = (64..192).contains(&x) && (64..192).contains(&y);
+            if !dedans {
+                assert!(
+                    !est_poche(pixel(&coupe, x, y)),
+                    "aplat hors du mur en ({x}, {y})"
+                );
+            }
+        }
+    }
+    // Les hachures DANS le plan de coupe : deux teintes le long d'une
+    // colonne, et deux le long d'une ligne.
+    let teintes = |px: &mut dyn Iterator<Item = (u32, u32)>| {
+        let mut t: Vec<[u8; 3]> = px.map(|(x, y)| pixel(&coupe, x, y)).collect();
+        t.sort();
+        t.dedup();
+        t.len()
+    };
+    assert!(
+        teintes(&mut (64..192).map(|y| (100, y))) >= 2,
+        "une colonne traverse des hachures"
+    );
+    assert!(
+        teintes(&mut (64..192).map(|x| (x, 100))) >= 2,
+        "une ligne traverse des hachures"
+    );
+
+    // Le bloc DEVANT la coupe (z = 10) : x de 2 à 3 → pixels 32 à 48 ;
+    // y de 2 à 3 → pixels 208 à 224. Là dans le témoin, parti avec la coupe.
+    for y in 208..224 {
+        for x in 32..48 {
+            assert_ne!(pixel(&entier, x, y), fond, "témoin : le bloc de devant");
+            assert_eq!(pixel(&coupe, x, y), fond, "le bloc de devant est ôté");
+        }
+    }
+    // Le bloc DERRIÈRE (z = 5) : x de 13 à 14 → pixels 208 à 224 ; y de 13
+    // à 14 → pixels 32 à 48. Identique.
+    for y in 32..48 {
+        for x in 208..224 {
+            assert_ne!(pixel(&coupe, x, y), fond);
+            assert_eq!(pixel(&coupe, x, y), pixel(&entier, x, y), "en ({x}, {y})");
+        }
+    }
+}
+
+/// **Une coupe verticale tranche aussi les blocs-MODÈLES** — la même règle
+/// que les cubes, dans l'autre passe. Une dalle devant la coupe disparaît,
+/// une dalle derrière ne change pas d'un pixel, et une dalle que la coupe
+/// traverse se remplit d'aplat. Le témoin, sans coupe, les montre toutes
+/// les trois, claires.
+#[test]
+fn une_coupe_verticale_tranche_aussi_les_modeles() {
+    let Some(app) = app() else { return };
+    let s = scene(&app, |x, y, z| match (x, y, z) {
+        (2, 2, 10) => DALLE,
+        (13, 2, 5) => DALLE,
+        (6, 6, 8) => DALLE,
+        _ => AIR,
+    });
+    let entier = rendre(&app, &s, &elevation(8.0, 8.0, 8.5, false));
+    let coupe = rendre(&app, &s, &elevation(8.0, 8.0, 8.5, true));
+    let fond = pixel(&coupe, 0, 0);
+    // Une dalle fait un demi-bloc de haut : huit pixels. Celle de devant :
+    // x de 2 à 3 → pixels 32 à 48 ; y de 2 à 2,5 → pixels 216 à 224.
+    for y in 216..224 {
+        for x in 32..48 {
+            assert_ne!(pixel(&entier, x, y), fond, "témoin : la dalle de devant");
+            assert_eq!(pixel(&coupe, x, y), fond, "la dalle de devant est ôtée");
+        }
+    }
+    // Celle de derrière : x de 13 à 14 → pixels 208 à 224. Identique.
+    for y in 216..224 {
+        for x in 208..224 {
+            assert_ne!(pixel(&coupe, x, y), fond);
+            assert_eq!(pixel(&coupe, x, y), pixel(&entier, x, y), "en ({x}, {y})");
+        }
+    }
+    // Celle que la coupe traverse (z de 8 à 9, coupée à 8,5) : x de 6 à 7 →
+    // pixels 96 à 112 ; y de 6 à 6,5 → pixels 152 à 160.
+    for y in 152..160 {
+        for x in 96..112 {
+            let (t, c) = (pixel(&entier, x, y), pixel(&coupe, x, y));
+            assert!(
+                t != fond && !est_poche(t),
+                "témoin clair en ({x}, {y}) : {t:?}"
+            );
+            assert!(est_poche(c), "dalle tranchée en ({x}, {y}) : {c:?}");
+        }
+    }
+}
+
+/// **Le poché ne dépend pas de l'ÉPAISSEUR tranchée.** Il se dessine sur
+/// la face du FOND de ce qu'on coupe, vue de dos : un mur d'une couche le
+/// porte à sa propre profondeur, un mur de deux une couche plus loin. Des
+/// hachures qui liraient la profondeur décaleraient leur motif d'un mur à
+/// l'autre — un raccord visible à chaque changement d'épaisseur. Elles sont
+/// dans le PLAN de coupe : deux murs d'épaisseurs différentes, tranchés par
+/// la même coupe, donnent le même aplat au pixel près. En élévation comme
+/// en plan, et le motif n'est pas uni (sinon l'égalité ne prouverait rien).
+#[test]
+fn le_poche_ne_depend_pas_de_l_epaisseur_tranchee() {
+    let Some(app) = app() else { return };
+    // Une épaisseur IMPAIRE d'écart : une hachure de pas 2 qui lirait la
+    // profondeur se décalerait d'un demi-motif.
+    let vues: [(&str, Camera, Pleine, Pleine); 2] = [
+        (
+            "élévation",
+            elevation(8.0, 8.0, 8.5, true),
+            |x, y, z| (4..=11).contains(&x) && (4..=11).contains(&y) && z == 8,
+            |x, y, z| (4..=11).contains(&x) && (4..=11).contains(&y) && (7..=8).contains(&z),
+        ),
+        (
+            "plan",
+            plan(8.0, 8.0, Some(8.5)),
+            |x, y, z| (4..=11).contains(&x) && y == 8 && (4..=11).contains(&z),
+            |x, y, z| (4..=11).contains(&x) && (7..=8).contains(&y) && (4..=11).contains(&z),
+        ),
+    ];
+    for (nom, cam, mince, epais) in vues {
+        let bloc =
+            |f: fn(i32, i32, i32) -> bool| move |x, y, z| if f(x, y, z) { CUBE } else { AIR };
+        let a = rendre(&app, &scene(&app, bloc(mince)), &cam);
+        let b = rendre(&app, &scene(&app, bloc(epais)), &cam);
+        // Les deux murs couvrent x de 4 à 12 et l'autre axe de 4 à 12 :
+        // pixels 64 à 192 dans les deux sens.
+        let mut teintes = Vec::new();
+        for y in 64..192 {
+            for x in 64..192 {
+                let (ca, cb) = (pixel(&a, x, y), pixel(&b, x, y));
+                assert!(
+                    est_poche(ca) && est_poche(cb),
+                    "{nom} ({x}, {y}) : {ca:?} {cb:?}"
+                );
+                assert_eq!(
+                    ca, cb,
+                    "{nom} : le motif change avec l'épaisseur en ({x}, {y})"
+                );
+                teintes.push(ca);
+            }
+        }
+        teintes.sort();
+        teintes.dedup();
+        assert!(teintes.len() >= 2, "{nom} : un aplat uni ne prouve rien");
+    }
+}
+
+/// **Le poché est DANS le plan de coupe**, pour les cubes comme pour les
+/// blocs-modèles : décaler la scène ET la coupe d'un bloc le long de la
+/// normale ne change pas un pixel. Une hachure qui lirait la profondeur se
+/// décalerait d'un demi-motif par bloc. Le témoin d'épaisseur ci-dessus ne
+/// le voit que sur les cubes : la face de dos d'un bloc-modèle tranché est
+/// toujours la sienne, à la même profondeur quelle que soit l'épaisseur.
+#[test]
+fn le_poche_ne_depend_pas_de_la_profondeur() {
+    let Some(app) = app() else { return };
+    // L'élévation : une couche en z = 8 coupée à 8,5, puis en z = 7 coupée
+    // à 7,5. Le plan : une couche en y = 8 coupée au quart, puis en y = 7.
+    let vues: [(&str, usize, CoupeA); 2] = [
+        ("élévation", 2, |k| {
+            elevation(8.0, 8.0, k as f32 + 0.5, true)
+        }),
+        ("plan", 1, |k| plan(8.0, 8.0, Some(k as f32 + 0.25))),
+    ];
+    for bloc in [CUBE, DALLE] {
+        for (nom, axe, cam) in vues {
+            let couche = |k: i32| {
+                move |x: i32, y: i32, z: i32| {
+                    let p = [x, y, z];
+                    let dedans = (0..3).all(|a| {
+                        if a == axe {
+                            p[a] == k
+                        } else {
+                            (4..=11).contains(&p[a])
+                        }
+                    });
+                    if dedans {
+                        bloc
+                    } else {
+                        AIR
+                    }
+                }
+            };
+            let a = rendre(&app, &scene(&app, couche(8)), &cam(8));
+            let b = rendre(&app, &scene(&app, couche(7)), &cam(7));
+            let poche = (0..COTE * COTE)
+                .filter(|&i| est_poche(pixel(&a, i % COTE, i / COTE)))
+                .count();
+            assert!(
+                poche >= 8192,
+                "{nom}, bloc {bloc} : témoin, {poche} pixels d'aplat"
+            );
+            let ecart = (0..COTE * COTE)
+                .find(|&i| pixel(&a, i % COTE, i / COTE) != pixel(&b, i % COTE, i / COTE))
+                .map(|i| (i % COTE, i / COTE));
+            assert_eq!(
+                ecart, None,
+                "{nom}, bloc {bloc} : le motif suit la profondeur"
+            );
+        }
+    }
+}
+
+/// **Pile sur la coupe, l'image et `Coupe::ote` gardent la face.** La règle
+/// du shader est STRICTE — ôté si `n · p > d` — et `ote` est la même règle :
+/// le dessus d'un bloc qui affleure la coupe se dessine, clair, et `ote` ne
+/// l'ôte pas davantage. Si l'un des deux devenait large, la souris et
+/// l'image divergeraient exactement sur ce dessus. La coque ne coupe jamais
+/// sur une face — toujours au milieu d'une couche —, mais une règle se dit
+/// à son bord.
+#[test]
+fn pile_sur_la_coupe_l_image_et_ote_gardent_la_face() {
+    let Some(app) = app() else { return };
+    let s = scene(&app, |x, y, z| match (x, y, z) {
+        (4, 7, 8) => CUBE,
+        _ => AIR,
+    });
+    let cam = plan(8.0, 8.0, Some(8.0));
+    let p = rendre(&app, &s, &cam);
+    let fond = pixel(&p, 0, 0);
+    // Le dessus, en y = 8 : x de 4 à 5 → pixels 64 à 80 ; z de 8 à 9 →
+    // pixels 128 à 144. Ôté, on verrait le dessous du bloc, de dos : un
+    // aplat.
+    for y in 128..144 {
+        for x in 64..80 {
+            let c = pixel(&p, x, y);
+            assert!(
+                c != fond && !est_poche(c),
+                "le dessus affleurant se dessine en ({x}, {y}) : {c:?}"
+            );
+        }
+    }
+    let c = cam.coupe.unwrap();
+    assert!(!c.ote([4.5, 8.0, 8.5]), "`ote` garde ce que l'image montre");
+    assert!(c.ote([4.5, 8.01, 8.5]), "et ôte ce qui dépasse");
 }

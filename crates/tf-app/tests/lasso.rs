@@ -168,7 +168,7 @@ fn en_plan_le_lasso_prend_les_colonnes_entourees() {
     let cam = plan([32.0, 32.0], 32.0);
     // Les pixels 10..20 × 8..18 : les colonnes x 10..19, z 8..17.
     let r = relever(&carre(10.0, 8.0, 20.0, 18.0), &cam, [64, 64], 1, &sol, None);
-    assert!(r.en_plan && !r.tronque);
+    assert!(r.par_colonnes && !r.tronque);
     assert_eq!(r.cases.len(), 100);
     for x in 10..20 {
         for z in 8..18 {
@@ -242,7 +242,7 @@ fn en_vue_le_lasso_prend_la_surface_vue() {
     let taille = [200, 200];
     let contour = carre(60.0, 60.0, 140.0, 140.0);
     let r = relever(&contour, &cam, taille, 1, &mur, None);
-    assert!(!r.en_plan && !r.tronque);
+    assert!(!r.par_colonnes && !r.tronque);
     assert!(r.cases.len() > 20, "{}", r.cases.len());
     let aspect = 1.0;
     for p in r.cases.cases() {
@@ -670,7 +670,7 @@ fn en_plan_le_lasso_passe_sous_la_coupe() {
         (5, 5, 100),
         "sans coupe : le plafond"
     );
-    cam.coupe = Some(2.5);
+    cam.coupe = Some(tf_render::Coupe::horizontale(2.5));
     tracer(&mut e, Combinaison::Remplacer, &contour);
     assert!(e.finir_lasso(&cam, [64, 64], &piece, Some(([0, 0, 0], [64, 6, 64]))));
     let b = e.selection.boite().unwrap();
@@ -680,9 +680,9 @@ fn en_plan_le_lasso_passe_sous_la_coupe() {
         "sous la coupe : le sol"
     );
     // Sans emprise, rien ne plafonne la marche : c'est le PRÉDICAT qui coupe,
-    // et l'emprise rognée n'en est qu'une économie — elle laisse d'ailleurs
-    // passer une case au-dessus d'elle, là où un rayon entre d'un bloc
-    // avant son bord.
+    // et l'emprise rognée n'en est qu'une économie — elle garde exactement ce
+    // que la coupe laisse voir, la couche tranchée comprise, croisé à
+    // `Coupe::laisse_voir` dans `tf-render/tests/coupe.rs`.
     tracer(&mut e, Combinaison::Remplacer, &contour);
     assert!(e.finir_lasso(&cam, [64, 64], &piece, None));
     let b = e.selection.boite().unwrap();
@@ -691,7 +691,7 @@ fn en_plan_le_lasso_passe_sous_la_coupe() {
         (0, 0),
         "sans emprise, toujours sous la coupe"
     );
-    cam.coupe = Some(4.5);
+    cam.coupe = Some(tf_render::Coupe::horizontale(4.5));
     tracer(&mut e, Combinaison::Remplacer, &contour);
     assert!(e.finir_lasso(&cam, [64, 64], &piece, Some(([0, 0, 0], [64, 6, 64]))));
     let b = e.selection.boite().unwrap();

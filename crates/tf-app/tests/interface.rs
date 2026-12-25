@@ -1111,34 +1111,37 @@ fn icones_du_rail(
 /// quadrillages dessus — et aucun test ne le voyait : un écran de test
 /// egui fait dix mille points. Le rail se mesure maintenant avant de se
 /// dessiner (`MesureRail`) ; ici on regarde ce qu'il DESSINE : aucune icône
-/// n'en recouvre une autre, les quatre boutons de vue sont toujours là, et
-/// dès 600 points de haut aucune ne manque, dans les deux thèmes et les
-/// deux modes — bien en deçà d'un écran de 1366 × 768.
+/// n'en recouvre une autre, les boutons de vue sont toujours là, et dès 600
+/// points de haut aucun outil n'est hors d'atteinte et rien ne s'ajoute,
+/// dans les deux thèmes et les deux modes — bien en deçà d'un écran de
+/// 1366 × 768. « Hors d'atteinte » : un groupe d'outils est déplié (toutes
+/// ses icônes) ou replié (une seule) ; et sur un grand écran, rien ne se
+/// replie. « Rien ne s'ajoute » : un bouton que la mesure ignore est un
+/// bouton de trop — c'est ce qui est arrivé au premier bouton d'élévation.
 #[test]
 fn le_rail_ne_se_chevauche_jamais() {
     use egui_phosphor::regular as icone;
-    use tf_app::etat::Outil;
+    use tf_app::etat::GroupeOutils;
     use tf_app::gestes::OutilSelection;
     use tf_app::habit::Theme;
-    use tf_app::interface::{icone_outil, icone_selection};
+    use tf_app::interface::{icone_outil, icone_selection, BoutonDeVue};
     use tf_render::controles::Mode;
-    let vues = [
-        icone::BLUEPRINT,
-        icone::STACK,
-        icone::GRID_FOUR,
-        icone::SQUARES_FOUR,
-    ];
+    let vues = BoutonDeVue::TOUS.map(BoutonDeVue::icone);
     for theme in [Theme::Graphite, Theme::Nuit] {
         for mode in [Mode::Edition, Mode::Conception] {
-            let mut attendues: Vec<&str> = match mode {
+            // Les groupes du mode : en Édition, chaque outil seul.
+            let groupes: Vec<Vec<&str>> = match mode {
                 Mode::Edition => OutilSelection::TOUS
                     .iter()
-                    .map(|&o| icone_selection(o))
+                    .map(|&o| vec![icone_selection(o)])
                     .collect(),
-                Mode::Conception => Outil::TOUS.iter().map(|&o| icone_outil(o)).collect(),
+                Mode::Conception => GroupeOutils::TOUS
+                    .iter()
+                    .map(|g| g.outils().iter().map(|&o| icone_outil(o)).collect())
+                    .collect(),
             };
-            attendues.push(icone::EYEDROPPER);
-            attendues.extend(vues);
+            let mut autres = vec![icone::EYEDROPPER];
+            autres.extend(vues);
             for hauteur in [
                 480.0, 520.0, 560.0, 600.0, 640.0, 700.0, 760.0, 864.0, 900.0, 1080.0,
             ] {
@@ -1175,20 +1178,214 @@ fn le_rail_ne_se_chevauche_jamais() {
                     );
                 }
                 if hauteur >= 600.0 {
-                    let manque = attendues
-                        .iter()
-                        .filter(|a| !icones.iter().any(|(t, _)| t == *a))
-                        .count();
+                    let vue = |a: &str| icones.iter().filter(|(t, _)| t == a).count();
+                    for a in &autres {
+                        assert_eq!(vue(a), 1, "{cas} : {a:?} manque ou se répète");
+                    }
+                    let mut attendu = autres.len();
+                    let mut replies = 0;
+                    for g in &groupes {
+                        let n: usize = g.iter().map(|a| vue(a)).sum();
+                        assert!(
+                            n == g.len() || n == 1,
+                            "{cas} : un groupe de {} outils en montre {n}",
+                            g.len()
+                        );
+                        if n < g.len() {
+                            replies += 1;
+                        }
+                        attendu += n;
+                    }
                     assert_eq!(
-                        manque,
-                        0,
-                        "{cas} : {manque} icône(s) sur {} manquent",
-                        attendues.len()
+                        icones.len(),
+                        attendu,
+                        "{cas} : le rail dessine des icônes qu'on n'attend pas"
                     );
+                    if hauteur >= 900.0 {
+                        assert_eq!(replies, 0, "{cas} : un grand écran ne replie rien");
+                    }
                 }
             }
         }
     }
+}
+
+/// **Les groupes d'outils couvrent chaque outil, une fois, dans l'ordre** :
+/// déplié, le rail est exactement celui d'avant les groupes. Et l'ordre de
+/// repli nomme chaque groupe qui a quelque chose à replier — une fois —, et
+/// aucun autre.
+#[test]
+fn les_groupes_d_outils_redonnent_le_rail() {
+    use tf_app::etat::{GroupeOutils, Outil};
+    let a_plat: Vec<Outil> = GroupeOutils::TOUS
+        .iter()
+        .flat_map(|g| g.outils().iter().copied())
+        .collect();
+    assert_eq!(a_plat, Outil::TOUS);
+    for o in Outil::TOUS {
+        assert!(GroupeOutils::de(o).outils().contains(&o), "{o:?}");
+    }
+    let mut a_replier: Vec<GroupeOutils> = GroupeOutils::TOUS
+        .into_iter()
+        .filter(|g| g.outils().len() > 1)
+        .collect();
+    let mut repli = GroupeOutils::REPLI.to_vec();
+    let rang = |g: &GroupeOutils| GroupeOutils::TOUS.iter().position(|x| x == g);
+    a_replier.sort_by_key(rang);
+    repli.sort_by_key(rang);
+    assert_eq!(repli, a_replier);
+}
+
+/// **Le rail ne replie que ce qu'il faut** : rien tant qu'il tient sans
+/// défiler, puis le moins de groupes possible — un de moins, et il
+/// défilerait. Et la mesure rendue est celle des boutons qui restent.
+#[test]
+fn le_rail_ne_replie_que_ce_qu_il_faut() {
+    use tf_app::etat::{GroupeOutils, Outil};
+    use tf_app::interface::{replis_du_rail, MesureRail};
+    let autres = 6;
+    let boutons = |k: usize| {
+        Outil::TOUS.len() + autres
+            - GroupeOutils::REPLI[..k]
+                .iter()
+                .map(|g| g.outils().len() - 1)
+                .sum::<usize>()
+    };
+    let mut vus = std::collections::BTreeSet::new();
+    for h in (200..1300).step_by(3) {
+        let h = h as f32;
+        for plancher in [14.0, 18.5, 22.0, 30.0] {
+            let (n, m) = replis_du_rail(h, autres, plancher);
+            vus.insert(n);
+            assert_eq!(
+                m,
+                MesureRail::pour(h, boutons(n), plancher),
+                "{h}, {plancher}"
+            );
+            if n > 0 {
+                assert!(
+                    MesureRail::pour(h, boutons(n - 1), plancher).defiler,
+                    "{h}, {plancher} : {n} replis, un de trop"
+                );
+            }
+            if n < GroupeOutils::REPLI.len() {
+                assert!(!m.defiler, "{h}, {plancher} : il défile, un repli restait");
+            }
+        }
+    }
+    assert!(
+        (0..=GroupeOutils::REPLI.len()).all(|n| vus.contains(&n)),
+        "chaque nombre de replis a été vu : {vus:?}"
+    );
+}
+
+/// **Un groupe replié montre son outil du moment, et s'ouvre au clic
+/// droit** : le choix fait dans la liste devient l'outil en main ET l'icône
+/// du groupe — comme un outil pris par sa lettre. Sur un écran bas, en
+/// thème Nuit — là où le rail replie.
+#[test]
+fn un_groupe_replie_s_ouvre_au_clic_droit() {
+    use egui_phosphor::regular as icone;
+    use tf_app::etat::Outil;
+    use tf_app::habit::Theme;
+    use tf_render::controles::Mode;
+    let ctx = egui::Context::default();
+    ctx.style_mut(|s| s.animation_time = 0.0);
+    let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
+    e.habit = Theme::Nuit;
+    e.mode = Mode::Conception;
+    e.outil = Outil::Mur;
+    let ecran = || egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1400.0, 520.0),
+        )),
+        ..Default::default()
+    };
+    let mut v = Vec::new();
+    for _ in 0..3 {
+        v = icones_du_rail(&ctx, &mut e, ecran());
+    }
+    let ou =
+        |v: &[(String, egui::Rect)], ic: &str| v.iter().find(|(t, _)| t == ic).map(|(_, r)| *r);
+    let poser = ou(&v, icone::CUBE).expect("le groupe Blocs, replié sur Poser");
+    assert!(
+        ou(&v, icone::HAMMER).is_none(),
+        "Casser est dans le groupe replié"
+    );
+
+    // Le clic droit ouvre le groupe : ses deux outils, nommés.
+    let mut menu = Vec::new();
+    for presse in [true, false] {
+        let mut entree = ecran();
+        entree.events = vec![
+            egui::Event::PointerMoved(poser.center()),
+            egui::Event::PointerButton {
+                pos: poser.center(),
+                button: egui::PointerButton::Secondary,
+                pressed: presse,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ];
+        textes_places(&ctx, &mut e, entree);
+    }
+    for _ in 0..2 {
+        menu = textes_places(&ctx, &mut e, ecran());
+    }
+    let entree_du_menu = |ic: &str, nom: &str| {
+        let t = format!("{ic}  {nom}");
+        menu.iter().find(|(x, _)| *x == t).map(|(_, r)| *r)
+    };
+    assert!(
+        entree_du_menu(icone::CUBE, "Poser").is_some(),
+        "« Poser » au menu du groupe"
+    );
+    let casser = entree_du_menu(icone::HAMMER, "Casser").expect("« Casser » au menu du groupe");
+    assert_eq!(
+        e.outil,
+        Outil::Mur,
+        "ouvrir le groupe ne change pas d'outil"
+    );
+
+    for presse in [true, false] {
+        let mut entree = ecran();
+        entree.events = vec![
+            egui::Event::PointerMoved(casser.center()),
+            egui::Event::PointerButton {
+                pos: casser.center(),
+                button: egui::PointerButton::Primary,
+                pressed: presse,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ];
+        textes_places(&ctx, &mut e, entree);
+    }
+    assert_eq!(e.outil, Outil::Casser, "le choix devient l'outil en main");
+    // Et même un autre outil pris ensuite, le groupe garde Casser.
+    e.outil = Outil::Mur;
+    for _ in 0..2 {
+        v = icones_du_rail(&ctx, &mut e, ecran());
+    }
+    assert!(ou(&v, icone::HAMMER).is_some(), "le groupe montre Casser");
+    assert!(ou(&v, icone::CUBE).is_none());
+
+    // Un outil pris AILLEURS que dans le menu — sa lettre, un menu de la
+    // barre — devient aussi celui du groupe, et le reste quand on en prend
+    // un autre.
+    e.agir(tf_app::gestes::Action::Outil(Outil::Poser));
+    for _ in 0..2 {
+        v = icones_du_rail(&ctx, &mut e, ecran());
+    }
+    assert!(ou(&v, icone::CUBE).is_some(), "en main, Poser");
+    e.agir(tf_app::gestes::Action::Outil(Outil::Mur));
+    for _ in 0..2 {
+        v = icones_du_rail(&ctx, &mut e, ecran());
+    }
+    assert!(
+        ou(&v, icone::CUBE).is_some(),
+        "le groupe se souvient de Poser"
+    );
+    assert!(ou(&v, icone::HAMMER).is_none());
 }
 
 /// **La fiche de la Symétrie dit ce qu'elle répète** — sans nœud, comment le

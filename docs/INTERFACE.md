@@ -65,7 +65,7 @@ d'appoint (historique, palette, presse-papiers, vues…).
 | Axiom | titiforge | État |
 |---|---|---|
 | *Main Menu Bar* (File, Edit, Select, View, Operations, Windows) | **Fichier**, **Édition**, **Affichage**, **Aide** | ✅ quatre menus ; *Sélection*, *Opérations* et *Fenêtres* viendront avec ce qu'ils contiendront |
-| Fenêtre *Tools* | le **rail d'outils** à gauche, par mode | ✅ — en Édition : Boîte, Baguette, Pinceau de sélection, Lasso |
+| Fenêtre *Tools* | le **rail d'outils** à gauche, par mode | ✅ — en Édition : Boîte, Baguette, Pinceau de sélection, Lasso. En Conception, les outils vont par GROUPES — Façonner, Blocs, Peinture, Sculpter, Générer, Construire, Placer, Mètre, Symétrie. Quand l'écran est trop bas pour tout montrer sans défiler, les groupes se REPLIENT un par un, juste assez, comme les boutons déroulants du ruban de Revit : le bouton montre l'outil choisi du groupe, un petit triangle dit qu'il en cache d'autres, le clic droit les liste avec leurs raccourcis, et le groupe retient le dernier pris. Les lettres et les raccourcis prennent toujours chaque outil directement |
 | *Tool Options* | la section **Outil** de l'inspecteur | ✅ |
 | *Lower bar* : aides de touches, sélection, vitesse de vol | la **barre d'état** : ce que font les DEUX boutons de l'outil en main, le message de la dernière action, la case visée, la longueur tapée, le trait en cours, l'état du moteur | ✅ — la vitesse de vol reste à mettre |
 | *Style Editor* (thèmes) | *Affichage › Thème* | ✅ deux thèmes, Graphite par défaut |
@@ -76,7 +76,7 @@ d'appoint (historique, palette, presse-papiers, vues…).
 | Sélection *Freehand* | le **pinceau de sélection** (rayon, pointe) | ✅ |
 | Combiner les sélections | gauche remplace, **Ctrl** ajoute, droit retire | ✅ — Ctrl et pas Maj : Maj fait DESCENDRE la caméra, comme dans le jeu |
 | Ctrl+F remplir, Suppr, Ctrl+C/V, Entrée | Ctrl+F, Suppr, Ctrl+C, Ctrl+V (qui prend l'outil Coller), Ctrl+P (ranger le presse-papiers), Ctrl+D, Ctrl+Z/Y, Échap, Entrée, 1 … 9 | ✅ — une seule table (`gestes::RACCOURCIS`), que les menus, les bulles du rail et *Aide › Raccourcis* lisent aussi |
-| Sélections *Box*, *Lasso* ; le *gizmo* qui déplace ; Ctrl+R, Ctrl+X, Ctrl+J | la boîte à deux coins, le pousser-tirer, le **lasso** (ce qui est plein ET VU dans le contour, sur une profondeur réglable ; en plan, les colonnes depuis la coupe), l'outil **Déplacer** (une face attrapée fait glisser la sélection ET sa forme), **Ctrl+X** (copier puis vider, un seul Ctrl+Z) | ✅ lasso, déplacer, couper, tourner sur place (Ctrl+R), retourner (Ctrl+M), dupliquer (Ctrl+J) — le déplacement glisse le long d'UN axe à la fois, celui de la face attrapée, plutôt qu'un gizmo à trois flèches |
+| Sélections *Box*, *Lasso* ; le *gizmo* qui déplace ; Ctrl+R, Ctrl+X, Ctrl+J | la boîte à deux coins, le pousser-tirer, le **lasso** (ce qui est plein ET VU dans le contour, sur une profondeur réglable ; en plan comme en élévation, les colonnes depuis la coupe), l'outil **Déplacer** (une face attrapée fait glisser la sélection ET sa forme), **Ctrl+X** (copier puis vider, un seul Ctrl+Z) | ✅ lasso, déplacer, couper, tourner sur place (Ctrl+R), retourner (Ctrl+M), dupliquer (Ctrl+J) — le déplacement glisse le long d'UN axe à la fois, celui de la face attrapée, plutôt qu'un gizmo à trois flèches |
 | Pinceau *Paint* | l'outil **Peindre** de la Conception : repeint ce qui est bâti, jamais l'air ; un trait = UNE opération | ✅ |
 | Pinceaux *Sculpt*, *Smooth* | l'outil **Sculpter** (K) de la Conception : gauche AJOUTE le bloc en main devant la surface, droit CREUSE, Ctrl + gauche LISSE ; un trait = UNE opération, journalisée sous le nom de son geste | ✅ ajouter, creuser, lisser — le trait se voit par son contour, pas encore par son RÉSULTAT |
 | [*Extrude*](https://axiomdocs.moulberry.com/tools/manipulation/extrude.html) | l'outil **Extruder** (X) de la Conception : la FACE sous le curseur — les blocs reliés qui regardent du même côté, même bloc, même état ou tout sauf l'air — s'éclaire ; gauche l'attrape, on la tire à la souris ou on tape le nombre de couches, Entrée ou le relâcher l'écrit ; droit ajoute une couche, Ctrl + droit en retire une. Chaque colonne prolonge SON bloc, état compris, et s'arrête sur ce qui est bâti | ✅ — c'est aussi le pousser-tirer de SketchUp sur une face quelconque, et pas seulement sur celle d'une sélection |
@@ -197,6 +197,30 @@ TYPÉS, posés sur des NIVEAUX. Dans l'ordre :
    Sans niveau, c'est une vue de dessus sans coupe, et elle le dit.
    **Couper la vue 3D au niveau** (Affichage) applique la même coupe au vol :
    regarder dans un bâtiment sans lui ôter son toit.
+8. **L'élévation** — ✅ F6, le bouton de vue du rail (l'immeuble), ou
+   *Affichage › Élévation, coupée verticalement*. Une projection ORTHOGONALE
+   de face, vers le point cardinal le plus proche du regard, le haut du monde
+   en haut de l'image. Elle se nomme comme chez Revit, par la façade qu'elle
+   MONTRE : regarder vers le nord, c'est l'élévation sud. Elle se cadre sur
+   ce que la SOURIS désigne — un mur au centre de l'image, un sol au quart
+   bas pour montrer ce qui est bâti dessus —, et à défaut sur le niveau sous
+   le regard. Elle est COUPÉE
+   verticalement, au milieu d'une couche de blocs, d'abord à l'œil : ce qui
+   est entre l'œil et la coupe disparaît, et ce qu'elle tranche se remplit du
+   même poché qu'en plan, hachuré dans SON plan. Z et S (W et S en QWERTY) —
+   ou Ctrl + molette, une couche par cran — la poussent dans le bâtiment : on passe de la façade
+   à la coupe sans changer de vue. La molette enfoncée tourne d'un QUART de
+   tour autour du centre de l'image (la coupe perpendiculaire à la
+   précédente) ; + Maj glisse la façade sous la main ; rouler zoome vers le
+   curseur. F5 depuis une élévation montre le plan qui la porte, sa ligne de
+   coupe au milieu de l'image ; F6 depuis un plan ouvre la coupe par le
+   centre du plan, vers son haut — les deux vues de Revit qui se répondent.
+   On en sort exactement où l'on volait, et une vue enregistrée la retient.
+   La souris y vise ce que l'image montre, et le lasso aussi, couche
+   tranchée comprise : il la prend par COLONNES depuis la coupe, comme en
+   plan. Dupliquer et retourner y lisent la DROITE de l'image — le regard
+   traverse l'écran, et une copie posée derrière l'original serait cachée
+   par lui.
 
 ## 4. L'ordre proposé pour la suite
 
@@ -286,7 +310,14 @@ TYPÉS, posés sur des NIVEAUX. Dans l'ordre :
    référence et coupe —, donc une vue « Étage » en plan coupe à l'étage.
    Clic droit : épingler, renommer, déplacer, retirer. Les vues d'un monde
    se gardent d'une séance à l'autre, même après « Écrire dans la save ».
-17. Le *Gradient Helper*, l'élévation et les annotations.
+17. ~~L'**élévation**~~ ✅ — la coupe verticale de Revit (§ 3, point 8) :
+   F6, la coupe poussée au clavier ou à Ctrl + molette, les quarts de tour,
+   et le passage F5 ↔ F6 entre le plan et la coupe qui le traverse. Le
+   bouton de plus dans le rail a demandé les GROUPES d'outils repliables :
+   vingt-six boutons ne tenaient plus à 600 points de haut sans défiler.
+18. Le *Gradient Helper*, les lignes de niveau dans l'élévation (un trait
+   nommé par niveau, comme les niveaux de Revit sur une coupe), et les
+   annotations.
 
 Les phases du rendu (`docs/ROADMAP.md`, phase 8) continuent à côté : elles ne
 touchent pas à la coque.

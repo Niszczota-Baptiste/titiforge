@@ -7,7 +7,7 @@ struct Camera {
     // L'œil en coordonnées HOMOGÈNES : w = 1 pour une perspective (un point),
     // w = 0 pour une projection orthogonale (la direction VERS l'observateur).
     oeil: vec4<f32>,
-    // x : la hauteur de COUPE ; y : 1 si elle est active.
+    // La COUPE : xyz sa normale, w sa distance ; tout à zéro sans coupe.
     coupe: vec4<f32>,
 };
 
@@ -187,20 +187,34 @@ fn vue_de_dos(face: u32, monde: vec3<f32>) -> bool {
     return dot(normale(face), vers_oeil) < 0.0;
 }
 
-// L'aplat d'une tranche : sombre, hachuré à 45° dans le plan horizontal —
-// sur un plan vu de dessus, les hachures d'une coupe de mur.
+// L'aplat d'une tranche : sombre, hachuré à 45° DANS le plan de coupe — les
+// hachures d'une coupe de mur, sur un plan comme sur une élévation. Les deux
+// axes du plan sont ceux que la normale ne suit pas.
 fn poche(monde: vec3<f32>) -> vec4<f32> {
-    let h = fract((monde.x + monde.z) * 0.5);
+    let axes = vec3<f32>(1.0) - abs(cam.coupe.xyz);
+    let h = fract(dot(monde, axes) * 0.5);
     return vec4<f32>(select(vec3<f32>(0.035), vec3<f32>(0.10), h < 0.14), 1.0);
 }
+
+// La coupe est-elle active, et ce point est-il du côté qu'elle ÔTE ? La même
+// règle que `Coupe::ote`, à l'identique : ce que la souris vise et ce que
+// l'image montre ne peuvent pas diverger.
+fn coupee() -> bool {
+    return dot(cam.coupe.xyz, cam.coupe.xyz) > 0.25;
+}
+
+fn ote(monde: vec3<f32>) -> bool {
+    return coupee() && dot(cam.coupe.xyz, monde) > cam.coupe.w;
+}
+
 
 @fragment
 fn fs(e: Sortie) -> @location(0) vec4<f32> {
     // L'échantillonnage d'ABORD : ses dérivées implicites exigent un contrôle
     // uniforme, et les branches de la coupe dépendent du fragment.
     let c = textureSample(atlas, echantillonneur, e.uv, i32(e.couche));
-    if (cam.coupe.y > 0.5) {
-        if (e.monde.y > cam.coupe.x) {
+    if (coupee()) {
+        if (ote(e.monde)) {
             discard;
         }
         if (vue_de_dos(e.face, e.monde)) {

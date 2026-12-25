@@ -21,7 +21,7 @@ pub use appareil::{Appareil, AppareilError};
 pub use arene::{
     depaqueter, empaqueter, ApparenceQuad, Arene, Emplacements, InstanceQuad, Sens, Tranche,
 };
-pub use camera::Camera;
+pub use camera::{Camera, Coupe};
 pub use controles::{Mode, Vue};
 pub use fluides::{empaqueter_fluide, AreneFluides, InstanceFluide};
 pub use lignes::{rgba, Lignes, Sommet, SEIZIEMES_PAR_BLOC};

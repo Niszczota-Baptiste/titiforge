@@ -15,8 +15,95 @@ pub struct CameraGpu {
     /// en tire « vers l'œil » d'une seule écriture, `oeil.xyz − monde × w`,
     /// sans brancher sur la projection.
     pub oeil: [f32; 4],
-    /// `x` : la hauteur de COUPE ; `y` : 1 si elle est active, 0 sinon.
+    /// La COUPE : `xyz` sa normale, `w` sa distance — tout à zéro sans
+    /// coupe. Le shader ôte ce qui est du côté de la normale, au-delà de la
+    /// distance (voir [`Coupe`]).
     pub coupe: [f32; 4],
+}
+
+/// **Une coupe** : le demi-espace qui ne se dessine pas — tout point `p` du
+/// côté de la `normale` au-delà de `distance` (`normale · p > distance`).
+///
+/// La vue en plan coupe à l'HORIZONTALE (la normale vers le haut, on ôte le
+/// dessus) ; une élévation coupée, à la VERTICALE (la normale vers l'œil, on
+/// ôte ce qui est devant). Ce qu'elle tranche se remplit d'un aplat, le
+/// poché, et ce qu'elle ôte ne se vise pas : une seule règle pour l'image et
+/// pour la souris ([`Coupe::laisse_voir`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Coupe {
+    /// Unitaire, du côté de ce qu'on ÔTE.
+    pub normale: [f32; 3],
+    pub distance: f32,
+}
+
+impl Coupe {
+    /// Rien au-dessus de `y` : la coupe d'un plan.
+    pub fn horizontale(y: f32) -> Coupe {
+        Coupe {
+            normale: [0.0, 1.0, 0.0],
+            distance: y,
+        }
+    }
+
+    /// **Rien devant un plan vertical** : celui qui passe par `point`, face
+    /// à un regard horizontal de direction `regard` — ce qui est entre l'œil
+    /// et le plan est ôté. La composante verticale du regard est ignorée :
+    /// une élévation regarde à l'horizontale.
+    pub fn verticale(point: [f32; 3], regard: [f32; 3]) -> Coupe {
+        let n = normaliser([-regard[0], 0.0, -regard[2]]);
+        Coupe {
+            normale: n,
+            distance: produit_scalaire(n, point),
+        }
+    }
+
+    /// La hauteur d'une coupe horizontale — `None` pour une autre.
+    pub fn hauteur(&self) -> Option<f32> {
+        (self.normale == [0.0, 1.0, 0.0]).then_some(self.distance)
+    }
+
+    /// Ce point est-il ôté ? — la règle du shader, à l'identique.
+    pub fn ote(&self, p: [f32; 3]) -> bool {
+        produit_scalaire(self.normale, p) > self.distance
+    }
+
+    /// **Un bloc se voit-il encore ?** — s'il en reste un morceau en deçà de
+    /// la coupe : son coin le plus BAS selon la normale n'est pas ôté. Un
+    /// bloc entièrement ôté n'est pas à l'écran ; le viser ferait casser,
+    /// poser ou sélectionner ce qu'on ne voit pas.
+    pub fn laisse_voir(&self, q: [i32; 3]) -> bool {
+        let mut bas = 0.0;
+        for (n, q) in self.normale.into_iter().zip(q) {
+            // Le coin qui minimise `n · p` : la face basse de la case si la
+            // normale monte sur cet axe, la face haute sinon.
+            let c = q as f32 + if n < 0.0 { 1.0 } else { 0.0 };
+            bas += n * c;
+        }
+        bas < self.distance
+    }
+
+    /// **Resserre une emprise de cases** — `min` inclus, `max` exclu — sur
+    /// ce que la coupe laisse voir, quand elle suit un axe, sans jamais la
+    /// retourner. Exactement : une case gardée est une case que
+    /// [`Coupe::laisse_voir`] montre. Une coupe penchée la laisse telle
+    /// quelle : plus large que nécessaire, jamais fausse.
+    pub fn resserrer(&self, mut min: [i32; 3], mut max: [i32; 3]) -> ([i32; 3], [i32; 3]) {
+        for k in 0..3 {
+            let seul = (0..3).all(|j| j == k || self.normale[j] == 0.0);
+            if !seul {
+                continue;
+            }
+            if self.normale[k] == 1.0 {
+                // Visible : `q < d`, donc tout ce qui est sous `⌈d⌉`.
+                max[k] = max[k].min(self.distance.ceil() as i32).max(min[k]);
+            } else if self.normale[k] == -1.0 {
+                // Visible : `−(q + 1) < d`, c'est-à-dire `q > −d − 1`, donc à
+                // partir de `⌊−d⌋`.
+                min[k] = min[k].max((-self.distance).floor() as i32).min(max[k]);
+            }
+        }
+        (min, max)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -37,10 +124,10 @@ pub struct Camera {
     /// `Some(demi_hauteur)` : une projection ORTHOGONALE, l'image couvrant
     /// `2 × demi_hauteur` blocs de haut. `None` : la perspective du vol.
     pub ortho: Option<f32>,
-    /// La hauteur au-dessus de laquelle rien ne se dessine — la COUPE d'un
-    /// plan. Ce qu'elle tranche se remplit d'un aplat (le poché), au lieu de
-    /// laisser voir l'envers des faces.
-    pub coupe: Option<f32>,
+    /// Le demi-espace qui ne se dessine pas — la COUPE d'un plan ou d'une
+    /// élévation. Ce qu'elle tranche se remplit d'un aplat (le poché), au
+    /// lieu de laisser voir l'envers des faces.
+    pub coupe: Option<Coupe>,
 }
 
 impl Default for Camera {
@@ -273,7 +360,7 @@ impl Camera {
                 Some(_) => [-avant[0], -avant[1], -avant[2], 0.0],
             },
             coupe: match self.coupe {
-                Some(h) => [h, 1.0, 0.0, 0.0],
+                Some(c) => [c.normale[0], c.normale[1], c.normale[2], c.distance],
                 None => [0.0; 4],
             },
         }

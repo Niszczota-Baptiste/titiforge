@@ -169,6 +169,168 @@ impl VuePlan {
     }
 }
 
+/// **L'ÉLÉVATION** (F6) : une projection orthogonale HORIZONTALE, face à un
+/// point cardinal — la façade d'un architecte. Un plan de coupe VERTICAL ôte
+/// tout ce qui est entre l'observateur et lui : posé dans l'air, l'image est
+/// une élévation pure ; poussé dans le bâtiment (W), c'est une COUPE, et ce
+/// qu'il tranche se remplit du même aplat hachuré que le plan. C'est la
+/// marque d'élévation et la ligne de coupe de Revit réunies en une vue.
+///
+/// Comme le plan, elle a son PROPRE cadrage, et `Etat::vue` n'en sait rien :
+/// en sortir rend le vol là où on l'avait laissé.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct VueElevation {
+    /// Le point du monde au centre de l'écran, en blocs. Sa coordonnée le
+    /// long du regard dit où passe la COUPE ([`VueElevation::profondeur`]).
+    pub centre: [f32; 3],
+    /// La demi-hauteur de l'image en blocs : le ZOOM, borné par
+    /// [`DEMI_PLAN`].
+    pub demi: f32,
+    /// Vers où l'on regarde : un point cardinal, jamais le haut ni le bas —
+    /// d'où un champ privé, que [`VueElevation::nouvelle`] vérifie.
+    regard: Direction,
+}
+
+/// Jusqu'où l'élévation voit, de part et d'autre de sa coupe, en blocs :
+/// autant qu'elle montre de large au zoom le plus lointain. Devant la coupe,
+/// ce sont les CONTOURS qui restent visibles — une sélection qui en dépasse
+/// ne disparaît pas ; les blocs, eux, la coupe les ôte dans les shaders.
+pub const PROFONDEUR_ELEVATION: f32 = 2048.0;
+
+/// La molette enfoncée tourne une élévation par QUARTS de tour : un regard
+/// entre deux points cardinaux ne serait plus une élévation. Il faut glisser
+/// d'environ 140 pixels pour un quart.
+const SEUIL_QUART_DE_TOUR: f32 = 0.5;
+
+/// Le cap d'un point cardinal, mesuré comme celui du vol : 0 vers l'est
+/// (+X), π/2 vers le sud (+Z).
+pub fn cap_de(d: Direction) -> f32 {
+    let p = d.pas();
+    (p[2] as f32).atan2(p[0] as f32)
+}
+
+/// **Le point cardinal le plus proche d'un regard horizontal** `(x, z)`. Un
+/// regard pile en diagonale tombe sur l'est-ouest — un choix, mais toujours
+/// le même : `//flip`, Ctrl+J et l'élévation lisent tous cette règle-ci.
+pub fn cardinal_de(regard: [f32; 2]) -> Direction {
+    let [x, z] = regard;
+    if x.abs() >= z.abs() {
+        Direction::depuis(0, x >= 0.0)
+    } else {
+        Direction::depuis(2, z >= 0.0)
+    }
+}
+
+/// « le nord », « l'est » : l'article qui va devant un point cardinal.
+pub fn le_cardinal(d: Direction) -> String {
+    let nom = d.nom();
+    if nom.starts_with(['a', 'e', 'i', 'o', 'u']) {
+        format!("l'{nom}")
+    } else {
+        format!("le {nom}")
+    }
+}
+
+impl VueElevation {
+    /// Une élévation qui regarde vers `regard` — `None` si ce n'est pas un
+    /// point cardinal. Le zoom se borne à [`DEMI_PLAN`].
+    pub fn nouvelle(centre: [f32; 3], demi: f32, regard: Direction) -> Option<VueElevation> {
+        (regard.axe() != 1).then_some(VueElevation {
+            centre,
+            demi: demi.clamp(DEMI_PLAN.0, DEMI_PLAN.1),
+            regard,
+        })
+    }
+
+    /// Une élévation qui regarde vers le point cardinal le plus proche d'un
+    /// regard horizontal `(x, z)` — toujours une élévation.
+    pub fn vers(centre: [f32; 3], demi: f32, regard: [f32; 2]) -> VueElevation {
+        VueElevation {
+            centre,
+            demi: demi.clamp(DEMI_PLAN.0, DEMI_PLAN.1),
+            regard: cardinal_de(regard),
+        }
+    }
+
+    /// Vers où l'on regarde.
+    pub fn regard(&self) -> Direction {
+        self.regard
+    }
+
+    /// **La façade qu'on voit** : celle qui regarde VERS nous. On regarde
+    /// vers le sud, on voit la façade nord — c'est le nom que Revit donne à
+    /// la vue.
+    pub fn facade(&self) -> Direction {
+        self.regard.opposee()
+    }
+
+    /// Le regard en vecteur unité.
+    pub fn avant(&self) -> [f32; 3] {
+        let p = self.regard.pas();
+        [p[0] as f32, 0.0, p[2] as f32]
+    }
+
+    /// Les deux axes de l'écran dans le monde, `(haut, droite)` : le haut du
+    /// monde, et le regard tourné d'un quart vers la droite — face au nord,
+    /// l'est à droite. C'est `Camera::base` qui décide de l'image ; un test
+    /// croise les deux.
+    pub fn axes(&self) -> ([f32; 3], [f32; 3]) {
+        let a = self.avant();
+        ([0.0, 1.0, 0.0], [-a[2], 0.0, a[0]])
+    }
+
+    /// **Où passe la coupe**, sur l'axe du regard : au MILIEU d'une couche
+    /// de blocs, jamais sur une face. Posée sur une face, elle hésiterait à
+    /// chaque pixel entre la montrer et l'ôter ; au milieu, la couche
+    /// tranchée se lit en poché, comme le mur coupé d'un plan.
+    pub fn profondeur(&self) -> f32 {
+        self.centre[self.regard.axe()].floor() + 0.5
+    }
+
+    /// Le point du plan de coupe sous un point de l'écran (`ndc` de −1 à +1,
+    /// le bas et la gauche en négatif).
+    pub fn au_mur(&self, ndc: [f32; 2], aspect: f32) -> [f32; 3] {
+        let (h, d) = self.axes();
+        let (u, v) = (ndc[0] * self.demi * aspect, ndc[1] * self.demi);
+        let mut p = self.centre;
+        for k in 0..3 {
+            p[k] += d[k] * u + h[k] * v;
+        }
+        p
+    }
+
+    /// **Zoomer VERS LE CURSEUR** : le point sous la souris ne bouge pas.
+    pub fn zoomer(&mut self, crans: f32, ndc: [f32; 2], aspect: f32) {
+        let avant = self.au_mur(ndc, aspect);
+        self.demi = (self.demi * FACTEUR_ZOOM_PLAN.powf(crans)).clamp(DEMI_PLAN.0, DEMI_PLAN.1);
+        let apres = self.au_mur(ndc, aspect);
+        for k in 0..3 {
+            self.centre[k] += avant[k] - apres[k];
+        }
+    }
+
+    /// **Glisser la façade sous la main**, en PIXELS d'une image de
+    /// `hauteur_px` : elle suit la souris au pixel près, à tous les zooms.
+    pub fn glisser(&mut self, dx: f32, dy: f32, hauteur_px: f32) {
+        let (h, d) = self.axes();
+        let s = 2.0 * self.demi / hauteur_px.max(1.0);
+        // La main va à droite : la façade la suit, donc le CENTRE part à
+        // gauche. Elle descend (y d'écran croissant) : le centre monte.
+        for k in 0..3 {
+            self.centre[k] += (-d[k] * dx + h[k] * dy) * s;
+        }
+    }
+
+    /// **Un quart de tour** autour de la verticale du centre de l'écran, à
+    /// droite (nord → est → sud → ouest) ou à gauche. La coupe passe alors
+    /// par ce même centre, perpendiculaire à l'ancienne.
+    pub fn tourner(&mut self, a_droite: bool) {
+        let (_, d) = self.axes();
+        let v = if a_droite { d } else { [-d[0], 0.0, -d[2]] };
+        self.regard = cardinal_de([v[0], v[2]]);
+    }
+}
+
 /// Ce que le CURSEUR désigne, tel que la dernière image l'a trouvé.
 ///
 /// **Sous la souris, pas au centre de l'écran.** La souris est libre — la
@@ -631,6 +793,95 @@ impl Outil {
                  · droit : le retirer · Ctrl+M : les miroirs · Ctrl+R : la rotation"
             }
         }
+    }
+}
+
+/// **Les GROUPES d'outils du rail** — les panneaux du ruban de Revit : quand
+/// le rail n'a plus la place, un groupe se REPLIE sur un seul bouton, son
+/// outil du moment, et le reste du groupe s'ouvre au clic droit. Tant qu'il
+/// a la place, rien ne se replie et chaque outil reste à un clic.
+///
+/// Leur concaténation redonne [`Outil::TOUS`] dans l'ordre (un test
+/// l'exige) : déplié, le rail est celui d'avant les groupes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum GroupeOutils {
+    /// Les gestes de SketchUp sur ce qui est bâti.
+    Faconner,
+    /// Poser et casser — le clic droit de l'un fait l'autre.
+    Blocs,
+    /// Les trois peintres.
+    Peinture,
+    Sculpter,
+    /// Ce qui pose une forme calculée : forme, texte, chemin.
+    Generer,
+    /// Les outils de Revit, qui tracent sur le niveau.
+    Construire,
+    /// Ce qu'on pose depuis ailleurs : un composant, le presse-papiers.
+    Placer,
+    Metre,
+    Symetrie,
+}
+
+impl GroupeOutils {
+    pub const TOUS: [GroupeOutils; 9] = [
+        GroupeOutils::Faconner,
+        GroupeOutils::Blocs,
+        GroupeOutils::Peinture,
+        GroupeOutils::Sculpter,
+        GroupeOutils::Generer,
+        GroupeOutils::Construire,
+        GroupeOutils::Placer,
+        GroupeOutils::Metre,
+        GroupeOutils::Symetrie,
+    ];
+
+    /// **L'ordre de REPLI** : d'abord ce qui coûte le moins à replier —
+    /// poser et casser sont déjà l'un sous le clic droit de l'autre —, en
+    /// dernier les gestes de SketchUp, qu'on enchaîne sans cesse. Un groupe
+    /// d'un seul outil n'a rien à replier et n'y est pas (un test l'exige).
+    pub const REPLI: [GroupeOutils; 6] = [
+        GroupeOutils::Blocs,
+        GroupeOutils::Peinture,
+        GroupeOutils::Generer,
+        GroupeOutils::Placer,
+        GroupeOutils::Construire,
+        GroupeOutils::Faconner,
+    ];
+
+    pub const fn outils(self) -> &'static [Outil] {
+        match self {
+            GroupeOutils::Faconner => &[Outil::Tirer, Outil::Deplacer, Outil::Extruder],
+            GroupeOutils::Blocs => &[Outil::Poser, Outil::Casser],
+            GroupeOutils::Peinture => &[Outil::Peindre, Outil::Degrade, Outil::Bruit],
+            GroupeOutils::Sculpter => &[Outil::Sculpter],
+            GroupeOutils::Generer => &[Outil::Forme, Outil::Texte, Outil::Chemin],
+            GroupeOutils::Construire => &[Outil::Mur, Outil::Dalle, Outil::Ouverture, Outil::Toit],
+            GroupeOutils::Placer => &[Outil::Composant, Outil::Coller],
+            GroupeOutils::Metre => &[Outil::Metre],
+            GroupeOutils::Symetrie => &[Outil::Symetrie],
+        }
+    }
+
+    pub const fn nom(self) -> &'static str {
+        match self {
+            GroupeOutils::Faconner => "Façonner",
+            GroupeOutils::Blocs => "Blocs",
+            GroupeOutils::Peinture => "Peinture",
+            GroupeOutils::Sculpter => "Sculpter",
+            GroupeOutils::Generer => "Générer",
+            GroupeOutils::Construire => "Construire",
+            GroupeOutils::Placer => "Placer",
+            GroupeOutils::Metre => "Mètre",
+            GroupeOutils::Symetrie => "Symétrie",
+        }
+    }
+
+    /// Le groupe d'un outil.
+    pub fn de(o: Outil) -> GroupeOutils {
+        GroupeOutils::TOUS
+            .into_iter()
+            .find(|g| g.outils().contains(&o))
+            .expect("chaque outil a son groupe")
     }
 }
 
@@ -1290,6 +1541,13 @@ pub struct Etat {
     /// La vue EN PLAN quand elle est active (F5) ; `None` : le vol. Elle ne
     /// touche pas à `vue` — voir [`VuePlan`].
     pub en_plan: Option<VuePlan>,
+    /// L'ÉLÉVATION quand elle est active (F6) — jamais en même temps que le
+    /// plan : les deux bascules se relaient. Elle ne touche pas à `vue` non
+    /// plus — voir [`VueElevation`].
+    pub en_elevation: Option<VueElevation>,
+    /// Ce que la molette enfoncée a glissé vers le prochain quart de tour
+    /// d'élévation, en radians.
+    quart_de_tour: f32,
     /// Couper AUSSI la vue 3D au-dessus du niveau, comme le plan : regarder
     /// dans un bâtiment sans lui ôter son toit.
     pub coupe_3d: bool,
@@ -1873,10 +2131,13 @@ impl Etat {
             mode: Mode::Edition,
             vue,
             en_plan: None,
+            en_elevation: None,
+            quart_de_tour: 0.0,
             coupe_3d: false,
             vues: crate::vues::Vues::principale(crate::vues::Cadrage {
                 vol: vue,
                 plan: None,
+                elevation: None,
                 reference: PlanDeReference::default(),
                 coupe_3d: false,
             }),
@@ -1971,8 +2232,10 @@ impl Etat {
     /// « Minecraft est fermé » se redemande : c'était vrai d'une AUTRE save.
     pub fn recadrer(&mut self, min: [f32; 3], max: [f32; 3], aspect: f32) {
         self.vue = Vue::cadrer(min, max, aspect);
-        // Le plan regardait les coordonnées de l'ANCIEN monde.
+        // Le plan et l'élévation regardaient les coordonnées de l'ANCIEN
+        // monde.
         self.en_plan = None;
+        self.en_elevation = None;
         // Ses vues aussi : celles du nouveau arrivent de SA séance
         // (`reprendre_vues`), ou c'est la principale seule.
         self.vues = crate::vues::Vues::principale(self.cadrage());
@@ -2328,26 +2591,42 @@ impl Etat {
         tenu.is_some()
     }
 
-    /// L'axe HORIZONTAL vers lequel on regarde, `(x, z)` — le cap du vol, ou
-    /// le haut de l'image en plan (mesuré pareil : 0 vers l'est, π/2 vers le
-    /// sud). Ce que `//flip` et un `//stack` sans direction appellent
-    /// « devant soi ».
+    /// L'axe HORIZONTAL vers lequel on regarde, `(x, z)` — le cap du vol, le
+    /// haut de l'image en plan, le regard d'une élévation (mesuré pareil : 0
+    /// vers l'est, π/2 vers le sud).
     pub fn regard_horizontal(&self) -> [f32; 2] {
-        let cap = self.en_plan.map(|p| p.cap).unwrap_or(self.vue.cap);
+        let cap = match (self.en_elevation, self.en_plan) {
+            (Some(e), _) => cap_de(e.regard()),
+            (None, Some(p)) => p.cap,
+            (None, None) => self.vue.cap,
+        };
         let (s, c) = cap.sin_cos();
         [c, s]
     }
 
-    /// **Le miroir de `//flip`** : le long de l'axe vers lequel on regarde.
-    /// Face à l'est ou à l'ouest, l'est et l'ouest s'échangent ; face au nord
-    /// ou au sud, le nord et le sud. Un regard pile en diagonale tombe sur
-    /// l'est-ouest — un choix, mais toujours le même.
+    /// **L'axe que les gestes de placement lisent** — ce que `//flip` et
+    /// Ctrl+J appellent « devant soi » : le point cardinal vers lequel on
+    /// regarde en vol, le haut de l'image en plan, et la DROITE de l'image
+    /// en élévation. Le regard d'une élévation TRAVERSE l'écran : une copie
+    /// posée derrière l'original serait cachée par lui, et un miroir avant-
+    /// arrière ne changerait rien à ce qu'on voit.
+    pub fn axe_des_gestes(&self) -> Direction {
+        match self.en_elevation {
+            Some(e) => {
+                let (_, d) = e.axes();
+                cardinal_de([d[0], d[2]])
+            }
+            None => cardinal_de(self.regard_horizontal()),
+        }
+    }
+
+    /// **Le miroir de `//flip`** : le long de l'axe des gestes. Face à l'est
+    /// ou à l'ouest, l'est et l'ouest s'échangent ; face au nord ou au sud,
+    /// le nord et le sud.
     pub fn miroir_vu(&self) -> tf_blocks::Transfo {
-        let [x, z] = self.regard_horizontal();
-        if x.abs() >= z.abs() {
-            tf_blocks::Transfo::MiroirX
-        } else {
-            tf_blocks::Transfo::MiroirZ
+        match self.axe_des_gestes().axe() {
+            0 => tf_blocks::Transfo::MiroirX,
+            _ => tf_blocks::Transfo::MiroirZ,
         }
     }
 
@@ -2402,16 +2681,18 @@ impl Etat {
     /// long de l'axe horizontal vers lequel on regarde — la copie se pose
     /// JUSTE à côté, sans chevaucher l'original.
     pub fn pas_de_duplication(&self, sel: &BBox) -> [i32; 3] {
-        let [x, z] = self.regard_horizontal();
+        let d = self.axe_des_gestes();
         let (sx, _, sz) = sel.size();
         // Une sélection ne dépasse jamais `i32` de côté qu'au bord du monde,
         // où la duplication se refuse de toute façon : borné plutôt que
         // converti à l'aveugle.
         let cote = |n: u32| i32::try_from(n).unwrap_or(i32::MAX);
-        if x.abs() >= z.abs() {
-            [if x < 0.0 { -cote(sx) } else { cote(sx) }, 0, 0]
+        let n = cote(if d.axe() == 0 { sx } else { sz });
+        let n = if d.positif() { n } else { -n };
+        if d.axe() == 0 {
+            [n, 0, 0]
         } else {
-            [0, 0, if z < 0.0 { -cote(sz) } else { cote(sz) }]
+            [0, 0, n]
         }
     }
 
@@ -2711,17 +2992,39 @@ impl Etat {
             .map(|h| h as f32 + COUPE_AU_DESSUS_DU_NIVEAU)
     }
 
-    /// **La caméra de l'image** : le vol, ou le plan s'il est actif.
+    /// **La caméra de l'image** : le vol, ou le plan ou l'élévation s'il y en
+    /// a une d'active.
     ///
     /// `modele` porte le champ de vision et les plans du VOL. Le plan n'en
     /// garde rien : sa projection est orthogonale, et ses plans se déduisent
     /// du monde. La fenêtre, la capture et la visée passent toutes par ici —
     /// une image construite ailleurs viserait à côté de ce qu'elle montre.
     pub fn camera(&self, modele: &tf_render::Camera) -> tf_render::Camera {
+        if let Some(e) = self.en_elevation {
+            let k = e.regard().axe();
+            let mut oeil = e.centre;
+            oeil[k] = e.profondeur();
+            let a = e.avant();
+            return tf_render::Camera {
+                oeil,
+                cible: [oeil[0] + a[0], oeil[1], oeil[2] + a[2]],
+                haut: [0.0, 1.0, 0.0],
+                ortho: Some(e.demi),
+                // **L'œil À la coupe**, comme en plan : un rayon parti de lui
+                // ne touche que ce que l'image montre. Le plan proche DERRIÈRE
+                // lui : un contour qui dépasse de la coupe reste visible.
+                proche: -PROFONDEUR_ELEVATION,
+                loin: PROFONDEUR_ELEVATION,
+                coupe: Some(tf_render::Coupe::verticale(oeil, a)),
+                ..*modele
+            };
+        }
         let coupe = self.hauteur_de_coupe();
         let Some(p) = self.en_plan else {
             return tf_render::Camera {
-                coupe: coupe.filter(|_| self.coupe_3d),
+                coupe: coupe
+                    .filter(|_| self.coupe_3d)
+                    .map(tf_render::Coupe::horizontale),
                 ..self.vue.camera(modele)
             };
         };
@@ -2742,7 +3045,7 @@ impl Etat {
             // font.
             proche: y - Y_HAUT_DU_PLAN,
             loin: y - Y_BAS_DU_PLAN,
-            coupe,
+            coupe: coupe.map(tf_render::Coupe::horizontale),
             ..*modele
         }
     }
@@ -2756,6 +3059,20 @@ impl Etat {
     pub fn basculer_plan(&mut self) {
         if self.en_plan.take().is_some() {
             self.message = "vue 3D".into();
+            return;
+        }
+        // De l'élévation au plan : le même endroit vu d'en haut — la ligne
+        // de coupe au milieu de l'image, le regard vers son haut. Revit passe
+        // ainsi de la coupe au plan qui la porte.
+        if let Some(e) = self.en_elevation.take() {
+            let mut c = e.centre;
+            c[e.regard().axe()] = e.profondeur();
+            self.en_plan = Some(VuePlan {
+                centre: [c[0], c[2]],
+                demi: e.demi,
+                cap: cap_de(e.regard()),
+            });
+            self.annoncer_plan();
             return;
         }
         let cam = self.vue.camera(&tf_render::Camera::default());
@@ -2776,17 +3093,120 @@ impl Etat {
             demi: demi.clamp(DEMI_PLAN.0, DEMI_PLAN.1),
             cap: CAP_NORD,
         });
+        self.annoncer_plan();
+    }
+
+    fn annoncer_plan(&mut self) {
         self.message = match self.hauteur_de_coupe() {
-            Some(c) => format!("vue en plan — coupée à y = {c}, nord en haut (F5 : retour au vol)"),
+            Some(c) => format!("vue en plan — coupée à y = {c} (F5 : retour au vol)"),
             None => "vue en plan — vue de dessus, sans coupe : aucun niveau ne dit où couper \
                      (F5 : retour au vol)"
                 .into(),
         };
     }
 
+    /// **Entre dans l'élévation, ou en sort** (F6).
+    ///
+    /// Depuis le vol : face au point cardinal le plus proche du regard, la
+    /// coupe À L'ŒIL — tout ce qu'on regardait est derrière elle, c'est une
+    /// élévation pure ; Z (W en QWERTY) la pousse dans le bâtiment. Cadrée
+    /// sur ce que la souris DÉSIGNE — la coque vise sous la souris, pas au
+    /// centre de l'écran —, à un zoom qui montre à peu près ce que le vol
+    /// montrait à cette distance : un mur touché au centre de l'image, un
+    /// sol ou un toit touché par le DESSUS au quart bas, pour montrer ce qui
+    /// est bâti dessus. Sans bloc sous la souris, là où le regard coupe le
+    /// niveau, posé au quart bas lui aussi ; sans niveau, trente-deux blocs
+    /// devant.
+    ///
+    /// Sans ce premier recours, F6 devant un bâtiment, sans niveau actif,
+    /// cadrait trente-deux blocs devant l'œil, en l'air : une image VIDE,
+    /// alors que le bâtiment était sous la souris.
+    ///
+    /// Depuis le plan : une COUPE par le centre du plan, le regard vers le
+    /// haut de l'image — la ligne de coupe que Revit trace sur un plan.
+    pub fn basculer_elevation(&mut self) {
+        if self.en_elevation.take().is_some() {
+            self.message = "vue 3D".into();
+            return;
+        }
+        self.quart_de_tour = 0.0;
+        let niveau = self.plan.hauteur();
+        let e = match self.en_plan.take() {
+            Some(p) => {
+                let (h, _) = p.axes();
+                let y = self.plan.y.clamp(PLAN_Y.0, PLAN_Y.1) as f32;
+                VueElevation::vers([p.centre[0], y + 0.5 * p.demi, p.centre[1]], p.demi, h)
+            }
+            None => {
+                let cam = self.vue.camera(&tf_render::Camera::default());
+                let (o, d) = cam.rayon([0.0, 0.0], 1.0);
+                // Le point qui cadre, et s'il porte ce qui est bâti dessus.
+                let (point, au_sol) = match self.vise.case.filter(|_| !self.vise.sur_le_plan) {
+                    Some(c) => {
+                        let dessus = self.vise.pose == Some(BlockPos::new(c.x, c.y + 1, c.z));
+                        let y = if dessus {
+                            c.y as f32 + 1.0
+                        } else {
+                            c.y as f32 + 0.5
+                        };
+                        ([c.x as f32 + 0.5, y, c.z as f32 + 0.5], dessus)
+                    }
+                    None => {
+                        let vise = niveau
+                            .and_then(|h| tf_render::viser::viser_plan(o, d, PORTEE_DU_PLAN, h));
+                        let t = vise.map_or(32.0, |t| t.distance);
+                        (
+                            [o[0] + d[0] * t, o[1] + d[1] * t, o[2] + d[2] * t],
+                            vise.is_some(),
+                        )
+                    }
+                };
+                let distance = (0..3)
+                    .map(|k| (point[k] - o[k]).powi(2))
+                    .sum::<f32>()
+                    .sqrt();
+                // `vers` borne le zoom — et c'est le zoom BORNÉ qui place le
+                // niveau : de tout près, l'image ne descend pas sous huit
+                // blocs de haut.
+                let demi = distance * (cam.fov * 0.5).tan();
+                let mut e = VueElevation::vers(point, demi, self.regard_horizontal());
+                if au_sol {
+                    // Le sol au quart bas de l'image : ce qui est bâti dessus
+                    // remplit le reste.
+                    e.centre[1] += 0.5 * e.demi;
+                }
+                // La coupe à l'œil.
+                let k = e.regard().axe();
+                e.centre[k] = o[k];
+                e
+            }
+        };
+        self.en_elevation = Some(e);
+        self.annoncer_elevation();
+    }
+
+    fn annoncer_elevation(&mut self) {
+        let Some(e) = self.en_elevation else { return };
+        let f = e.facade();
+        self.message = format!(
+            "élévation {} — la façade {}, vue depuis {} ; coupe en {} = {} (Z/W et S la \
+             poussent, F6 : retour au vol)",
+            f.nom(),
+            f.nom(),
+            le_cardinal(f),
+            ["x", "y", "z"][e.regard().axe()],
+            e.profondeur(),
+        );
+    }
+
     /// **La molette ROULÉE** : avancer en vol, zoomer vers le curseur en
-    /// plan. `pas` est la longueur d'un cran de vol, en blocs.
+    /// plan et en élévation. `pas` est la longueur d'un cran de vol, en
+    /// blocs.
     pub fn molette(&mut self, crans: f32, pas: f32, ndc: Option<[f32; 2]>, aspect: f32) {
+        if let Some(e) = &mut self.en_elevation {
+            e.zoomer(crans, ndc.unwrap_or([0.0, 0.0]), aspect);
+            return;
+        }
         match &mut self.en_plan {
             Some(p) => p.zoomer(crans, ndc.unwrap_or([0.0, 0.0]), aspect),
             None => self.vue.deplacer(crans * pas, 0.0, 0.0),
@@ -2794,9 +3214,26 @@ impl Etat {
     }
 
     /// **La molette ENFONCÉE qui glisse** : le regard pivote en vol ; en plan,
-    /// seul le CAP tourne — un plan penché ne serait plus un plan. Angles en
-    /// radians, déjà mis à l'échelle de la souris.
+    /// seul le CAP tourne — un plan penché ne serait plus un plan ; en
+    /// élévation, par QUARTS de tour, la pente n'y voulant rien dire non
+    /// plus. Angles en radians, déjà mis à l'échelle de la souris.
     pub fn tourner_vue(&mut self, cap: f32, pente: f32) {
+        if let Some(e) = &mut self.en_elevation {
+            if !cap.is_finite() {
+                return;
+            }
+            self.quart_de_tour += cap;
+            let n = (self.quart_de_tour / SEUIL_QUART_DE_TOUR).trunc();
+            if n != 0.0 {
+                self.quart_de_tour -= n * SEUIL_QUART_DE_TOUR;
+                // Quatre quarts font un tour : au-delà, rien de plus à voir.
+                for _ in 0..(n.abs() as u32 % 4) {
+                    e.tourner(n > 0.0);
+                }
+                self.annoncer_elevation();
+            }
+            return;
+        }
         match &mut self.en_plan {
             Some(p) => p.cap += cap,
             None => self.vue.tourner(cap, pente),
@@ -2804,18 +3241,47 @@ impl Etat {
     }
 
     /// **Le panoramique** (molette enfoncée + Maj), en PIXELS d'une image de
-    /// `hauteur_px`. En plan, le sol suit la main au pixel près.
+    /// `hauteur_px`. En plan, le sol suit la main au pixel près ; en
+    /// élévation, la façade.
     pub fn glisser_vue(&mut self, dx: f32, dy: f32, hauteur_px: f32) {
+        if let Some(e) = &mut self.en_elevation {
+            e.glisser(dx, dy, hauteur_px);
+            return;
+        }
         match &mut self.en_plan {
             Some(p) => p.glisser(dx, dy, hauteur_px),
             None => self.vue.glisser(-dx * PAN_DU_VOL, dy * PAN_DU_VOL),
         }
     }
 
+    /// **Pousse la coupe de l'élévation** de `blocs` dans ce qu'elle regarde
+    /// — négatif, la ramène vers soi. Ctrl + molette : une couche par cran.
+    /// Sans élévation, rien.
+    pub fn pousser_coupe(&mut self, blocs: f32) {
+        if let Some(e) = &mut self.en_elevation {
+            if blocs.is_finite() {
+                let k = e.regard().axe();
+                e.centre[k] += e.avant()[k] * blocs;
+            }
+        }
+    }
+
     /// **Le vol au clavier** : avancer, aller de côté, monter. En plan, les
     /// mêmes touches font glisser le plan dans le sens de l'ÉCRAN, à une
-    /// vitesse qui suit le zoom — et monter n'y veut rien dire.
+    /// vitesse qui suit le zoom — et monter n'y veut rien dire. En élévation,
+    /// côté et hauteur glissent la façade, et AVANCER pousse la coupe dans
+    /// ce qu'on regarde — quatre fois moins vite, pour pouvoir s'arrêter sur
+    /// la couche qu'on cherche.
     pub fn voler(&mut self, avant: f32, droite: f32, haut: f32) {
+        if let Some(e) = &mut self.en_elevation {
+            let (h, d) = e.axes();
+            let a = e.avant();
+            let v = e.demi / 32.0;
+            for k in 0..3 {
+                e.centre[k] += (d[k] * droite + h[k] * haut + a[k] * avant * 0.25) * v;
+            }
+            return;
+        }
         match &mut self.en_plan {
             Some(p) => {
                 let (h, d) = p.axes();
@@ -2927,10 +3393,11 @@ impl Etat {
             None => portee,
         };
         // **Ce que la coupe a ôté ne se vise pas.** Un bloc entièrement
-        // au-dessus d'elle n'est pas à l'écran : le toucher ferait casser,
-        // poser ou sélectionner ce qu'on ne voit pas.
+        // de son côté n'est pas à l'écran : le toucher ferait casser, poser
+        // ou sélectionner ce qu'on ne voit pas. La règle est celle du
+        // shader (`Coupe::laisse_voir`), pour toute coupe.
         let coupe = camera.coupe;
-        let visible = |q: [i32; 3]| coupe.is_none_or(|c| (q[1] as f32) < c) && solide(q);
+        let visible = |q: [i32; 3]| coupe.is_none_or(|c| c.laisse_voir(q)) && solide(q);
         // Le niveau d'abord, et quoi qu'il y ait devant : un tracé se pose
         // SUR le plan, même derrière un mur qui le cache à moitié. Plan
         // éteint, rien : un tracé posé sur une hauteur qu'on ne voit pas
@@ -3866,14 +4333,13 @@ impl Etat {
             return false;
         };
         let coupe = camera.coupe;
-        let visible = |q: [i32; 3]| coupe.is_none_or(|c| (q[1] as f32) < c) && plein(q);
-        // Au-dessus de la coupe, rien n'est visible : l'emprise s'y arrête,
-        // et une colonne vue en plan ne traverse plus ce qui est tranché.
-        let emprise = emprise.map(|(min, mut max)| {
-            if let Some(c) = coupe {
-                max[1] = max[1].min(c.ceil() as i32).max(min[1]);
-            }
-            (min, max)
+        let visible = |q: [i32; 3]| coupe.is_none_or(|c| c.laisse_voir(q)) && plein(q);
+        // De l'autre côté de la coupe, rien n'est visible : l'emprise s'y
+        // arrête, et une colonne vue en plan ne traverse plus ce qui est
+        // tranché.
+        let emprise = emprise.map(|(min, max)| match coupe {
+            Some(c) => c.resserrer(min, max),
+            None => (min, max),
         });
         let r = crate::lasso::relever(
             &l.points,
@@ -3895,7 +4361,7 @@ impl Etat {
         if !self.combiner(r.cases, l.combinaison) {
             return false;
         }
-        let cout = if r.en_plan {
+        let cout = if r.par_colonnes {
             format!("{} colonne(s)", r.rayons)
         } else {
             format!("{} rayon(s), semés tous les {:.0} px", r.rayons, r.pas)
@@ -5641,6 +6107,7 @@ impl Etat {
         crate::vues::Cadrage {
             vol: self.vue,
             plan: self.en_plan,
+            elevation: self.en_elevation,
             reference: self.plan,
             coupe_3d: self.coupe_3d,
         }
@@ -5652,6 +6119,8 @@ impl Etat {
     fn prendre_cadrage(&mut self, c: crate::vues::Cadrage) {
         self.vue = c.vol;
         self.en_plan = c.plan;
+        self.en_elevation = c.elevation;
+        self.quart_de_tour = 0.0;
         self.plan = c.reference;
         self.coupe_3d = c.coupe_3d;
         if let Some(i) = self.niveau_du_plan() {
@@ -5974,6 +6443,7 @@ impl Etat {
             }
             Action::Case(i) => self.choisir_case(i),
             Action::VueEnPlan => self.basculer_plan(),
+            Action::VueEnElevation => self.basculer_elevation(),
             Action::NouvelleVue => self.nouvelle_vue(),
             Action::Vue(i) => self.aller_a_la_vue(i),
             Action::Outil(o) => {

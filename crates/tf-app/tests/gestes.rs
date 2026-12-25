@@ -394,6 +394,7 @@ fn toutes_les_actions() -> Vec<Action> {
         | Action::RetirerPoint
         | Action::BasculerTrace
         | Action::VueEnPlan
+        | Action::VueEnElevation
         | Action::RangerPlan
         | Action::NouvelleVue
         | Action::Case(_)
@@ -417,6 +418,7 @@ fn toutes_les_actions() -> Vec<Action> {
         Action::RetirerPoint,
         Action::BasculerTrace,
         Action::VueEnPlan,
+        Action::VueEnElevation,
         Action::RangerPlan,
         Action::NouvelleVue,
     ]

@@ -351,30 +351,70 @@ fn bassin_vu(
 /// **La coupe retire aussi les fluides** — sans poché : une eau tranchée
 /// n'est pas un mur, et sa surface n'est pas fermée. Coupée sous sa surface,
 /// la nappe disparaît et le fond se voit comme à sec ; la lave aussi, par
-/// l'autre passe.
+/// l'autre passe. Et la coupe VERTICALE d'une élévation pareil : elle ôte
+/// la nappe comme le reste, et le centre de l'image montre ce que montrerait
+/// le bassin à sec sous la même coupe.
 #[test]
 fn la_coupe_retire_les_fluides() {
     let Some(app) = app() else { return };
     let rouge = [200, 30, 30, 255];
     let cam = camera([8.0, 14.0, 7.0], [8.0, 4.0, 8.0]);
+    let centre = (COTE / 2, COTE / 2);
+    for c in [
+        tf_render::Coupe::horizontale(4.5),
+        // Une élévation vers le nord, coupée à z = 7,5 : tout ce qui est au
+        // sud s'en va — la nappe et le fond sous le centre de l'image.
+        tf_render::Coupe::verticale([8.0, 0.0, 7.5], [0.0, 0.0, -1.0]),
+    ] {
+        let coupee = Camera {
+            coupe: Some(c),
+            ..cam
+        };
+        let (sec, _) = bassin_vu(&app, AIR, rouge, &coupee);
+        for fluide in [EAU, LAVE] {
+            let (entier, _) = bassin_vu(&app, fluide, rouge, &cam);
+            let (coupe, _) = bassin_vu(&app, fluide, rouge, &coupee);
+            assert_ne!(
+                pixel(&entier, centre),
+                pixel(&sec, centre),
+                "témoin : le fluide {fluide} se voit"
+            );
+            assert_eq!(
+                pixel(&coupe, centre),
+                pixel(&sec, centre),
+                "{c:?} : le fluide {fluide} disparaît"
+            );
+        }
+    }
+}
+
+/// **Sous la coupe, même de peu, la nappe reste** : la règle est STRICTE —
+/// ôté si `n · p > d` — pour les fluides comme pour le reste. Coupée un
+/// tiers de bloc au-dessus de sa surface, l'image entière est celle d'une
+/// coupe absente : rien ne s'en va avant la coupe.
+#[test]
+fn sous_la_coupe_meme_de_peu_la_nappe_reste() {
+    let Some(app) = app() else { return };
+    let rouge = [200, 30, 30, 255];
+    let cam = camera([8.0, 14.0, 7.0], [8.0, 4.0, 8.0]);
+    // La nappe affleure sous y = 5, le bord du bassin à 5 tout rond.
     let coupee = Camera {
-        coupe: Some(4.5),
+        coupe: Some(tf_render::Coupe::horizontale(5.3)),
         ..cam
     };
-    let centre = (COTE / 2, COTE / 2);
-    let (sec, _) = bassin_vu(&app, AIR, rouge, &coupee);
     for fluide in [EAU, LAVE] {
         let (entier, _) = bassin_vu(&app, fluide, rouge, &cam);
         let (coupe, _) = bassin_vu(&app, fluide, rouge, &coupee);
+        let (sec, _) = bassin_vu(&app, AIR, rouge, &cam);
+        let centre = (COTE / 2, COTE / 2);
         assert_ne!(
             pixel(&entier, centre),
             pixel(&sec, centre),
-            "témoin : le fluide {fluide} se voit"
+            "témoin : {fluide}"
         );
-        assert_eq!(
-            pixel(&coupe, centre),
-            pixel(&sec, centre),
-            "coupé sous sa surface, le fluide {fluide} disparaît"
+        assert!(
+            entier == coupe,
+            "{fluide} : la coupe au-dessus de la nappe y a touché"
         );
     }
 }

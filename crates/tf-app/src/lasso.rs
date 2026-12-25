@@ -12,10 +12,14 @@
 //!
 //! Deux chemins, selon la caméra :
 //!
-//! - **en plan** (orthogonale, regard vertical), le contour se ramène au SOL :
-//!   chaque colonne dont le centre est dans le contour donne sa première case
-//!   sous la coupe. C'est exact à toute échelle, y compris quand un bloc fait
-//!   moins d'un pixel — et c'est en plan qu'on entoure une parcelle.
+//! - **en orthogonale ALIGNÉE sur un axe** — la vue en plan, une élévation —,
+//!   le contour se ramène au plan de l'œil : chaque COLONNE de la grille dont
+//!   le centre est dans le contour donne sa première case derrière la coupe.
+//!   C'est exact à toute échelle, y compris quand un bloc fait moins d'un
+//!   pixel — et c'est en plan qu'on entoure une parcelle, en élévation une
+//!   façade. Les rayons semés n'y suffiraient pas : la couche que la coupe
+//!   tranche n'a aucune face tournée vers l'œil, la diffusion ne la
+//!   rattraperait jamais.
 //! - **en perspective**, on sème des rayons sous le contour, puis une
 //!   DIFFUSION le long de la surface vue rattrape ce que l'échantillonnage a
 //!   sauté. Sans elle, un flanc de montagne lointain, où un bloc fait un tiers
@@ -302,12 +306,13 @@ pub struct Releve {
     pub cases: Ensemble,
     /// Rayons lancés, semis et vérifications — ce que le geste a COÛTÉ.
     pub rayons: usize,
-    /// Le pas du semis : en pixels en perspective, 1 bloc en plan.
+    /// Le pas du semis : en pixels en perspective, 1 bloc par colonnes.
     pub pas: f32,
     /// Un budget a coupé le relevé : la sélection est PARTIELLE.
     pub tronque: bool,
-    /// Le relevé est passé par le sol (vue en plan).
-    pub en_plan: bool,
+    /// Le relevé est passé par les COLONNES de la grille (une vue
+    /// orthogonale alignée sur un axe : le plan, une élévation).
+    pub par_colonnes: bool,
 }
 
 /// **Les cases déjà examinées**, un bit par case, rangées par SECTION — et la
@@ -369,10 +374,13 @@ fn normaliser(v: [f32; 3]) -> [f32; 3] {
     }
 }
 
-/// La caméra regarde-t-elle À LA VERTICALE, en orthogonale ? C'est la vue en
-/// plan, où le contour se ramène au sol.
-fn en_plan(camera: &Camera) -> bool {
-    camera.ortho.is_some() && camera.base().0[1] < -0.999
+/// **L'axe le long duquel regarde une caméra orthogonale**, si elle en suit
+/// un : Y pour la vue en plan, X ou Z pour une élévation. Le contour s'y
+/// ramène aux colonnes de la grille.
+fn axe_orthogonal(camera: &Camera) -> Option<usize> {
+    camera.ortho?;
+    let avant = camera.base().0;
+    (0..3).find(|&k| avant[k].abs() > 0.999)
 }
 
 /// Épaissit la peau vers l'intérieur : derrière la case touchée, le long de
@@ -462,52 +470,63 @@ pub fn relever(
     if poly.len() < 3 || taille[0] == 0 || taille[1] == 0 || aire(poly) < 1.0 {
         return Releve::default();
     }
-    if en_plan(camera) {
-        relever_en_plan(poly, camera, taille, profondeur, visible, emprise)
-    } else {
-        relever_en_vue(poly, camera, taille, profondeur, visible, emprise)
+    match axe_orthogonal(camera) {
+        Some(k) => relever_en_colonnes(poly, camera, k, taille, profondeur, visible, emprise),
+        None => relever_en_vue(poly, camera, taille, profondeur, visible, emprise),
     }
 }
 
-/// **En plan** : le contour ramené au sol, une colonne par bloc.
-fn relever_en_plan(
+/// **En orthogonale alignée sur l'axe `k`** : le contour ramené au plan de
+/// l'œil, une colonne par bloc — verticale en plan, horizontale en
+/// élévation.
+fn relever_en_colonnes(
     poly: &[[f32; 2]],
     camera: &Camera,
+    k: usize,
     taille: [u32; 2],
     profondeur: u32,
     visible: &dyn Fn([i32; 3]) -> bool,
     emprise: Option<Emprise>,
 ) -> Releve {
     let aspect = taille[0] as f32 / taille[1] as f32;
-    // Chaque sommet du contour, posé au sol : en orthogonale verticale,
-    // l'origine du rayon d'un pixel EST sa colonne.
-    let sol: Vec<[f32; 2]> = poly
+    // Les deux axes du plan de l'œil. Leur ordre ne compte pas : dedans ou
+    // dehors ne dépend pas du sens dans lequel on lit le contour.
+    let (a, b) = match k {
+        0 => (1, 2),
+        1 => (0, 2),
+        _ => (0, 1),
+    };
+    // Chaque sommet du contour, posé dans le plan de l'œil : en orthogonale
+    // alignée, l'origine du rayon d'un pixel EST sa colonne.
+    let plan: Vec<[f32; 2]> = poly
         .iter()
         .map(|p| {
             let ndc = tf_render::ndc_du_pixel(*p, taille);
             let (o, _) = camera.rayon(ndc, aspect);
-            [o[0], o[2]]
+            [o[a], o[b]]
         })
         .collect();
     let mut r = Releve {
         pas: 1.0,
-        en_plan: true,
+        par_colonnes: true,
         ..Releve::default()
     };
-    if compter(&sol, 0.5, 1.0) > COLONNES_MAX {
+    if compter(&plan, 0.5, 1.0) > COLONNES_MAX {
         r.tronque = true;
     }
     let (avant, _, _) = camera.base();
-    let haut = camera.oeil[1];
+    let depart = camera.oeil[k];
     let portee = camera.loin.max(1.0);
     let mut colonnes = 0usize;
-    parcourir(&sol, 0.5, 1.0, |q| {
+    parcourir(&plan, 0.5, 1.0, |q| {
         colonnes += 1;
         if colonnes > COLONNES_MAX {
             return false;
         }
         r.rayons += 1;
-        if let Some(t) = viser_borne([q[0], haut, q[1]], avant, portee, visible, emprise) {
+        let mut o = [0.0; 3];
+        (o[a], o[b], o[k]) = (q[0], q[1], depart);
+        if let Some(t) = viser_borne(o, avant, portee, visible, emprise) {
             epaissir(&mut r.cases, t.case, t.face, profondeur, visible);
         }
         true

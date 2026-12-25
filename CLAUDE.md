@@ -209,7 +209,7 @@ contre 11 718 ms pour le moteur JS. Voir `docs/RESULTATS.md`.
 ## Commandes
 
 ```bash
-cargo test            # tous les crates (1918 tests aujourd’hui)
+cargo test            # tous les crates (1950 tests aujourd’hui)
 cargo clippy --all-targets
 cargo fmt
 
@@ -601,6 +601,11 @@ crates/
                · DISPOSITION D'AXIOM ✅ : menus, rail d'outils par mode,
                  inspecteur en sections repliables, barre d'état — la cible et
                  l'ordre de la suite sont dans `docs/INTERFACE.md`
+               · GROUPES D'OUTILS ✅ (`GroupeOutils`, le ruban de Revit) :
+                 quand le rail ne tient plus sans défiler, les groupes se
+                 REPLIENT un par un, dans l'ordre de `REPLI`, et JUSTE assez
+                 (`replis_du_rail`) ; le bouton d'un groupe replié montre
+                 son outil choisi, le clic droit les liste
                · OUTILS D'AXIOM ✅ (`gestes.rs`, purs) : baguette magique et
                  pinceau de sélection — gauche remplace, CTRL ajoute, droit
                  retire —, pinceau de peinture (un trait = une opération),
@@ -630,10 +635,21 @@ crates/
                  leur sens (rouler = zoomer vers le curseur, molette
                  enfoncée = pivoter, + Maj = glisser), et viser vise SOUS
                  la coupe. La même coupe s'applique au vol sur demande
+               · ÉLÉVATION ✅ (F6) : orthogonale, de face, vers le point
+                 cardinal le plus proche du regard, nommée par la façade
+                 qu'elle MONTRE, cadrée sur ce que la SOURIS désigne ;
+                 COUPÉE verticalement au milieu d'une
+                 couche (`Coupe::verticale`), d'abord à l'œil — Z/W, S et
+                 Ctrl + molette la poussent, la molette enfoncée tourne
+                 d'un QUART ; F5 ↔ F6 passe du plan à la coupe qui le
+                 traverse, et l'on en sort où l'on volait. Visée, lasso
+                 et gestes de placement (la DROITE de l'image) y lisent la
+                 même caméra, rien d'autre
                · LASSO ✅ (`lasso.rs`, L) : ce qui est PLEIN et VU dans le
                  contour, sur une profondeur réglable ; des rayons SEMÉS sur
                  une grille puis une diffusion qui vérifie qu'une face voit
-                 l'œil ; en plan, les colonnes depuis la coupe. Borné par
+                 l'œil ; en orthogonale alignée (plan, élévation), les
+                 colonnes depuis la coupe. Borné par
                  l'EMPRISE de ce qui est plein (`Monde::emprise_pleine`) —
                  mêmes cases, vingt fois moins de lectures
                · DÉPLACER ✅ (V) : une face attrapée fait glisser la
@@ -774,14 +790,15 @@ couvriront le même terrain.
 | Une COULEUR, une police, un thème de l'interface | `habit.rs` : un champ de `Palette`, nommé par ce qu'il VEUT DIRE (`attention`, pas `orange`), sa valeur dans CHAQUE thème — et `tests/habit.rs` le mesure à 4,5:1 sur le fond composé. Jamais un `Color32` écrit dans `interface.rs`, sauf la légende du quadrillage, qui doit rester celle des lignes 3D. Une police : son fichier et sa licence dans `polices/`, sa ligne dans `LISEZMOI.md` |
 | Une FORME de l'interface (coins, densité, sections, manière d'écrire un titre) | un champ d'`Allure` (`habit.rs`), sa valeur dans CHAQUE thème ; `tests/habit.rs` en tient les règles — un contrôle jamais plus rond que ce qui le contient, un texte qui TIENT dans son contrôle, mesuré avec nos polices. L'interface lit `allure(ui)`, jamais `if theme == …`. Un titre de section ou une étiquette s'écrit en casse de PHRASE à l'appel : les capitales du site sont une manière de l'afficher (`Titres::Capitales`) |
 | Une section de l'INSPECTEUR | `interface::section` — sa clé (stable : elle ne suit pas le titre), son icône, son titre, ouverte ou non d'abord. Elle se replie d'un clic sur toute la rangée du titre, et prend la forme du thème : carte sur le site, filet chez Apple |
-| Un outil dans le RAIL | `Outil` (`etat.rs`) comme avant, et son icône dans `interface::icone_outil` — le `match` exhaustif l'exige. Rien à mesurer : le rail rétrécit puis défile tout seul (`MesureRail`), et `le_rail_ne_se_chevauche_jamais` dit quand un outil de plus ne tient plus à 600 points de haut — c'est alors qu'il faudra des GROUPES d'outils, pas un rail plus serré |
+| Un outil dans le RAIL | `Outil` (`etat.rs`) comme avant, son icône dans `interface::icone_outil` — le `match` exhaustif l'exige —, et sa place dans un `GroupeOutils` : `GroupeOutils::outils` et `de` (exhaustif, lui aussi), et `les_groupes_d_outils_redonnent_le_rail` exige que les groupes rendent chaque outil UNE fois, dans l'ordre du rail. Un groupe de plusieurs outils va dans `REPLI`, à son rang : c'est l'ordre dans lequel le rail les replie quand il ne tient plus sans défiler, et il n'en replie que ce qu'il faut (`le_rail_ne_replie_que_ce_qu_il_faut`). Rien à mesurer : le rail rétrécit, replie, puis défile tout seul (`MesureRail`, `replis_du_rail`) |
+| Un bouton de VUE dans le rail (une coupe, un calque) | `BoutonDeVue` (`interface.rs`) : sa variante, sa place dans `TOUS`, son `icone`, et ses bras dans `allume`, `aide` et `basculer` — qui passe par `Etat::agir` dès qu'une ACTION existe. `BOUTONS_DE_VUE` en DÉRIVE : c'est le compte que la mesure du rail réserve |
 | Une fenêtre à la Axiom (historique, palette, vues…) | une section de `interface::inspecteur` (`interface::section`), ou une entrée de `interface::menus`. La cible et l'ordre : `docs/INTERFACE.md` |
 | Un RACCOURCI clavier | `RACCOURCIS` (`tf-app/src/gestes.rs`) — sa `Touche`, Ctrl ou non, son `Action` — et le bras de l'action dans `Etat::agir`, que les menus appellent AUSSI : un menu qui referait l'action à sa façon finirait par ne pas faire la même chose. `tests/gestes.rs` refuse deux actions sur une touche et une action sans touche (son `match` exhaustif l'exige). Une action qui doit se rejouer touche tenue : `Action::se_repete`. Une LETTRE sans Ctrl ne peut pas être une lettre de vol (`LETTRES_DE_VOL`) : le vol lit la position physique, les raccourcis la lettre, et une touche prise par un raccourci ne vole plus — un test l'exige. Tab est inutilisable : egui-winit le consomme toujours |
 | Un GESTE pur (combiner des sélections, coucher un segment, compter une saisie) | `tf-app/src/gestes.rs`, testé seul dans `tests/gestes.rs` ; ce que l'état en FAIT se teste dans `tests/outils.rs` |
 | Un outil de SÉLECTION (Édition) | `OutilSelection` (`gestes.rs`) : sa variante, son `nom`, sa `legende` (les DEUX boutons), son icône dans `interface::icone_selection`, et son cas dans le clic d'Édition (`coque.rs`) |
 | Un calque de LIGNES dans la vue (un contour, l'aperçu d'un geste) | une couche nommée de `scene::calque` : la fenêtre ET la capture le lisent, donc la capture montre ce que la fenêtre montre, et `Calque::premier_sommet` lui fait dire où il tombe |
 | Une FORME (sphère, cylindre…) | `Volume` (`tf-ops/src/forme.rs`) — sa variante, son rang dans `rang` (exhaustif), son entrée dans `TOUS`, son cas dans `forme()`, puis son bras dans `interface::volume`. Les deux hôtes la voient aussitôt |
-| Un OUTIL de Conception | `Outil` (`tf-app/src/etat.rs`) : sa variante, son `nom`, sa `legende`, et son cas dans le `match` du clic (`coque.rs`). Un test exige que chaque outil dise ce que font les DEUX boutons |
+| Un OUTIL de Conception | `Outil` (`tf-app/src/etat.rs`) : sa variante, son `nom`, sa `legende`, son cas dans le `match` du clic (`coque.rs`), et son `GroupeOutils` (voir « Un outil dans le RAIL »). Un test exige que chaque outil dise ce que font les DEUX boutons |
 | Un tampon que la scène GPU TIENT | un `Tampon` dans `Scene` (`tf-render/src/scene.rs`), rempli par `Scene::envoyer` depuis les plages sales de l'arène — jamais une reconstruction. Un tampon lu par `arrayLength` se lie à sa taille EXACTE, et sa liaison se refait quand son nombre change, pas seulement quand il grandit |
 | Une chose que la scène TIENT en mémoire | son terme dans `Ouvert::peser` (`tf-app/src/scene.rs`) ET dans `octets_residents`, jamais dans l'un seul : c'est leur ÉGALITÉ qu'un test vérifie à l'octet près, et une comptabilité qui ne se compare à rien est une comptabilité qu'on peut tenir en se trompant |
 | Une case dont une ENTITÉ se souvient (lit, ruche, laisse…) | les tables de `tf-anvil/src/mobiles.rs` (`TRIPLETS`, `COMPOUNDS_CASE`, `TABLEAUX_CASE`) — par son NOM et sa forme exacte, jamais devinée sur l'allure d'un `{X, Y, Z}` — et un cas dans `tf-ops/tests/mobiles.rs`. Elle ne suivra que si le bloc qu'elle désigne suit |
@@ -810,8 +827,8 @@ couvriront le même terrain.
 | Une règle de TEXTURE (uv par défaut, sens d'une face, `uvlock`) | `tf-assets/src/uv.rs`, dans l'ordre du jeu — jamais une correction dans un shader. Ses propriétés dans `tf-assets/tests/uv.rs` (ce que la règle doit VOULOIR DIRE : projection, texture qui suit la géométrie, alignement sur le monde), et la jonction au pixel dans `tf-render/tests/orientation.rs`. Le rendu ne reçoit que les uv de deux coins et l'échange des axes |
 | Un statut de génération INACHEVÉE (une version du jeu en ajoute une étape) | `STATUTS_INCOMPLETS` (`tf-anvil/src/chunk.rs`) — et rien ailleurs : l'affichage, l'écriture, la copie, la garde du `//move` et les entités le lisent tous par `ChunkScan::incomplet`. Une fixture de chunk inachevé : `tf_bench::avec_statut` |
 | Un monde où l'on peut CRÉER des chunks (un autre préréglage vide, une autre dimension, un format d'avant 1.18) | `Niveau::monde_vide` (`tf-world/src/niveau.rs`) décide si le monde est vide, `Staging::monde_vide` pour quelle dimension, et `peut_creer` (`tf-ops/src/edition.rs`) est la SEULE règle que les opérations consultent — garde du `//move` comprise. Le chunk vient de `tf_anvil::chunk_vide`, relu par le décodeur gelé. Jamais un chunk créé ailleurs : dans un monde qui a du terrain, un chunk vide est un puits jusqu'au fond du monde |
-| Une VUE de plus (une élévation, une coupe verticale) | `Etat::camera` (`tf-app/src/etat.rs`), la SEULE qui fabrique la caméra : fenêtre, capture et visée la lisent, donc une vue neuve vise juste sans rien d'autre. Un rayon de pixel passe par `Camera::rayon`, jamais par l'œil — en orthogonale il ne part pas de l'œil |
-| Un geste qui DÉPLACE la vue (clavier, souris) | `Etat::voler`, `glisser_vue`, `tourner_vue`, `molette` — chacun a son bras pour le vol et pour le plan, et la coque ne fait que les appeler. Son SENS se croise à la base de la caméra (`tests/plan.rs`, `tf-render/tests/controles.rs`), jamais à une constante |
+| Une VUE de plus (une coupe penchée, une axonométrie) | `Etat::camera` (`tf-app/src/etat.rs`), la SEULE qui fabrique la caméra : fenêtre, capture, visée et lasso la lisent, donc une vue neuve vise juste sans rien d'autre. Un rayon de pixel passe par `Camera::rayon`, jamais par l'œil — en orthogonale il ne part pas de l'œil. Sa coupe est une `Coupe` (`tf-render/src/camera.rs`) : les shaders ôtent `n · p > d`, la souris et le lasso lisent `Coupe::laisse_voir` — la même règle —, et une emprise se rogne par `Coupe::resserrer`, croisé à `laisse_voir` dans `tf-render/tests/coupe.rs`. Une vue EXCLUSIVE d'une autre (plan, élévation) : chacune vide l'autre en entrant, et `jamais_en_plan_et_en_elevation` le tient |
+| Un geste qui DÉPLACE la vue (clavier, souris) | `Etat::voler`, `glisser_vue`, `tourner_vue`, `molette`, `pousser_coupe` — chacun a son bras pour le vol, le plan et l'élévation, et la coque ne fait que les appeler. Son SENS se croise à la base de la caméra (`tests/plan.rs`, `tests/elevation.rs`, `tf-render/tests/controles.rs`), jamais à une constante |
 | Ce que vise un rayon qui ne touche AUCUN bloc | `PlanDeReference` (`tf-app/src/etat.rs`) et `viser_plan` (`tf-render/src/viser.rs`). Un REPLI : un bloc gagne toujours. La touche a la forme d'une touche de bloc (`case`, `avant`, `face`), donc tout ce qui vise s'en sert sans le savoir ; ce qui ne doit pas agir sur le plan (casser, nommer) lit `SousLeCurseur::sur_le_plan` |
 | Un bloc plein d'eau SANS propriété qui le dise | `TOUJOURS_INONDES` (`tf-assets/src/fluides.rs`). Un bloc qui porte `waterlogged` — `minefield:*` compris — n'a rien à y faire : l'état le dit |
 | Une chose que la surface d'un fluide LIT (une case de plus, un voisin de plus) | d'abord la référence indépendante (`tf-mesh/tests/fluides.rs`, qui transcrit le jeu), puis la passe (`fluides.rs`) : c'est leur croisement qui tranche. Si elle lit à plus d'UN bloc, `voisines_fluides` (`chantier.rs`) doit s'élargir d'autant — les deux tests de remaillage avec de l'eau rougiront sinon |
@@ -3299,3 +3316,67 @@ propres à ce dépôt.
   référence la perdait en route — ajouter une vue fait retenir à l'active
   où l'on est. Une fixture construite par l'API qu'elle teste VÉRIFIE ce
   qu'elle porte : sinon elle s'érode sans que rien ne rougisse.
+- **Une règle d'UN axe, étendue aux six sens, se trompe du côté NÉGATIF.**
+  Le rognage de l'emprise du lasso était écrit pour la coupe de plan —
+  « rien au-dessus de `y` », donc `max = ⌈y⌉` — et c'était exact. Étendu à
+  toute coupe d'axe pour l'élévation, le côté négatif a pris
+  `min = ⌊−d⌋ − 1` : une couche de trop, une fois sur deux (le regard vers
+  l'est ou le sud). Aucun test de RÉSULTAT ne pouvait le voir — le
+  prédicat de visibilité refiltre derrière, l'emprise n'en est qu'une
+  économie, donc les cases rendues étaient justes et seul le coût mentait.
+  Le test qui tranche est une ÉGALITÉ : une case est gardée si et
+  seulement si `laisse_voir` la montre, pour les six normales, des
+  distances entières et demi-entières, et des emprises déjà vides
+  (`tf-render/tests/coupe.rs`).
+- **Deux constantes indépendantes divergent — cinquième fois.** La mesure
+  du rail réservait `BOUTONS_DE_VUE = 4` cases aux boutons de vue ; le
+  bouton de l'élévation en a fait cinq, et rien ne reliait les deux. En
+  Graphite, en Édition, à 480 points de haut, le dernier outil passait SOUS
+  le premier bouton de vue — attrapé par `le_rail_ne_se_chevauche_jamais`,
+  pas par l'œil. La constante dérive maintenant de `BoutonDeVue::TOUS`, et
+  le test refuse aussi une icône qu'il n'attend pas : un bouton ajouté sans
+  être compté est un échec, pas un chevauchement à la bonne hauteur.
+- **Un test à un rayon par bloc ne voit pas ce que la diffusion rate.** Le
+  test du lasso en élévation entourait cent blocs d'un pixel chacun : chaque
+  bloc avait SON rayon semé, la diffusion n'avait rien à combler, et la
+  mutation « les colonnes en plan seulement » — le lasso d'élévation par les
+  rayons semés — passait. La couche que la coupe tranche n'est invisible à
+  la diffusion que si les rayons sont plus LÂCHES que les blocs : un contour
+  plus grand que le budget de rayons, ou une vue lointaine. Mesuré sur
+  500 × 500 blocs d'un pixel : semée, la couche tranchée sort à
+  **160 000 cases** — un par rayon, pas une de plus — contre 250 000 par
+  colonnes, pendant que la façade, elle, sort entière par les deux chemins.
+  Un chemin de repli se teste là où il SERT, pas là où il coïncide avec
+  l'autre.
+- **Le cas de test qui coïncide avec la faute ne la voit pas.** Une série de
+  mutations sur l'élévation : treize survivantes sur soixante-seize, aucune
+  n'étant un défaut du code — chacune un test qui ne prouvait rien sur sa
+  propre règle. F5 depuis une élévation tournée vers le NORD et centrée sur
+  une demi-couche : un plan qui forçait le nord en haut, ou se centrait sur
+  l'image au lieu de la coupe, rendait exactement la même chose. « Quatre
+  quarts d'un coup ne changent rien » passait avec `% 5` — quatre quarts
+  sont l'identité pour les deux. L'annonce n'était testée que sur « nord »,
+  qui ne s'élide pas : « le est » passait. Et le témoin d'épaisseur du poché
+  ne voyait pas les blocs-modèles, dont la face de dos est toujours la
+  leur. Le remède n'est pas un test de plus par règle, c'est un cas qui
+  SÉPARE la règle de sa faute : une élévation tournée et poussée hors de sa
+  couche, cinq quarts, l'est, la scène décalée d'un bloc.
+- **Deux gardes pour une même borne : celle du dedans est morte.**
+  `basculer_elevation` serrait le zoom avant d'appeler `VueElevation::vers`,
+  qui le serrait aussi. Le second serrage ne pouvait jamais servir, donc
+  aucun test ne pouvait le voir, et la mutation qui le retirait passait —
+  le jour où un autre appelant aurait oublié le premier, plus rien ne
+  bornait. La borne vit maintenant à UN endroit, celui que tout le monde
+  traverse, et un test d'entrée de tout près l'exige.
+- **Un cadrage qui ignore ce que la souris désigne cadre le VIDE.** F6
+  depuis le vol se centrait là où le regard coupe le niveau — et, sans
+  niveau, trente-deux blocs devant l'œil. Tous les tests passaient : chacun
+  avait un niveau, ou un mur à moins de trente-deux blocs. La PREMIÈRE
+  capture de l'élévation, la fixture vue à soixante-dix blocs sans niveau
+  actif, est sortie VIDE — « rien, le rayon ne touche pas » — avec le
+  bâtiment sous la souris. Le premier recours est maintenant le bloc que la
+  coque vise déjà à chaque image ; le niveau et les trente-deux blocs ne sont
+  plus que des replis. Corollaire : la capture vise AVANT de basculer, comme
+  la fenêtre, sinon elle ne cadrerait pas ce que la fenêtre cadre. Un
+  repli se teste là où il SERT, et l'image se regarde : c'est elle qui l'a
+  trouvé, pas les dix-sept tests.

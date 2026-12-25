@@ -9,7 +9,7 @@ struct Camera {
     // L'œil en coordonnées HOMOGÈNES : w = 1 pour une perspective (un point),
     // w = 0 pour une projection orthogonale (la direction VERS l'observateur).
     oeil: vec4<f32>,
-    // x : la hauteur de COUPE ; y : 1 si elle est active.
+    // La COUPE : xyz sa normale, w sa distance ; tout à zéro sans coupe.
     coupe: vec4<f32>,
 };
 

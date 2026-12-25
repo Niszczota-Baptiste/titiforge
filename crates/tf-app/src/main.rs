@@ -87,8 +87,10 @@ fn lancer() {
     // qui décide et non la mémoire. `--zone` reste ce qu'on montre à
     // l'ouverture ; le rayon, ce que la caméra fait venir ensuite.
     let mut rayon = 8u32;
-    // La VUE de la capture : le vol (défaut), le plan (`--vue plan`), ou le
-    // vol coupé au niveau (`--vue coupe`).
+    // La VUE de la capture : le vol (défaut), le plan (`--vue plan`), le vol
+    // coupé au niveau (`--vue coupe`), ou l'élévation (`--vue elevation`),
+    // sa coupe poussée de N blocs dans ce qu'elle regarde (`--vue
+    // "elevation 12"`).
     let mut vue = VueDeCapture::Vol;
     // Une MESURE du mètre, figée : `--mesure "0,64,0 9,64,0"` — deux cases,
     // séparées de virgules ou d'espaces (PowerShell recolle les unes en les
@@ -139,12 +141,25 @@ fn lancer() {
             "--capture" => capture = args.next(),
             "--vue" => {
                 let v = args.next().unwrap_or_default();
-                vue = match v.as_str() {
-                    "plan" => VueDeCapture::Plan,
-                    "coupe" => VueDeCapture::Coupe,
-                    "vol" | "3d" => VueDeCapture::Vol,
+                let mut mots = v.split_whitespace();
+                vue = match (mots.next().unwrap_or(""), mots.next(), mots.next()) {
+                    ("plan", None, _) => VueDeCapture::Plan,
+                    ("coupe", None, _) => VueDeCapture::Coupe,
+                    ("vol" | "3d", None, _) => VueDeCapture::Vol,
+                    ("elevation" | "élévation", n, None) => {
+                        match n.map_or(Ok(0.0), str::parse::<f32>) {
+                            Ok(n) if n.is_finite() => VueDeCapture::Elevation(n),
+                            _ => {
+                                eprintln!("--vue : « {v} » — l'élévation prend un nombre de blocs");
+                                VueDeCapture::Elevation(0.0)
+                            }
+                        }
+                    }
                     _ => {
-                        eprintln!("vue inconnue : « {v} » — « vol », « plan » ou « coupe »");
+                        eprintln!(
+                            "vue inconnue : « {v} » — « vol », « plan », « coupe » ou \
+                             « elevation [blocs] »"
+                        );
                         VueDeCapture::Vol
                     }
                 };
@@ -677,11 +692,13 @@ fn sans_accent(s: &str) -> String {
 }
 
 /// Ce que la capture regarde.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 enum VueDeCapture {
     Vol,
     Plan,
     Coupe,
+    /// L'élévation, sa coupe poussée de tant de blocs.
+    Elevation(f32),
 }
 
 /// Le presse-papiers qu'un fichier donnerait — lu par le MÊME lecteur que le
@@ -942,15 +959,22 @@ fn capturer(
         tf_render::scene::FORMAT,
     );
 
-    // Le plan se cadre sur ce que le VOL regardait, comme F5 dans la
-    // fenêtre : c'est la même fonction, pas une copie.
+    // Le plan et l'élévation se cadrent sur ce que le VOL regardait et
+    // désignait, comme F5 et F6 dans la fenêtre : c'est la même fonction,
+    // pas une copie — et, comme dans la fenêtre, après une visée de vol.
+    let ndc = curseur.map_or([0.0, 0.0], |p| tf_render::ndc_du_pixel(p, [larg, haut]));
+    let vol = etat.camera(&modele_camera(m));
+    etat.relever_vise(&vol, aspect, Some(ndc), 256.0, &m.solide());
     match vue {
         VueDeCapture::Vol => {}
         VueDeCapture::Plan => etat.basculer_plan(),
         VueDeCapture::Coupe => etat.coupe_3d = true,
+        VueDeCapture::Elevation(n) => {
+            etat.basculer_elevation();
+            etat.pousser_coupe(n);
+        }
     }
     let camera = etat.camera(&modele_camera(m));
-    let ndc = curseur.map_or([0.0, 0.0], |p| tf_render::ndc_du_pixel(p, [larg, haut]));
     etat.relever_vise(&camera, aspect, Some(ndc), 256.0, &m.solide());
     etat.nommer_vise(|c| m.etat_en(c.x, c.y, c.z));
     etat.relever_face(m.version(), |c, d, r| m.face(c, d, r.critere, r.limite));

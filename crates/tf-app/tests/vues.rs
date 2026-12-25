@@ -13,16 +13,24 @@
 mod commun;
 
 use commun::{semer, Jetable};
-use tf_app::etat::{Etat, PlanDeReference, Reaction, VuePlan, DEMI_PLAN, PLAN_Y};
+use tf_app::etat::{Etat, PlanDeReference, Reaction, VueElevation, VuePlan, DEMI_PLAN, PLAN_Y};
 use tf_app::gestes::{Action, Niveau, Touche};
 use tf_app::vues::{self, Cadrage, Lecture, Vues, NOM_MAX, PRINCIPALE, VUES_MAX};
 use tf_render::controles::{Vue, PENTE_MAX};
+use tf_world::selection::Direction;
 use tf_world::{Fermeture, Seance};
 
 /// Un cadrage reconnaissable à son numéro : deux numéros différents ne
-/// donnent jamais le même, sur aucun champ.
+/// donnent jamais le même, sur aucun champ. Un impair est en plan, un pair
+/// (sauf 0) en élévation — jamais les deux, ce que la coque ne fait pas.
 fn cadrage(k: i32) -> Cadrage {
     let f = k as f32;
+    let regards = [
+        Direction::MoinsZ,
+        Direction::PlusX,
+        Direction::PlusZ,
+        Direction::MoinsX,
+    ];
     Cadrage {
         vol: Vue {
             position: [f * 10.0 + 0.25, 64.0 + f, -f * 7.5],
@@ -33,6 +41,14 @@ fn cadrage(k: i32) -> Cadrage {
             centre: [f, -f],
             demi: 16.0 + f,
             cap: -0.3 * f,
+        }),
+        elevation: (k % 2 == 0 && k != 0).then(|| {
+            VueElevation::nouvelle(
+                [f / 3.0 + 0.5, 64.0 - f / 7.0, -f * 1.0e-3],
+                16.0 + f / 3.0,
+                regards[(k / 2).rem_euclid(4) as usize],
+            )
+            .unwrap()
         }),
         reference: PlanDeReference {
             actif: k % 3 == 0,
@@ -309,6 +325,10 @@ fn bits(c: &Cadrage) -> Vec<u32> {
     if let Some(p) = c.plan {
         v.extend([p.centre[0], p.centre[1], p.demi, p.cap].map(f32::to_bits));
     }
+    if let Some(e) = c.elevation {
+        v.extend([e.centre[0], e.centre[1], e.centre[2], e.demi].map(f32::to_bits));
+        v.extend(e.regard().pas().map(|p| p as u32));
+    }
     v
 }
 
@@ -332,6 +352,14 @@ fn quatre_vues_variees() -> Vues {
         actif: false,
         y: PLAN_Y.1,
     };
+    // Et une élévation à des flottants qui ne s'écrivent pas en peu de
+    // chiffres, au zoom le plus serré — la borne que le plan ne prend pas.
+    haut.plan = None;
+    haut.elevation = VueElevation::nouvelle(
+        [f32::MAX, -1.0 / 3.0, -f32::MIN_POSITIVE],
+        DEMI_PLAN.0,
+        Direction::MoinsZ,
+    );
     v.retenir(haut);
     v.epingler(3, haut);
     // Des flottants qui ne s'écrivent pas en peu de chiffres. `0.1 + 0.2`
@@ -348,6 +376,7 @@ fn quatre_vues_variees() -> Vues {
             demi: DEMI_PLAN.1,
             cap: -1.0e-45,
         }),
+        elevation: None,
         reference: PlanDeReference {
             actif: true,
             y: PLAN_Y.0,
@@ -368,6 +397,18 @@ fn quatre_vues_variees() -> Vues {
     assert!(
         c.iter().any(|c| c.reference.y == PLAN_Y.0),
         "la borne basse"
+    );
+    let elevations: Vec<VueElevation> = c.iter().filter_map(|c| c.elevation).collect();
+    assert!(
+        elevations.iter().any(|e| e.demi == DEMI_PLAN.0),
+        "l'élévation au zoom le plus serré"
+    );
+    assert!(
+        elevations.len() >= 2
+            && elevations
+                .iter()
+                .any(|e| e.regard() != elevations[0].regard()),
+        "deux élévations, deux regards : {elevations:?}"
     );
     for (i, a) in c.iter().enumerate() {
         for b in &c[..i] {
@@ -397,10 +438,11 @@ fn le_fichier_rend_les_memes_vues_au_bit_pres() {
 
 /// Le texte, champ `champ` de la ligne `ligne` remplacé — les champs d'une
 /// ligne de vue : 0 « vue », 1 épinglée, 2 à 4 la position, 5 cap, 6 pente,
-/// 7 plan, 8 référence active, 9 sa hauteur, 10 coupe, 11 le nom.
+/// 7 plan, 8 référence active, 9 sa hauteur, 10 coupe, 11 élévation, 12 le
+/// nom.
 fn changer(t: &str, ligne: usize, champ: usize, valeur: &str) -> String {
     let mut lignes: Vec<String> = t.lines().map(str::to_string).collect();
-    let mut champs: Vec<String> = lignes[ligne].splitn(12, ' ').map(str::to_string).collect();
+    let mut champs: Vec<String> = lignes[ligne].splitn(13, ' ').map(str::to_string).collect();
     champs[champ] = valeur.to_string();
     lignes[ligne] = champs.join(" ");
     lignes.join("\n") + "\n"
@@ -415,15 +457,42 @@ fn au_moindre_doute_le_fichier_ne_se_relit_pas() {
     let t = vues::encoder(&v);
     assert_eq!(vues::decoder(&t), Some(v.clone()), "le témoin se relit");
     // Les lignes : 0 l'en-tête, 1 l'active, 2 à 4 les vues, 5 la fin. La
-    // vue 1 (ligne 3) a un plan : son champ 7 a quatre nombres.
+    // vue 1 (ligne 3) a un plan : son champ 7 a quatre nombres ; la vue 2
+    // (ligne 4), une élévation : son champ 11 en a quatre et un regard.
+    // TÉMOINS : changer un champ pour une valeur juste se relit — sans eux,
+    // un décodeur qui refuserait tout passerait ce test.
+    for (ligne, champ, valeur) in [
+        (4, 11, "1,2,3,16,sud"),
+        (4, 11, "-"),
+        (3, 11, "-"),
+        (4, 7, "-"),
+        (3, 12, "Un nom"),
+    ] {
+        assert!(
+            vues::decoder(&changer(&t, ligne, champ, valeur)).is_some(),
+            "témoin ligne {ligne}, champ {champ} = « {valeur} »"
+        );
+    }
     let mut fautes: Vec<(String, String)> = vec![
         (
-            "version".into(),
-            t.replace("titiforge-vues 1", "titiforge-vues 2"),
+            "version à venir".into(),
+            t.replace("titiforge-vues 2", "titiforge-vues 3"),
+        ),
+        (
+            "version zéro".into(),
+            t.replace("titiforge-vues 2", "titiforge-vues 0"),
+        ),
+        (
+            "version illisible".into(),
+            t.replace("titiforge-vues 2", "titiforge-vues deux"),
+        ),
+        (
+            "version collée".into(),
+            t.replace("titiforge-vues 2", "titiforge-vues2"),
         ),
         (
             "en-tête".into(),
-            t.replace("titiforge-vues 1", "titiforge 1"),
+            t.replace("titiforge-vues 2", "titiforge 2"),
         ),
         (
             "active hors liste".into(),
@@ -439,7 +508,7 @@ fn au_moindre_doute_le_fichier_ne_se_relit_pas() {
         ("ligne inconnue".into(), t.replace("fin\n", "vue?\nfin\n")),
         (
             "aucune vue".into(),
-            "titiforge-vues 1\nactive 0\nfin\n".into(),
+            "titiforge-vues 2\nactive 0\nfin\n".into(),
         ),
     ];
     for (nom, champ, valeur) in [
@@ -460,12 +529,33 @@ fn au_moindre_doute_le_fichier_ne_se_relit_pas() {
         ("référence trop basse", 9, "-65"),
         ("référence non entière", 9, "1.5"),
         ("coupe ni 0 ni 1", 10, "2"),
-        ("nom vide", 11, ""),
-        ("nom à blanc devant", 11, " Vue 2"),
-        ("nom déjà pris", 11, "principale"),
-        ("nom trop long", 11, &"x".repeat(NOM_MAX + 1)),
+        // Une élévation JUSTE, sur une vue en plan : les deux à la fois ne
+        // sortent d'aucune bascule.
+        ("plan et élévation", 11, "1,2,3,16,nord"),
+        ("nom vide", 12, ""),
+        ("nom à blanc devant", 12, " Vue 2"),
+        ("nom déjà pris", 12, "principale"),
+        ("nom trop long", 12, &"x".repeat(NOM_MAX + 1)),
     ] {
         fautes.push((nom.into(), changer(&t, 3, champ, valeur)));
+    }
+    // Les fautes d'élévation se prennent sur la vue qui N'A PAS de plan :
+    // sur l'autre, elles seraient refusées pour une autre raison.
+    for (nom, valeur) in [
+        ("élévation à quatre champs", "1,2,3,16"),
+        ("élévation à six champs", "1,2,3,16,nord,1"),
+        ("élévation sans regard", "1,2,3,16,"),
+        ("élévation vers le haut", "1,2,3,16,haut"),
+        ("élévation vers le bas", "1,2,3,16,bas"),
+        ("élévation vers nulle part", "1,2,3,16,nord-est"),
+        ("élévation en capitales", "1,2,3,16,Nord"),
+        ("élévation trop large", "1,2,3,3000,nord"),
+        ("élévation trop serrée", "1,2,3,1,nord"),
+        ("élévation NaN", "NaN,2,3,16,nord"),
+        ("élévation infinie", "1,inf,3,16,nord"),
+        ("élévation au zoom NaN", "1,2,3,NaN,nord"),
+    ] {
+        fautes.push((nom.into(), changer(&t, 4, 11, valeur)));
     }
     let mut trop = vues::encoder(&vues_de(VUES_MAX, 0));
     trop = trop.replace(
@@ -502,6 +592,48 @@ fn un_fichier_coupe_ne_se_relit_pas() {
             ),
         }
     }
+}
+
+/// **Un fichier de la version 1 se relit encore** — écrit avant que les
+/// vues retiennent l'élévation : il n'en porte aucune, rend les mêmes vues,
+/// et se RÉÉCRIT en version 2. Le texte est tapé tel que l'ancien encodeur
+/// l'écrivait, pas fabriqué par celui d'aujourd'hui.
+#[test]
+fn un_fichier_de_la_version_1_se_relit_encore() {
+    let v1 = "titiforge-vues 1\nactive 1\n\
+              vue 0 0.5 70 0.5 0 0 - 0 64 0 Principale\n\
+              vue 1 1 2 3 0.1 -0.05 1,-1,17,-0.3 1 10 1 Tour nord\n\
+              fin\n";
+    let v = vues::decoder(v1).expect("la version 1 se relit");
+    assert_eq!(noms(&v), ["Principale", "Tour nord"]);
+    assert_eq!(v.active(), 1);
+    let tour = &v.liste()[1];
+    assert!(tour.epinglee);
+    assert_eq!(tour.cadrage.vol.position, [1.0, 2.0, 3.0]);
+    assert_eq!(
+        tour.cadrage.plan,
+        Some(VuePlan {
+            centre: [1.0, -1.0],
+            demi: 17.0,
+            cap: -0.3,
+        })
+    );
+    assert_eq!(
+        tour.cadrage.reference,
+        PlanDeReference { actif: true, y: 10 }
+    );
+    assert!(tour.cadrage.coupe_3d);
+    assert!(v.liste().iter().all(|x| x.cadrage.elevation.is_none()));
+    let t = vues::encoder(&v);
+    assert!(t.starts_with("titiforge-vues 2\n"), "{t}");
+    assert_eq!(vues::decoder(&t), Some(v), "réécrit, il se relit pareil");
+    // Une ligne de la version 2 sous un en-tête de version 1 garde son
+    // élévation dans le NOM — « - Tour » —, et une de la version 1 sous un
+    // en-tête de version 2 ne se lit pas : son nom n'est pas une élévation.
+    assert_eq!(
+        vues::decoder(&v1.replace("titiforge-vues 1", "titiforge-vues 2")),
+        None
+    );
 }
 
 // ── le disque ───────────────────────────────────────────────────────────────
@@ -719,6 +851,37 @@ fn ctrl_t_puis_ctrl_1_ramene_l_image_entiere() {
     );
     e.touche(Touche::Chiffre(2), true, false);
     assert_eq!(e.message, "vue « Vue 2 » : on y est");
+}
+
+/// **Une vue enregistrée en élévation y ramène**, et une vue est en plan OU
+/// en élévation : aller à l'une quitte l'autre, dans les deux sens.
+#[test]
+fn une_vue_en_elevation_y_ramene() {
+    let mut e = etat();
+    e.vue = Vue::nouvelle([5.0, 70.0, -3.0], 0.4, -0.2);
+    e.agir(Action::VueEnElevation);
+    let a = (e.camera(&modele()), e.cadrage());
+    assert!(a.1.elevation.is_some() && a.1.plan.is_none(), "{:?}", a.1);
+    assert_eq!(e.touche(Touche::Lettre('t'), true, false), Reaction::Prise);
+
+    // Dans la vue 2 : retour au vol, puis le plan.
+    e.agir(Action::VueEnElevation);
+    assert!(e.en_elevation.is_none());
+    e.plan = PlanDeReference { actif: true, y: 70 };
+    e.agir(Action::VueEnPlan);
+    let b = (e.camera(&modele()), e.cadrage());
+    assert!(b.1.plan.is_some() && b.1.elevation.is_none(), "{:?}", b.1);
+
+    e.touche(Touche::Chiffre(1), true, false);
+    assert_eq!(
+        (e.camera(&modele()), e.cadrage()),
+        a,
+        "Ctrl+1 : l'élévation, à l'identique"
+    );
+    assert!(e.en_plan.is_none(), "l'élévation chasse le plan");
+    e.touche(Touche::Chiffre(2), true, false);
+    assert_eq!((e.camera(&modele()), e.cadrage()), b, "Ctrl+2 : le plan");
+    assert!(e.en_elevation.is_none(), "le plan chasse l'élévation");
 }
 
 /// **Le niveau actif suit le plan de la vue** : l'inspecteur montre l'étage

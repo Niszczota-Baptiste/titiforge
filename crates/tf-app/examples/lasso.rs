@@ -80,7 +80,11 @@ fn mesurer(nom: &str, o: &Ouvert, cam: &Camera, contour: &[[f32; 2]]) {
         r.rayons,
         r.cases.len(),
         r.pas,
-        if r.en_plan { "  (en plan)" } else { "" },
+        if r.par_colonnes {
+            "  (par colonnes)"
+        } else {
+            ""
+        },
         if r.tronque { "  TRONQUÉ" } else { "" },
     );
 }

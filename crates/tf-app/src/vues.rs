@@ -9,7 +9,8 @@
 //! endroit, et recliquer son onglet y ramène encore.
 //!
 //! **Une vue retient ce dont l'IMAGE dépend**, et rien d'autre : le vol, le
-//! plan s'il est actif, le plan de référence et la coupe. Une vue « Étage »
+//! plan ou l'élévation s'il y en a une d'active, le plan de référence et la
+//! coupe. Une vue « Étage »
 //! en plan coupe donc à l'étage, quel que soit le niveau qu'on a pris
 //! entre-temps — c'est la règle de Revit, où chaque vue a SON plan de
 //! travail. L'outil, la sélection, le bloc en main ne sont pas des
@@ -21,8 +22,9 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::etat::{PlanDeReference, VuePlan, DEMI_PLAN, PLAN_Y};
+use crate::etat::{PlanDeReference, VueElevation, VuePlan, DEMI_PLAN, PLAN_Y};
 use tf_render::controles::{Vue, PENTE_MAX};
+use tf_world::selection::Direction;
 
 /// **Le fichier des vues d'un monde** : `<données>/titiforge/vues/`, sous la
 /// clé du dossier de séance du même monde — son nom lisible et l'empreinte
@@ -49,7 +51,11 @@ pub const VUES_MAX: usize = 20;
 /// d'Axiom.
 pub const PRINCIPALE: &str = "Principale";
 
-const ENTETE: &str = "titiforge-vues 1";
+/// L'en-tête du fichier, et sa VERSION : la 2 porte l'élévation. Une version
+/// plus ancienne se relit encore ; une plus récente, jamais — ses lignes
+/// diraient des choses qu'on ne sait pas tenir.
+const ENTETE: &str = "titiforge-vues";
+const VERSION: u32 = 2;
 
 /// **Ce qu'une vue retient** : tout ce dont l'image dépend.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -59,6 +65,8 @@ pub struct Cadrage {
     /// Le plan s'il est actif — il a son propre cadrage, et le vol reste
     /// là où on l'a laissé (voir [`VuePlan`]).
     pub plan: Option<VuePlan>,
+    /// L'élévation si elle est active — jamais avec le plan.
+    pub elevation: Option<VueElevation>,
     /// Le plan de référence : sa hauteur fait la COUPE, et c'est sur lui
     /// que les outils tracent.
     pub reference: PlanDeReference,
@@ -278,17 +286,26 @@ impl Vues {
 /// au lieu d'être mis de côté.
 pub fn encoder(v: &Vues) -> String {
     use std::fmt::Write;
-    let mut s = format!("{ENTETE}\nactive {}\n", v.active);
+    let mut s = format!("{ENTETE} {VERSION}\nactive {}\n", v.active);
     for x in &v.liste {
         let c = &x.cadrage;
         let plan = match c.plan {
             None => "-".to_string(),
             Some(p) => format!("{},{},{},{}", p.centre[0], p.centre[1], p.demi, p.cap),
         };
+        // Le regard en TOUTES LETTRES (« nord ») : la table des noms est
+        // celle de `Direction`, la seule du dépôt.
+        let elevation = match c.elevation {
+            None => "-".to_string(),
+            Some(e) => {
+                let [cx, cy, cz] = e.centre;
+                format!("{cx},{cy},{cz},{},{}", e.demi, e.regard().nom())
+            }
+        };
         let [px, py, pz] = c.vol.position;
         let _ = writeln!(
             s,
-            "vue {} {px} {py} {pz} {} {} {plan} {} {} {} {}",
+            "vue {} {px} {py} {pz} {} {} {plan} {} {} {} {elevation} {}",
             u8::from(x.epinglee),
             c.vol.cap,
             c.vol.pente,
@@ -306,13 +323,21 @@ pub fn encoder(v: &Vues) -> String {
 /// une version inconnue, pas de `fin` ou quelque chose après elle (des lignes
 /// vides exceptées : un éditeur de texte en ajoute), un champ qui manque ou
 /// ne se lit pas, un nombre qui n'est pas FINI (une caméra en `NaN` affiche
-/// du noir, sans erreur), une hauteur ou un zoom hors de leurs bornes, un
-/// nom refusé ou porté deux fois, l'active hors de la liste. Une vue à moitié comprise ramènerait
-/// ailleurs que là où on l'a laissée ; la coque repart alors de la vue
-/// principale, et met le fichier de côté au lieu de l'écraser.
+/// du noir, sans erreur), une hauteur ou un zoom hors de leurs bornes, une
+/// élévation qui regarderait en haut ou en bas, un plan ET une élévation à
+/// la fois, un nom refusé ou porté deux fois, l'active hors de la liste.
+/// Une vue à moitié comprise ramènerait ailleurs que là où on l'a laissée ;
+/// la coque repart alors de la vue principale, et met le fichier de côté au
+/// lieu de l'écraser.
 pub fn decoder(texte: &str) -> Option<Vues> {
     let mut lignes = texte.lines();
-    if lignes.next()? != ENTETE {
+    let version: u32 = lignes
+        .next()?
+        .strip_prefix(ENTETE)?
+        .strip_prefix(' ')?
+        .parse()
+        .ok()?;
+    if !(1..=VERSION).contains(&version) {
         return None;
     }
     let active: usize = lignes.next()?.strip_prefix("active ")?.parse().ok()?;
@@ -329,7 +354,7 @@ pub fn decoder(texte: &str) -> Option<Vues> {
             fin = true;
             continue;
         }
-        let x = vue_de_ligne(l)?;
+        let x = vue_de_ligne(l, version)?;
         let cle = x.nom.to_lowercase();
         if liste.iter().any(|v| v.nom.to_lowercase() == cle) {
             return None;
@@ -342,8 +367,10 @@ pub fn decoder(texte: &str) -> Option<Vues> {
     Some(Vues { liste, active })
 }
 
-fn vue_de_ligne(l: &str) -> Option<VueEnregistree> {
-    let mut t = l.strip_prefix("vue ")?.splitn(11, ' ');
+fn vue_de_ligne(l: &str, version: u32) -> Option<VueEnregistree> {
+    // Le nom prend le reste de la ligne : un champ de plus par version.
+    let champs = if version >= 2 { 12 } else { 11 };
+    let mut t = l.strip_prefix("vue ")?.splitn(champs, ' ');
     let mut champ = || t.next();
     let booleen = |s: Option<&str>| match s? {
         "0" => Some(false),
@@ -385,6 +412,33 @@ fn vue_de_ligne(l: &str) -> Option<VueEnregistree> {
         return None;
     }
     let coupe_3d = booleen(champ())?;
+    let elevation = match version {
+        1 => None,
+        _ => match champ()? {
+            "-" => None,
+            e => {
+                let f: Vec<&str> = e.split(',').collect();
+                let [cx, cy, cz, demi, regard] = f[..] else {
+                    return None;
+                };
+                let demi = fini(demi)?;
+                if !(DEMI_PLAN.0..=DEMI_PLAN.1).contains(&demi) {
+                    return None;
+                }
+                // `nouvelle` refuse le haut et le bas.
+                Some(VueElevation::nouvelle(
+                    [fini(cx)?, fini(cy)?, fini(cz)?],
+                    demi,
+                    Direction::depuis_nom(regard).filter(|d| d.nom() == regard)?,
+                )?)
+            }
+        },
+    };
+    // Une vue est en plan OU en élévation : les deux à la fois ne sort
+    // d'aucune bascule.
+    if plan.is_some() && elevation.is_some() {
+        return None;
+    }
     let nom = champ()?;
     if verifier_nom(nom).ok()? != nom {
         return None;
@@ -398,6 +452,7 @@ fn vue_de_ligne(l: &str) -> Option<VueEnregistree> {
                 pente,
             },
             plan,
+            elevation,
             reference: PlanDeReference { actif, y: hauteur },
             coupe_3d,
         },

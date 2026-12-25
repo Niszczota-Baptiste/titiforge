@@ -18,7 +18,7 @@ struct Camera {
     // L'œil en coordonnées HOMOGÈNES : w = 1 pour une perspective (un point),
     // w = 0 pour une projection orthogonale (la direction VERS l'observateur).
     oeil: vec4<f32>,
-    // x : la hauteur de COUPE ; y : 1 si elle est active.
+    // La COUPE : xyz sa normale, w sa distance ; tout à zéro sans coupe.
     coupe: vec4<f32>,
 };
 
@@ -52,8 +52,8 @@ struct Sortie {
     // ou voile). 2 : un dessus qui court — uv déjà tournées au sommet.
     @location(4) @interpolate(flat) genre_uv: u32,
     @location(5) uv: vec2<f32>,
-    // La hauteur dans le monde, pour la coupe.
-    @location(6) monde_y: f32,
+    // La position dans le monde, pour la coupe.
+    @location(6) monde: vec3<f32>,
 };
 
 // L'ombrage du jeu pour un fluide (`getShade`) : le même que pour un bloc.
@@ -77,7 +77,7 @@ fn vide() -> Sortie {
     s.teinte = vec3<f32>(0.0);
     s.genre_uv = 0u;
     s.uv = vec2<f32>(0.0);
-    s.monde_y = 0.0;
+    s.monde = vec3<f32>(0.0);
     return s;
 }
 
@@ -173,7 +173,7 @@ fn sommet(inst: Instance, i: u32) -> Sortie {
     out.teinte = inst.teinte.rgb;
     out.genre_uv = genre_uv;
     out.uv = uv;
-    out.monde_y = monde.y;
+    out.monde = monde;
     return out;
 }
 
@@ -226,10 +226,11 @@ fn texel(e: Sortie) -> vec4<f32> {
     return textureSampleGrad(atlas, echantillonneur, uv, i32(e.couche), dx, dy);
 }
 
-// La coupe : rien au-dessus. Un fluide n'a pas de poché — une eau tranchée
-// n'est pas un mur, et sa surface n'est pas fermée.
+// La coupe : rien de ce qu'elle ôte, et la même règle que `Coupe::ote`. Un
+// fluide n'a pas de poché — une eau tranchée n'est pas un mur, et sa surface
+// n'est pas fermée.
 fn coupe(e: Sortie) -> bool {
-    return cam.coupe.y > 0.5 && e.monde_y > cam.coupe.x;
+    return dot(cam.coupe.xyz, cam.coupe.xyz) > 0.25 && dot(cam.coupe.xyz, e.monde) > cam.coupe.w;
 }
 
 @fragment

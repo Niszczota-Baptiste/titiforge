@@ -616,10 +616,16 @@ impl ApplicationHandler for Coque {
                         MouseScrollDelta::LineDelta(_, y) => y,
                         MouseScrollDelta::PixelDelta(p) => p.y as f32 / 40.0,
                     };
-                    // Avancer en vol ; en plan, zoomer VERS le curseur.
-                    let ndc = ndc_de_la_souris(g);
-                    let aspect = g.config.width as f32 / g.config.height.max(1) as f32;
-                    g.etat.molette(n, PAS_AVANT, ndc, aspect);
+                    // Avancer en vol ; en plan et en élévation, zoomer VERS
+                    // le curseur. Ctrl en élévation : pousser la coupe d'une
+                    // couche par cran — rouler vers l'avant l'enfonce.
+                    if g.ctrl && g.etat.en_elevation.is_some() {
+                        g.etat.pousser_coupe(n);
+                    } else {
+                        let ndc = ndc_de_la_souris(g);
+                        let aspect = g.config.width as f32 / g.config.height.max(1) as f32;
+                        g.etat.molette(n, PAS_AVANT, ndc, aspect);
+                    }
                 }
             }
             WindowEvent::RedrawRequested => {

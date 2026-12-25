@@ -10,7 +10,7 @@ use std::f32::consts::FRAC_PI_4;
 use tf_app::etat::{Etat, VuePlan, CAP_NORD, COUPE_AU_DESSUS_DU_NIVEAU, DEMI_PLAN};
 use tf_app::gestes::{self, Action, Touche};
 use tf_render::controles::Vue;
-use tf_render::Camera;
+use tf_render::{Camera, Coupe};
 use tf_world::coords::BlockPos;
 
 const EPS: f32 = 1e-3;
@@ -125,7 +125,7 @@ fn la_camera_du_plan_regarde_d_en_haut_nord_en_haut_coupee_au_niveau() {
         "l'est (+X) à droite : {droite:?}"
     );
     let coupe = 64.0 + COUPE_AU_DESSUS_DU_NIVEAU;
-    assert_eq!(cam.coupe, Some(coupe));
+    assert_eq!(cam.coupe, Some(Coupe::horizontale(coupe)));
     assert_eq!(e.hauteur_de_coupe(), Some(coupe));
     assert_eq!(
         cam.oeil[1], coupe,
@@ -153,7 +153,10 @@ fn la_coupe_3d_ne_vaut_que_cochee() {
     assert_eq!(sans.ortho, None);
     e.coupe_3d = true;
     let avec = e.camera(&modele());
-    assert_eq!(avec.coupe, Some(64.0 + COUPE_AU_DESSUS_DU_NIVEAU));
+    assert_eq!(
+        avec.coupe,
+        Some(Coupe::horizontale(64.0 + COUPE_AU_DESSUS_DU_NIVEAU))
+    );
     assert_eq!(
         Camera {
             coupe: None,

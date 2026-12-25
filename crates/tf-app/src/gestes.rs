@@ -1256,6 +1256,8 @@ pub enum Action {
     /// **Entrer dans la vue en plan, ou en sortir** — F5, la touche qui
     /// change de vue dans le jeu.
     VueEnPlan,
+    /// **Entrer dans l'élévation, ou en sortir** — F6, à côté du plan.
+    VueEnElevation,
     /// **Ranger le presse-papiers dans la bibliothèque** — le Ctrl+P
     /// d'Axiom, qui ouvre son *Create Blueprint*.
     RangerPlan,
@@ -1318,7 +1320,7 @@ const fn r(touche: Touche, ctrl: bool, action: Action, texte: &'static str) -> R
 /// les deux claviers à la fois — un test le vérifie. Les lettres d'outils
 /// suivent SketchUp quand elles le peuvent (P pousser-tirer, E effacer,
 /// G composant, R rectangle), et le reste s'en déduit du nom.
-pub const RACCOURCIS: [Raccourci; 59] = [
+pub const RACCOURCIS: [Raccourci; 60] = [
     r(
         Touche::Lettre('f'),
         true,
@@ -1605,6 +1607,12 @@ pub const RACCOURCIS: [Raccourci; 59] = [
         false,
         Action::VueEnPlan,
         "Vue en plan, coupée au niveau — ou retour au vol",
+    ),
+    r(
+        Touche::Fonction(6),
+        false,
+        Action::VueEnElevation,
+        "Élévation face au regard, coupée verticalement — ou retour au vol",
     ),
     r(
         Touche::Lettre('t'),
