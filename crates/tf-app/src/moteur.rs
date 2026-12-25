@@ -117,6 +117,15 @@ pub enum Trace {
         /// La hauteur du monde : ce qui en sort n'est pas posé.
         monde: Height,
     },
+    /// Un chemin de l'outil Chemin : ses nœuds et son réglage. La courbe
+    /// s'échantillonne et ses cases se rangent ICI — un tube de rayon seize
+    /// sur des milliers de blocs, que l'interface ne doit pas attendre.
+    Chemin {
+        noeuds: Vec<tf_world::coords::BlockPos>,
+        reglage: crate::chemin::ReglageChemin,
+        /// La hauteur du monde : ce qui en sort n'est pas posé.
+        monde: Height,
+    },
 }
 
 impl Trace {
@@ -141,6 +150,14 @@ impl Trace {
                 monde,
             } => {
                 let (bornes, cases) = placement.cases(raster, *monde)?;
+                Ok((bornes, Forme::Cases(std::sync::Arc::new(cases))))
+            }
+            Trace::Chemin {
+                noeuds,
+                reglage,
+                monde,
+            } => {
+                let (bornes, cases) = crate::chemin::cases(noeuds, reglage, *monde)?;
                 Ok((bornes, Forme::Cases(std::sync::Arc::new(cases))))
             }
         }

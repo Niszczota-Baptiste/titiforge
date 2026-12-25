@@ -880,6 +880,66 @@ fn la_fiche_du_texte_dit_ce_qu_elle_va_poser() {
     assert_eq!(e.outil, Outil::Texte);
 }
 
+/// **La fiche du Chemin dit ce qu'elle va poser AVANT Entrée** — combien
+/// de nœuds, combien de blocs de long, la courbe suivant le curseur — ou ce
+/// qui l'empêche ; ses réglages de chaînette n'apparaissent qu'avec elle,
+/// ceux de la coupe qu'avec un rayon.
+#[test]
+fn la_fiche_du_chemin_dit_ce_qu_elle_va_poser() {
+    use tf_app::chemin::Courbe;
+    use tf_app::etat::Outil;
+    use tf_world::coords::BlockPos;
+    let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
+    e.mode = tf_render::controles::Mode::Conception;
+    e.choisir_outil(Outil::Chemin);
+    let t = texte_affiche(&mut e);
+    assert!(t.contains("cliquer le premier nœud"), "{t}");
+    for a in [
+        "droite",
+        "Catmull-Rom",
+        "Bézier",
+        "chaînette",
+        "rayon",
+        "bouclé",
+    ] {
+        assert!(t.contains(a), "« {a} » absent :\n{t}");
+    }
+    assert!(!t.contains("mou"), "le mou n'est qu'à la chaînette :\n{t}");
+    assert!(
+        !t.contains("à plat"),
+        "la coupe n'est qu'avec un rayon :\n{t}"
+    );
+
+    e.noeuds_chemin = vec![BlockPos::new(0, 64, 0), BlockPos::new(30, 64, 0)];
+    e.vise = Default::default();
+    let t = texte_affiche(&mut e);
+    assert!(t.contains("2 nœud(s) · ≈ 30 blocs de long"), "{t}");
+    assert!(!t.contains("jusqu'au curseur"), "rien n'est visé :\n{t}");
+    e.vise.case = Some(BlockPos::new(30, 63, 40));
+    e.vise.pose = Some(BlockPos::new(30, 64, 40));
+    e.vise.sur_le_plan = false;
+    e.reglage_chemin.courbe = Courbe::Droite;
+    let t = texte_affiche(&mut e);
+    assert!(
+        t.contains("2 nœud(s) · ≈ 70 blocs de long jusqu'au curseur"),
+        "{t}"
+    );
+
+    e.reglage_chemin.courbe = Courbe::Chainette;
+    e.reglage_chemin.rayon = 2;
+    let t = texte_affiche(&mut e);
+    for a in ["mou", "en arche", "ronde", "à plat"] {
+        assert!(t.contains(a), "« {a} » absent :\n{t}");
+    }
+    // Un chemin trop long le dit, et rien ne part.
+    e.reglage_chemin.courbe = Courbe::Droite;
+    e.noeuds_chemin = vec![BlockPos::new(0, 64, 0), BlockPos::new(20_000, 64, 0)];
+    e.vise = Default::default();
+    let t = texte_affiche(&mut e);
+    assert!(t.contains("chemin trop long"), "{t}");
+    assert!(e.demande.is_none(), "dessiner n'envoie rien");
+}
+
 /// **Ctrl+P amène la bibliothèque sous les yeux.** Sous l'historique et la
 /// fiche d'une opération, elle est sous le pli de l'écran, et un champ qui
 /// prend la main sans se montrer reçoit un nom tapé à l'aveugle. Le TÉMOIN —

@@ -209,7 +209,7 @@ contre 11 718 ms pour le moteur JS. Voir `docs/RESULTATS.md`.
 ## Commandes
 
 ```bash
-cargo test            # tous les crates (1737 tests aujourd’hui)
+cargo test            # tous les crates (1780 tests aujourd’hui)
 cargo clippy --all-targets
 cargo fmt
 
@@ -238,6 +238,9 @@ cargo run --release -p tf-app --example residence
 cargo run --release -p tf-app --example lasso
 # ce que juger les cases d'une FORME coûte, de 9 à 256 blocs — d'où le fil moteur
 cargo run --release -p tf-app --example forme
+# ce que ranger les cases d'un CHEMIN coûte, du trait d'un bloc au tube le
+# plus lourd permis — et le COMPTE de cases, qui doit rester le même
+cargo run --release -p tf-app --example chemin
 # ce que DÉCIDER coûte : le croisement demande × résidence, à l'échelle
 cargo run --release -p tf-world --example demande
 
@@ -343,6 +346,9 @@ cargo run --release -p tf-app -- ../titisite/public/codex --capture forme.png --
 # l'outil TEXTE, son texte (« \n » pour une ligne de plus) et son aperçu sur
 # la face visée par --curseur
 cargo run --release -p tf-app -- ../titisite/public/codex --capture texte.png --texte "Minefield" --curseur 720,250
+# l'outil CHEMIN : sa courbe (facultative, sans accent) puis un nœud par
+# case ; la courbe file jusqu'au curseur, comme le prochain nœud
+cargo run --release -p tf-app -- ../titisite/public/codex --capture chemin.png --chemin "chainette 0,-10,0 40,-10,0 40,-10,40" --curseur 720,250
 # la FICHE d'une opération, champs de bloc tapés comme au clavier
 cargo run --release -p tf-app -- ../titisite/public/codex --capture rempl.png --operation remplacer --param de=grass_block --param vers=dirt
 # l'autre THÈME : « graphite » (Apple, par défaut) ou « nuit » (le site)
@@ -627,6 +633,19 @@ crates/
                  caractère absent de la police est NOMMÉ. Le raster se
                  garde tant que le DESSIN ne change pas (`Memo`, compté) ;
                  les cases se rangent dans le fil (`Trace::Texte`)
+               · CHEMIN ✅ (`chemin.rs`, Ctrl+L) : le *Path* d'Axiom — des
+                 NŒUDS au clic (devant la face visée, ou DANS la matière
+                 pour creuser), une courbe qui les relie : droite (case pour
+                 case, Bresenham), Catmull-Rom centripète (passe EXACTEMENT
+                 par chaque nœud), Bézier (ses bouts seuls), chaînette (pend
+                 de sa longueur, croisée à sa flèche analytique, ou se
+                 dresse en arche) ; un rayon, une coupe RONDE (la capsule
+                 exacte) ou À PLAT (un plan discret : un bloc par colonne
+                 sur une pente douce, d'un tenant sur une raide). Entrée
+                 pose le chemin en UNE opération, cases rangées dans le fil
+                 (`Trace::Chemin`) ; la courbe de l'aperçu suit la souris et
+                 ne se refait que si un nœud ou la fiche change
+                 (`Etat::courbe_du_chemin`, compté)
                · ÉCHAP N'EST JAMAIS « QUITTER » ✅ : il abandonne le geste en
                  cours ; sur rien, il DIT où l'on ferme (Fichier › Quitter,
                  Alt+F4). Aucune touche ne ferme la fenêtre
@@ -708,6 +727,8 @@ couvriront le même terrain.
 | Ce qu'un RAPPORT de plantage dit | `plantage::rapport` — version, système, fil, lieu dans le CODE, message, pile. Le rapport n'AJOUTE rien de ce que l'utilisateur a ouvert ; le message d'une panique peut en citer, et c'est pour ça que c'est un fichier TEXTE, qu'on relit avant de l'envoyer. Le plafond par processus (`RAPPORTS_PAR_PROCESSUS`) tient une panique qui se répéterait à chaque image |
 | Une POLICE de l'outil Texte | son fichier et sa licence dans `polices/` (sa ligne dans `LISEZMOI.md`), sa constante dans `habit.rs`, puis sa variante de `texte::Police` — `nom`, `octets`, sa place dans `TOUTES`. Le choix dans la fiche et les tests du raster la voient sans une ligne de plus : `un_h_fait_exactement_sa_hauteur` boucle sur `TOUTES`. Jamais une police modifiée ni sous-ensemblée : Pretendard a un nom réservé |
 | Un RÉGLAGE de l'outil Texte | son champ dans `ReglageTexte`, sa ligne dans `cle_du_raster` s'il change le DESSIN — sinon le raster gardé ne se referait pas, et l'aperçu mentirait —, son effet dans `rasteriser` ou `placer_texte`, son champ dans `interface::fiche_texte` |
+| Une COURBE du chemin (B-spline, arc de cercle…) | `Courbe` (`tf-app/src/chemin.rs`) : sa variante, `nom`, `aide`, `depuis_nom` (ses noms tapés sans accent), sa place dans `TOUTES`, `passe_par_les_noeuds` si elle n'atteint pas chaque nœud, et son bras dans `morceaux` — des morceaux paramétrés de 0 à 1 qui déclarent leurs bouts EXACTS (`debut`, `fin` : l'échantillonnage pose le dernier point par `fin`, jamais par `f(1)`, qu'un arrondi décalerait). Ses tests dans `tests/chemin.rs` disent ce qu'elle doit VOULOIR DIRE — passer par les nœuds, rester dans leur enveloppe, avoir sa longueur —, jamais une liste de cases recopiée |
+| Un RÉGLAGE du chemin | son champ dans `ReglageChemin` — `Copy + PartialEq`, et c'est la CLÉ du mémo de l'aperçu : un champ qui change le dessin le refait sans une ligne de plus —, son effet dans `morceaux` ou `cases_plafonnees`, son champ dans `interface::fiche_chemin`. Un plafond est une constante de `chemin.rs` (`RAYON_MAX`, `MOU_MAX`…) que le curseur de la fiche lit ; s'il ne peut pas être atteint avec les constantes du jour, il se PARAMÈTRE pour se tester (`cases_plafonnees`) |
 | Une capacité de la BIBLIOTHÈQUE de plans (vignettes, étiquettes, auteurs) | `tf-app/src/bibliotheque.rs` (pur, testé sur un dossier temporaire dans `tests/bibliotheque.rs`) et la section `interface::plans`. Le DOSSIER est la vérité : jamais d'index à côté des fichiers — il se désaccorderait au premier plan copié à la main. Ce qui doit voyager AVEC un plan va dans le fichier (`tf_formats::Meta`), ce qui se recalcule (une vignette) va dans un cache qu'on peut effacer sans rien perdre |
 | Un piège rencontré | ici, en disant ce qu'il a COÛTÉ et comment on l'a mesuré |
 
@@ -2997,3 +3018,56 @@ propres à ce dépôt.
   le centrage arrondi du mauvais côté, invisible tant que les lignes testées
   avaient toutes une largeur PAIRE : un cas de test qui n'exerce qu'une
   parité, qu'un seul côté de l'arrondi, ne tranche rien.
+- **Un disque promené sur une pente n'est pas une route.** La coupe « à
+  plat » s'écrivait naturellement comme un disque HORIZONTAL promené le long
+  de la courbe. Calculé avant d'écrire la moindre ligne : au-dessus d'une
+  colonne, toutes les positions du disque à moins de R contribuent, donc sur
+  une pente de ½ un rayon de 2,5 balaie 2,5 blocs de dénivelé — trois blocs
+  empilés là où une route en veut UN, et un remblai à la place d'une rampe.
+  La coupe à plat est un PLAN discret : la normale du ruban, une épaisseur
+  demi-ouverte égale à sa plus grande composante (un bloc par colonne tant
+  que la pente reste sous 45°, un par rangée au-delà, donc d'un tenant), puis
+  un stade dans ce plan. Et chaque case se juge contre le segment ENTIER :
+  découpé en morceaux pour borner les boîtes à parcourir, le point le plus
+  proche pris par morceau ajoutait des cases à chaque jointure.
+- **Un plafond qu'aucune entrée ne peut atteindre ne se teste pas — il se
+  paramètre.** « Chemin trop lourd » protège la mémoire : un tube de rayon 16
+  sur 16 384 blocs fait π × 16,5² × 16 400 ≈ 14 M de cases, sous le plafond
+  de 16,8 M. Le refus ne pouvait donc JAMAIS se déclencher avec les
+  constantes du jour, et un test n'avait aucun moyen de le faire tomber : il
+  aurait survécu à toute mutation, et le jour où une constante bouge, il
+  serait faux sans que rien rougisse. `cases_plafonnees` reçoit le plafond ;
+  `cases` lui passe la constante. Même famille que les longueurs NBT : un
+  trait d'un bloc entre deux nœuds aux bouts du domaine aurait rangé des
+  MILLIARDS de cases avant le moindre contrôle — la longueur se juge d'abord,
+  de centre à centre, avant qu'une seule case existe.
+- **Une borne qui dépend du réglage se teste AU réglage.** Le premier test
+  des plafonds posait la même longueur limite à toutes les courbes ; la
+  chaînette la refusait, et avait raison : à 20 % de mou, son câble atteint
+  16 384 blocs dès une corde de 13 653. Puis, à 13 500 blocs de corde, elle
+  pendait de près de quatre mille blocs — hors du monde, donc presque toutes
+  ses cases rognées, et le compte attendu tombait. Deux échecs, deux fois le
+  code juste et la prémisse fausse. La limite se calcule pour CHAQUE courbe,
+  et un test de compte se place dans un monde assez haut pour ne rien
+  rogner.
+- **Une sonde dont les entrées sont des CONSTANTES mesure un autre
+  programme.** Pour trouver où partaient les 4,8 s du plus lourd des tubes,
+  j'ai recopié sa boucle dans un exemple, les deux bouts du segment écrits
+  en dur : 0,8 s. La vraie fonction, sur le même segment et dans le même
+  binaire : 2,8 s — et six fois plus lente à plat. L'optimiseur précalculait
+  dans la sonde ce que la vraie fonction refaisait à CHAQUE case : deux
+  racines et une division qui ne dépendent que du segment. Les sortir de la
+  boucle était un pari sur l'optimiseur, et il était perdu ; la coupe se
+  calcule maintenant une fois par segment (`Coupe`), avec une boucle par
+  genre de coupe. Sous ce défaut il y en avait un autre, que le résultat ne
+  pouvait pas montrer : les boîtes de deux morceaux voisins se chevauchent,
+  donc chaque case s'insérait TROIS fois, et l'ensemble absorbait les
+  doublons sans rien dire. Elle appartient au morceau où tombe sa
+  projection, et un COMPTE d'insertions le tient (`insertions_du_tube`) —
+  sans lui, retirer la règle ne rougissait aucun test. 4 790 → 642 ms,
+  mêmes cases au bloc près, croisées au balayage case par case. Corollaire :
+  la règle d'appartenance ARRONDIE au lieu du plancher ne perd une case
+  qu'au grand rayon et sous un angle précis ; la géométrie qui la fait
+  tomber a été CHERCHÉE par le calcul, pas devinée — deux essais à la main
+  n'y étaient pas tombés, ni cinq des sept segments que le calcul a
+  essayés.

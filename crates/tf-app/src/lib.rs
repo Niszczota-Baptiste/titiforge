@@ -12,6 +12,8 @@
 //!   les récents, ce que le monde porte, ce que le pack déclare. Pur.
 //! - `bibliotheque` : les plans rangés — un dossier qu'on parcourt, qu'on
 //!   cherche, où l'on range le presse-papiers. Pur, testable.
+//! - `chemin` : le *Path* d'Axiom — des nœuds, une courbe qui les relie
+//!   (droite, Catmull-Rom, Bézier, chaînette), un rayon. Pur, testable.
 //! - `interface` : le dessin egui. Il LIT l'état, il ne décide rien.
 //! - `habit` : ses couleurs, ses polices et ses formes — les thèmes Nuit
 //!   (le site) et Graphite (Apple), installés par la fenêtre ET la capture.
@@ -30,6 +32,7 @@
 pub mod accueil;
 pub mod bibliotheque;
 pub mod chargeur;
+pub mod chemin;
 pub mod etat;
 pub mod gestes;
 pub mod habit;

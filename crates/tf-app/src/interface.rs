@@ -835,6 +835,7 @@ pub fn icone_outil(o: Outil) -> &'static str {
         Outil::Sculpter => icone::MOUNTAINS,
         Outil::Forme => icone::SHAPES,
         Outil::Texte => icone::TEXT_T,
+        Outil::Chemin => icone::PATH,
         Outil::Mur => icone::WALL,
         Outil::Dalle => icone::SQUARE_HALF_BOTTOM,
         Outil::Ouverture => icone::DOOR,
@@ -1493,6 +1494,164 @@ fn fiche_texte(ui: &mut Ui, e: &mut Etat) {
             "Sur un mur, les lettres se lisent debout ; sur un sol ou un plafond, à \
              l'endroit depuis où l'on regarde. Le curseur tient le pied de la dernière \
              ligne. Un clic est UNE opération, qui ne paie que les lettres.",
+        )
+        .small()
+        .color(p.texte_3),
+    );
+    bloc_en_main(ui, e);
+}
+
+/// **La fiche du Chemin** : la courbe et ses réglages, le rayon et la
+/// coupe, puis les nœuds en main et ce qu'on peut en faire.
+fn fiche_chemin(ui: &mut Ui, e: &mut Etat) {
+    use crate::chemin::{Courbe, Section, MOU_MAX, RAYON_MAX};
+    let p = pal(ui);
+    {
+        let r = &mut e.reglage_chemin;
+        ui.horizontal_wrapped(|ui| {
+            for c in Courbe::TOUTES {
+                ui.selectable_value(&mut r.courbe, c, c.nom())
+                    .on_hover_text(c.aide());
+            }
+        });
+        if r.courbe == Courbe::Chainette {
+            ui.add(
+                egui::Slider::new(&mut r.mou, 0..=MOU_MAX)
+                    .text("mou")
+                    .suffix(" %"),
+            )
+            .on_hover_text(
+                "Le câble mesure la distance entre deux nœuds, plus ce pourcentage : à 0, \
+                 il est tendu, donc droit.",
+            );
+            ui.checkbox(&mut r.arche, "en arche")
+                .on_hover_text("Le câble retourné : il monte au lieu de pendre.");
+        }
+        ui.add(egui::Slider::new(&mut r.rayon, 0..=RAYON_MAX).text("rayon"))
+            .on_hover_text(
+                "0 : un trait d'un bloc. Au-delà : un tube de 2 × rayon + 1 blocs de large.",
+            );
+        if r.rayon > 0 {
+            ui.horizontal_wrapped(|ui| {
+                for s in Section::TOUTES {
+                    let aide = match s {
+                        Section::Ronde => {
+                            "une boule promenée le long de la courbe : un tube, un tunnel"
+                        }
+                        Section::APlat => {
+                            "un ruban horizontal, un bloc par colonne : une route, une rampe"
+                        }
+                    };
+                    ui.selectable_value(&mut r.section, s, s.nom())
+                        .on_hover_text(aide);
+                }
+            });
+        }
+        ui.checkbox(&mut r.boucle, "bouclé")
+            .on_hover_text("Le dernier nœud se relie au premier.");
+        ui.checkbox(&mut r.creuser, "creuser").on_hover_text(
+            "Ce que le chemin traverse devient de l'air — et ses nœuds se posent DANS la \
+             matière visée.",
+        );
+        if !r.creuser {
+            ui.checkbox(&mut r.garder, "garder ce qui est bâti")
+                .on_hover_text("N'écrit que dans l'AIR : ce qui est déjà construit reste.");
+        }
+    }
+    let n = e.noeuds_chemin.len();
+    let suivi = e.noeuds_de_l_apercu().len();
+    if suivi < 2 {
+        ui.label(
+            RichText::new(if n == 0 {
+                "cliquer le premier nœud : sur une face, ou sur le plan de référence"
+            } else {
+                "viser où ira le nœud suivant : la courbe suit la souris"
+            })
+            .small()
+            .color(p.texte_3),
+        );
+    } else {
+        match e.courbe_du_chemin().as_ref() {
+            Ok(c) => {
+                let jusqu_ou = if suivi > n { " jusqu'au curseur" } else { "" };
+                ui.label(
+                    RichText::new(format!(
+                        "{n} nœud(s) · ≈ {:.0} blocs de long{jusqu_ou}",
+                        c.longueur()
+                    ))
+                    .color(p.ok),
+                );
+            }
+            Err(m) => {
+                ui.label(RichText::new(m).color(p.attention));
+            }
+        }
+    }
+    let actif = e.editable && !e.occupe;
+    let verbe = if e.reglage_chemin.creuser {
+        "Creuser"
+    } else {
+        "Poser"
+    };
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .add_enabled(
+                actif && n >= 2,
+                bouton_principal(&p, &format!("{}  {verbe} le chemin", icone::PATH)),
+            )
+            .on_hover_text(aide_d_action("Poser le chemin", Action::Finir))
+            .clicked()
+        {
+            e.agir(Action::Finir);
+        }
+        if ui
+            .add_enabled(n > 0, egui::Button::new("Retirer un nœud"))
+            .on_hover_text(aide_d_action(
+                "Retirer le dernier nœud",
+                Action::RetirerPoint,
+            ))
+            .clicked()
+        {
+            e.agir(Action::RetirerPoint);
+        }
+        if ui
+            .add_enabled(n > 0, egui::Button::new("Abandonner"))
+            .on_hover_text(aide_d_action("Abandonner", Action::Abandonner))
+            .clicked()
+        {
+            e.agir(Action::Abandonner);
+        }
+        if ui
+            .add_enabled(
+                n == 0 && !e.dernier_chemin.is_empty(),
+                egui::Button::new("Reprendre le dernier"),
+            )
+            .on_hover_text(
+                "Remet en main les nœuds du dernier chemin posé : on corrige, Ctrl+Z défait \
+                 l'ancien, Entrée pose le nouveau.",
+            )
+            .clicked()
+        {
+            e.reprendre_chemin();
+        }
+    });
+    for (geste, quoi) in [
+        (
+            "gauche",
+            "un nœud de plus, sur la face visée ou sur le plan",
+        ),
+        ("droit", "retire le dernier nœud"),
+        ("Entrée", "pose le chemin du bloc en main — ou le creuse"),
+    ] {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(geste).strong());
+            ui.label(RichText::new(quoi).small().color(p.texte_2));
+        });
+    }
+    ui.label(
+        RichText::new(
+            "La courbe suit la souris avant le clic. Un chemin est UNE opération : un seul \
+             Ctrl+Z le défait, et « Reprendre » rend ses nœuds.",
         )
         .small()
         .color(p.texte_3),
@@ -2169,6 +2328,10 @@ fn fiche_outil(ui: &mut Ui, e: &mut Etat) {
         }
         Outil::Texte => {
             fiche_texte(ui, e);
+            return;
+        }
+        Outil::Chemin => {
+            fiche_chemin(ui, e);
             return;
         }
         Outil::Extruder => {

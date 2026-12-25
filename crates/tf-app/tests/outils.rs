@@ -2887,3 +2887,283 @@ fn l_apercu_d_un_cone_pend_sous_un_plafond() {
         "rien à creuser"
     );
 }
+
+// ── le chemin ───────────────────────────────────────────────────────────────
+
+fn chemin() -> Etat {
+    let mut e = etat();
+    e.agir(Action::Outil(Outil::Chemin));
+    assert_eq!((e.mode, e.outil), (Mode::Conception, Outil::Chemin));
+    e
+}
+
+/// La souris sur la face d'un bloc : `pose` est la case devant elle, celle
+/// qu'un nœud prend.
+fn viser_face(e: &mut Etat, case: [i32; 3], pose: [i32; 3]) {
+    e.vise.case = Some(BlockPos::new(case[0], case[1], case[2]));
+    e.vise.pose = Some(BlockPos::new(pose[0], pose[1], pose[2]));
+    e.vise.sur_le_plan = false;
+}
+
+/// **Un clic, un nœud** — sur la case où l'on POSERAIT ; pour creuser, sur
+/// la case VISÉE. Le même nœud deux fois de suite ne compte pas, le ciel
+/// n'en donne aucun, et le plan n'en donne pas à creuser.
+#[test]
+fn un_clic_du_chemin_pose_un_noeud() {
+    let mut e = chemin();
+    viser_face(&mut e, [0, 63, 0], [0, 64, 0]);
+    e.cliquer_chemin();
+    assert!(
+        e.message.contains("premier nœud en 0, 64, 0"),
+        "{}",
+        e.message
+    );
+    e.cliquer_chemin();
+    assert_eq!(e.message, "ce nœud est déjà le dernier");
+    viser_face(&mut e, [9, 63, 2], [9, 64, 2]);
+    e.cliquer_chemin();
+    assert_eq!(
+        e.noeuds_chemin,
+        [BlockPos::new(0, 64, 0), BlockPos::new(9, 64, 2)]
+    );
+    assert!(e.message.starts_with("2 nœuds"), "{}", e.message);
+
+    e.vise = Default::default();
+    e.cliquer_chemin();
+    assert_eq!(e.noeuds_chemin.len(), 2);
+    assert!(
+        e.message.starts_with("rien sous le curseur"),
+        "{}",
+        e.message
+    );
+
+    e.reglage_chemin.creuser = true;
+    viser_face(&mut e, [5, 60, 5], [5, 61, 5]);
+    e.cliquer_chemin();
+    assert_eq!(
+        e.noeuds_chemin[2],
+        BlockPos::new(5, 60, 5),
+        "DANS la matière"
+    );
+    e.vise.sur_le_plan = true;
+    e.cliquer_chemin();
+    assert_eq!(e.noeuds_chemin.len(), 3);
+    assert!(e.message.starts_with("rien à creuser"), "{}", e.message);
+}
+
+/// **Le chemin s'arrête à son plafond de nœuds**, et le dit.
+#[test]
+fn le_chemin_s_arrete_a_son_plafond_de_noeuds() {
+    let mut e = chemin();
+    for i in 0..=tf_app::chemin::NOEUDS_MAX as i32 {
+        viser_face(&mut e, [i, 63, 0], [i, 64, 0]);
+        e.cliquer_chemin();
+    }
+    assert_eq!(e.noeuds_chemin.len(), tf_app::chemin::NOEUDS_MAX);
+    assert!(e.message.contains("au plus"), "{}", e.message);
+    // L'aperçu n'ajoute pas un soixante-cinquième nœud au curseur.
+    assert_eq!(e.noeuds_de_l_apercu().len(), tf_app::chemin::NOEUDS_MAX);
+}
+
+/// **Entrée pose le chemin** — UNE commande, sous le nom de son geste, du
+/// bloc en main ; les nœuds passent dans `dernier_chemin`. Sans deux nœuds,
+/// rien ne part, et la raison est dite.
+#[test]
+fn entree_pose_le_chemin() {
+    let mut e = chemin();
+    e.bloc_tirage = "minecraft:stone_bricks".into();
+    viser_face(&mut e, [0, 63, 0], [0, 64, 0]);
+    e.cliquer_chemin();
+    e.agir(Action::Finir);
+    assert!(e.demande.is_none());
+    assert_eq!(e.message, "un chemin demande au moins deux nœuds");
+    assert_eq!(e.noeuds_chemin.len(), 1, "le nœud reste");
+
+    viser_face(&mut e, [10, 63, 0], [10, 64, 0]);
+    e.cliquer_chemin();
+    e.agir(Action::Finir);
+    let Some(Commande::Geste {
+        libelle,
+        op,
+        params,
+        trace,
+        ..
+    }) = e.demande.take()
+    else {
+        panic!("un geste")
+    };
+    assert_eq!(libelle, "Poser un chemin (Catmull-Rom, 2 nœuds)");
+    assert_eq!(op, "poser");
+    assert_eq!(
+        params.get("bloc"),
+        Some(&Valeur::Texte("minecraft:stone_bricks".into()))
+    );
+    let tf_app::moteur::Trace::Chemin {
+        noeuds, reglage, ..
+    } = &trace
+    else {
+        panic!("{trace:?}")
+    };
+    assert_eq!(noeuds, &[BlockPos::new(0, 64, 0), BlockPos::new(10, 64, 0)]);
+    assert_eq!(*reglage, e.reglage_chemin);
+    let (bornes, _) = trace.cases().unwrap();
+    assert_eq!(bornes, b([0, 64, 0], [10, 64, 0]));
+    assert!(e.noeuds_chemin.is_empty());
+    assert_eq!(e.dernier_chemin, *noeuds);
+
+    // Garder ce qui est bâti : n'écrire que dans l'air. Creuser : de l'air
+    // peint sur ce qui est bâti.
+    for (garder, creuser, op_voulue, verbe) in [
+        (true, false, "ajouter", "Poser"),
+        (false, true, "peindre", "Creuser"),
+        (true, true, "peindre", "Creuser"),
+    ] {
+        e.reglage_chemin.garder = garder;
+        e.reglage_chemin.creuser = creuser;
+        e.reprendre_chemin();
+        let Some(Commande::Geste {
+            libelle,
+            op,
+            params,
+            ..
+        }) = e.poser_chemin()
+        else {
+            panic!("un geste")
+        };
+        assert_eq!(op, op_voulue);
+        assert!(libelle.starts_with(verbe), "{libelle}");
+        if creuser {
+            assert_eq!(
+                params.get("bloc"),
+                Some(&Valeur::Texte("minecraft:air".into()))
+            );
+        }
+    }
+}
+
+/// **Le clic droit retire le dernier nœud** ; Retour arrière aussi, par la
+/// même action que pour un tracé.
+#[test]
+fn le_clic_droit_du_chemin_retire_le_dernier_noeud() {
+    let mut e = chemin();
+    for x in [0, 5, 9] {
+        viser_face(&mut e, [x, 63, 0], [x, 64, 0]);
+        e.cliquer_chemin();
+    }
+    assert!(e.retirer_noeud());
+    assert_eq!(e.noeuds_chemin.len(), 2);
+    assert_eq!(e.message, "2 nœud(s)");
+    assert_eq!(e.agir(Action::RetirerPoint), Reaction::Prise);
+    assert_eq!(e.noeuds_chemin, [BlockPos::new(0, 64, 0)]);
+    e.retirer_noeud();
+    assert!(!e.retirer_noeud(), "plus rien à retirer");
+    assert_eq!(e.agir(Action::RetirerPoint), Reaction::Rien);
+}
+
+/// **Échap abandonne le chemin** — avant la mesure, comme un tracé — et
+/// « Reprendre » ne rend que le dernier chemin POSÉ.
+#[test]
+fn echap_abandonne_le_chemin() {
+    let mut e = chemin();
+    e.metre = Some(tf_app::gestes::Mesure {
+        a: BlockPos::new(0, 64, 0),
+        b: BlockPos::new(5, 64, 0),
+        fige: true,
+    });
+    for x in [0, 5] {
+        viser_face(&mut e, [x, 63, 0], [x, 64, 0]);
+        e.cliquer_chemin();
+    }
+    e.agir(Action::Abandonner);
+    assert!(e.noeuds_chemin.is_empty());
+    assert_eq!(e.message, "chemin abandonné");
+    assert!(e.metre.is_some(), "le chemin part d'abord");
+    e.reprendre_chemin();
+    assert!(e.noeuds_chemin.is_empty());
+    assert_eq!(e.message, "aucun chemin posé à reprendre");
+}
+
+/// **Changer d'outil lâche les nœuds en main**, comme une polyligne : rien
+/// ne les montrerait plus, et Entrée ne les poserait plus. Le dernier
+/// chemin POSÉ, lui, reste à reprendre — sauf dans un autre monde.
+#[test]
+fn changer_d_outil_lache_les_noeuds_en_main() {
+    let mut e = chemin();
+    for x in [0, 5] {
+        viser_face(&mut e, [x, 63, 0], [x, 64, 0]);
+        e.cliquer_chemin();
+    }
+    e.agir(Action::Finir);
+    assert!(e.demande.take().is_some());
+    viser_face(&mut e, [7, 63, 7], [7, 64, 7]);
+    e.cliquer_chemin();
+    e.agir(Action::Outil(Outil::Metre));
+    e.agir(Action::Outil(Outil::Chemin));
+    assert!(e.noeuds_chemin.is_empty());
+    e.reprendre_chemin();
+    assert_eq!(
+        e.noeuds_chemin,
+        [BlockPos::new(0, 64, 0), BlockPos::new(5, 64, 0)]
+    );
+    e.recadrer([0.0; 3], [16.0; 3], 1.0);
+    assert!(e.noeuds_chemin.is_empty() && e.dernier_chemin.is_empty());
+}
+
+/// **L'aperçu suit la souris** : le prochain nœud est la case visée, et la
+/// courbe ne se refait que si un nœud ou la fiche change — elle se relit
+/// à chaque image.
+#[test]
+fn l_apercu_du_chemin_suit_la_souris_et_se_garde() {
+    let mut e = chemin();
+    viser_face(&mut e, [0, 63, 0], [0, 64, 0]);
+    e.cliquer_chemin();
+    viser_face(&mut e, [8, 63, 0], [8, 64, 0]);
+    assert_eq!(
+        e.noeuds_de_l_apercu(),
+        [BlockPos::new(0, 64, 0), BlockPos::new(8, 64, 0)]
+    );
+    let c = e.courbe_du_chemin();
+    let c = c.as_ref().as_ref().unwrap();
+    assert_eq!(*c.points.last().unwrap(), [8.5, 64.5, 0.5]);
+    assert_eq!(e.echantillonnages_du_chemin(), 1);
+    for _ in 0..10 {
+        let _ = e.courbe_du_chemin();
+    }
+    assert_eq!(e.echantillonnages_du_chemin(), 1, "dix images, une courbe");
+    viser_face(&mut e, [8, 63, 3], [8, 64, 3]);
+    let _ = e.courbe_du_chemin();
+    assert_eq!(
+        e.echantillonnages_du_chemin(),
+        2,
+        "la souris a changé de case"
+    );
+    e.reglage_chemin.courbe = tf_app::chemin::Courbe::Bezier;
+    let _ = e.courbe_du_chemin();
+    assert_eq!(e.echantillonnages_du_chemin(), 3, "la fiche a changé");
+    // Hors de l'outil, le curseur n'est pas un nœud.
+    e.agir(Action::Outil(Outil::Poser));
+    assert!(e.noeuds_de_l_apercu().is_empty());
+}
+
+/// **En Édition, les nœuds en main ne se montrent pas — et n'agissent
+/// pas** : Entrée ne pose pas un chemin qu'on ne voit pas, Retour arrière
+/// n'en retire rien. Revenu en Conception, ils sont là, et Entrée les pose.
+#[test]
+fn en_edition_les_noeuds_du_chemin_dorment() {
+    use tf_app::scene::apercu_du_chemin;
+    let mut e = chemin();
+    for x in [0, 5, 9] {
+        viser_face(&mut e, [x, 63, 0], [x, 64, 0]);
+        e.cliquer_chemin();
+    }
+    e.choisir_mode(Mode::Edition);
+    e.agir(Action::Finir);
+    assert!(e.demande.is_none(), "Entrée en Édition");
+    e.agir(Action::RetirerPoint);
+    assert_eq!(e.noeuds_chemin.len(), 3, "Retour arrière en Édition");
+    assert!(apercu_du_chemin(&e).sommets.is_empty(), "rien à l'écran");
+    e.choisir_mode(Mode::Conception);
+    assert!(!apercu_du_chemin(&e).sommets.is_empty());
+    e.agir(Action::Finir);
+    assert!(e.demande.is_some(), "Entrée en Conception");
+}

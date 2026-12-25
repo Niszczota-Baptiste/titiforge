@@ -1354,6 +1354,123 @@ fn un_texte_hors_du_monde_revient_en_echec() {
     assert!(m.historique().entrees.is_empty());
 }
 
+/// **Un chemin posé à Entrée passe par le fil sous le nom de son GESTE** —
+/// de l'ÉTAT au monde : il écrit les cases de sa ligne et rien d'autre de
+/// sa boîte ; repris puis creusé, il les vide ; deux Ctrl+Z rendent le
+/// monde.
+#[test]
+fn un_chemin_pose_a_entree_se_journalise_sous_son_geste() {
+    use std::collections::HashSet;
+    use tf_app::chemin::{segment_discret, Courbe};
+    use tf_app::etat::{Etat, Outil};
+    use tf_app::gestes::Action;
+    let (mut m, _, st) = en_seance();
+    let mut i = tf_anvil::Interner::new();
+    let air = i.intern("minecraft:air");
+    let or = i.intern("minecraft:gold_block");
+    let mut e = Etat::cadre([0.0; 3], [64.0; 3], 1.0);
+    e.agir(Action::Outil(Outil::Chemin));
+    e.reglage_chemin.courbe = Courbe::Droite;
+    e.bloc_tirage = "minecraft:gold_block".into();
+    let noeuds = [[2, -50, 2], [12, -50, 2], [12, -46, 8]];
+    for n in noeuds {
+        e.vise.case = Some(BlockPos::new(n[0], n[1] - 1, n[2]));
+        e.vise.pose = Some(BlockPos::new(n[0], n[1], n[2]));
+        e.vise.sur_le_plan = false;
+        e.cliquer_chemin();
+    }
+    // La ligne, recomposée segment par segment.
+    let mut ligne: HashSet<(i32, i32, i32)> = HashSet::new();
+    for w in noeuds.windows(2) {
+        let a = w[0].map(i64::from);
+        let b = w[1].map(i64::from);
+        for c in segment_discret(a, b) {
+            ligne.insert((c[0] as i32, c[1] as i32, c[2] as i32));
+        }
+    }
+    let boite = BBox::new(BlockPos::new(0, -52, 0), BlockPos::new(14, -44, 10));
+    let (lx, lz) = (15usize, 11usize);
+    let monde = |k: usize| {
+        let (x, z, y) = (k % lx, (k / lx) % lz, k / (lx * lz));
+        (x as i32, -52 + y as i32, z as i32)
+    };
+    let avant = contenu(&st, boite, &mut i);
+    assert!(avant.iter().all(|&b| b != or), "pas d'or au départ");
+
+    e.agir(Action::Finir);
+    let c = e.demande.take().expect("un chemin");
+    let rep = faire(&mut m, c);
+    let Reponse::Fait { op, .. } = &rep else {
+        panic!("{rep:?}")
+    };
+    assert_eq!(op, "Poser un chemin (droite, 3 nœuds)");
+    let pose = contenu(&st, boite, &mut i);
+    for k in 0..pose.len() {
+        let p = monde(k);
+        let attendu = if ligne.contains(&p) { or } else { avant[k] };
+        assert_eq!(pose[k], attendu, "poser, case {p:?}");
+    }
+
+    e.reglage_chemin.creuser = true;
+    e.reprendre_chemin();
+    e.agir(Action::Finir);
+    let c = e.demande.take().expect("un chemin creusé");
+    let rep = faire(&mut m, c);
+    let Reponse::Fait { op, .. } = &rep else {
+        panic!("{rep:?}")
+    };
+    assert_eq!(op, "Creuser un chemin (droite, 3 nœuds)");
+    let creuse = contenu(&st, boite, &mut i);
+    for k in 0..creuse.len() {
+        let p = monde(k);
+        let attendu = if ligne.contains(&p) { air } else { pose[k] };
+        assert_eq!(creuse[k], attendu, "creuser, case {p:?}");
+    }
+    let h = m.historique();
+    let labels: Vec<_> = h.entrees.iter().map(|e| e.label.as_str()).collect();
+    assert_eq!(
+        labels,
+        [
+            "Poser un chemin (droite, 3 nœuds)",
+            "Creuser un chemin (droite, 3 nœuds)"
+        ]
+    );
+    faire(&mut m, Commande::Annuler);
+    faire(&mut m, Commande::Annuler);
+    assert_eq!(
+        contenu(&st, boite, &mut i),
+        avant,
+        "deux Ctrl+Z rendent le monde"
+    );
+}
+
+/// **Un chemin hors du monde revient en ÉCHEC**, sous le nom de son geste,
+/// sans rien écrire ni rien journaliser : c'est le fil qui juge ses cases.
+#[test]
+fn un_chemin_hors_du_monde_revient_en_echec() {
+    use tf_app::etat::{Etat, Outil};
+    use tf_app::gestes::Action;
+    let (mut m, _, _) = en_seance();
+    let mut e = Etat::cadre([0.0; 3], [64.0; 3], 1.0);
+    e.agir(Action::Outil(Outil::Chemin));
+    for x in [0, 20] {
+        e.vise.case = Some(BlockPos::new(x, 499, 0));
+        e.vise.pose = Some(BlockPos::new(x, 500, 0));
+        e.vise.sur_le_plan = false;
+        e.cliquer_chemin();
+    }
+    let c = e
+        .poser_chemin()
+        .expect("la commande part : c'est le fil qui juge");
+    let r = faire(&mut m, c);
+    let Reponse::Echec(e) = &r else {
+        panic!("un échec, pas {r:?}")
+    };
+    assert!(e.starts_with("poser un chemin"), "{e}");
+    assert!(e.contains("hauteur du monde"), "{e}");
+    assert!(m.historique().entrees.is_empty());
+}
+
 /// **Exporter, importer, coller — par le fil.** Le fichier d'hier n'est
 /// jamais écrasé, ce qui se colle est ce qui s'est copié, un Ctrl+Z le défait,
 /// et seul le collage marque la séance : exporter et importer n'écrivent rien

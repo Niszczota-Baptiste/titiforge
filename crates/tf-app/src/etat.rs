@@ -395,6 +395,18 @@ pub fn octets(n: u64) -> String {
     }
 }
 
+/// La courbe que l'aperçu du chemin trace, ou ce qui l'en empêche —
+/// partagée entre le mémo et qui la lit.
+pub type CourbeDuChemin = Arc<Result<crate::chemin::Echantillons, String>>;
+
+/// **La courbe de l'aperçu du chemin, gardée** : ses nœuds (curseur
+/// compris), son réglage, et ce qu'ils ont donné.
+#[derive(Debug, Clone, Default)]
+struct MemoChemin {
+    dernier: Option<(Vec<BlockPos>, crate::chemin::ReglageChemin, CourbeDuChemin)>,
+    echantillonnages: u64,
+}
+
 /// **Ce que le clic gauche fait, en Conception.**
 ///
 /// Le mode dit ce qu'on manipule ; l'outil dit avec quoi. Deux constantes
@@ -443,6 +455,10 @@ pub enum Outil {
     /// debout sur un mur, à l'endroit sur un sol — ou gravées dans la
     /// matière.
     Texte,
+    /// Le *Path* d'Axiom : des NŒUDS posés au clic, une courbe qui les relie
+    /// — droite, Catmull-Rom, Bézier, chaînette —, un rayon ; Entrée pose le
+    /// chemin du bloc en main, ou le creuse.
+    Chemin,
     /// Le mur de Revit : une polyligne cliquée sur le niveau, une hauteur, une
     /// épaisseur.
     Mur,
@@ -460,7 +476,7 @@ pub enum Outil {
 }
 
 impl Outil {
-    pub const TOUS: [Outil; 16] = [
+    pub const TOUS: [Outil; 17] = [
         Outil::Tirer,
         Outil::Deplacer,
         Outil::Extruder,
@@ -470,6 +486,7 @@ impl Outil {
         Outil::Sculpter,
         Outil::Forme,
         Outil::Texte,
+        Outil::Chemin,
         Outil::Mur,
         Outil::Dalle,
         Outil::Ouverture,
@@ -497,6 +514,7 @@ impl Outil {
             Outil::Sculpter => "Sculpter",
             Outil::Forme => "Forme",
             Outil::Texte => "Texte",
+            Outil::Chemin => "Chemin",
             Outil::Mur => "Mur",
             Outil::Dalle => "Dalle",
             Outil::Ouverture => "Porte ou fenêtre",
@@ -539,6 +557,10 @@ impl Outil {
             Outil::Texte => {
                 "gauche : écrire le texte du bloc en main sur la face visée · droit : le graver \
                  dans la matière"
+            }
+            Outil::Chemin => {
+                "gauche : un nœud de plus · droit : retirer le dernier · Entrée : poser le \
+                 chemin · Échap : l'abandonner"
             }
             Outil::Mur => {
                 "gauche : un point (le premier ferme, le dernier finit) · droit : retirer un point"
@@ -1135,6 +1157,15 @@ pub struct Etat {
     /// Le raster de ce texte, refait seulement quand ce qui DESSINE change.
     /// Une cellule : l'aperçu le lit depuis un `&Etat`, à chaque image.
     memo_texte: std::cell::RefCell<crate::texte::Memo>,
+    /// Les réglages de l'outil Chemin : la courbe, le rayon, la coupe.
+    pub reglage_chemin: crate::chemin::ReglageChemin,
+    /// Les nœuds du chemin en main, dans l'ordre des clics.
+    pub noeuds_chemin: Vec<BlockPos>,
+    /// Les nœuds du dernier chemin posé : « Reprendre » les remet en main.
+    pub dernier_chemin: Vec<BlockPos>,
+    /// La courbe de l'aperçu, refaite seulement quand ses nœuds — curseur
+    /// compris — ou son réglage changent : l'aperçu la relit à chaque image.
+    memo_chemin: std::cell::RefCell<MemoChemin>,
     /// Le pinceau — celui de la sélection, celui qui peint et celui qui
     /// sculpte.
     pub pinceau: Pinceau,
@@ -1600,6 +1631,10 @@ impl Etat {
             reglage_forme: gestes::ReglageForme::default(),
             reglage_texte: crate::texte::ReglageTexte::default(),
             memo_texte: Default::default(),
+            reglage_chemin: crate::chemin::ReglageChemin::default(),
+            noeuds_chemin: Vec::new(),
+            dernier_chemin: Vec::new(),
+            memo_chemin: Default::default(),
             pinceau: Pinceau::default(),
             lissage: catalogue::descripteur(Sculpture::Lisser.op())
                 .expect("le lissage est au catalogue")
@@ -1674,6 +1709,8 @@ impl Etat {
         self.contour_cases = None;
         self.trait_en_cours = None;
         self.polyligne = Polyligne::default();
+        self.noeuds_chemin.clear();
+        self.dernier_chemin.clear();
         self.saisie = gestes::Saisie::default();
         self.historique = crate::moteur::Historique::default();
     }
@@ -3018,6 +3055,11 @@ impl Etat {
             };
             return true;
         }
+        if !self.noeuds_chemin.is_empty() {
+            self.noeuds_chemin.clear();
+            self.message = "chemin abandonné".into();
+            return true;
+        }
         if !self.polyligne.points.is_empty() || !self.saisie.vide() {
             self.polyligne = Polyligne::default();
             self.saisie = gestes::Saisie::default();
@@ -3888,6 +3930,160 @@ impl Etat {
         })
     }
 
+    // ── le chemin ───────────────────────────────────────────────────────────
+
+    /// La case qu'un clic du chemin ajouterait : celle où l'on POSERAIT —
+    /// devant la face visée, ou sur le plan de référence ; pour creuser,
+    /// la case VISÉE, et jamais le plan : le chemin passe dans la matière.
+    pub fn case_de_noeud(&self) -> Option<BlockPos> {
+        if self.reglage_chemin.creuser {
+            if self.vise.sur_le_plan {
+                None
+            } else {
+                self.vise.case
+            }
+        } else {
+            self.vise.pose
+        }
+    }
+
+    /// **Le clic du CHEMIN** : un nœud de plus, à la case que
+    /// [`Etat::case_de_noeud`] désigne. Le même nœud deux fois de suite ne
+    /// compte pas, et le chemin s'arrête à [`crate::chemin::NOEUDS_MAX`].
+    pub fn cliquer_chemin(&mut self) {
+        let Some(c) = self.case_de_noeud() else {
+            self.message = if self.reglage_chemin.creuser {
+                "rien à creuser sous le curseur : viser un bloc".into()
+            } else {
+                "rien sous le curseur : viser une face, ou le plan de référence".into()
+            };
+            return;
+        };
+        if self.noeuds_chemin.last() == Some(&c) {
+            self.message = "ce nœud est déjà le dernier".into();
+            return;
+        }
+        if self.noeuds_chemin.len() >= crate::chemin::NOEUDS_MAX {
+            self.message = format!(
+                "{} nœuds au plus — Entrée pose le chemin",
+                crate::chemin::NOEUDS_MAX
+            );
+            return;
+        }
+        self.noeuds_chemin.push(c);
+        let n = self.noeuds_chemin.len();
+        self.message = if n == 1 {
+            format!(
+                "chemin : premier nœud en {}, {}, {} — cliquer le suivant",
+                c.x, c.y, c.z
+            )
+        } else {
+            format!("{n} nœuds — Entrée pose le chemin, clic droit retire le dernier")
+        };
+    }
+
+    /// Le clic droit du chemin : le dernier nœud s'en va.
+    pub fn retirer_noeud(&mut self) -> bool {
+        if self.noeuds_chemin.pop().is_none() {
+            return false;
+        }
+        self.message = format!("{} nœud(s)", self.noeuds_chemin.len());
+        true
+    }
+
+    /// **Pose le chemin en main** — du bloc en main, ou creusé si le réglage
+    /// le dit. Comme la forme et le texte : l'opération reçoit les CASES du
+    /// chemin (`Forme::Cases`), jugées dans le fil (`Trace::Chemin`). Les
+    /// nœuds passent dans `dernier_chemin` : si le fil refuse le chemin, ou
+    /// s'il faut le corriger, « Reprendre » les rend.
+    pub fn poser_chemin(&mut self) -> Option<Commande> {
+        if self.noeuds_chemin.len() < 2 {
+            self.message = "un chemin demande au moins deux nœuds".into();
+            return None;
+        }
+        let r = self.reglage_chemin;
+        let (op, bloc) = if r.creuser {
+            ("peindre", "minecraft:air".to_string())
+        } else if r.garder {
+            ("ajouter", self.bloc_tirage.clone())
+        } else {
+            ("poser", self.bloc_tirage.clone())
+        };
+        let mut params = Params::new();
+        params.poser("bloc", Valeur::Texte(bloc));
+        let noeuds = std::mem::take(&mut self.noeuds_chemin);
+        self.dernier_chemin = noeuds.clone();
+        let verbe = if r.creuser { "Creuser" } else { "Poser" };
+        Some(Commande::Geste {
+            libelle: format!(
+                "{verbe} un chemin ({}, {} nœuds)",
+                r.courbe.nom(),
+                noeuds.len()
+            ),
+            op,
+            params,
+            trace: crate::moteur::Trace::Chemin {
+                noeuds,
+                reglage: r,
+                monde: self.hauteur_du_monde(),
+            },
+            compter: self.compter,
+            seed: self.seed,
+        })
+    }
+
+    /// **Reprend le dernier chemin posé** : ses nœuds reviennent en main.
+    /// On corrige, Ctrl+Z défait l'ancien, Entrée pose le nouveau.
+    pub fn reprendre_chemin(&mut self) {
+        if self.dernier_chemin.is_empty() {
+            self.message = "aucun chemin posé à reprendre".into();
+            return;
+        }
+        self.noeuds_chemin = self.dernier_chemin.clone();
+        self.message = format!("{} nœud(s) repris", self.noeuds_chemin.len());
+    }
+
+    /// Les nœuds que l'aperçu montre : ceux posés, puis la case que le
+    /// prochain clic ajouterait — le chemin suit la souris avant le clic.
+    pub fn noeuds_de_l_apercu(&self) -> Vec<BlockPos> {
+        let mut v = self.noeuds_chemin.clone();
+        if self.mode == tf_render::controles::Mode::Conception
+            && self.outil == Outil::Chemin
+            && v.len() < crate::chemin::NOEUDS_MAX
+        {
+            if let Some(c) = self.case_de_noeud() {
+                if v.last() != Some(&c) {
+                    v.push(c);
+                }
+            }
+        }
+        v
+    }
+
+    /// **La courbe que l'aperçu trace** — ou ce qui l'empêche (« chemin trop
+    /// long »). Mémoïsée sur ses nœuds et son réglage : elle se relit à
+    /// chaque image, et ne se refait que si la souris change de case ou si
+    /// la fiche change.
+    pub fn courbe_du_chemin(&self) -> CourbeDuChemin {
+        let noeuds = self.noeuds_de_l_apercu();
+        let mut m = self.memo_chemin.borrow_mut();
+        if let Some((n, r, c)) = &m.dernier {
+            if *n == noeuds && *r == self.reglage_chemin {
+                return c.clone();
+            }
+        }
+        let c = Arc::new(crate::chemin::apercu(&noeuds, &self.reglage_chemin));
+        m.echantillonnages += 1;
+        m.dernier = Some((noeuds, self.reglage_chemin, c.clone()));
+        c
+    }
+
+    /// Combien de fois la courbe de l'aperçu a été refaite — ce qui doit
+    /// rester rare se compte.
+    pub fn echantillonnages_du_chemin(&self) -> u64 {
+        self.memo_chemin.borrow().echantillonnages
+    }
+
     // ── le mètre ────────────────────────────────────────────────────────────
 
     /// **Le clic du MÈTRE** : le premier pose un point, le second fige
@@ -3942,6 +4138,10 @@ impl Etat {
     pub fn choisir_outil(&mut self, o: Outil) {
         if self.outil != o {
             self.polyligne = Polyligne::default();
+            // Comme une polyligne : des nœuds qu'aucun aperçu ne montre plus
+            // et qu'Entrée ne poserait plus seraient un état invisible.
+            // « Reprendre » rend le dernier chemin POSÉ, pas celui-là.
+            self.noeuds_chemin.clear();
             self.saisie = gestes::Saisie::default();
             self.trait_en_cours = None;
             if let Some(t) = self.tirage.take() {
@@ -4608,6 +4808,9 @@ impl Etat {
 
     /// Le clic droit d'un tracé : le dernier point s'en va.
     pub fn retirer_point(&mut self) -> bool {
+        if self.mode == Mode::Conception && self.outil == Outil::Chemin {
+            return self.retirer_noeud();
+        }
         if self.polyligne.points.pop().is_none() {
             return false;
         }
@@ -4779,6 +4982,10 @@ impl Etat {
                     self.finir_tirage_tape()
                 } else if self.extrusion.is_some() {
                     self.finir_extrusion_tapee()
+                } else if self.mode == Mode::Conception && self.outil == Outil::Chemin {
+                    // En Édition, les nœuds en main ne se montrent pas :
+                    // Entrée ne pose pas un chemin qu'on ne voit pas.
+                    self.poser_chemin()
                 } else if self.saisie.vide() {
                     self.finir_trace(false)
                 } else {

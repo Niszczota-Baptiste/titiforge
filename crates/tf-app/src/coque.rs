@@ -479,6 +479,14 @@ impl ApplicationHandler for Coque {
                                 (Outil::Texte, MouseButton::Right) => {
                                     g.etat.demande = g.etat.poser_texte(true);
                                 }
+                                // Le chemin ne demande rien au moteur avant
+                                // Entrée : un clic est un NŒUD.
+                                (Outil::Chemin, MouseButton::Left) => {
+                                    g.etat.cliquer_chemin();
+                                }
+                                (Outil::Chemin, MouseButton::Right) => {
+                                    g.etat.retirer_noeud();
+                                }
                                 // Le mètre ne demande rien au moteur : il
                                 // LIT ce qu'on vise, et le dit.
                                 (Outil::Metre, MouseButton::Left) => {

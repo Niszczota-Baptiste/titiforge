@@ -635,6 +635,22 @@ fn le_texte_se_prend_a_la_lettre_y() {
     );
 }
 
+/// **Le chemin se prend à Ctrl+L** : toutes les lettres sans Ctrl sont
+/// prises — vingt outils et le vol. La lettre est celle du lasso : on trace
+/// une LIGNE.
+#[test]
+fn le_chemin_se_prend_a_ctrl_l() {
+    assert_eq!(
+        tf_app::gestes::action(Touche::Lettre('l'), true),
+        Some(Action::Outil(Outil::Chemin))
+    );
+    assert_eq!(
+        tf_app::gestes::action(Touche::Lettre('l'), false),
+        Some(Action::Selection(tf_app::gestes::OutilSelection::Lasso)),
+        "sans Ctrl, L reste le lasso"
+    );
+}
+
 /// **Le mètre se prend à la lettre J**, comme les autres outils de
 /// Conception — et la table le dit à l'aide comme aux menus.
 #[test]

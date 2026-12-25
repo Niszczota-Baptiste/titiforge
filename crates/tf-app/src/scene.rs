@@ -2375,6 +2375,7 @@ pub fn calque(e: &crate::etat::Etat, camera: &tf_render::Camera, m: &Monde) -> C
     poser("geste", geste_en_cours(e));
     poser("forme", filaire_de_la_forme(e));
     poser("texte", apercu_du_texte(e));
+    poser("chemin", apercu_du_chemin(e));
     poser("mètre", trait_du_metre(e.metre.as_ref()));
     poser("bloc visé", contour_vise(e.vise.case));
     c
@@ -2426,6 +2427,45 @@ pub fn apercu_du_texte(e: &crate::etat::Etat) -> Lignes {
             // va dedans), sinon le trait se bat avec elle pour la profondeur.
             contour_du_texte(&mut l, &t, &p, -0.02, tf_render::rgba(255, 120, 120, 110));
         }
+    }
+    l
+}
+
+/// **L'aperçu de l'outil Chemin** : la courbe que les nœuds dessinent —
+/// le curseur compris, comme le prochain nœud —, et une petite boîte sur
+/// chaque nœud posé. Ambre pour poser, rouge pour creuser ; la courbe se
+/// relit dans le mémo de l'état (`Etat::courbe_du_chemin`), refaite
+/// seulement quand un nœud ou la fiche change.
+pub fn apercu_du_chemin(e: &crate::etat::Etat) -> Lignes {
+    let mut l = Lignes::new();
+    if e.mode != tf_render::controles::Mode::Conception || e.outil != crate::etat::Outil::Chemin {
+        return l;
+    }
+    let couleur = if e.reglage_chemin.creuser {
+        tf_render::rgba(255, 120, 120, 255)
+    } else {
+        tf_render::rgba(255, 196, 64, 255)
+    };
+    if let Ok(c) = e.courbe_du_chemin().as_ref() {
+        for w in c.points.windows(2) {
+            l.segment(w[0].map(|v| v as f32), w[1].map(|v| v as f32), couleur);
+        }
+    }
+    // Une boîte un peu plus petite que la case : elle se lit comme un
+    // NŒUD, pas comme le contour du bloc visé, qui l'enveloppe.
+    const RETRAIT: f32 = 0.25;
+    for n in &e.noeuds_chemin {
+        let min = [
+            n.x as f32 + RETRAIT,
+            n.y as f32 + RETRAIT,
+            n.z as f32 + RETRAIT,
+        ];
+        let max = [
+            n.x as f32 + 1.0 - RETRAIT,
+            n.y as f32 + 1.0 - RETRAIT,
+            n.z as f32 + 1.0 - RETRAIT,
+        ];
+        l.contour(min, max, couleur);
     }
     l
 }

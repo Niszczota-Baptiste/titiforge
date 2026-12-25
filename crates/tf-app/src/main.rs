@@ -102,6 +102,12 @@ fn lancer() {
     let mut plans = false;
     let mut ranger: Option<String> = None;
     let mut texte: Option<String> = None;
+    // L'outil CHEMIN et ses nœuds : `--chemin "chainette 0,64,0 30,64,0"` —
+    // la courbe d'abord, facultative, puis une case par nœud.
+    let mut chemin: Option<(
+        Option<tf_app::chemin::Courbe>,
+        Vec<tf_world::coords::BlockPos>,
+    )> = None;
     while let Some(o) = args.next() {
         match o.as_str() {
             "--monde" => monde = args.next(),
@@ -177,6 +183,35 @@ fn lancer() {
             // L'outil TEXTE et son texte — « \n » y commence une ligne, ce
             // que PowerShell ne sait pas taper autrement.
             "--texte" => texte = args.next(),
+            "--chemin" => {
+                let texte = args.next().unwrap_or_default();
+                let mut courbe = None;
+                let mut v: Vec<i32> = Vec::new();
+                for mot in texte
+                    .split(|c: char| c == ',' || c.is_whitespace())
+                    .filter(|m| !m.is_empty())
+                {
+                    match mot.parse::<i32>() {
+                        Ok(n) => v.push(n),
+                        Err(_) => match tf_app::chemin::Courbe::depuis_nom(mot) {
+                            Some(c) => courbe = Some(c),
+                            None => eprintln!(
+                                "--chemin : « {mot} » n'est ni une courbe (droite, catmull-rom, \
+                                 bezier, chainette) ni une coordonnée"
+                            ),
+                        },
+                    }
+                }
+                if v.len() < 6 || !v.len().is_multiple_of(3) {
+                    eprintln!("--chemin attend au moins deux cases : [courbe] x,y,z x,y,z …");
+                } else {
+                    let noeuds = v
+                        .chunks(3)
+                        .map(|c| tf_world::coords::BlockPos::new(c[0], c[1], c[2]))
+                        .collect();
+                    chemin = Some((courbe, noeuds));
+                }
+            }
             "--ranger" => ranger = args.next(),
             "--zone" => {
                 let v: Vec<i32> = args
@@ -278,7 +313,7 @@ fn lancer() {
              \x20       titiforge [<assets>] --capture sortie.png [--taille 1400x900]\n\
              \x20                 [--curseur x,y] [--accueil] [--bloc <texte>] [--mode conception] [--theme graphite]\n\
              \x20                 [--outil composant] [--importer <fichier>] [--plans]\n\
-             \x20                 [--ranger <nom>] [--texte <texte>]\n\n\
+             \x20                 [--ranger <nom>] [--texte <texte>] [--chemin \"[courbe] x,y,z x,y,z …\"]\n\n\
              <assets> : un codex extrait, un pack, ou une INSTALLATION de launcher.\n\
              Le genre se reconnaît au CONTENU — demander de le choisir serait\n\
              demander de connaître nos formats.",
@@ -405,6 +440,7 @@ fn lancer() {
                     plans,
                     ranger,
                     texte,
+                    chemin,
                 },
             )
         }
@@ -481,6 +517,11 @@ struct AMontrer {
     ranger: Option<String>,
     /// L'outil Texte en main, sur ce texte.
     texte: Option<String>,
+    /// L'outil Chemin en main : sa courbe, s'il en a une, et ses nœuds.
+    chemin: Option<(
+        Option<tf_app::chemin::Courbe>,
+        Vec<tf_world::coords::BlockPos>,
+    )>,
 }
 
 /// Un nom d'outil tel qu'on le TAPE : en minuscules et sans accent —
@@ -558,6 +599,7 @@ fn capturer(
         plans,
         ranger,
         texte,
+        chemin,
     } = montrer;
     let app = match Appareil::ouvrir() {
         Ok(a) => a,
@@ -652,6 +694,14 @@ fn capturer(
         etat.mode = tf_render::controles::Mode::Conception;
         etat.outil = tf_app::etat::Outil::Texte;
         etat.reglage_texte.texte = t.replace("\\n", "\n");
+    }
+    if let Some((courbe, noeuds)) = chemin {
+        etat.mode = tf_render::controles::Mode::Conception;
+        etat.outil = tf_app::etat::Outil::Chemin;
+        if let Some(c) = courbe {
+            etat.reglage_chemin.courbe = c;
+        }
+        etat.noeuds_chemin = noeuds;
     }
     if let Some((g, taille)) = forme {
         etat.mode = tf_render::controles::Mode::Conception;
@@ -750,6 +800,17 @@ fn capturer(
             ),
             (Err(m), _) => println!("  texte : {m}"),
             (Ok(_), None) => println!("  texte : rien sous le curseur"),
+        }
+    }
+    if etat.outil == tf_app::etat::Outil::Chemin {
+        match etat.courbe_du_chemin().as_ref() {
+            Ok(c) => println!(
+                "  chemin : {} nœud(s) posé(s), {} point(s) d'aperçu, ≈ {:.0} blocs",
+                etat.noeuds_chemin.len(),
+                c.points.len(),
+                c.longueur()
+            ),
+            Err(m) => println!("  chemin : {m}"),
         }
     }
     if let Some(b) = etat.contour_d_arrivee() {

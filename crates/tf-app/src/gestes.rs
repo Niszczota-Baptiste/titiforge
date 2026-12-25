@@ -1301,7 +1301,7 @@ const fn r(touche: Touche, ctrl: bool, action: Action, texte: &'static str) -> R
 /// les deux claviers à la fois — un test le vérifie. Les lettres d'outils
 /// suivent SketchUp quand elles le peuvent (P pousser-tirer, E effacer,
 /// G composant, R rectangle), et le reste s'en déduit du nom.
-pub const RACCOURCIS: [Raccourci; 45] = [
+pub const RACCOURCIS: [Raccourci; 46] = [
     r(
         Touche::Lettre('f'),
         true,
@@ -1448,6 +1448,15 @@ pub const RACCOURCIS: [Raccourci; 45] = [
         false,
         Action::Outil(crate::etat::Outil::Texte),
         "Conception · texte : des lettres en blocs, écrites ou gravées",
+    ),
+    // Toutes les lettres sans Ctrl sont prises (vingt outils, plus les six
+    // du vol) : le chemin prend Ctrl+L, la lettre du lasso — c'est une
+    // LIGNE qu'on trace.
+    r(
+        Touche::Lettre('l'),
+        true,
+        Action::Outil(crate::etat::Outil::Chemin),
+        "Conception · chemin : des nœuds, une courbe, un rayon",
     ),
     r(
         Touche::Lettre('x'),
