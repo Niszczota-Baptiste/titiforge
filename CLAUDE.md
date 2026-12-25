@@ -209,7 +209,7 @@ contre 11 718 ms pour le moteur JS. Voir `docs/RESULTATS.md`.
 ## Commandes
 
 ```bash
-cargo test            # tous les crates (2029 tests aujourd’hui)
+cargo test            # tous les crates (2055 tests aujourd’hui)
 cargo clippy --all-targets
 cargo fmt
 
@@ -383,6 +383,10 @@ cargo run --release -p tf-app -- ../titisite/public/codex --capture vues.png --v
 # des NOTES, séparées par « ; » : la case, la face (sans accent), le texte ;
 # l'outil Note en main, sauf --outil
 cargo run --release -p tf-app -- ../titisite/public/codex --capture notes.png --notes "0,-10,0 haut Porte du donjon;8,-10,3 nord À finir"
+# le NAVIGATEUR DE PROJET déplié, et sa recherche si un texte suit (sans
+# accent) ; les rameaux d'une recherche s'ouvrent d'eux-mêmes
+cargo run --release -p tf-app -- ../titisite/public/codex --capture projet.png --niveaux "Sol:-20*;Étage 1:-10;Toit:12" --vues "Tour nord;Pont*" --notes "0,-10,0 haut Porte du donjon" --projet
+cargo run --release -p tf-app -- ../titisite/public/codex --capture projet.png --monde D:\monde-essai --projet "colombage"
 # la FICHE d'une opération, champs de bloc tapés comme au clavier
 cargo run --release -p tf-app -- ../titisite/public/codex --capture rempl.png --operation remplacer --param de=grass_block --param vers=dirt
 # l'autre THÈME : « graphite » (Apple, par défaut) ou « nuit » (le site)
@@ -793,6 +797,17 @@ crates/
                  (`pointe_cachee`, `rencontre`), ne lit que les cases d'avant
                  la pointe, compté. Un fichier par monde à côté des séances
                  (`fichier_de_monde`, partagé avec les vues), jamais la save
+               · NAVIGATEUR DE PROJET ✅ (`navigateur.rs`) : le *Project
+                 Browser* de Revit — la section « Projet » de l'inspecteur
+                 (*Affichage › Navigateur de projet*) range niveaux, vues,
+                 types et leurs éléments, composants et leurs instances,
+                 notes ; la ligne EN SERVICE marquée, une recherche qui lit
+                 chaque mot dans la ligne ET ce qui l'englobe. Un clic y
+                 mène par les chemins qui existaient (F5, l'onglet, l'outil
+                 et son type) ; un élément se MONTRE entier, rien devant :
+                 cadré en vol, au plan du niveau qui le PORTE (sinon un plan
+                 posé à sa base), devant la coupe en élévation. Pur, l'arbre
+                 et le clic se décident dans l'état
                · ÉCHAP N'EST JAMAIS « QUITTER » ✅ : il abandonne le geste en
                  cours ; sur rien, il DIT où l'on ferme (Fichier › Quitter,
                  Alt+F4). Aucune touche ne ferme la fenêtre
@@ -889,6 +904,7 @@ couvriront le même terrain.
 | Ce qu'une NOTE retient de plus (une couleur, un lien) | un champ de `notes::Note`, posé par `Notes::ajouter` ; son encodage AVANT le texte, qui prend le reste de la ligne, avec une version d'en-tête de plus ; sa lecture dans `note_de_ligne`, qui REFUSE ce qu'elle ne sait pas tenir. `le_fichier_rend_les_memes_notes_au_bit_pres` et `au_moindre_doute_le_fichier_ne_se_relit_pas` le tiennent |
 | Ce qu'une VUE enregistrée retient de plus | un champ de `vues::Cadrage`, rempli par `Etat::cadrage` et rendu par `prendre_cadrage` ; son encodage juste AVANT le nom, qui prend le reste de la ligne, avec une version d'en-tête de plus ; sa lecture dans `vue_de_ligne`, qui REFUSE ce qu'elle ne sait pas tenir. `le_fichier_rend_les_memes_vues_au_bit_pres` le tient |
 | Un REPÈRE par-dessus la vue (une étiquette, une ligne de niveau, une cote) | son relevé dans `Etat::relever_vise`, AVEC la caméra — comme `repere_metre`, `lignes_de_niveau` et `reperes_de_notes` : l'interface ne sait pas fabriquer une caméra ; s'il doit savoir ce qui le CACHE, `pointe_cachee`, qui lit le monde par la règle de la visée (`rencontre`, `portee_de`) —, puis son dessin dans `interface::dessiner`, rogné à la vue libre (`ctx.available_rect()`). Ce qui répond à la main est une zone d'egui (`egui::Area`) : le clic ne part alors pas aux outils. Un glisser se mesure depuis la PRESSION (`press_origin`) |
+| Une RUBRIQUE du navigateur de projet (les vues en plan, les biomes…) | `Rubrique` (`tf-app/src/navigateur.rs`) — sa variante, sa place dans `toutes`, son `titre` —, ses lignes dans `entrees_de` (une `Entree` : texte, détail, `courante` quand elle est EN SERVICE, et ses enfants), sa `Destination` et son bras dans `aller_a`, qui passe par le chemin qui existe déjà — jamais une copie — et dit quand l'objet n'existe plus ; son icône dans `interface::icone_de_rubrique`. Ce qui se MONTRE passe par `montrer` (une boîte, et la face d'où la regarder) : vol, plan et élévation y sont tenus, et `tests/navigateur.rs` croise chaque cas à la caméra |
 | Un FILTRE de l'assistant de dégradé (*Solid*, une famille de blocs…) | son drapeau dans `CouleurDeBloc` (`tf-assets/src/couleur.rs`), calculé dans `couleur_du_modele` depuis ce que le pack DIT — jamais une liste de noms —, son champ dans `Filtres` et son terme dans `Filtres::admet` (`tf-app/src/gamme.rs`), sa case dans `interface::assistant_de_degrade`. Un test qui croise le drapeau à ce qu'il veut dire (`tests/couleur.rs`), un qui le voit trier (`les_filtres_ne_trient_que_ce_qui_est_propose`) |
 | Ce que pèse la COULEUR d'un bloc (une face, une teinte, un autre espace de comparaison) | `couleur_du_modele` (`tf-assets/src/couleur.rs`) : en LINÉAIRE, chaque face pesée par son aire et ce que sa texture couvre — jamais une moyenne d'octets sRGB. Un espace de comparaison se croise à une voie INDÉPENDANTE (`la_voie_par_xyz_rend_la_table_d_ottosson`), jamais à ses propres constantes recopiées |
 | Un piège rencontré | ici, en disant ce qu'il a COÛTÉ et comment on l'a mesuré |
@@ -3449,7 +3465,14 @@ propres à ce dépôt.
   dépend de la mise en page TIENT jusqu'à ce que son effet se voie ; un
   drapeau consommé dans le dessin peut l'être pour rien. La bibliothèque
   (Ctrl+P) a la même écriture et ne le montre pas : sous elle, rien ne
-  laisse le défilement dépasser.
+  laisse le défilement dépasser. **Le navigateur de projet a refait le
+  chemin à l'envers** : sa garde survivait à la mutation qui la retirait,
+  parce qu'aucun test ne jouait d'image JETÉE — en Édition, sous la Forme,
+  sous le Dégradé, il n'y en a pas. Sous le Mètre, sa mesure posée, la
+  grille est neuve : servie d'office, la demande laissait le titre hors de
+  la vue, il ne se peignait même plus. Un test qui dépend d'une passe jetée
+  EXIGE qu'elle ait eu lieu (`cumulative_pass_nr`), sinon il cesse de
+  couvrir le cas sans le dire.
 - **Réécrire `!(x > 0.0)` en `x <= 0.0` change ce que fait NaN.** Clippy le
   demande (`neg_cmp_op_on_partial_ord`), et NaN est faux dans les DEUX
   comparaisons : la mesure de couleur écartait une face d'aire indéfinie
@@ -3471,3 +3494,13 @@ propres à ce dépôt.
   maintenant à un seul endroit (`adresse_de`, `tf-mesh`) : cinquième forme
   de « deux implémentations d'une même règle divergent », et cette fois les
   copies avaient divergé AVANT qu'on les regarde.
+- **Un test qui s'arrête à un COMPTE de réponses mesure la vitesse du
+  fil.** `une_demande_neuve_remplace_la_precedente` attendait autant de
+  réponses que de cellules voulues, puis vérifiait que c'étaient les
+  bonnes. Mais le chargeur achève la région qu'il lisait quand la demande
+  change : ses cellules périmées entraient dans le compte, et la boucle
+  s'arrêtait avant la dernière cellule courante. Rouge une fois sur la
+  suite complète, jamais seul ; une pause de 5 ms entre les deux demandes
+  le rendait rouge trois fois sur trois. Le test attend maintenant les
+  CELLULES voulues, trente secondes au plus — ce qu'il veut dire, et non
+  ce qu'il compte.

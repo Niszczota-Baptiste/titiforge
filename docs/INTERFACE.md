@@ -159,7 +159,18 @@ TYPÉS, posés sur des NIVEAUX. Dans l'ordre :
    (fermé), ou « 5,3 » puis Entrée depuis le premier coin, vers la souris.
    Reste : des lignes libres que le pousser-tirer transforme en volumes.
 5. **Propriétés de TYPE et d'INSTANCE**, et un **navigateur de projet** (les
-   niveaux, les vues, les composants — les *familles* de Revit).
+   niveaux, les vues, les composants — les *familles* de Revit) — ✅ le
+   NAVIGATEUR : la section « Projet » de l'inspecteur (*Affichage ›
+   Navigateur de projet* la déplie et y fait défiler) range ce que le monde
+   porte — niveaux, vues, un rameau par catégorie de types avec leurs
+   éléments, composants et leurs instances, notes —, la ligne en service
+   marquée, une recherche qui lit chaque mot dans la ligne ET ce qui
+   l'englobe. Un clic y mène : un niveau ouvre son plan, une vue y ramène,
+   un type ou un composant passe en main avec son outil, un élément, une
+   instance ou une note se MONTRE — cadré entier dans l'image, en vol, en
+   plan (au niveau qui le porte, sinon un plan posé à sa base) ou en
+   élévation (une note de face, de son côté). Reste : les propriétés
+   d'INSTANCE.
 6. **Ouvertures** — ✅ portes, fenêtres et passages posés DANS un mur typé,
    qui le percent : l'outil « Porte ou fenêtre » (H) vise un mur, CENTRE la
    baie sur le curseur entre les jambages, et le clic droit tourne la porte
@@ -347,9 +358,10 @@ TYPÉS, posés sur des NIVEAUX. Dans l'ordre :
 20. ~~Les **annotations**~~ ✅ — les notes de Revit (§ 3, point 9) : un
    texte et sa flèche posés sur une face, que la vue garde à leur place, qui
    pâlissent derrière un mur et se gardent d'une séance à l'autre.
-21. Le **navigateur de projet** (§ 3, point 5) : les niveaux, les types, les
-   éléments, les composants, les vues et les notes d'un monde dans un arbre,
-   et un clic qui y amène.
+21. ~~Le **navigateur de projet**~~ ✅ (§ 3, point 5) : les niveaux, les
+   types, les éléments, les composants, les vues et les notes d'un monde dans
+   un arbre, et un clic qui y amène — l'élément montré entier, rien devant
+   lui : au plan du niveau qui le porte, en élévation devant la coupe.
 
 Les phases du rendu (`docs/ROADMAP.md`, phase 8) continuent à côté : elles ne
 touchent pas à la coque.

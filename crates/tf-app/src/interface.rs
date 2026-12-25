@@ -20,6 +20,7 @@ use tf_world::selection::DIRECTIONS;
 use crate::etat::{Etat, EtatDuType, GroupeOutils, Note, Outil, TypeEnMain, PLAN_Y};
 use crate::gestes::{self, Action, OutilSelection};
 use crate::habit::{self, Allure, Palette, Sections, Theme, Titres};
+use crate::navigateur::{Destination, Entree, Rubrique};
 use crate::notes;
 use crate::nuancier::Nuancier;
 use crate::vues;
@@ -1667,6 +1668,30 @@ fn inspecteur(ui: &mut Ui, e: &mut Etat) {
     section(ui, "historique", ic, "Historique", true, |ui| {
         historique(ui, e)
     });
+    // *Affichage › Navigateur de projet* : la section se déplie, et
+    // l'inspecteur défile jusqu'à elle — sous l'historique, elle est souvent
+    // sous le pli de l'écran. La demande tient jusqu'à ce que son titre soit
+    // À L'ÉCRAN, comme celle de l'assistant de dégradé : une image peut se
+    // jouer deux fois, et une cible prise dans la passe jetée serait fausse.
+    let amener = e.montrer_projet;
+    if amener {
+        let id = ui.make_persistent_id("projet");
+        let mut pli =
+            egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false);
+        pli.set_open(true);
+        pli.store(ui.ctx());
+    }
+    let haut = ui.cursor().top();
+    section(ui, "projet", icone::TREE_VIEW, "Projet", false, |ui| {
+        navigateur(ui, e)
+    });
+    if amener {
+        let place = egui::Rect::from_x_y_ranges(ui.max_rect().x_range(), haut..=ui.cursor().top());
+        ui.scroll_to_rect(place, Some(egui::Align::TOP));
+        if ui.clip_rect().y_range().contains(haut) {
+            e.montrer_projet = false;
+        }
+    }
     // Ctrl+P ouvre la bibliothèque sur son rangement : la section se déplie
     // d'elle-même, sinon le champ du nom attendrait dans un pli fermé — et
     // le champ prend la main, pour qu'on tape le nom sans viser.
@@ -1694,6 +1719,166 @@ fn inspecteur(ui: &mut Ui, e: &mut Etat) {
     }
     let ic = icone::EXPORT;
     section(ui, "echanges", ic, "Échanges", false, |ui| echanges(ui, e));
+}
+
+// ── le navigateur de projet ─────────────────────────────────────────────────
+
+/// **Le navigateur de projet** — le *Project Browser* de Revit : ce que le
+/// monde porte, rubrique par rubrique, et un clic qui y mène. L'arbre, la
+/// recherche et ce qu'un clic fait se décident dans l'état
+/// (`crate::navigateur`) ; ici, on dessine.
+fn navigateur(ui: &mut Ui, e: &mut Etat) {
+    let p = pal(ui);
+    ui.add(
+        egui::TextEdit::singleline(&mut e.recherche_du_projet)
+            .hint_text("chercher un niveau, un type, une note…")
+            .desired_width(f32::INFINITY),
+    );
+    let recherche = e.recherche_du_projet.trim().to_string();
+    let arbre = e.navigateur(&recherche);
+    if arbre.is_empty() {
+        ui.label(RichText::new(format!("rien ne répond à « {recherche} »")).color(p.texte_3));
+        return;
+    }
+    // Pendant une recherche, tout se déplie — sous d'AUTRES clés : les plis
+    // choisis à la main se retrouvent quand on efface.
+    let cherche = !recherche.is_empty();
+    let mut aller = None;
+    for (r, entrees) in &arbre {
+        let titre = format!(
+            "{}  {}  ·  {}",
+            icone_de_rubrique(*r),
+            r.titre(),
+            entrees.len()
+        );
+        egui::CollapsingHeader::new(RichText::new(titre).color(p.texte_2))
+            .id_salt(("projet", *r, cherche))
+            .default_open(true)
+            .show(ui, |ui| {
+                for en in entrees {
+                    ligne_du_projet(ui, en, cherche, &mut aller);
+                }
+            });
+    }
+    if let Some(d) = aller {
+        e.aller_a(d);
+    }
+    if !cherche && arbre.len() <= 2 {
+        ui.label(
+            RichText::new(
+                "les types, les composants et les notes s'y rangent à mesure qu'on les pose",
+            )
+            .small()
+            .color(p.texte_3),
+        );
+    }
+}
+
+/// L'icône d'une rubrique : celle de l'outil qui en pose les lignes — le
+/// rail et le navigateur disent la même chose de la même façon.
+fn icone_de_rubrique(r: Rubrique) -> &'static str {
+    match r {
+        Rubrique::Niveaux => icone::BUILDINGS,
+        Rubrique::Vues => icone::CAMERA,
+        Rubrique::Types(c) => icone_outil(Etat::outil_de(c)),
+        Rubrique::Composants => icone_outil(Outil::Composant),
+        Rubrique::Notes => icone_outil(Outil::Note),
+    }
+}
+
+/// Une ligne du navigateur, et ses enfants dépliables sous elle — les
+/// éléments d'un type, les instances d'un composant. Le triangle déplie,
+/// le nom y mène : deux gestes, deux cibles.
+fn ligne_du_projet(ui: &mut Ui, en: &Entree, cherche: bool, aller: &mut Option<Destination>) {
+    let aide = format!("{} — {}", en.texte, en.destination.aide());
+    if en.enfants.is_empty() {
+        if rangee_de_liste(ui, en.courante, &en.texte, &en.detail)
+            .on_hover_text(aide)
+            .clicked()
+        {
+            *aller = Some(en.destination);
+        }
+        return;
+    }
+    let id = ui.make_persistent_id(("projet-ligne", en.destination, cherche));
+    let mut clic = false;
+    egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, cherche)
+        .show_header(ui, |ui| {
+            clic = rangee_de_liste(ui, en.courante, &en.texte, &en.detail)
+                .on_hover_text(&aide)
+                .clicked();
+        })
+        .body(|ui| {
+            for f in &en.enfants {
+                ligne_du_projet(ui, f, cherche, aller);
+            }
+        });
+    if clic {
+        *aller = Some(en.destination);
+    }
+}
+
+/// **Une rangée de liste**, à la manière des barres latérales d'Apple : le
+/// nom à gauche, le détail en petit à droite, tous deux ROGNÉS à la largeur
+/// — un nom de quatre-vingts caractères ne pousse pas l'inspecteur hors de
+/// l'écran. Choisie, elle prend le voile de ce qui est choisi, et son détail
+/// la couleur de son texte : c'est la paire que `tests/habit.rs` mesure.
+fn rangee_de_liste(ui: &mut Ui, choisie: bool, texte: &str, detail: &str) -> egui::Response {
+    let p = pal(ui);
+    let pad = ui.spacing().button_padding;
+    let largeur = ui.available_width().max(2.0 * pad.x + 1.0);
+    let hauteur = ui.spacing().interact_size.y;
+    let (rect, r) = ui.allocate_exact_size(egui::vec2(largeur, hauteur), egui::Sense::click());
+    r.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::WidgetType::SelectableLabel,
+            ui.is_enabled(),
+            choisie,
+            texte,
+        )
+    });
+    if !ui.is_rect_visible(rect) {
+        return r;
+    }
+    let v = ui.style().interact_selectable(&r, choisie);
+    if choisie || r.hovered() || r.has_focus() {
+        ui.painter().rect(
+            rect.expand(v.expansion),
+            v.rounding,
+            v.weak_bg_fill,
+            v.bg_stroke,
+        );
+    }
+    let couleur = v.text_color();
+    let interieur = rect.shrink2(pad);
+    let rogne = |t: &str, style: egui::TextStyle, c: Color32, max: f32| {
+        let mut job = egui::text::LayoutJob::single_section(
+            t.to_owned(),
+            egui::TextFormat::simple(style.resolve(ui.style()), c),
+        );
+        job.wrap = egui::text::TextWrapping::truncate_at_width(max.max(1.0));
+        ui.fonts(|f| f.layout_job(job))
+    };
+    // Le détail d'abord : il prend au plus la moitié, le nom le reste.
+    let d = (!detail.is_empty()).then(|| {
+        let c = if choisie { couleur } else { p.texte_3 };
+        rogne(detail, egui::TextStyle::Small, c, interieur.width() * 0.5)
+    });
+    let place_du_detail = d.as_ref().map_or(0.0, |g| g.size().x + 8.0);
+    let nom = rogne(
+        texte,
+        egui::TextStyle::Button,
+        couleur,
+        interieur.width() - place_du_detail,
+    );
+    let y = |g: &std::sync::Arc<egui::Galley>| interieur.center().y - g.size().y * 0.5;
+    ui.painter()
+        .galley(egui::pos2(interieur.left(), y(&nom)), nom, couleur);
+    if let Some(g) = d {
+        let x = interieur.right() - g.size().x;
+        ui.painter().galley(egui::pos2(x, y(&g)), g, couleur);
+    }
+    r
 }
 
 /// **La fiche de l'outil de sélection** — la baguette ou le pinceau : ce que
@@ -3575,6 +3760,16 @@ fn affichage(ui: &mut Ui, e: &mut Etat) {
         },
     )
     .on_hover_text("les notes posées avec l'outil Note — Ctrl+N");
+    if ui
+        .button(format!("{}  Navigateur de projet", icone::TREE_VIEW))
+        .on_hover_text(
+            "les niveaux, les vues, les types, les composants et les notes du monde — un clic y mène",
+        )
+        .clicked()
+    {
+        e.montrer_projet = true;
+        ui.close_menu();
+    }
 
     ui.separator();
     etiquette(ui, &p, "Thème");

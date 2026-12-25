@@ -119,6 +119,9 @@ fn lancer() {
     // La BIBLIOTHÈQUE dépliée (`--plans`), et le rangement ouvert sur un nom
     // (`--ranger "tours/donjon"`, après `--importer`).
     let mut plans = false;
+    // Le NAVIGATEUR DE PROJET déplié (`--projet`), et sa recherche si un
+    // texte suit (`--projet "etage"`).
+    let mut projet: Option<String> = None;
     let mut ranger: Option<String> = None;
     let mut texte: Option<String> = None;
     // L'outil CHEMIN et ses nœuds : `--chemin "chainette 0,64,0 30,64,0"` —
@@ -225,6 +228,13 @@ fn lancer() {
             // Coller en main et son contour d'arrivée.
             "--importer" => a_importer = args.next(),
             "--plans" => plans = true,
+            "--projet" => {
+                let recherche = match args.peek() {
+                    Some(a) if !a.starts_with("--") => args.next(),
+                    _ => None,
+                };
+                projet = Some(recherche.unwrap_or_default());
+            }
             // L'outil TEXTE et son texte — « \n » y commence une ligne, ce
             // que PowerShell ne sait pas taper autrement.
             "--texte" => texte = args.next(),
@@ -456,7 +466,7 @@ fn lancer() {
              \x20       [--rayon <cellules>]\n\
              \x20       titiforge [<assets>] --capture sortie.png [--taille 1400x900]\n\
              \x20                 [--curseur x,y] [--accueil] [--bloc <texte>] [--mode conception] [--theme graphite]\n\
-             \x20                 [--outil composant] [--importer <fichier>] [--plans]\n\
+             \x20                 [--outil composant] [--importer <fichier>] [--plans] [--projet [recherche]]\n\
              \x20                 [--ranger <nom>] [--texte <texte>] [--chemin \"[courbe] x,y,z x,y,z …\"]\n\
              \x20                 [--degrade \"[forme] [passage] x,y,z x,y,z\"]\n\
              \x20                 [--bruit \"[genre] [passage] [echelle] [motif]\"]\n\n\
@@ -589,6 +599,7 @@ fn lancer() {
                     niveaux,
                     forme,
                     plans,
+                    projet,
                     ranger,
                     texte,
                     chemin,
@@ -677,6 +688,8 @@ struct AMontrer {
     forme: Option<(tf_app::gestes::GenreDeForme, Option<u32>)>,
     /// La bibliothèque dépliée.
     plans: bool,
+    /// Le navigateur de projet déplié, sur cette recherche.
+    projet: Option<String>,
     /// Le rangement ouvert (Ctrl+P), sur ce nom.
     ranger: Option<String>,
     /// L'outil Texte en main, sur ce texte.
@@ -793,6 +806,7 @@ fn capturer(
         niveaux,
         forme,
         plans,
+        projet,
         ranger,
         texte,
         chemin,
@@ -1008,6 +1022,10 @@ fn capturer(
         etat.suivre_presse(p);
     }
     etat.plans.montrer = plans;
+    if let Some(r) = projet {
+        etat.montrer_projet = true;
+        etat.recherche_du_projet = r;
+    }
     if let Some(nom) = ranger {
         etat.agir(tf_app::gestes::Action::RangerPlan);
         if etat.plans.a_ranger.is_some() {

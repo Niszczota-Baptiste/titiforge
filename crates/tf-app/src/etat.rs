@@ -80,7 +80,7 @@ impl Default for PlanDeReference {
 impl PlanDeReference {
     /// La hauteur du plan s'il est allumé.
     pub fn hauteur(&self) -> Option<i32> {
-        self.actif.then_some(self.y.clamp(PLAN_Y.0, PLAN_Y.1))
+        self.actif.then_some(hauteur_de_plan(self.y))
     }
 }
 
@@ -202,7 +202,7 @@ pub const PROFONDEUR_ELEVATION: f32 = 2048.0;
 /// La molette enfoncée tourne une élévation par QUARTS de tour : un regard
 /// entre deux points cardinaux ne serait plus une élévation. Il faut glisser
 /// d'environ 140 pixels pour un quart.
-const SEUIL_QUART_DE_TOUR: f32 = 0.5;
+pub const SEUIL_QUART_DE_TOUR: f32 = 0.5;
 
 /// Le cap d'un point cardinal, mesuré comme celui du vol : 0 vers l'est
 /// (+X), π/2 vers le sud (+Z).
@@ -1441,6 +1441,16 @@ pub fn fichiers_d_echange(dossiers: &[std::path::PathBuf]) -> Vec<Trouve> {
 /// cases du monde depuis 1.18, du fond (−64) au plafond (320).
 pub const PLAN_Y: (i32, i32) = (-64, 320);
 
+/// **La hauteur où se pose le plan** pour une hauteur demandée — celle d'un
+/// niveau, celle d'une boîte —, bornée à [`PLAN_Y`]. Une seule règle pour
+/// ACTIVER un niveau, RECONNAÎTRE celui qui porte le plan et CHOISIR celui
+/// qui montre une boîte (`porter_le_plan_a`) : trois copies divergeraient
+/// sur un niveau tapé hors du monde (`--niveaux "Fond:-100"`), qui pose le
+/// plan au fond sans que rien ne l'y reconnaisse plus.
+pub fn hauteur_de_plan(y: i32) -> i32 {
+    y.clamp(PLAN_Y.0, PLAN_Y.1)
+}
+
 /// Jusqu'où, le long du regard, on cherche le plan pour centrer sa grille.
 /// Au-delà, la grille se centre sous l'œil : un regard presque horizontal
 /// couperait le plan à des milliers de blocs.
@@ -1666,8 +1676,10 @@ pub struct Etat {
     /// plus — voir [`VueElevation`].
     pub en_elevation: Option<VueElevation>,
     /// Ce que la molette enfoncée a glissé vers le prochain quart de tour
-    /// d'élévation, en radians.
-    quart_de_tour: f32,
+    /// d'élévation, en radians. Toute élévation qui change de regard le
+    /// remet à zéro : un reste glissé vers l'ancien quart ne doit pas
+    /// tourner la nouvelle.
+    pub(crate) quart_de_tour: f32,
     /// Couper AUSSI la vue 3D au-dessus du niveau, comme le plan : regarder
     /// dans un bâtiment sans lui ôter son toit.
     pub coupe_3d: bool,
@@ -1827,6 +1839,16 @@ pub struct Etat {
     pub montrer_notes: bool,
     /// Les notes de CETTE image, relevées avec la caméra.
     pub reperes_de_notes: Vec<RepereDeNote>,
+    /// Ce que le navigateur de projet cherche (`crate::navigateur`) : chaque
+    /// mot, sans casse ni accent.
+    pub recherche_du_projet: String,
+    /// Demande de montrer le navigateur — *Affichage › Navigateur de projet* :
+    /// sa section se déplie, et l'inspecteur défile jusqu'à elle.
+    pub montrer_projet: bool,
+    /// Le rapport largeur / hauteur de la dernière image relevée
+    /// (`relever_vise`). Un cadrage demandé HORS de l'image — un clic du
+    /// navigateur — en a besoin pour que ce qu'il montre tienne en largeur.
+    pub aspect_de_l_image: f32,
     /// Les réglages de l'outil Forme : genre, taille, creux, pivot.
     pub reglage_forme: gestes::ReglageForme,
     /// Les réglages de l'outil Texte : le texte, sa police, sa hauteur.
@@ -2353,6 +2375,9 @@ impl Etat {
             saisie_de_note: String::new(),
             montrer_notes: true,
             reperes_de_notes: Vec::new(),
+            recherche_du_projet: String::new(),
+            montrer_projet: false,
+            aspect_de_l_image: 16.0 / 9.0,
             reglage_forme: gestes::ReglageForme::default(),
             reglage_texte: crate::texte::ReglageTexte::default(),
             memo_texte: Default::default(),
@@ -3560,6 +3585,7 @@ impl Etat {
         portee: f32,
         solide: &dyn Fn([i32; 3]) -> bool,
     ) {
+        self.aspect_de_l_image = aspect;
         self.viser(camera, aspect, curseur, portee, solide);
         self.suivre_metre();
         self.repere_metre = self.metre.and_then(|m| camera.projeter(m.milieu(), aspect));
@@ -6772,7 +6798,7 @@ impl Etat {
         let Some(n) = self.niveaux.liste.get(i) else {
             return;
         };
-        let y = n.y.clamp(PLAN_Y.0, PLAN_Y.1);
+        let y = hauteur_de_plan(n.y);
         self.message = format!("{} : y = {y}", n.nom);
         self.niveaux.actif = i;
         self.plan = PlanDeReference { actif: true, y };
@@ -6792,9 +6818,16 @@ impl Etat {
         }
     }
 
-    /// Le niveau dont la hauteur est celle du plan, s'il y en a un.
+    /// Le niveau dont la hauteur est celle du plan, s'il y en a un — bornée
+    /// comme quand on l'active : un niveau tapé sous le fond du monde porte
+    /// le plan au fond, et s'y reconnaît. Le plan, lui, est toujours dans
+    /// ses bornes : tout ce qui l'écrit les applique, jusqu'au décodeur des
+    /// vues enregistrées.
     pub fn niveau_du_plan(&self) -> Option<usize> {
-        self.niveaux.liste.iter().position(|n| n.y == self.plan.y)
+        self.niveaux
+            .liste
+            .iter()
+            .position(|n| hauteur_de_plan(n.y) == self.plan.y)
     }
 
     /// **La hauteur sous un pixel de l'élévation** : la frontière de cases la

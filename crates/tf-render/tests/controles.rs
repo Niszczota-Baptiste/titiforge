@@ -293,6 +293,75 @@ fn le_cadrage_regarde_la_boite_depuis_dehors() {
     );
 }
 
+/// **Un cadrage depuis un côté choisi regarde la boîte de CE côté** — l'œil
+/// le long de la direction donnée, à la distance du cadrage de trois quarts
+/// —, et la boîte tient dans l'image : chacun de ses coins s'y projette.
+/// C'est ce qui montre une note posée sur une face nord depuis le nord.
+#[test]
+fn un_cadrage_depuis_un_cote_regarde_de_ce_cote() {
+    let (min, max) = ([10.0, 60.0, -4.0], [16.0, 69.0, 2.0]);
+    let centre = [13.0, 64.5, -1.0];
+    let ecart = |p: [f32; 3]| [p[0] - centre[0], p[1] - centre[1], p[2] - centre[2]];
+    let norme = |v: [f32; 3]| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    let unite = |v: [f32; 3]| {
+        let n = norme(v);
+        [v[0] / n, v[1] / n, v[2] / n]
+    };
+    for aspect in [16.0 / 9.0, 0.6] {
+        let loin = norme(ecart(Camera::cadrer(min, max, aspect).oeil));
+        for vers in [
+            [0.0, 0.0, -1.0],
+            [1.0, 0.0, 0.0],
+            [0.3, 1.0, 0.2],
+            [-0.5, -0.4, 0.7],
+        ] {
+            let c = Camera::cadrer_depuis(min, max, aspect, vers);
+            let o = ecart(c.oeil);
+            assert!(
+                proche(unite(o), unite(vers), 1e-4),
+                "l'œil est du côté {vers:?} : {o:?}"
+            );
+            assert!(
+                (norme(o) - loin).abs() < 1e-3,
+                "à la distance des trois quarts : {} contre {loin}",
+                norme(o)
+            );
+            for i in 0..8 {
+                let coin = [
+                    if i & 1 == 0 { min[0] } else { max[0] },
+                    if i & 2 == 0 { min[1] } else { max[1] },
+                    if i & 4 == 0 { min[2] } else { max[2] },
+                ];
+                let p = c.projeter(coin, aspect).expect("devant l'œil");
+                assert!(
+                    p[0].abs() <= 1.0 && p[1].abs() <= 1.0,
+                    "le coin {coin:?} sort de l'image ({aspect}, {vers:?}) : {p:?}"
+                );
+            }
+            // La vue de vol qui en découle a le MÊME œil, et regarde le centre.
+            let v = Vue::cadrer_depuis(min, max, aspect, vers).camera(&MODELE);
+            assert!(
+                proche(v.oeil, c.oeil, 1e-4),
+                "{:?} contre {:?}",
+                v.oeil,
+                c.oeil
+            );
+            let vers_le_centre = unite([-o[0], -o[1], -o[2]]);
+            assert!(proche(regard(&v), vers_le_centre, 1e-3), "{:?}", regard(&v));
+        }
+    }
+    // Une direction nulle, infinie ou qui n'est pas un nombre retombe sur les
+    // trois quarts : un œil posé sur le centre ne regarderait nulle part.
+    let trois_quarts = Vue::cadrer(min, max, 1.5);
+    for vers in [[0.0; 3], [f32::NAN, 0.0, 1.0], [f32::INFINITY, 0.0, 0.0]] {
+        assert_eq!(
+            Vue::cadrer_depuis(min, max, 1.5, vers),
+            trois_quarts,
+            "{vers:?}"
+        );
+    }
+}
+
 // ── les modes ───────────────────────────────────────────────────────────────
 
 /// **La caméra ne dépend PAS du mode.**

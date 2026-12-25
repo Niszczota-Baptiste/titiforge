@@ -2247,3 +2247,233 @@ fn une_note_cachee_palit_et_sa_fleche_passe_en_tirets() {
         "l'autre, non"
     );
 }
+
+/// Chaque texte que l'image peint, sa place, et la ROGNURE sous laquelle il
+/// se peint — pour un texte de l'inspecteur, la vue de son défilement.
+fn textes_et_rognures(sortie: &egui::FullOutput) -> Vec<(String, egui::Rect, egui::Rect)> {
+    fn recueillir(
+        s: &egui::Shape,
+        rognure: egui::Rect,
+        v: &mut Vec<(String, egui::Rect, egui::Rect)>,
+    ) {
+        match s {
+            egui::Shape::Text(x) => v.push((
+                x.galley.text().to_string(),
+                s.visual_bounding_rect(),
+                rognure,
+            )),
+            egui::Shape::Vec(l) => l.iter().for_each(|s| recueillir(s, rognure, v)),
+            _ => {}
+        }
+    }
+    let mut v = Vec::new();
+    for c in &sortie.shapes {
+        recueillir(&c.shape, c.clip_rect, &mut v);
+    }
+    v
+}
+
+/// **Le navigateur demandé au lancement se montre EN HAUT de l'inspecteur**
+/// — `--projet` pose la demande avant la première image, sur un écran trop
+/// court pour que la section y soit sans défiler. Les animations du thème
+/// restent ACTIVES : le pli s'ouvre et l'inspecteur défile en plusieurs
+/// images. Quatre inspecteurs, dont celui du Mètre, sa mesure posée : sa
+/// fiche porte une GRILLE, neuve à la première image, et egui REJOUE
+/// l'image — la passe jetée dessine la grille au plus étroit, ce n'est pas
+/// la mise en page qu'on voit. Servie d'office, la demande y visait une
+/// place qui n'existe pas, et le titre ne se peignait plus du tout : elle
+/// tient jusqu'à ce que le titre soit à l'écran, et le test EXIGE qu'une
+/// passe ait été jetée. Partout, le titre finit en haut de la vue — rien ne
+/// s'y peint au-dessus de lui —, sa première rubrique sous lui, et la
+/// demande retombe.
+#[test]
+fn le_navigateur_demande_au_lancement_se_montre() {
+    use tf_app::etat::Outil;
+    use tf_render::controles::Mode;
+    let (larg, haut) = (1400.0_f32, 520.0_f32);
+    let ecran = || egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(larg, haut),
+        )),
+        ..Default::default()
+    };
+    let mut jetees = 0;
+    for (nom, outil) in [
+        ("en Édition", None),
+        ("la Forme en main", Some(Outil::Forme)),
+        ("le Dégradé en main", Some(Outil::Degrade)),
+        ("le Mètre en main", Some(Outil::Metre)),
+    ] {
+        let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
+        // Assez de lignes pour que le titre PUISSE monter en haut : sous lui,
+        // la section tient plus que la vue.
+        let etages: Vec<String> = (0..12)
+            .map(|i| format!("Étage {i}:{}", 60 + 4 * i))
+            .collect();
+        let (niveaux, _) = tf_app::gestes::Niveaux::depuis_texte(&etages.join(";")).unwrap();
+        e.niveaux = niveaux;
+        if let Some(o) = outil {
+            e.mode = Mode::Conception;
+            e.outil = o;
+        }
+        if outil == Some(Outil::Degrade) {
+            use std::sync::Arc;
+            use tf_app::gamme::{Filtres, Gamme};
+            use tf_assets::couleur::{oklab, table_lineaire, CouleurDeBloc, Couleurs};
+            let gris = |v: u8| {
+                let l = [table_lineaire()[v as usize]; 3];
+                CouleurDeBloc {
+                    nom: format!("minecraft:gris_{v:03}"),
+                    lineaire: l,
+                    oklab: oklab(l),
+                    cube: true,
+                    opaque: true,
+                    une_texture: true,
+                }
+            };
+            e.poser_couleurs(Arc::new(Couleurs::depuis(
+                (0..=51).map(|k| gris((k * 5) as u8)).collect(),
+            )));
+            let bouts = ["minecraft:gris_000", "minecraft:gris_255"].map(String::from);
+            e.gamme = Gamme::repartie(&bouts, 6, Filtres::default());
+        }
+        if outil == Some(Outil::Metre) {
+            e.metre = Some(tf_app::gestes::Mesure {
+                a: BlockPos::new(0, 0, 0),
+                b: BlockPos::new(9, 4, 2),
+                fige: true,
+            });
+        }
+        // Sans demande — deux images, le temps que les panneaux se posent —,
+        // la section est sous le pli : son titre ne se peint pas, ou plus bas
+        // que l'écran.
+        let (temoin, mut copie) = (egui::Context::default(), e.clone());
+        textes_places(&temoin, &mut copie, ecran());
+        let avant = textes_places(&temoin, &mut copie, ecran());
+        let replie = place(&avant, "Projet");
+        assert!(
+            replie.is_none_or(|r| r.min.y > haut),
+            "{nom} : sans demande, sous le pli : {replie:?}"
+        );
+
+        let ctx = egui::Context::default();
+        e.montrer_projet = true;
+        let images = 60;
+        let mut sortie = None;
+        for _ in 0..images {
+            sortie = Some(ctx.run(ecran(), |ctx| tf_app::interface::dessiner(ctx, &mut e)));
+        }
+        jetees += ctx.cumulative_pass_nr() - images;
+        let textes = textes_et_rognures(&sortie.unwrap());
+        // Une rubrique se peint précédée de son icône.
+        let trouver = |t: &str| {
+            textes
+                .iter()
+                .find(|(x, _, _)| x.ends_with(t))
+                .map(|(_, r, rognure)| (*r, *rognure))
+        };
+        let (titre, vue) = trouver("Projet").expect("le titre de la section");
+        assert!(!e.montrer_projet, "{nom} : la demande retombe");
+        assert!(
+            vue.contains_rect(titre),
+            "{nom} : le titre est dans la vue : {titre:?} dans {vue:?}"
+        );
+        // En HAUT : rien de la vue ne se peint au-dessus de lui.
+        let dessus: Vec<_> = textes
+            .iter()
+            .filter(|(_, r, rognure)| *rognure == vue && r.bottom() <= titre.top())
+            .map(|(x, r, _)| (x.as_str(), r.top()))
+            .collect();
+        assert!(dessus.is_empty(), "{nom} : au-dessus du titre, {dessus:?}");
+        let (niveaux, _) = trouver("Niveaux  ·  12").expect("la première rubrique");
+        assert!(
+            vue.contains_rect(niveaux) && niveaux.top() > titre.bottom(),
+            "{nom} : sa première rubrique, sous lui : {niveaux:?}"
+        );
+    }
+    assert!(jetees > 0, "une image au moins a été rejouée");
+}
+
+/// **Le navigateur de projet se dessine, et un clic y mène.** Replié
+/// d'abord — sous l'historique, il serait sous le pli de l'écran —, il
+/// s'ouvre par *Affichage › Navigateur de projet*, et l'inspecteur défile
+/// jusqu'à lui : ses lignes sont alors À L'ÉCRAN (une rangée hors de la vue
+/// ne se peint pas). Ses rubriques disent leur compte, un clic sur un niveau
+/// ouvre son plan, et une recherche qui ne trouve rien le dit.
+#[test]
+fn le_navigateur_de_projet_se_dessine_et_un_clic_y_mene() {
+    let ctx = egui::Context::default();
+    // Sans animation, défilement compris : il a lieu à l'image même.
+    ctx.style_mut(|s| {
+        s.animation_time = 0.0;
+        s.scroll_animation = egui::style::ScrollAnimation::none();
+    });
+    let (larg, haut) = (1400.0_f32, 900.0_f32);
+    let ecran = || egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(larg, haut),
+        )),
+        ..Default::default()
+    };
+    let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
+    let (niveaux, _) =
+        tf_app::gestes::Niveaux::depuis_texte("Sol:60;Étage 1:65;Étage 2:70").unwrap();
+    e.niveaux = niveaux;
+    e.notes
+        .ajouter(
+            BlockPos::new(3, 61, 0),
+            tf_world::selection::Direction::PlusZ,
+            [0, 0],
+            "Porte du donjon",
+        )
+        .unwrap();
+
+    textes_places(&ctx, &mut e, ecran());
+    let v = textes_places(&ctx, &mut e, ecran());
+    assert!(place(&v, "Projet").is_some(), "le titre de la section");
+    assert!(place(&v, "Niveaux  ·  3").is_none(), "repliée d'abord");
+
+    let affichage = place(&v, "Affichage").expect("le menu Affichage");
+    let menu = cliquer_en(
+        &ctx,
+        &mut e,
+        affichage.center(),
+        egui::PointerButton::Primary,
+    );
+    let entree = place(&menu, "Navigateur de projet").expect("son entrée au menu");
+    cliquer_en(&ctx, &mut e, entree.center(), egui::PointerButton::Primary);
+    textes_places(&ctx, &mut e, ecran());
+    let v = textes_places(&ctx, &mut e, ecran());
+    assert!(!e.montrer_projet, "la demande est servie");
+    for compte in ["Niveaux  ·  3", "Vues  ·  1", "Notes  ·  1"] {
+        assert!(place(&v, compte).is_some(), "« {compte} » manque : {v:?}");
+    }
+    let etage = v
+        .iter()
+        .find(|(t, _)| t == "Étage 1")
+        .map(|(_, r)| *r)
+        .expect("la ligne du niveau est à l'écran");
+    assert!(etage.max.y <= haut, "défilée jusqu'à l'écran : {etage:?}");
+    assert!(place(&v, "y = 65").is_some(), "le détail de la ligne");
+
+    cliquer_en(&ctx, &mut e, etage.center(), egui::PointerButton::Primary);
+    assert!(e.en_plan.is_some(), "un clic sur le niveau ouvre son plan");
+    assert_eq!(e.plan.y, 65);
+    assert!(
+        e.demande.is_none(),
+        "aller quelque part n'envoie rien au moteur"
+    );
+
+    e.recherche_du_projet = "ETAGE".into();
+    let v = textes_places(&ctx, &mut e, ecran());
+    assert!(
+        place(&v, "Niveaux  ·  2").is_some(),
+        "la recherche filtre : {v:?}"
+    );
+    assert!(place(&v, "Notes  ·  1").is_none());
+    e.recherche_du_projet = "zzz".into();
+    let v = textes_places(&ctx, &mut e, ecran());
+    assert!(place(&v, "rien ne répond à « zzz »").is_some());
+}

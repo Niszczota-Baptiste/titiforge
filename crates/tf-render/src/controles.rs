@@ -133,7 +133,13 @@ impl Vue {
     /// le cadre, et on regarde dans sa direction. Ensuite on vole, comme
     /// partout ailleurs.
     pub fn cadrer(min: [f32; 3], max: [f32; 3], aspect: f32) -> Vue {
-        let c = Camera::cadrer(min, max, aspect);
+        Vue::cadrer_depuis(min, max, aspect, crate::camera::TROIS_QUARTS)
+    }
+
+    /// Celle qui regarde une boîte depuis le côté `vers_l_oeil`
+    /// ([`Camera::cadrer_depuis`]) — la même distance, un autre point de vue.
+    pub fn cadrer_depuis(min: [f32; 3], max: [f32; 3], aspect: f32, vers_l_oeil: [f32; 3]) -> Vue {
+        let c = Camera::cadrer_depuis(min, max, aspect, vers_l_oeil);
         let (cap, pente) = angles([
             c.cible[0] - c.oeil[0],
             c.cible[1] - c.oeil[1],

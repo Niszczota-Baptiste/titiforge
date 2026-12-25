@@ -161,6 +161,10 @@ fn produit_vectoriel(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     ]
 }
 
+/// D'où un cadrage regarde une boîte quand rien ne dit d'où : du sud-est, un
+/// peu au-dessus — trois faces visibles, aucune de face.
+pub const TROIS_QUARTS: [f32; 3] = [0.62, 0.45, 0.65];
+
 fn normaliser(v: [f32; 3]) -> [f32; 3] {
     let n = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
     if n < 1e-9 {
@@ -180,6 +184,22 @@ impl Camera {
     /// vision : la deviner ferait sortir le build du cadre dès qu'il change de
     /// taille, et c'est précisément ce qu'une capture automatique doit éviter.
     pub fn cadrer(min: [f32; 3], max: [f32; 3], aspect: f32) -> Camera {
+        Camera::cadrer_depuis(min, max, aspect, TROIS_QUARTS)
+    }
+
+    /// **Le même cadrage, depuis un autre côté** : l'œil part du centre de la
+    /// boîte dans la direction `vers_l_oeil`, à la distance où la boîte tient
+    /// dans l'image. C'est ce qui montre une note posée sur une face NORD
+    /// depuis le nord — de trois quarts, on la verrait par le dos du bloc.
+    ///
+    /// Une direction nulle ou qui n'est pas un nombre retombe sur les trois
+    /// quarts : un œil posé sur le centre ne regarderait nulle part.
+    pub fn cadrer_depuis(
+        min: [f32; 3],
+        max: [f32; 3],
+        aspect: f32,
+        vers_l_oeil: [f32; 3],
+    ) -> Camera {
         let centre = [
             (min[0] + max[0]) * 0.5,
             (min[1] + max[1]) * 0.5,
@@ -202,7 +222,12 @@ impl Camera {
             fov
         };
         let distance = rayon / (fov_utile * 0.5).sin() * 1.15;
-        let dir = normaliser([0.62, 0.45, 0.65]);
+        let n2 = produit_scalaire(vers_l_oeil, vers_l_oeil);
+        let dir = normaliser(if n2.is_finite() && n2 > 1e-12 {
+            vers_l_oeil
+        } else {
+            TROIS_QUARTS
+        });
         Camera {
             oeil: [
                 centre[0] + dir[0] * distance,

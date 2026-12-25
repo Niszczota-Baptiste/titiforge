@@ -173,18 +173,29 @@ fn une_demande_neuve_remplace_la_precedente() {
     let grosse_n: usize = grosse.iter().map(|l| l.cellules.len()).sum();
     c.demander(grosse);
     let petite = demande(BlockPos::new(600, 64, 600), 1);
-    let petite_n: usize = petite.iter().map(|l| l.cellules.len()).sum();
     let voulues: Vec<(i32, i32)> = petite
         .iter()
         .flat_map(|l| l.cellules.iter().map(|v| (v.cellule.x, v.cellule.z)))
         .collect();
     c.demander(petite);
 
-    let recues = ramasser(&mut c, petite_n, Duration::from_secs(30));
-    let vues: Vec<(i32, i32)> = recues
-        .iter()
-        .filter_map(|r| r.cellule().map(|c| (c.x, c.z)))
-        .collect();
+    // On ramasse jusqu'à avoir VU chaque cellule de la petite demande, pas
+    // jusqu'à en avoir reçu autant : le fil finit la région qu'il lisait
+    // quand la demande a changé, et ces réponses-là arrivent les premières.
+    // S'arrêter au COMPTE faisait rougir le test sur une machine chargée —
+    // le fil avait eu le temps d'entamer la grosse demande avant que la
+    // petite arrive, ce qui est permis, et ses réponses prenaient la place
+    // de celles qu'on attendait.
+    let debut = Instant::now();
+    let mut vues: Vec<(i32, i32)> = Vec::new();
+    while !voulues.iter().all(|v| vues.contains(v)) && debut.elapsed() < Duration::from_secs(30) {
+        vues.extend(
+            c.recevoir(0)
+                .iter()
+                .filter_map(|r| r.cellule().map(|c| (c.x, c.z))),
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
     // Les cellules de la petite demande sont arrivées…
     for v in &voulues {
         assert!(

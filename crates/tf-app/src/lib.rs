@@ -29,6 +29,9 @@
 //! - `vues` : les vues enregistrées d'un monde — des endroits nommés, en
 //!   onglets, et leur fichier À CÔTÉ des séances (une séance sans travail
 //!   s'efface en se fermant). Pur, testable.
+//! - `navigateur` : le *Project Browser* de Revit — ce que le monde porte
+//!   (niveaux, vues, types et éléments, composants et instances, notes) en
+//!   un arbre, et un clic qui y mène en le laissant VOIR. Pur, testable.
 
 #![forbid(unsafe_code)]
 
@@ -44,6 +47,7 @@ pub mod habit;
 pub mod interface;
 pub mod lasso;
 pub mod moteur;
+pub mod navigateur;
 pub mod notes;
 pub mod nuancier;
 pub mod pilote;
