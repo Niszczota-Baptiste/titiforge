@@ -40,7 +40,7 @@ use tf_world::coords::{BBox, ChunkPos, LocalBox, SectionPos};
 use crate::colonnes::{Colonnes, Portee};
 use crate::forme::{Couverture, Forme};
 use crate::masque::Masque;
-use crate::motif::Motif;
+use crate::motif::{Compile, Motif, Tireur};
 
 /// Par où une opération est passée sur une section.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -411,6 +411,22 @@ impl Plan {
         zone: &LocalBox,
         pos: SectionPos,
     ) -> u64 {
+        // Le tirage se COMPILE une fois : hors de la boucle il ne coûte rien,
+        // dedans il coûtait 1,88 s par région. Et la boucle est GÉNÉRIQUE sur
+        // lui : chaque motif a la sienne, sans un `match` par case.
+        match self.motif.compiler() {
+            Compile::Poids(t) => self.etage_bloc_tire::<BORDE, _>(section, zone, pos, &t),
+            Compile::Degrade(t) => self.etage_bloc_tire::<BORDE, _>(section, zone, pos, &t),
+        }
+    }
+
+    fn etage_bloc_tire<const BORDE: bool, T: Tireur>(
+        &self,
+        section: &mut Section,
+        zone: &LocalBox,
+        pos: SectionPos,
+        tirage: &T,
+    ) -> u64 {
         let table = self.masque.table(&section.palette);
         // **Dépacker AVANT de toucher à la palette.** `unpack` la consulte pour
         // savoir si la section est homogène : la lui retirer d'abord la faisait
@@ -432,9 +448,6 @@ impl Plan {
             .map(|id| indice_ou_ajoute(&mut palette, id))
             .collect();
 
-        // Le tirage se COMPILE une fois : hors de la boucle il ne coûte rien,
-        // dedans il coûtait 1,88 s par région.
-        let tirage = self.motif.tirage();
         let base = [pos.x * 16, pos.y * 16, pos.z * 16];
         // Un ensemble de cases TIENT déjà la réponse de cette section, bit par
         // case : on la prend une fois, au lieu de chercher la section dans son

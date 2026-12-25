@@ -132,7 +132,7 @@ fn les_proportions_suivent_les_poids_meme_tres_desequilibrees() {
     const N: i32 = 64;
     for (a, b, attendu) in [(1u32, 99u32, 0.01), (50, 50, 0.5), (99, 1, 0.99)] {
         let m = Motif::melange(vec![(a, 1), (b, 2)]);
-        let tirage = m.tirage();
+        let tirage = m.tirage().expect("un mélange a des poids");
         let mut premiers = 0usize;
         for x in 0..N {
             for y in 0..N {

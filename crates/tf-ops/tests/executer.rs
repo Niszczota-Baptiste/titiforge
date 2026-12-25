@@ -69,10 +69,15 @@ fn remplir(d: &tf_ops::catalogue::Descripteur) -> Params {
                     Saisie::Bloc => Valeur::texte("minecraft:stone"),
                     Saisie::Biome => Valeur::texte("minecraft:plains"),
                     Saisie::Melange => Valeur::Melange(vec![(1, "minecraft:dirt".into())]),
+                    Saisie::Bandes => Valeur::Melange(vec![
+                        (1, "minecraft:dirt".into()),
+                        (1, "minecraft:stone".into()),
+                    ]),
                     Saisie::Entier { min, .. } => Valeur::Entier(min),
                     Saisie::Vecteur => Valeur::Vecteur([0, 0, 0]),
                     Saisie::Direction => Valeur::Direction(tf_world::selection::Direction::PlusX),
                     Saisie::Transformation => Valeur::Transformation(None),
+                    Saisie::Choix(mots) => Valeur::texte(mots[0]),
                 },
             );
         }

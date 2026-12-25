@@ -134,7 +134,9 @@ fn usage() -> ! {
                              les règles de rotation. Sans lui, les cases
                              bougent mais les états ne sont pas réécrits
   --dim nether|end           (défaut : le monde principal)
-  --seed <n>                 la graine du mélange (défaut 0)
+  --seed <n>                 la graine du mélange et du dégradé (défaut 0)
+  --choix <nom>=<mot>        un paramètre CHOIX de l'opération — --degrade
+                             prend forme=sphère, passage=net, bouts=rien…
   --compter                  compter les blocs modifiés — coûte 31 × l'opération
   --ecrire                   ÉCRIRE dans la save (sinon : essai à blanc)
 
@@ -185,10 +187,12 @@ fn lignes_parametres() -> String {
                     Saisie::Bloc => "bloc".to_string(),
                     Saisie::Biome => "biome".to_string(),
                     Saisie::Melange => "p:bloc,p:bloc".to_string(),
+                    Saisie::Bandes => "l:bloc,l:bloc dans l'ordre".to_string(),
                     Saisie::Entier { min, max } => format!("{min}..{max}"),
                     Saisie::Vecteur => "dx,dy,dz".to_string(),
                     Saisie::Direction => "est|ouest|nord|sud|haut|bas".to_string(),
                     Saisie::Transformation => "90|180|270|x|z".to_string(),
+                    Saisie::Choix(mots) => mots.join("|"),
                 };
                 match p.defaut {
                     Some(v) => format!("{} <{genre}> [{}]", p.nom, v.valeur()),
@@ -287,6 +291,39 @@ fn lire_args() -> Args {
                 args.op = Some("melanger");
                 args.params.poser("melange", Valeur::Melange(entrees));
             }
+            // `--degrade "1:stone,1:andesite" "x,y,z" "x,y,z"` : les blocs du
+            // départ à l'arrivée, puis les deux points. Forme, passage, bouts
+            // et cible se donnent par `--choix nom=mot`.
+            "--degrade" => {
+                let v = a.next().unwrap_or_else(|| usage());
+                let entrees = tf_ops::catalogue::lire_melange(&v).unwrap_or_else(|e| {
+                    eprintln!("--degrade : {e}");
+                    std::process::exit(2)
+                });
+                args.op = Some("degrade");
+                args.params.poser("blocs", Valeur::Melange(entrees));
+                for nom in ["depuis", "vers"] {
+                    let p: Vec<i32> = a
+                        .next()
+                        .unwrap_or_else(|| usage())
+                        .split(sep)
+                        .filter(|s| !s.is_empty())
+                        .map(|s| s.trim().parse().unwrap_or_else(|_| usage()))
+                        .collect();
+                    if p.len() != 3 {
+                        usage();
+                    }
+                    args.params.poser(nom, Valeur::Vecteur([p[0], p[1], p[2]]));
+                }
+            }
+            // Un paramètre CHOIX de l'opération, par son nom : le normaliseur
+            // vérifie le mot et nomme les choix s'il n'y est pas.
+            "--choix" => match a.next().as_deref().and_then(|t| t.split_once('=')) {
+                Some((nom, mot)) => {
+                    args.params.poser(nom, Valeur::texte(mot));
+                }
+                None => usage(),
+            },
             "--copier-vers" => {
                 let v: Vec<i32> = a
                     .next()

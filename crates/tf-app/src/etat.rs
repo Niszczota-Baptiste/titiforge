@@ -285,11 +285,12 @@ impl Atelier {
         }
         match self.descripteur().param(nom).map(|p| p.saisie) {
             Some(Saisie::Bloc) | Some(Saisie::Biome) => Valeur::Texte(String::new()),
-            Some(Saisie::Melange) => Valeur::Melange(Vec::new()),
+            Some(Saisie::Melange | Saisie::Bandes) => Valeur::Melange(Vec::new()),
             Some(Saisie::Entier { min, .. }) => Valeur::Entier(min),
             Some(Saisie::Vecteur) => Valeur::Vecteur([0; 3]),
             Some(Saisie::Direction) => Valeur::Direction(Direction::PlusX),
             Some(Saisie::Transformation) => Valeur::Transformation(None),
+            Some(Saisie::Choix(mots)) => Valeur::texte(mots.first().copied().unwrap_or("")),
             None => Valeur::Texte(String::new()),
         }
     }
@@ -444,6 +445,10 @@ pub enum Outil {
     /// Le pinceau d'Axiom : change la MATIÈRE de ce qui est bâti sous lui,
     /// jamais sa forme — l'air reste de l'air.
     Peindre,
+    /// Le *Gradient Painter* d'Axiom : des blocs DANS L'ORDRE, du départ à
+    /// l'arrivée, en plan ou en sphère — le pinceau peint ce qui est bâti
+    /// du bloc que la POSITION désigne, net ou tramé.
+    Degrade,
     /// Les pinceaux de sculpture d'Axiom : changent la FORME de ce qui est
     /// bâti — ajouter, creuser, lisser. Un trait est une opération.
     Sculpter,
@@ -476,13 +481,14 @@ pub enum Outil {
 }
 
 impl Outil {
-    pub const TOUS: [Outil; 17] = [
+    pub const TOUS: [Outil; 18] = [
         Outil::Tirer,
         Outil::Deplacer,
         Outil::Extruder,
         Outil::Poser,
         Outil::Casser,
         Outil::Peindre,
+        Outil::Degrade,
         Outil::Sculpter,
         Outil::Forme,
         Outil::Texte,
@@ -511,6 +517,7 @@ impl Outil {
             Outil::Composant => "Composant",
             Outil::Coller => "Coller",
             Outil::Peindre => "Peindre",
+            Outil::Degrade => "Dégradé",
             Outil::Sculpter => "Sculpter",
             Outil::Forme => "Forme",
             Outil::Texte => "Texte",
@@ -547,6 +554,10 @@ impl Outil {
             Outil::Peindre => {
                 "gauche : peindre ce qui est bâti du bloc en main · droit : l'effacer"
             }
+            Outil::Degrade => {
+                "gauche : le départ, puis peindre depuis l'arrivée · droit : oublier les deux \
+                 points · Ctrl + gauche : déplacer le départ · Ctrl + droit : tenir l'arrivée"
+            }
             Outil::Sculpter => {
                 "gauche : ajouter le bloc en main · droit : creuser · Ctrl + gauche : lisser"
             }
@@ -580,6 +591,103 @@ impl Outil {
             }
         }
     }
+}
+
+// ── le dégradé ──────────────────────────────────────────────────────────────
+
+/// La palette d'un premier dégradé, du plus sombre au plus clair : sans
+/// elle, le premier trait de l'outil ne poserait rien.
+pub const BLOCS_DU_DEGRADE: [&str; 4] = [
+    "minecraft:deepslate",
+    "minecraft:stone",
+    "minecraft:diorite",
+    "minecraft:calcite",
+];
+
+/// **Le peintre en dégradé** : les paramètres de l'opération « degrade » du
+/// catalogue — la fiche les dessine depuis son descripteur, rien n'est
+/// recopié ici — et ses deux points, posés au clic.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReglageDegrade {
+    /// Blocs, forme, passage, bouts, cible : les DÉFAUTS du descripteur, et
+    /// [`BLOCS_DU_DEGRADE`] pour les blocs. `depuis` et `vers` y sont
+    /// aussi, mais ce sont les points ci-dessous qui partent.
+    pub params: Params,
+    /// Le départ : le premier bloc y est pur.
+    pub depart: Option<BlockPos>,
+    /// L'arrivée : le dernier bloc y est pur. Sans tenue, chaque trait la
+    /// pose là où il commence ; elle reste ensuite pour « Appliquer à la
+    /// sélection ».
+    pub arrivee: Option<BlockPos>,
+    /// Posée exprès (Ctrl + droit) : les traits ne la déplacent plus.
+    pub tenue: bool,
+}
+
+impl Default for ReglageDegrade {
+    fn default() -> Self {
+        let mut params = catalogue::descripteur("degrade")
+            .expect("le dégradé est au catalogue")
+            .defauts();
+        params.poser(
+            "blocs",
+            Valeur::Melange(
+                BLOCS_DU_DEGRADE
+                    .iter()
+                    .map(|b| (1, b.to_string()))
+                    .collect(),
+            ),
+        );
+        ReglageDegrade {
+            params,
+            depart: None,
+            arrivee: None,
+            tenue: false,
+        }
+    }
+}
+
+impl ReglageDegrade {
+    /// Les paramètres de l'opération entre ces deux points.
+    pub fn params_entre(&self, depuis: BlockPos, vers: BlockPos) -> Params {
+        let mut p = self.params.clone();
+        p.poser("depuis", Valeur::Vecteur([depuis.x, depuis.y, depuis.z]));
+        p.poser("vers", Valeur::Vecteur([vers.x, vers.y, vers.z]));
+        p
+    }
+
+    /// **Le dégradé que ces deux points donneraient**, ou ce qui l'en
+    /// empêche — par [`catalogue::degrade_de`], la lecture même de
+    /// l'opération : l'aperçu ne peut pas tracer un autre dégradé que celui
+    /// qui part, et la fiche refuse avec les mots du moteur. Les blocs sont
+    /// internés dans une table qu'on jette : l'aperçu dessine des bandes, il
+    /// ne les nomme pas.
+    pub fn compiler(&self, depuis: BlockPos, vers: BlockPos) -> Result<tf_ops::Degrade, String> {
+        catalogue::degrade_de(
+            &self.params_entre(depuis, vers),
+            &mut tf_anvil::Interner::new(),
+        )
+        .map_err(|e| e.to_string())
+    }
+}
+
+/// Ce que l'aperçu du dégradé trace — relevé par [`Etat::apercu_degrade`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct ApercuDegrade {
+    pub depart: BlockPos,
+    pub arrivee: BlockPos,
+    /// L'arrivée est POSÉE — tenue, ou celle du trait en cours. Sinon elle
+    /// suit le curseur, et le trait est plus pâle.
+    pub posee: bool,
+    /// Une sphère : l'arrivée donne le RAYON.
+    pub sphere: bool,
+    /// Où commence chaque bande, de 0 à 1 — vide quand le dégradé ne tient
+    /// pas (deux fois la même case, un axe trop long, aucun bloc).
+    pub debuts: Vec<f32>,
+}
+
+/// Une case, comme on l'écrit à quelqu'un.
+fn texte_de_case(c: BlockPos) -> String {
+    format!("{}, {}, {}", c.x, c.y, c.z)
 }
 
 // ── les échanges ────────────────────────────────────────────────────────────
@@ -1172,6 +1280,9 @@ pub struct Etat {
     /// Les paramètres du LISSAGE au pinceau : ceux de l'opération « Lisser »,
     /// bornes comprises — la fiche les dessine depuis son descripteur.
     pub lissage: Params,
+    /// Le peintre en DÉGRADÉ : les paramètres de l'opération « degrade »,
+    /// et ses deux points.
+    pub degrade: ReglageDegrade,
     /// Le trait en cours, s'il y en a un.
     pub trait_en_cours: Option<TraitEnCours>,
     /// Le LASSO en cours de tracé, en pixels physiques.
@@ -1639,6 +1750,7 @@ impl Etat {
             lissage: catalogue::descripteur(Sculpture::Lisser.op())
                 .expect("le lissage est au catalogue")
                 .defauts(),
+            degrade: ReglageDegrade::default(),
             trait_en_cours: None,
             lasso: None,
             reglage_lasso: ReglageLasso::default(),
@@ -3060,6 +3172,15 @@ impl Etat {
             self.message = "chemin abandonné".into();
             return true;
         }
+        // Les points du dégradé ne se voient qu'avec son outil : les oublier
+        // depuis un autre effacerait ce qu'on ne regarde pas.
+        if self.mode == Mode::Conception
+            && self.outil == Outil::Degrade
+            && (self.degrade.depart.is_some() || self.degrade.arrivee.is_some())
+        {
+            self.oublier_degrade();
+            return true;
+        }
         if !self.polyligne.points.is_empty() || !self.saisie.vide() {
             self.polyligne = Polyligne::default();
             self.saisie = gestes::Saisie::default();
@@ -3641,6 +3762,10 @@ impl Etat {
                         self.message =
                             "le pinceau peint ce qui est bâti — rien sous le curseur".into();
                     }
+                    But::Degrade { .. } => {
+                        self.message =
+                            "le dégradé peint ce qui est bâti — rien sous le curseur".into();
+                    }
                     But::Sculpture {
                         geste: g @ (Sculpture::Creuser | Sculpture::Lisser),
                         ..
@@ -3741,6 +3866,17 @@ impl Etat {
                     seed: self.seed,
                 })
             }
+            But::Degrade { depuis, vers } => {
+                let sel = cases.bornes()?;
+                Some(Commande::Appliquer {
+                    op: "degrade",
+                    params: self.degrade.params_entre(depuis, vers),
+                    sel,
+                    forme: Forme::cases(cases),
+                    compter: self.compter,
+                    seed: self.seed,
+                })
+            }
         }
     }
 
@@ -3760,7 +3896,7 @@ impl Etat {
                 geste: Sculpture::Ajouter,
                 ..
             } => self.vise.pose,
-            But::Peinture { .. } | But::Sculpture { .. } => {
+            But::Peinture { .. } | But::Degrade { .. } | But::Sculpture { .. } => {
                 self.vise.case.filter(|_| !self.vise.sur_le_plan)
             }
         }
@@ -3779,6 +3915,172 @@ impl Etat {
         };
         let bloc = self.bloc_tirage.clone();
         self.commencer_trait(But::Sculpture { geste, bloc }, droit)
+    }
+
+    // ── le dégradé ──────────────────────────────────────────────────────────
+
+    /// **Un clic de l'outil Dégradé.** Gauche pose le DÉPART s'il manque ;
+    /// sinon il pose l'ARRIVÉE là où il presse — sauf si elle est tenue — et
+    /// commence un trait : c'est le geste d'Axiom, où l'on peint en partant
+    /// de l'arrivée. Ctrl + gauche (re)pose le départ, Ctrl + droit pose
+    /// l'arrivée et la TIENT — les traits ne la déplacent plus —, droit seul
+    /// oublie les deux. Ctrl et non Maj : Maj fait descendre le vol.
+    ///
+    /// Rend vrai quand un trait a commencé.
+    pub fn cliquer_degrade(&mut self, ctrl: bool, droit: bool) -> bool {
+        if !ctrl && droit {
+            self.oublier_degrade();
+            return false;
+        }
+        if ctrl {
+            let Some(c) = self.vise.case else {
+                self.message = "dégradé : rien sous le curseur".into();
+                return false;
+            };
+            if droit {
+                self.degrade.arrivee = Some(c);
+                self.degrade.tenue = true;
+                self.message = format!(
+                    "arrivée tenue en {} — les traits ne la déplacent plus (droit : l'oublier)",
+                    texte_de_case(c)
+                );
+            } else {
+                self.degrade.depart = Some(c);
+                self.message = format!("départ en {}", texte_de_case(c));
+            }
+            return false;
+        }
+        let Some(depuis) = self.degrade.depart else {
+            let Some(c) = self.vise.case else {
+                self.message = "dégradé : rien sous le curseur".into();
+                return false;
+            };
+            self.degrade.depart = Some(c);
+            self.message = format!(
+                "départ en {} — gauche : peindre, l'arrivée se pose là où le trait commence",
+                texte_de_case(c)
+            );
+            return false;
+        };
+        // L'arrivée est là où le trait commence : sur ce qui est BÂTI, comme
+        // le trait lui-même.
+        let vers = if self.degrade.tenue {
+            self.degrade.arrivee
+        } else {
+            self.vise.case.filter(|_| !self.vise.sur_le_plan)
+        };
+        let Some(vers) = vers else {
+            if self.vise.case.is_some() {
+                self.message = "le dégradé peint ce qui est bâti — rien sous le curseur".into();
+            }
+            return false;
+        };
+        // Ce que le moteur refuserait se refuse ICI, avec ses mots : un trait
+        // qui part pour rien n'est pas un trait.
+        if !self.degrade_pret(depuis, vers) {
+            return false;
+        }
+        if !self.degrade.tenue {
+            self.degrade.arrivee = Some(vers);
+        }
+        self.commencer_trait(But::Degrade { depuis, vers }, false)
+    }
+
+    /// Le dégradé entre ces deux points peut-il partir ? Sinon, le message
+    /// dit pourquoi — avec les mots du moteur, ou « aucun bloc » : un
+    /// dégradé vide est VALIDE pour le moteur (il ne touche à rien), mais un
+    /// trait qui ne fait rien se lit « l'outil ne marche pas ».
+    fn degrade_pret(&mut self, depuis: BlockPos, vers: BlockPos) -> bool {
+        match self.degrade.compiler(depuis, vers) {
+            Ok(d) if d.bandes().is_empty() => {
+                self.message = "dégradé : aucun bloc — en ajouter dans la fiche".into();
+                false
+            }
+            Ok(_) => true,
+            Err(e) => {
+                self.message = e;
+                false
+            }
+        }
+    }
+
+    /// Oublie les deux points du dégradé — et la tenue de l'arrivée.
+    pub fn oublier_degrade(&mut self) {
+        let avait = self.degrade.depart.is_some() || self.degrade.arrivee.is_some();
+        self.degrade.depart = None;
+        self.degrade.arrivee = None;
+        self.degrade.tenue = false;
+        if avait {
+            self.message = "points du dégradé oubliés".into();
+        }
+    }
+
+    /// **« Appliquer à la sélection »** : le dégradé réglé sur TOUTE la
+    /// sélection, sa forme comprise, sans pinceau — un mur entier d'un coup.
+    /// Il faut les deux points.
+    pub fn demande_degrade(&mut self) -> Option<Commande> {
+        let (Some(depuis), Some(vers)) = (self.degrade.depart, self.degrade.arrivee) else {
+            self.message =
+                "dégradé : poser le départ (gauche) et l'arrivée (Ctrl + droit) d'abord".into();
+            return None;
+        };
+        let Some(sel) = self.selection.boite() else {
+            self.message = "dégradé : aucune sélection".into();
+            return None;
+        };
+        if !self.degrade_pret(depuis, vers) {
+            return None;
+        }
+        // Le catalogue dit si l'opération prend une forme : c'est lui qu'on
+        // lit, pas une constante recopiée ici.
+        let accepte = catalogue::descripteur("degrade").is_some_and(|d| d.cout.forme);
+        Some(Commande::Appliquer {
+            op: "degrade",
+            params: self.degrade.params_entre(depuis, vers),
+            sel,
+            forme: self.forme_de_la_selection(&sel, accepte),
+            compter: self.compter,
+            seed: self.seed,
+        })
+    }
+
+    /// **Ce que l'aperçu du dégradé trace** : du départ à l'arrivée — au
+    /// curseur tant qu'aucun trait ne l'a posée et qu'elle n'est pas tenue —,
+    /// et où commence chaque bande. `None` hors de l'outil ou sans départ.
+    pub fn apercu_degrade(&self) -> Option<ApercuDegrade> {
+        if self.mode != Mode::Conception || self.outil != Outil::Degrade {
+            return None;
+        }
+        let (depart, arrivee, posee) = match self.trait_en_cours.as_ref().map(|t| &t.but) {
+            Some(But::Degrade { depuis, vers }) => (*depuis, *vers, true),
+            _ => {
+                let depart = self.degrade.depart?;
+                match (self.degrade.tenue, self.degrade.arrivee) {
+                    (true, Some(a)) => (depart, a, true),
+                    _ => match self.vise.case {
+                        Some(c) => (depart, c, false),
+                        None => (depart, depart, false),
+                    },
+                }
+            }
+        };
+        let projete = if depart == arrivee {
+            None
+        } else {
+            self.degrade.compiler(depart, arrivee).ok()
+        };
+        Some(ApercuDegrade {
+            depart,
+            arrivee,
+            posee,
+            sphere: projete
+                .as_ref()
+                .is_some_and(|d| d.forme() == tf_ops::FormeDegrade::Sphere),
+            debuts: projete
+                .filter(|d| !d.bandes().is_empty())
+                .map(|d| d.compiler().debuts_de_bande())
+                .unwrap_or_default(),
+        })
     }
 
     // ── la forme posée au clic ──────────────────────────────────────────────

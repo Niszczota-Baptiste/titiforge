@@ -108,6 +108,10 @@ fn lancer() {
         Option<tf_app::chemin::Courbe>,
         Vec<tf_world::coords::BlockPos>,
     )> = None;
+    // Le peintre en DÉGRADÉ et ses deux points : `--degrade "sphere doux
+    // 0,64,0 30,64,0"` — forme et passage facultatifs, sans accent, puis le
+    // départ et l'arrivée, qui est TENUE.
+    let mut degrade: Option<DegradeTape> = None;
     while let Some(o) = args.next() {
         match o.as_str() {
             "--monde" => monde = args.next(),
@@ -212,6 +216,42 @@ fn lancer() {
                     chemin = Some((courbe, noeuds));
                 }
             }
+            "--degrade" => {
+                let texte = args.next().unwrap_or_default();
+                let mut d = DegradeTape::default();
+                let mut v: Vec<i32> = Vec::new();
+                for mot in texte
+                    .split(|c: char| c == ',' || c.is_whitespace())
+                    .filter(|m| !m.is_empty())
+                {
+                    if let Ok(n) = mot.parse::<i32>() {
+                        v.push(n);
+                    } else if let Ok(f) =
+                        tf_ops::catalogue::choix(&tf_ops::catalogue::FORMES_DE_DEGRADE, mot)
+                    {
+                        d.forme = Some(f);
+                    } else if let Ok(p) =
+                        tf_ops::catalogue::choix(&tf_ops::catalogue::PASSAGES, mot)
+                    {
+                        d.passage = Some(p);
+                    } else {
+                        eprintln!(
+                            "--degrade : « {mot} » n'est ni une forme (plan, sphere), ni un \
+                             passage (net, lineaire, doux), ni une coordonnée"
+                        );
+                    }
+                }
+                match v[..] {
+                    [ax, ay, az, bx, by, bz] => {
+                        d.points = [
+                            tf_world::coords::BlockPos::new(ax, ay, az),
+                            tf_world::coords::BlockPos::new(bx, by, bz),
+                        ];
+                        degrade = Some(d);
+                    }
+                    _ => eprintln!("--degrade attend deux cases : [forme] [passage] x,y,z x,y,z"),
+                }
+            }
             "--ranger" => ranger = args.next(),
             "--zone" => {
                 let v: Vec<i32> = args
@@ -313,7 +353,8 @@ fn lancer() {
              \x20       titiforge [<assets>] --capture sortie.png [--taille 1400x900]\n\
              \x20                 [--curseur x,y] [--accueil] [--bloc <texte>] [--mode conception] [--theme graphite]\n\
              \x20                 [--outil composant] [--importer <fichier>] [--plans]\n\
-             \x20                 [--ranger <nom>] [--texte <texte>] [--chemin \"[courbe] x,y,z x,y,z …\"]\n\n\
+             \x20                 [--ranger <nom>] [--texte <texte>] [--chemin \"[courbe] x,y,z x,y,z …\"]\n\
+             \x20                 [--degrade \"[forme] [passage] x,y,z x,y,z\"]\n\n\
              <assets> : un codex extrait, un pack, ou une INSTALLATION de launcher.\n\
              Le genre se reconnaît au CONTENU — demander de le choisir serait\n\
              demander de connaître nos formats.",
@@ -441,6 +482,7 @@ fn lancer() {
                     ranger,
                     texte,
                     chemin,
+                    degrade,
                 },
             )
         }
@@ -522,6 +564,17 @@ struct AMontrer {
         Option<tf_app::chemin::Courbe>,
         Vec<tf_world::coords::BlockPos>,
     )>,
+    /// Le peintre en dégradé en main, sur ces deux points.
+    degrade: Option<DegradeTape>,
+}
+
+/// Un dégradé tel qu'on le TAPE après `--degrade` : les mots sont déjà
+/// ceux du catalogue (`catalogue::choix`), accents compris.
+#[derive(Default)]
+struct DegradeTape {
+    forme: Option<&'static str>,
+    passage: Option<&'static str>,
+    points: [tf_world::coords::BlockPos; 2],
 }
 
 /// Un nom d'outil tel qu'on le TAPE : en minuscules et sans accent —
@@ -600,6 +653,7 @@ fn capturer(
         ranger,
         texte,
         chemin,
+        degrade,
     } = montrer;
     let app = match Appareil::ouvrir() {
         Ok(a) => a,
@@ -671,13 +725,13 @@ fn capturer(
             for (k, v) in &params {
                 use tf_ops::catalogue::Saisie;
                 match etat.atelier.descripteur().param(k).map(|p| p.saisie) {
-                    Some(Saisie::Bloc | Saisie::Biome) => {
+                    Some(Saisie::Bloc | Saisie::Biome | Saisie::Choix(_)) => {
                         etat.atelier
                             .params
                             .poser(k, tf_ops::catalogue::Valeur::texte(v));
                     }
                     _ => eprintln!(
-                        "--param {k} : seuls les paramètres de bloc ou de biome se tapent ici"
+                        "--param {k} : seuls les paramètres de bloc, de biome ou de choix se tapent ici"
                     ),
                 }
             }
@@ -702,6 +756,21 @@ fn capturer(
             etat.reglage_chemin.courbe = c;
         }
         etat.noeuds_chemin = noeuds;
+    }
+    if let Some(d) = degrade {
+        use tf_ops::catalogue::Valeur;
+        etat.mode = tf_render::controles::Mode::Conception;
+        etat.outil = tf_app::etat::Outil::Degrade;
+        if let Some(f) = d.forme {
+            etat.degrade.params.poser("forme", Valeur::texte(f));
+        }
+        if let Some(p) = d.passage {
+            etat.degrade.params.poser("passage", Valeur::texte(p));
+        }
+        let [a, b] = d.points;
+        etat.degrade.depart = Some(a);
+        etat.degrade.arrivee = Some(b);
+        etat.degrade.tenue = true;
     }
     if let Some((g, taille)) = forme {
         etat.mode = tf_render::controles::Mode::Conception;

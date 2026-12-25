@@ -34,10 +34,15 @@ fn valeur_plausible(s: Saisie) -> Valeur {
         Saisie::Bloc => Valeur::texte("minecraft:stone"),
         Saisie::Biome => Valeur::texte("minecraft:plains"),
         Saisie::Melange => Valeur::Melange(vec![(3, "minecraft:stone".into())]),
+        Saisie::Bandes => Valeur::Melange(vec![
+            (3, "minecraft:stone".into()),
+            (1, "minecraft:dirt".into()),
+        ]),
         Saisie::Entier { min, .. } => Valeur::Entier(min),
         Saisie::Vecteur => Valeur::Vecteur([1, 2, 3]),
         Saisie::Direction => Valeur::Direction(tf_world::selection::Direction::PlusZ),
         Saisie::Transformation => Valeur::Transformation(Some(tf_blocks::Transfo::Rot90)),
+        Saisie::Choix(mots) => Valeur::texte(mots.first().copied().unwrap_or("")),
     }
 }
 
@@ -653,7 +658,7 @@ fn chaque_parametre_de_bloc_sort_canonique() {
                 Saisie::Bloc => {
                     p.poser(decl.nom, Valeur::texte(tape));
                 }
-                Saisie::Melange => {
+                Saisie::Melange | Saisie::Bandes => {
                     p.poser(
                         decl.nom,
                         Valeur::Melange(vec![(2, tape.into()), (1, "Dirt".into())]),
@@ -675,7 +680,7 @@ fn chaque_parametre_de_bloc_sort_canonique() {
                     );
                     vus += 1;
                 }
-                Saisie::Melange => {
+                Saisie::Melange | Saisie::Bandes => {
                     assert_eq!(
                         n.get(decl.nom),
                         Some(&Valeur::Melange(vec![

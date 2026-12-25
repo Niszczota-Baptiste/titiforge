@@ -42,11 +42,12 @@ fn dessiner_avec(entree: egui::RawInput, f: impl FnOnce(&mut egui::Ui)) {
 fn valeur_neutre(s: Saisie) -> Valeur {
     match s {
         Saisie::Bloc | Saisie::Biome => Valeur::Texte(String::new()),
-        Saisie::Melange => Valeur::Melange(vec![(1, "minecraft:stone".into())]),
+        Saisie::Melange | Saisie::Bandes => Valeur::Melange(vec![(1, "minecraft:stone".into())]),
         Saisie::Entier { min, .. } => Valeur::Entier(min.max(0)),
         Saisie::Vecteur => Valeur::Vecteur([0; 3]),
         Saisie::Direction => Valeur::Direction(tf_world::selection::Direction::PlusX),
         Saisie::Transformation => Valeur::Transformation(None),
+        Saisie::Choix(mots) => Valeur::texte(mots.first().copied().unwrap_or("")),
     }
 }
 

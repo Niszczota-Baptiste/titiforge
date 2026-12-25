@@ -956,6 +956,7 @@ pub fn icone_outil(o: Outil) -> &'static str {
         Outil::Poser => icone::CUBE,
         Outil::Casser => icone::HAMMER,
         Outil::Peindre => icone::PAINT_BRUSH_BROAD,
+        Outil::Degrade => icone::GRADIENT,
         Outil::Sculpter => icone::MOUNTAINS,
         Outil::Forme => icone::SHAPES,
         Outil::Texte => icone::TEXT_T,
@@ -1332,6 +1333,132 @@ fn fiche_selection(ui: &mut Ui, e: &mut Etat) {
 /// gestes, le bloc qu'on ajoute, et le lissage — ses champs viennent du
 /// descripteur de « Lisser », bornes comprises : deux sources pour la même
 /// borne divergeraient.
+/// **La fiche du peintre en dégradé** : le pinceau, les paramètres de
+/// l'opération « degrade » — DESSINÉS depuis son descripteur, comme le
+/// lissage : un paramètre qu'elle gagne apparaît ici sans une ligne —, ses
+/// deux points, et « Appliquer à la sélection ». Le départ et l'arrivée ne
+/// se tapent pas : ce sont les clics qui les posent.
+fn fiche_degrade(ui: &mut Ui, e: &mut Etat) {
+    let p = pal(ui);
+    reglage_pinceau(ui, e);
+    if let Some(d) = tf_ops::catalogue::descripteur("degrade") {
+        for decl in d.params {
+            if matches!(decl.nom, "depuis" | "vers") {
+                continue;
+            }
+            let Some(mut v) = e.degrade.params.get(decl.nom).cloned() else {
+                continue;
+            };
+            ui.label(decl.label);
+            let aide = Aide {
+                nuancier: &e.nuancier,
+                vise: e.bloc_vise.as_deref(),
+            };
+            if champ(ui, decl, &mut v, aide) {
+                e.degrade.params.poser(decl.nom, v);
+            }
+        }
+    }
+    ui.add_space(4.0);
+    etiquette(ui, &p, "Points");
+    let case = |c: Option<tf_world::coords::BlockPos>| {
+        c.map_or_else(|| "—".to_string(), |c| format!("{}, {}, {}", c.x, c.y, c.z))
+    };
+    let tenue = if e.degrade.tenue { "  (tenue)" } else { "" };
+    ui.label(format!("départ   {}", case(e.degrade.depart)));
+    ui.label(format!("arrivée  {}{tenue}", case(e.degrade.arrivee)));
+    match (e.degrade.depart, e.degrade.arrivee) {
+        (None, _) => {
+            ui.label(
+                RichText::new("gauche : poser le départ, là où le premier bloc est pur")
+                    .small()
+                    .color(p.texte_3),
+            );
+        }
+        (Some(_), None) => {
+            ui.label(
+                RichText::new(
+                    "gauche : peindre — l'arrivée se pose là où le trait commence ;                      Ctrl + droit la pose et la tient",
+                )
+                .small()
+                .color(p.texte_3),
+            );
+        }
+        (Some(a), Some(b)) => match e.degrade.compiler(a, b) {
+            Ok(d) => {
+                let [dx, dy, dz] = [b.x - a.x, b.y - a.y, b.z - a.z].map(|v| v as f64);
+                let longueur = (dx * dx + dy * dy + dz * dz).sqrt();
+                let quoi = match d.forme() {
+                    tf_ops::FormeDegrade::Plan => "de long",
+                    tf_ops::FormeDegrade::Sphere => "de rayon",
+                };
+                ui.label(
+                    RichText::new(format!(
+                        "{} bloc(s) · ≈ {longueur:.0} blocs {quoi}",
+                        d.bandes().len()
+                    ))
+                    .color(p.ok),
+                );
+            }
+            Err(m) => {
+                ui.label(RichText::new(m).color(p.attention));
+            }
+        },
+    }
+    let actif = e.editable && !e.occupe;
+    let complet = e.degrade.depart.is_some() && e.degrade.arrivee.is_some();
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .add_enabled(
+                actif && complet && e.selection.boite().is_some(),
+                bouton_principal(&p, &format!("{}  Appliquer à la sélection", icone::GRADIENT)),
+            )
+            .on_hover_text(
+                "Le dégradé sur TOUTE la sélection, sa forme comprise, d'un seul coup —                  un mur entier sans pinceau.",
+            )
+            .clicked()
+        {
+            if let Some(d) = e.demande_degrade() {
+                e.demande = Some(d);
+            }
+        }
+        if ui
+            .add_enabled(
+                e.degrade.depart.is_some() || e.degrade.arrivee.is_some(),
+                egui::Button::new("Oublier les points"),
+            )
+            .on_hover_text("Comme un clic droit, ou Échap.")
+            .clicked()
+        {
+            e.oublier_degrade();
+        }
+    });
+    for (geste, quoi) in [
+        (
+            "gauche",
+            "le départ s'il manque, puis peindre depuis l'arrivée",
+        ),
+        ("droit", "oublie les deux points"),
+        ("Ctrl + gauche", "déplace le départ"),
+        (
+            "Ctrl + droit",
+            "pose l'arrivée et la TIENT : les traits ne la bougent plus",
+        ),
+    ] {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(geste).strong());
+            ui.label(RichText::new(quoi).small().color(p.texte_2));
+        });
+    }
+    ui.label(
+        RichText::new(
+            "Le premier bloc est pur au départ, le dernier à l'arrivée ; le passage se              TRAME entre deux — la graine du projet le rejoue. Un trait est UNE              opération : un seul Ctrl+Z le défait.",
+        )
+        .small()
+        .color(p.texte_3),
+    );
+}
+
 fn fiche_sculpture(ui: &mut Ui, e: &mut Etat) {
     let p = pal(ui);
     reglage_pinceau(ui, e);
@@ -2447,6 +2574,10 @@ fn fiche_outil(ui: &mut Ui, e: &mut Etat) {
                 .color(p.texte_3),
             );
             bloc_en_main(ui, e);
+            return;
+        }
+        Outil::Degrade => {
+            fiche_degrade(ui, e);
             return;
         }
         Outil::Sculpter => {
@@ -4310,19 +4441,69 @@ pub fn champ(ui: &mut Ui, p: &Param, v: &mut Valeur, aide: Aide) -> bool {
                 });
             true
         }
+        // Peu de mots : des boutons côte à côte, qu'on voit tous d'un coup ;
+        // plus de quatre, une liste. Un mot inconnu (une valeur venue d'un
+        // vieux journal) reste affiché tel quel, sans être remplacé : c'est
+        // le normaliseur qui le refusera, en nommant les choix.
+        (Saisie::Choix(mots), Valeur::Texte(t)) => {
+            if mots.len() <= 4 {
+                ui.horizontal_wrapped(|ui| {
+                    for m in mots {
+                        if ui.selectable_label(t == m, *m).clicked() {
+                            *t = m.to_string();
+                        }
+                    }
+                });
+            } else {
+                egui::ComboBox::from_id_salt(p.nom)
+                    .selected_text(t.as_str())
+                    .show_ui(ui, |ui| {
+                        for m in mots {
+                            if ui.selectable_label(t == m, *m).clicked() {
+                                *t = m.to_string();
+                            }
+                        }
+                    });
+            }
+            true
+        }
         // Un mélange est une LISTE : une case de texte y perdrait les poids,
-        // ce qui est très exactement la faute d'`ExeWorldEdit`.
-        (Saisie::Melange, Valeur::Melange(entrees)) => {
+        // ce qui est très exactement la faute d'`ExeWorldEdit`. Des BANDES
+        // sont la même liste dans un ordre qui compte : chaque ligne s'y
+        // monte ou s'y descend.
+        (Saisie::Melange | Saisie::Bandes, Valeur::Melange(entrees)) => {
+            let ordonne = p.saisie == Saisie::Bandes;
+            let n = entrees.len();
             let mut retirer = None;
+            let mut monter = None;
             for (i, (poids, bloc)) in entrees.iter_mut().enumerate() {
                 ui.horizontal(|ui| {
                     ui.add(egui::DragValue::new(poids).speed(1.0).range(0..=1000));
+                    if ordonne {
+                        if ui
+                            .add_enabled(i > 0, egui::Button::new(icone::ARROW_UP).small())
+                            .on_hover_text("plus près du départ")
+                            .clicked()
+                        {
+                            monter = Some(i);
+                        }
+                        if ui
+                            .add_enabled(i + 1 < n, egui::Button::new(icone::ARROW_DOWN).small())
+                            .on_hover_text("plus près de l'arrivée")
+                            .clicked()
+                        {
+                            monter = Some(i + 1);
+                        }
+                    }
                     if ui.small_button("×").clicked() {
                         retirer = Some(i);
                     }
                 });
                 let id = ui.make_persistent_id(("melange", p.nom, i));
                 champ_de_bloc(ui, id, bloc, aide, ui.available_width());
+            }
+            if let Some(i) = monter {
+                entrees.swap(i - 1, i);
             }
             if let Some(i) = retirer {
                 entrees.remove(i);

@@ -13,7 +13,7 @@ use tf_anvil::region::read;
 use tf_anvil::{Interner, Section, StateId};
 use tf_bench::{region, Terrain};
 use tf_ops::plan::{Etage, Plan};
-use tf_ops::{Ensemble, Forme, Masque, Motif};
+use tf_ops::{Degrade, Ensemble, Forme, FormeDegrade, Masque, Motif, Passage};
 use tf_world::coords::{BBox, BlockPos, SectionPos};
 
 fn sections_de(src: &[u8]) -> (Vec<Section>, Interner) {
@@ -189,6 +189,38 @@ fn bench(c: &mut Criterion) {
             b.iter_batched_ref(
                 || sections.clone(),
                 |secs| black_box(joue(plan, secs, &sel)),
+                BatchSize::LargeInput,
+            )
+        });
+    }
+
+    // Le DÉGRADÉ : il dépend de la position par sa géométrie, donc toujours
+    // l'étage bloc — ce qu'il coûte de plus qu'un mélange, c'est sa
+    // position (un produit scalaire, ou trois carrés) et, dans la zone de
+    // passage, sa fraction. Du bas au haut de la région, trois bandes.
+    let bandes = vec![(1, pierre), (1, terre), (1, pierre)];
+    for (nom, forme, passage) in [
+        (
+            "9_degrade_plan_lineaire",
+            FormeDegrade::Plan,
+            Passage::Lineaire,
+        ),
+        ("9_degrade_sphere_doux", FormeDegrade::Sphere, Passage::Doux),
+    ] {
+        let d = Degrade::nouveau(
+            bandes.clone(),
+            [256, -64, 256],
+            [256, 319, 256],
+            forme,
+            passage,
+            false,
+        )
+        .expect("un dégradé valide");
+        let plan = Plan::nouveau(Masque::Tout, Motif::degrade(d)).avec_seed(7);
+        g.bench_function(nom, |b| {
+            b.iter_batched_ref(
+                || sections.clone(),
+                |secs| black_box(joue(&plan, secs, &sel)),
                 BatchSize::LargeInput,
             )
         });

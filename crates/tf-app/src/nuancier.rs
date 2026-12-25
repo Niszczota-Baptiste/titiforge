@@ -163,7 +163,7 @@ impl Nuancier {
         for decl in d.params {
             match (decl.saisie, p.get(decl.nom)) {
                 (Saisie::Bloc, Some(Valeur::Texte(t))) => change |= self.utiliser(t),
-                (Saisie::Melange, Some(Valeur::Melange(v))) => {
+                (Saisie::Melange | Saisie::Bandes, Some(Valeur::Melange(v))) => {
                     for (_, b) in v {
                         change |= self.utiliser(b);
                     }

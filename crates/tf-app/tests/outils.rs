@@ -3167,3 +3167,293 @@ fn en_edition_les_noeuds_du_chemin_dorment() {
     e.agir(Action::Finir);
     assert!(e.demande.is_some(), "Entrée en Conception");
 }
+
+// ── le peintre en dégradé ───────────────────────────────────────────────────
+
+fn params_degrade(c: &Commande) -> &tf_ops::catalogue::Params {
+    match c {
+        Commande::Appliquer { op, params, .. } => {
+            assert_eq!(*op, "degrade");
+            params
+        }
+        autre => panic!("{autre:?}"),
+    }
+}
+
+/// **Le geste d'Axiom** : un premier clic pose le DÉPART, le suivant pose
+/// l'ARRIVÉE là où il presse et commence un trait — qui part en UNE
+/// opération, sur ses cases, entre les deux points figés à la pression.
+#[test]
+fn le_degrade_pose_le_depart_puis_peint_depuis_l_arrivee() {
+    let mut e = conception(Outil::Degrade);
+    e.pinceau.rayon = 1;
+    viser(&mut e, 0, 0, 0);
+    assert!(
+        !e.cliquer_degrade(false, false),
+        "le premier clic ne peint pas"
+    );
+    assert_eq!(e.degrade.depart, Some(BlockPos::new(0, 0, 0)));
+    assert!(e.trait_en_cours.is_none());
+
+    viser(&mut e, 10, 0, 0);
+    assert!(e.cliquer_degrade(false, false));
+    assert_eq!(e.degrade.arrivee, Some(BlockPos::new(10, 0, 0)));
+    viser(&mut e, 14, 0, 0);
+    e.prolonger_trait();
+    let n = e.trait_en_cours.as_ref().unwrap().trait_.cases().len();
+    let c = e.finir_trait(false).expect("le trait part");
+    let p = params_degrade(&c);
+    assert_eq!(p.get("depuis"), Some(&Valeur::Vecteur([0, 0, 0])));
+    assert_eq!(
+        p.get("vers"),
+        Some(&Valeur::Vecteur([10, 0, 0])),
+        "l'arrivée est là où le trait a COMMENCÉ, pas là où il finit"
+    );
+    let Commande::Appliquer { forme, sel, .. } = &c else {
+        unreachable!()
+    };
+    let Forme::Cases(cases) = forme else {
+        panic!("{forme:?}")
+    };
+    assert_eq!(cases.len(), n, "tout le trait, en une fois");
+    assert_eq!(Some(*sel), cases.bornes());
+    // Ce qui part se construit : le moteur le lit comme la fiche l'a réglé.
+    let mut i = tf_anvil::Interner::new();
+    assert!(tf_ops::catalogue::construire("degrade", p, &mut i).is_ok());
+    let d = tf_ops::catalogue::degrade_de(p, &mut i).unwrap();
+    assert_eq!(d.bandes().len(), tf_app::etat::BLOCS_DU_DEGRADE.len());
+}
+
+/// **Les points sont figés à la PRESSION** : les changer pendant le trait —
+/// la fiche reste ouverte — ne change pas ce que le trait peint.
+#[test]
+fn les_points_du_degrade_sont_figes_a_la_pression() {
+    let mut e = conception(Outil::Degrade);
+    e.degrade.depart = Some(BlockPos::new(0, 0, 0));
+    viser(&mut e, 8, 0, 0);
+    assert!(e.cliquer_degrade(false, false));
+    e.degrade.depart = Some(BlockPos::new(-50, 0, 0));
+    e.degrade.arrivee = Some(BlockPos::new(50, 0, 0));
+    let c = e.finir_trait(false).unwrap();
+    let p = params_degrade(&c);
+    assert_eq!(p.get("depuis"), Some(&Valeur::Vecteur([0, 0, 0])));
+    assert_eq!(p.get("vers"), Some(&Valeur::Vecteur([8, 0, 0])));
+}
+
+/// **Ctrl + droit TIENT l'arrivée** : les traits suivants peignent vers
+/// elle, d'où qu'ils partent ; Ctrl + gauche déplace le départ sans peindre.
+#[test]
+fn l_arrivee_tenue_ne_bouge_plus() {
+    let mut e = conception(Outil::Degrade);
+    viser(&mut e, 0, 0, 0);
+    e.cliquer_degrade(false, false);
+    viser(&mut e, 0, 20, 0);
+    assert!(!e.cliquer_degrade(true, true));
+    assert!(e.degrade.tenue);
+    assert_eq!(e.degrade.arrivee, Some(BlockPos::new(0, 20, 0)));
+
+    viser(&mut e, 5, 5, 5);
+    assert!(e.cliquer_degrade(false, false));
+    let c = e.finir_trait(false).unwrap();
+    assert_eq!(
+        params_degrade(&c).get("vers"),
+        Some(&Valeur::Vecteur([0, 20, 0]))
+    );
+    assert_eq!(e.degrade.arrivee, Some(BlockPos::new(0, 20, 0)));
+
+    viser(&mut e, 0, -4, 0);
+    assert!(
+        !e.cliquer_degrade(true, false),
+        "Ctrl + gauche ne peint pas"
+    );
+    assert_eq!(e.degrade.depart, Some(BlockPos::new(0, -4, 0)));
+    assert!(e.trait_en_cours.is_none());
+}
+
+/// **Droit et Échap oublient les points** — Échap seulement quand l'outil
+/// est en main : depuis un autre, il effacerait ce qu'on ne voit pas.
+#[test]
+fn le_clic_droit_et_echap_oublient_les_points_du_degrade() {
+    let mut e = conception(Outil::Degrade);
+    let tenir = |e: &mut Etat| {
+        e.degrade.depart = Some(BlockPos::new(0, 0, 0));
+        e.degrade.arrivee = Some(BlockPos::new(9, 0, 0));
+        e.degrade.tenue = true;
+    };
+    tenir(&mut e);
+    viser(&mut e, 3, 3, 3);
+    assert!(!e.cliquer_degrade(false, true));
+    assert_eq!((e.degrade.depart, e.degrade.arrivee), (None, None));
+    assert!(!e.degrade.tenue, "la tenue part avec l'arrivée");
+
+    tenir(&mut e);
+    assert_eq!(e.touche(Touche::Echap, false, false), Reaction::Prise);
+    assert_eq!((e.degrade.depart, e.degrade.arrivee), (None, None));
+
+    tenir(&mut e);
+    e.choisir_outil(Outil::Peindre);
+    e.touche(Touche::Echap, false, false);
+    assert!(
+        e.degrade.depart.is_some(),
+        "Échap depuis un autre outil ne touche pas aux points du dégradé"
+    );
+}
+
+/// **Ce que le moteur refuserait se refuse AVANT le trait**, avec ses mots :
+/// deux fois la même case, un axe trop long, et — valide pour le moteur
+/// mais inutile — un dégradé sans bloc.
+#[test]
+fn un_degrade_impossible_se_refuse_avant_le_trait() {
+    let mut e = conception(Outil::Degrade);
+    e.degrade.depart = Some(BlockPos::new(0, 0, 0));
+    viser(&mut e, 0, 0, 0);
+    assert!(!e.cliquer_degrade(false, false));
+    assert!(e.trait_en_cours.is_none());
+    assert!(e.message.contains("même case"), "{}", e.message);
+
+    viser(&mut e, tf_ops::degrade::AXE_MAX as i32 + 1, 0, 0);
+    assert!(!e.cliquer_degrade(false, false));
+    assert!(e.message.contains(" x "), "l'axe est nommé : {}", e.message);
+    assert_eq!(e.degrade.arrivee, None, "un trait refusé ne pose rien");
+
+    e.degrade.params.poser("blocs", Valeur::Melange(Vec::new()));
+    viser(&mut e, 9, 0, 0);
+    assert!(!e.cliquer_degrade(false, false));
+    assert!(e.message.contains("aucun bloc"), "{}", e.message);
+}
+
+/// **« Appliquer à la sélection »** : le dégradé réglé sur TOUTE la
+/// sélection, sa forme libre comprise — et rien sans les deux points.
+#[test]
+fn le_degrade_s_applique_a_toute_la_selection() {
+    let mut e = conception(Outil::Degrade);
+    assert!(e.demande_degrade().is_none());
+    assert!(e.message.contains("départ"), "{}", e.message);
+
+    e.degrade.depart = Some(BlockPos::new(0, 0, 0));
+    e.degrade.arrivee = Some(BlockPos::new(0, 30, 0));
+    assert!(e.demande_degrade().is_none());
+    assert!(e.message.contains("sélection"), "{}", e.message);
+
+    let boite = b([-5, 0, -5], [5, 30, 5]);
+    e.selection.poser_coin1(boite.min);
+    e.selection.poser_coin2(boite.max);
+    let c = e.demande_degrade().unwrap();
+    let Commande::Appliquer { sel, forme, .. } = &c else {
+        unreachable!()
+    };
+    assert_eq!(*sel, boite);
+    assert_eq!(*forme, Forme::Boite);
+    assert_eq!(
+        params_degrade(&c).get("vers"),
+        Some(&Valeur::Vecteur([0, 30, 0]))
+    );
+
+    e.poser_cases(Some(en_l()));
+    let c = e.demande_degrade().unwrap();
+    let Commande::Appliquer { forme, .. } = &c else {
+        unreachable!()
+    };
+    assert!(matches!(forme, Forme::Cases(_)), "la forme libre part avec");
+}
+
+/// **L'aperçu suit le curseur, puis se fige** : sans départ, rien ; avec,
+/// un trait jusqu'au curseur, pâle ; l'arrivée tenue, il est plein. En
+/// sphère, la sphère d'arrivée s'ajoute.
+#[test]
+fn l_apercu_du_degrade_suit_le_curseur_puis_se_fige() {
+    use tf_app::scene::apercu_du_degrade;
+    let mut e = conception(Outil::Degrade);
+    viser(&mut e, 16, 0, 0);
+    assert!(e.apercu_degrade().is_none());
+    assert!(apercu_du_degrade(&e).sommets.is_empty());
+
+    e.degrade.depart = Some(BlockPos::new(0, 0, 0));
+    let a = e.apercu_degrade().unwrap();
+    assert_eq!(a.arrivee, BlockPos::new(16, 0, 0));
+    assert!(!a.posee);
+    assert_eq!(a.debuts, vec![0.0, 0.25, 0.5, 0.75], "quatre bandes égales");
+    let l = apercu_du_degrade(&e);
+    let v = segments_de(&l);
+    assert!(
+        segment_present(&v, [0.5, 0.5, 0.5], [16.5, 0.5, 0.5]),
+        "{v:?}"
+    );
+    // Le trait, deux cases, trois graduations carrées.
+    assert_eq!(l.len(), 1 + 2 * 12 + 3 * 4);
+    assert_eq!(l.sommets[0].couleur >> 24, 170, "pâle tant qu'il suit");
+
+    e.degrade.arrivee = Some(BlockPos::new(16, 0, 0));
+    e.degrade.tenue = true;
+    viser(&mut e, 40, 40, 40);
+    let a = e.apercu_degrade().unwrap();
+    assert!(a.posee);
+    assert_eq!(
+        a.arrivee,
+        BlockPos::new(16, 0, 0),
+        "tenue, elle ne suit plus"
+    );
+    assert_eq!(apercu_du_degrade(&e).sommets[0].couleur >> 24, 255);
+
+    e.degrade.params.poser("forme", Valeur::texte("sphère"));
+    assert!(e.apercu_degrade().unwrap().sphere);
+    assert_eq!(apercu_du_degrade(&e).len(), 1 + 2 * 12 + 3 * 4 + 3 * 64);
+
+    // Hors de l'outil, l'aperçu se tait.
+    e.choisir_outil(Outil::Peindre);
+    assert!(apercu_du_degrade(&e).sommets.is_empty());
+}
+
+/// **Les graduations de l'aperçu tombent là où le bloc CHANGE** — la
+/// jonction entre la géométrie de la vue (centres de cases, fraction du
+/// trait) et le choix du moteur : chaque plan gradué passe entre le centre
+/// de la dernière case d'un bloc et celui de la première du suivant, le
+/// second compris. Croisé sur le dégradé NET que le trait enverrait.
+#[test]
+fn les_graduations_de_l_apercu_tombent_ou_le_bloc_change() {
+    use tf_app::scene::apercu_du_degrade;
+    let mut e = conception(Outil::Degrade);
+    e.degrade.params.poser("passage", Valeur::texte("net"));
+    e.degrade.params.poser(
+        "blocs",
+        Valeur::Melange(vec![
+            (1, "minecraft:stone".into()),
+            (3, "minecraft:dirt".into()),
+            (2, "minecraft:sand".into()),
+        ]),
+    );
+    e.degrade.depart = Some(BlockPos::new(3, 0, 0));
+    e.degrade.arrivee = Some(BlockPos::new(40, 0, 0));
+    e.degrade.tenue = true;
+
+    // Les plans gradués : les segments à x CONSTANT et non entier — les
+    // arêtes des deux cases encadrées tombent sur des entiers.
+    let mut graduations: Vec<f32> = segments_de(&apercu_du_degrade(&e))
+        .into_iter()
+        .filter(|(p, q)| p[0] == q[0] && p[0].fract() != 0.0)
+        .map(|(p, _)| p[0])
+        .collect();
+    graduations.dedup();
+    assert_eq!(
+        graduations.len(),
+        2,
+        "trois blocs, deux relais : {graduations:?}"
+    );
+
+    let p = e
+        .degrade
+        .params_entre(BlockPos::new(3, 0, 0), BlockPos::new(40, 0, 0));
+    let t = tf_ops::catalogue::degrade_de(&p, &mut tf_anvil::Interner::new())
+        .unwrap()
+        .compiler();
+    let bande = |x: i32| t.indice(x, 0, 0, 7).unwrap();
+    let relais: Vec<i32> = (4..=40).filter(|&x| bande(x) != bande(x - 1)).collect();
+    assert_eq!(relais.len(), 2, "{relais:?}");
+    for (g, x) in graduations.iter().zip(&relais) {
+        let centre = *x as f32 + 0.5;
+        assert!(
+            centre - 1.0 < *g && *g <= centre,
+            "graduation à {g}, relais du moteur à la case {x}"
+        );
+    }
+}

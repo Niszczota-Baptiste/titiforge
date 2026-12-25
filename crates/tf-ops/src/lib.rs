@@ -20,6 +20,7 @@ mod codec;
 pub mod colonnes;
 pub mod composant;
 pub mod creuser;
+pub mod degrade;
 pub mod edition;
 pub mod elements;
 pub mod ensemble;
@@ -48,6 +49,7 @@ pub use catalogue::{
 };
 pub use colonnes::{Colonnes, Portee};
 pub use creuser::{creuser, extrait_creuse, Creux};
+pub use degrade::{Degrade, FormeDegrade, Passage};
 pub use edition::{deplacer, empiler, Pas};
 pub use ensemble::Ensemble;
 pub use executer::{executer, CompteRendu, Options, Regle};
@@ -58,7 +60,7 @@ pub use mobiles::{
     copier_mobiles, copier_mobiles_dans, deplacer_mobiles, deplacer_mobiles_dans, poser_mobiles,
     transformer_mobile, transformer_mobiles_dans, Approche,
 };
-pub use motif::{Motif, Tirage};
+pub use motif::{Compile, Motif, Tirage, Tireur};
 pub use naturaliser::Naturaliser;
 pub use plan::{Etage, Operation, Plan, Rapport};
 pub use presse::{Collage, Presse, TransfoBoite, Transforme};

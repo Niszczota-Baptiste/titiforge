@@ -2376,6 +2376,7 @@ pub fn calque(e: &crate::etat::Etat, camera: &tf_render::Camera, m: &Monde) -> C
     poser("forme", filaire_de_la_forme(e));
     poser("texte", apercu_du_texte(e));
     poser("chemin", apercu_du_chemin(e));
+    poser("dégradé", apercu_du_degrade(e));
     poser("mètre", trait_du_metre(e.metre.as_ref()));
     poser("bloc visé", contour_vise(e.vise.case));
     c
@@ -2618,6 +2619,99 @@ pub fn filaire_de_forme(
 /// qui dit, sans lire de chiffre, qu'il est droit.
 pub const COULEURS_D_AXE: [(u8, u8, u8); 3] = [(235, 90, 90), (110, 210, 110), (90, 150, 255)];
 
+/// **L'aperçu du dégradé** : le trait du départ à l'arrivée — au curseur
+/// tant qu'elle n'est pas posée, et alors plus pâle —, les deux cases
+/// encadrées, et une GRADUATION là où chaque bloc prend le relais : un carré
+/// ambre dans le plan où le bloc change, perpendiculaire au trait. En
+/// sphère, le trait est un RAYON, et la sphère d'arrivée se dessine en trois
+/// cercles. Les graduations viennent du dégradé que le clic enverrait
+/// (`Etat::apercu_degrade`, par la lecture même de l'opération) : l'aperçu
+/// ne peut pas en montrer un autre.
+pub fn apercu_du_degrade(e: &crate::etat::Etat) -> Lignes {
+    let mut l = Lignes::new();
+    let Some(a) = e.apercu_degrade() else {
+        return l;
+    };
+    let opaque = if a.posee { 255 } else { 170 };
+    let blanc = tf_render::rgba(245, 245, 245, opaque);
+    let ambre = tf_render::rgba(255, 196, 64, opaque);
+    let (min, max) = BBox::single(a.depart).coins();
+    l.contour(min, max, blanc);
+    if a.arrivee == a.depart {
+        return l;
+    }
+    let (min, max) = BBox::single(a.arrivee).coins();
+    l.contour(min, max, blanc);
+    let centre = |p: BlockPos| [p.x as f32 + 0.5, p.y as f32 + 0.5, p.z as f32 + 0.5];
+    let (p0, p1) = (centre(a.depart), centre(a.arrivee));
+    l.segment(p0, p1, blanc);
+    let d = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
+    let longueur = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+    let u = d.map(|v| v / longueur);
+    // Deux directions perpendiculaires au trait : un repère du plan où le
+    // bloc change. On croise avec l'axe le MOINS aligné, jamais avec un axe
+    // presque parallèle, qui donnerait un vecteur presque nul.
+    let autre = if u[1].abs() < 0.9 {
+        [0.0, 1.0, 0.0]
+    } else {
+        [1.0, 0.0, 0.0]
+    };
+    let v = normer(croix(u, autre));
+    let w = croix(u, v);
+    // Assez grand pour se voir de loin, jamais plus large qu'un mur.
+    let demi = (longueur / 24.0).clamp(0.75, 4.0);
+    for &t in a.debuts.iter().skip(1) {
+        let c = [p0[0] + d[0] * t, p0[1] + d[1] * t, p0[2] + d[2] * t];
+        let coin = |s: f32, r: f32| {
+            [
+                c[0] + (v[0] * s + w[0] * r) * demi,
+                c[1] + (v[1] * s + w[1] * r) * demi,
+                c[2] + (v[2] * s + w[2] * r) * demi,
+            ]
+        };
+        let carre = [
+            coin(-1.0, -1.0),
+            coin(1.0, -1.0),
+            coin(1.0, 1.0),
+            coin(-1.0, 1.0),
+        ];
+        for k in 0..4 {
+            l.segment(carre[k], carre[(k + 1) % 4], ambre);
+        }
+    }
+    if a.sphere {
+        // Trois grands cercles : assez pour lire une sphère, peu de traits.
+        const PAS: usize = 64;
+        let pale = tf_render::rgba(245, 245, 245, opaque / 3);
+        for (i, j) in [(0, 1), (1, 2), (0, 2)] {
+            let point = |k: usize| {
+                let a = k as f32 / PAS as f32 * std::f32::consts::TAU;
+                let mut q = p0;
+                q[i] += longueur * a.cos();
+                q[j] += longueur * a.sin();
+                q
+            };
+            for k in 0..PAS {
+                l.segment(point(k), point(k + 1), pale);
+            }
+        }
+    }
+    l
+}
+
+fn croix(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn normer(a: [f32; 3]) -> [f32; 3] {
+    let n = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt();
+    a.map(|v| v / n)
+}
+
 /// **Le mètre** : un trait de centre à centre, les deux cases encadrées, et
 /// la boîte qu'il mesure d'un trait léger. Le trait prend la couleur de son
 /// axe quand il n'en suit qu'un, sinon il est blanc ; il est plus pâle tant
@@ -2717,6 +2811,7 @@ pub fn geste_en_cours(e: &crate::etat::Etat) -> Lignes {
             But::Selection(Combinaison::Retirer) => rouge,
             But::Selection(_) => tf_render::rgba(170, 240, 190, 255),
             But::Peinture { .. }
+            | But::Degrade { .. }
             | But::Sculpture {
                 geste: Sculpture::Ajouter,
                 ..
@@ -2748,7 +2843,9 @@ pub fn geste_en_cours(e: &crate::etat::Etat) -> Lignes {
         Mode::Edition => e.outil_selection == OutilSelection::Pinceau,
         Mode::Conception => matches!(
             e.outil,
-            crate::etat::Outil::Peindre | crate::etat::Outil::Sculpter
+            crate::etat::Outil::Peindre
+                | crate::etat::Outil::Degrade
+                | crate::etat::Outil::Sculpter
         ),
     };
     if brosse {

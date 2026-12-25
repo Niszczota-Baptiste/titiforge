@@ -8,10 +8,11 @@
 //!
 //! La ligne de partage est nette : un motif qui rend le même état pour tout le
 //! monde (`Bloc`) se pose sur la palette ; un motif qui dépend de la POSITION
-//! (`Melange`) doit voir chaque case.
+//! (`Melange`, `Degrade`) doit voir chaque case.
 
 use tf_anvil::StateId;
 
+use crate::degrade::{Degrade, TirageDegrade};
 use crate::hash::hash3;
 
 /// Ce qu'une opération pose.
@@ -25,6 +26,10 @@ pub enum Motif {
     /// quarts de pierre. Des flottants rendraient le tirage dépendant de
     /// l'arrondi, donc de la plateforme, donc irrejouable.
     Melange(Vec<(u32, StateId)>),
+    /// Des blocs DANS L'ORDRE, tirés selon la position de la case le long
+    /// d'un axe ou d'un rayon (`degrade.rs`) — le *Gradient Painter*
+    /// d'Axiom.
+    Degrade(Degrade),
     /// Laisse en place ce qui est là. Utile comme branche d'un motif composé,
     /// et comme non-opération explicite.
     Garder,
@@ -42,6 +47,18 @@ impl Motif {
             0 => Motif::Garder,
             1 => Motif::Bloc(v[0].1),
             _ => Motif::Melange(v),
+        }
+    }
+
+    /// Un dégradé, simplifié comme un mélange : sans bande il ne pose rien,
+    /// et d'une seule bande il pose ce bloc partout — SAUF s'il est borné,
+    /// parce qu'alors ses deux bouts découpent encore l'espace, et le
+    /// réduire à un bloc écrirait au-delà.
+    pub fn degrade(d: Degrade) -> Motif {
+        match d.bandes() {
+            [] => Motif::Garder,
+            [(_, id)] if !d.borne() => Motif::Bloc(*id),
+            _ => Motif::Degrade(d),
         }
     }
 
@@ -69,9 +86,22 @@ impl Motif {
     /// — deux implémentations d'une même règle finissent par diverger, et ce
     /// dépôt en a déjà payé trois.
     pub fn choisir(&self, x: i32, y: i32, z: i32, seed: u64, actuel: StateId) -> StateId {
-        match self.tirage().indice(x, y, z, seed) {
+        let i = match self.compiler() {
+            Compile::Poids(t) => t.indice(x, y, z, seed),
+            Compile::Degrade(t) => t.indice(x, y, z, seed),
+        };
+        match i {
             None => actuel,
             Some(i) => self.etats()[i],
+        }
+    }
+
+    /// **Ce motif, COMPILÉ** : un tirage pondéré, ou la géométrie d'un
+    /// dégradé. À construire une fois, hors de la boucle.
+    pub fn compiler(&self) -> Compile {
+        match self {
+            Motif::Degrade(d) => Compile::Degrade(d.compiler()),
+            m => Compile::Poids(m.tirage().expect("seul un dégradé n'a pas de poids")),
         }
     }
 
@@ -82,10 +112,15 @@ impl Motif {
     /// région pleine, 18,6 ns par bloc et 1,88 s pour l'opération. Une division
     /// 64 bits ne se pipeline pas, et une somme de trois entiers refaite cent
     /// millions de fois reste cent millions de sommes.
-    pub fn tirage(&self) -> Tirage {
-        match self {
+    ///
+    /// `None` pour un dégradé, qui se tire par sa GÉOMÉTRIE
+    /// ([`Motif::compiler`]) : lui inventer des poids le ferait tirer au
+    /// hasard, sans ordre.
+    pub fn tirage(&self) -> Option<Tirage> {
+        Some(match self {
             Motif::Bloc(_) => Tirage::UNIQUE,
             Motif::Garder => Tirage::MUET,
+            Motif::Degrade(_) => return None,
             Motif::Melange(v) => {
                 let mut seuils = Vec::with_capacity(v.len());
                 let mut cumul = 0u64;
@@ -98,10 +133,10 @@ impl Motif {
                     total: cumul,
                 }
             }
-        }
+        })
     }
 
-    /// Tous les états que ce motif peut poser.    /// Tous les états que ce motif peut poser.
+    /// Tous les états que ce motif peut poser, dans l'ordre de leur rang.
     ///
     /// Sert à préparer la palette AVANT d'écrire : ajouter une entrée au milieu
     /// d'une boucle de blocs ferait grandir `bits` en plein parcours.
@@ -110,7 +145,40 @@ impl Motif {
             Motif::Bloc(id) => vec![*id],
             Motif::Garder => Vec::new(),
             Motif::Melange(v) => v.iter().map(|(_, id)| *id).collect(),
+            Motif::Degrade(d) => d.bandes().iter().map(|(_, id)| *id).collect(),
         }
+    }
+}
+
+/// Un motif compilé, quel qu'il soit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Compile {
+    Poids(Tirage),
+    Degrade(TirageDegrade),
+}
+
+/// **Ce qui dit, pour une case, lequel des états d'un motif y tombe.**
+///
+/// Un TRAIT plutôt qu'un `match` dans la boucle, pour une raison mesurée :
+/// l'étage bloc est GÉNÉRIQUE sur lui, donc le mélange garde la boucle qu'il
+/// avait avant que le dégradé existe. Un branchement par case, même
+/// parfaitement prédit, coûtait 5,9 % au test de forme.
+pub trait Tireur {
+    /// `None` : ne touche pas à cette case.
+    fn indice(&self, x: i32, y: i32, z: i32, seed: u64) -> Option<usize>;
+}
+
+impl Tireur for Tirage {
+    #[inline]
+    fn indice(&self, x: i32, y: i32, z: i32, seed: u64) -> Option<usize> {
+        Tirage::indice(self, x, y, z, seed)
+    }
+}
+
+impl Tireur for TirageDegrade {
+    #[inline]
+    fn indice(&self, x: i32, y: i32, z: i32, seed: u64) -> Option<usize> {
+        TirageDegrade::indice(self, x, y, z, seed)
     }
 }
 

@@ -449,6 +449,12 @@ impl ApplicationHandler for Coque {
                                     let bloc = "minecraft:air".to_string();
                                     g.etat.commencer_trait(But::Peinture { bloc }, true);
                                 }
+                                // Le dégradé : l'ÉTAT décide — départ,
+                                // arrivée et trait, ou points oubliés.
+                                (Outil::Degrade, MouseButton::Left | MouseButton::Right) => {
+                                    let droit = b == MouseButton::Right;
+                                    g.etat.cliquer_degrade(g.ctrl, droit);
+                                }
                                 // Sculpter : l'ÉTAT choisit le geste — droit
                                 // creuse, Ctrl + gauche lisse, gauche ajoute.
                                 (Outil::Sculpter, MouseButton::Left | MouseButton::Right) => {

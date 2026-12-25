@@ -182,6 +182,13 @@ pub enum But {
     /// Il SCULPTE : la FORME de ce qui est bâti change. `bloc` ne sert qu'à
     /// ajouter.
     Sculpture { geste: Sculpture, bloc: String },
+    /// Il peint en DÉGRADÉ ce qui est bâti, entre deux points FIGÉS à la
+    /// pression : changer les points pendant le trait ne change pas ce
+    /// qu'il peint.
+    Degrade {
+        depuis: tf_world::coords::BlockPos,
+        vers: tf_world::coords::BlockPos,
+    },
 }
 
 /// **Ce qu'un trait de sculpture fait de la matière sous lui** — les
@@ -1301,7 +1308,7 @@ const fn r(touche: Touche, ctrl: bool, action: Action, texte: &'static str) -> R
 /// les deux claviers à la fois — un test le vérifie. Les lettres d'outils
 /// suivent SketchUp quand elles le peuvent (P pousser-tirer, E effacer,
 /// G composant, R rectangle), et le reste s'en déduit du nom.
-pub const RACCOURCIS: [Raccourci; 46] = [
+pub const RACCOURCIS: [Raccourci; 47] = [
     r(
         Touche::Lettre('f'),
         true,
@@ -1430,6 +1437,14 @@ pub const RACCOURCIS: [Raccourci; 46] = [
         false,
         Action::Outil(crate::etat::Outil::Peindre),
         "Conception · peindre",
+    ),
+    // Le dégradé est une PEINTURE : la lettre du pinceau, avec Ctrl — les
+    // lettres sans Ctrl sont toutes prises.
+    r(
+        Touche::Lettre('i'),
+        true,
+        Action::Outil(crate::etat::Outil::Degrade),
+        "Conception · dégradé : des blocs dans l'ordre, du départ à l'arrivée",
     ),
     r(
         Touche::Lettre('k'),

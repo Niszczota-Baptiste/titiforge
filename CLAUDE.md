@@ -209,7 +209,7 @@ contre 11 718 ms pour le moteur JS. Voir `docs/RESULTATS.md`.
 ## Commandes
 
 ```bash
-cargo test            # tous les crates (1782 tests aujourd’hui)
+cargo test            # tous les crates (1811 tests aujourd’hui)
 cargo clippy --all-targets
 cargo fmt
 
@@ -294,6 +294,9 @@ cargo run --release -p tf-ops --example editer -- D:\monde-essai --sel "0,-40,0,
 cargo run --release -p tf-ops --example editer -- D:\monde-essai --sel "0,-64,0,255,60,255" --naturaliser
 cargo run --release -p tf-ops --example editer -- D:\monde-essai --sel "0,-64,0,63,63,63" --biome minecraft:desert
 cargo run --release -p tf-ops --example editer -- D:\monde-essai --sel "0,-60,0,63,-20,63" --lisser 4 --passes 3
+# le DÉGRADÉ : des blocs dans l'ordre, du départ à l'arrivée ; --choix règle
+# forme, passage, bouts et cible, les mots tapés sans accent
+cargo run --release -p tf-ops --example editer -- D:\monde-essai --sel "0,-60,0,31,-20,31" --degrade "1:deepslate,1:stone,1:diorite,1:calcite" "0,-60,0" "0,-20,0" --choix passage=doux
 # //hollow : TOPOLOGIQUE. Ce qu'aucun chemin de vide ne relie au dehors s'en va.
 # C'est la seule opération qui matérialise toute la sélection — elle l'annonce.
 cargo run --release -p tf-ops --example editer -- D:\monde-essai --sel "0,-40,0,20,-20,20" --creuser
@@ -349,6 +352,9 @@ cargo run --release -p tf-app -- ../titisite/public/codex --capture texte.png --
 # l'outil CHEMIN : sa courbe (facultative, sans accent) puis un nœud par
 # case ; la courbe file jusqu'au curseur, comme le prochain nœud
 cargo run --release -p tf-app -- ../titisite/public/codex --capture chemin.png --chemin "chainette 0,-10,0 40,-10,0 40,-10,40" --curseur 720,250
+# le peintre en DÉGRADÉ : forme et passage facultatifs (sans accent), puis
+# le départ et l'arrivée, qui est TENUE ; la vue gradue chaque relais
+cargo run --release -p tf-app -- ../titisite/public/codex --capture degrade.png --degrade "sphere doux 0,-10,0 40,-10,0" --curseur 720,250
 # la FICHE d'une opération, champs de bloc tapés comme au clavier
 cargo run --release -p tf-app -- ../titisite/public/codex --capture rempl.png --operation remplacer --param de=grass_block --param vers=dirt
 # l'autre THÈME : « graphite » (Apple, par défaut) ou « nuit » (le site)
@@ -470,6 +476,14 @@ crates/
                garde du terrain passe AVANT la première écriture, puis
                effacer, reposer, faire suivre — une entrée de journal.
                `copier-vers` accepte maintenant une FORME
+               DÉGRADÉ ✅ (`degrade.rs`, le *Gradient Painter*) : des blocs
+               DANS L'ORDRE, chacun une bande de sa largeur, du départ à
+               l'arrivée — en plan ou en sphère ; net, linéaire ou doux ;
+               prolongé ou borné. Arithmétique ENTIÈRE et exacte (demi-
+               unités, `r²` sur 128 bits), tramage haché sur la position
+               avec un sel figé ; ce que les types ne tiendraient pas est
+               REFUSÉ et nommé. Toujours l'étage bloc, par le chemin du
+               mélange (`Tireur`, monomorphisé)
   tf-formats/  .schem (Sponge v1–v3) ✅ · .litematic (v4–v7) ✅ · .nbt de
                structure ✅ — entre un fichier et le presse-papiers ; le
                .schematic d'avant 1.13 est refusé et NOMMÉ
@@ -646,6 +660,14 @@ crates/
                  (`Trace::Chemin`) ; la courbe de l'aperçu suit la souris et
                  ne se refait que si un nœud ou la fiche change
                  (`Etat::courbe_du_chemin`, compté)
+               · DÉGRADÉ ✅ (Ctrl+I) : le *Gradient Painter* d'Axiom — gauche
+                 pose le DÉPART, puis peint depuis l'ARRIVÉE, posée là où le
+                 trait commence ; Ctrl + droit la TIENT ; droit ou Échap
+                 oublient ; « Appliquer à la sélection » sans pinceau. Les
+                 blocs se RÉORDONNENT dans la fiche (`Saisie::Bandes`). Une
+                 seule lecture des paramètres (`catalogue::degrade_de`) pour
+                 l'opération, l'aperçu et la fiche : les graduations de la
+                 vue sont croisées au choix du moteur
                · ÉCHAP N'EST JAMAIS « QUITTER » ✅ : il abandonne le geste en
                  cours ; sur rien, il DIT où l'on ferme (Fichier › Quitter,
                  Alt+F4). Aucune touche ne ferme la fenêtre
@@ -729,6 +751,7 @@ couvriront le même terrain.
 | Un RÉGLAGE de l'outil Texte | son champ dans `ReglageTexte`, sa ligne dans `cle_du_raster` s'il change le DESSIN — sinon le raster gardé ne se referait pas, et l'aperçu mentirait —, son effet dans `rasteriser` ou `placer_texte`, son champ dans `interface::fiche_texte` |
 | Une COURBE du chemin (B-spline, arc de cercle…) | `Courbe` (`tf-app/src/chemin.rs`) : sa variante, `nom`, `aide`, `depuis_nom` (ses noms tapés sans accent), sa place dans `TOUTES`, `passe_par_les_noeuds` si elle n'atteint pas chaque nœud, et son bras dans `morceaux` — des morceaux paramétrés de 0 à 1 qui déclarent leurs bouts EXACTS (`debut`, `fin` : l'échantillonnage pose le dernier point par `fin`, jamais par `f(1)`, qu'un arrondi décalerait). Ses tests dans `tests/chemin.rs` disent ce qu'elle doit VOULOIR DIRE — passer par les nœuds, rester dans leur enveloppe, avoir sa longueur —, jamais une liste de cases recopiée |
 | Un RÉGLAGE du chemin | son champ dans `ReglageChemin` — `Copy + PartialEq`, et c'est la CLÉ du mémo de l'aperçu : un champ qui change le dessin le refait sans une ligne de plus —, son effet dans `morceaux` ou `cases_plafonnees`, son champ dans `interface::fiche_chemin`. Un plafond est une constante de `chemin.rs` (`RAYON_MAX`, `MOU_MAX`…) que le curseur de la fiche lit ; s'il ne peut pas être atteint avec les constantes du jour, il se PARAMÈTRE pour se tester (`cases_plafonnees`) |
+| Une FORME ou un PASSAGE de dégradé | `FormeDegrade` / `Passage` (`tf-ops/src/degrade.rs`) : la variante, son `nom` — le mot du catalogue, dont `FORMES_DE_DEGRADE` / `PASSAGES` DÉRIVENT —, sa place dans `TOUTES` / `TOUS`, son effet dans `position` ou `fraction`, en ENTIERS ; ce que les types ne tiendraient pas se refuse dans `Degrade::nouveau`, en nommant le champ. `tests/degrade.rs` boucle sur les variantes, et `chaque_forme_et_chaque_passage_ont_leur_mot` exige le mot. La coque n'a rien à écrire : la fiche dessine le `Choix` depuis le descripteur |
 | Une capacité de la BIBLIOTHÈQUE de plans (vignettes, étiquettes, auteurs) | `tf-app/src/bibliotheque.rs` (pur, testé sur un dossier temporaire dans `tests/bibliotheque.rs`) et la section `interface::plans`. Le DOSSIER est la vérité : jamais d'index à côté des fichiers — il se désaccorderait au premier plan copié à la main. Ce qui doit voyager AVEC un plan va dans le fichier (`tf_formats::Meta`), ce qui se recalcule (une vignette) va dans un cache qu'on peut effacer sans rien perdre |
 | Un piège rencontré | ici, en disant ce qu'il a COÛTÉ et comment on l'a mesuré |
 
@@ -3087,3 +3110,26 @@ propres à ce dépôt.
   les marges d'un bouton de TEXTE du site (cinq points) ne veulent rien dire
   sur un bouton d'icône de taille fixe, et elles faisaient défiler le rail
   à 700 points.
+- **Un carré de distance ne tient pas dans un `i64` aux bouts du monde.**
+  Entre deux `i32` extrêmes, `x − départ` vaut jusqu'à 2³², son carré 2⁶⁴,
+  et la somme de trois carrés 3 · 2⁶⁴ : le `r²` de la sphère du dégradé
+  débordait — une panique en test, un dégradé faux en release, sans rien
+  qui le dise. Trouvé à la RELECTURE, pas par un test : aucune fixture ne
+  pose un départ à `i32::MIN`. Le test aux plafonds le fait maintenant, et
+  la mutation « `r²` en `i64` » meurt. Une distance entre coordonnées MONDE
+  se calcule dans un type qui tient son CARRÉ.
+- **Un mélange et un dégradé ont la même valeur, pas le même sens.** Les
+  deux sont une liste de `(poids, bloc)` ; dans un mélange l'ordre ne veut
+  rien dire, dans un dégradé il est TOUT. Reprendre `Saisie::Melange`
+  donnait un champ sans moyen de réordonner — une liste qu'on ne peut pas
+  trier est une liste qu'on retape en entier pour déplacer un bloc.
+  `Saisie::Bandes` porte la même `Valeur` et dessine des flèches : c'est le
+  GENRE de saisie qui dit le sens, la valeur n'en donne que la forme.
+- **Un serrage que les invariants rendent mort se montre par MUTATION, et
+  se retire.** Quatre mutants du dégradé survivaient : borner la position
+  au segment, `n == 1 ||`, un `.min(u32::MAX)` et un `saturating_sub`.
+  Aucun test ne manquait — une position hors bornes passe déjà le premier
+  ou le dernier seuil, et le reste découlait de `début ≤ u < fin`. Le code
+  mort est parti, l'invariant est écrit à sa place, et les trente-neuf
+  mutations suivantes sont toutes tuées. Un garde-fou qui ne garde rien
+  laisse croire qu'un cas existe.

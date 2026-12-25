@@ -651,6 +651,21 @@ fn le_chemin_se_prend_a_ctrl_l() {
     );
 }
 
+/// **Le dégradé se prend à Ctrl+I** : c'est une PEINTURE, donc la lettre
+/// du pinceau, avec Ctrl puisque toutes les lettres seules sont prises.
+#[test]
+fn le_degrade_se_prend_a_ctrl_i() {
+    assert_eq!(
+        tf_app::gestes::action(Touche::Lettre('i'), true),
+        Some(Action::Outil(Outil::Degrade))
+    );
+    assert_eq!(
+        tf_app::gestes::action(Touche::Lettre('i'), false),
+        Some(Action::Outil(Outil::Peindre)),
+        "sans Ctrl, I reste le pinceau"
+    );
+}
+
 /// **Le mètre se prend à la lettre J**, comme les autres outils de
 /// Conception — et la table le dit à l'aide comme aux menus.
 #[test]

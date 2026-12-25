@@ -48,6 +48,12 @@ pub enum Saisie {
     Biome,
     /// Un mélange pondéré : `3:minecraft:stone, 1:minecraft:dirt`.
     Melange,
+    /// Des blocs DANS L'ORDRE, chacun avec sa largeur :
+    /// `1:minecraft:stone, 2:minecraft:andesite`. La même valeur qu'un
+    /// mélange — mais réordonner un mélange ne change rien de ce qu'il pose,
+    /// et réordonner ceci change tout : le formulaire propose de déplacer
+    /// une ligne ici, et pas là, où ce serait mentir sur ce qui compte.
+    Bandes,
     /// Un compte, BORNÉ. Les bornes vivent ici et nulle part ailleurs :
     /// l'interface génère son champ depuis elles, et le normaliseur serre
     /// dessus. Deux sources pour la même borne divergeraient.
@@ -58,6 +64,14 @@ pub enum Saisie {
     Direction,
     /// Une rotation ou un miroir, ou rien.
     Transformation,
+    /// Un mot parmi des mots FIXES : `plan` ou `sphère`.
+    ///
+    /// **La valeur est le MOT, pas son rang** : une ligne de commande ou un
+    /// journal qui dit « sphère » se relit sans table, et réordonner les
+    /// choix ne change le sens de rien de ce qui est déjà écrit. Un mot qui
+    /// n'est pas dans la liste est REFUSÉ en nommant les choix — jamais
+    /// ramené au premier.
+    Choix(&'static [&'static str]),
 }
 
 impl Saisie {
@@ -72,10 +86,11 @@ impl Saisie {
     ///
     /// Les bornes des entiers sont ici celles du type : cette table sert à
     /// énumérer des GENRES, pas à décrire un paramètre.
-    pub const TOUTES: [Saisie; 7] = [
+    pub const TOUTES: [Saisie; 9] = [
         Saisie::Bloc,
         Saisie::Biome,
         Saisie::Melange,
+        Saisie::Bandes,
         Saisie::Entier {
             min: i64::MIN,
             max: i64::MAX,
@@ -83,6 +98,7 @@ impl Saisie {
         Saisie::Vecteur,
         Saisie::Direction,
         Saisie::Transformation,
+        Saisie::Choix(&[]),
     ];
 
     /// Un rang par variante. L'exhaustivité est portée par le `match` : une
@@ -97,6 +113,8 @@ impl Saisie {
             Saisie::Vecteur => 4,
             Saisie::Direction => 5,
             Saisie::Transformation => 6,
+            Saisie::Choix(_) => 7,
+            Saisie::Bandes => 8,
         }
     }
 }
@@ -138,7 +156,8 @@ impl Valeur {
             (self, s),
             (Valeur::Texte(_), Saisie::Bloc)
                 | (Valeur::Texte(_), Saisie::Biome)
-                | (Valeur::Melange(_), Saisie::Melange)
+                | (Valeur::Texte(_), Saisie::Choix(_))
+                | (Valeur::Melange(_), Saisie::Melange | Saisie::Bandes)
                 | (Valeur::Entier(_), Saisie::Entier { .. })
                 | (Valeur::Vecteur(_), Saisie::Vecteur)
                 | (Valeur::Direction(_), Saisie::Direction)
@@ -299,6 +318,24 @@ const AVEC_FORME_ET_PACK: Cout = Cout {
     ..AVEC_FORME
 };
 
+/// Les mots des choix du dégradé. Les deux premiers viennent des `nom` de
+/// `degrade.rs` — une seule table, que `construire` relit par `depuis_nom`.
+pub const FORMES_DE_DEGRADE: [&str; 2] = [
+    crate::degrade::FormeDegrade::TOUTES[0].nom(),
+    crate::degrade::FormeDegrade::TOUTES[1].nom(),
+];
+pub const PASSAGES: [&str; 3] = [
+    crate::degrade::Passage::TOUS[0].nom(),
+    crate::degrade::Passage::TOUS[1].nom(),
+    crate::degrade::Passage::TOUS[2].nom(),
+];
+/// Ce qui est au-delà du départ et de l'arrivée : le premier et le dernier
+/// bloc, ou RIEN (le *clamp to edge* d'Axiom).
+pub const BOUTS: [&str; 2] = ["prolonger", "rien"];
+/// Ce que le dégradé peint : ce qui est BÂTI (l'air reste de l'air, comme le
+/// pinceau d'Axiom), ou tout — l'air compris.
+pub const CIBLES: [&str; 2] = ["bâti", "tout"];
+
 /// **Le catalogue.** Une opération qui n'y est pas est inatteignable ; une
 /// opération qui y est doit se construire, et un test l'exige pour chacune.
 pub const OPS: &[Descripteur] = &[
@@ -425,6 +462,61 @@ pub const OPS: &[Descripteur] = &[
             saisie: Saisie::Melange,
             defaut: Some(Defaut::MelangeVide),
         }],
+        cout: AVEC_FORME,
+    },
+    Descripteur {
+        id: "degrade",
+        // WorldEdit n'en a pas : le nom qu'on TAPERAIT, comme `//extrude` —
+        // le *Gradient Painter* d'Axiom s'y retrouve.
+        we: &["//gradient"],
+        label: "Dégradé",
+        resume: "Des blocs DANS L'ORDRE, du départ à l'arrivée — le Gradient Painter \
+                 d'Axiom. Le poids d'un bloc est la LARGEUR de sa bande ; le passage se \
+                 tire case par case, haché sur la position : rejouable.",
+        params: &[
+            Param {
+                nom: "blocs",
+                label: "Blocs, du départ à l'arrivée",
+                saisie: Saisie::Bandes,
+                defaut: Some(Defaut::MelangeVide),
+            },
+            Param {
+                nom: "depuis",
+                label: "Départ (x, y, z)",
+                saisie: Saisie::Vecteur,
+                defaut: Some(Defaut::Vecteur([0, 0, 0])),
+            },
+            Param {
+                nom: "vers",
+                label: "Arrivée (x, y, z)",
+                saisie: Saisie::Vecteur,
+                defaut: Some(Defaut::Vecteur([0, 16, 0])),
+            },
+            Param {
+                nom: "forme",
+                label: "Forme",
+                saisie: Saisie::Choix(&FORMES_DE_DEGRADE),
+                defaut: Some(Defaut::Texte(FORMES_DE_DEGRADE[0])),
+            },
+            Param {
+                nom: "passage",
+                label: "Passage",
+                saisie: Saisie::Choix(&PASSAGES),
+                defaut: Some(Defaut::Texte(PASSAGES[1])),
+            },
+            Param {
+                nom: "bouts",
+                label: "Au-delà des bouts",
+                saisie: Saisie::Choix(&BOUTS),
+                defaut: Some(Defaut::Texte(BOUTS[0])),
+            },
+            Param {
+                nom: "cible",
+                label: "Peint",
+                saisie: Saisie::Choix(&CIBLES),
+                defaut: Some(Defaut::Texte(CIBLES[0])),
+            },
+        ],
         cout: AVEC_FORME,
     },
     Descripteur {
@@ -1047,10 +1139,12 @@ fn attendu(s: Saisie) -> &'static str {
     match s {
         Saisie::Bloc | Saisie::Biome => "texte",
         Saisie::Melange => "mélange",
+        Saisie::Bandes => "blocs dans l'ordre",
         Saisie::Entier { .. } => "entier",
         Saisie::Vecteur => "vecteur",
         Saisie::Direction => "direction",
         Saisie::Transformation => "transformation",
+        Saisie::Choix(_) => "choix",
     }
 }
 
@@ -1060,14 +1154,45 @@ fn serrer(s: Saisie, v: Valeur) -> Result<Valeur, String> {
     Ok(match (s, v) {
         (Saisie::Entier { min, max }, Valeur::Entier(n)) => Valeur::Entier(n.clamp(min, max)),
         (Saisie::Bloc, Valeur::Texte(t)) => Valeur::Texte(cle_de_bloc(&t)?),
-        (Saisie::Melange, Valeur::Melange(entrees)) => Valeur::Melange(
+        (Saisie::Melange | Saisie::Bandes, Valeur::Melange(entrees)) => Valeur::Melange(
             entrees
                 .into_iter()
                 .map(|(n, b)| cle_de_bloc(&b).map(|c| (n, c)))
                 .collect::<Result<_, _>>()?,
         ),
+        (Saisie::Choix(mots), Valeur::Texte(t)) => Valeur::Texte(choix(mots, &t)?.to_string()),
         (_, v) => v,
     })
+}
+
+/// **Le mot d'un choix**, tel que le catalogue l'écrit, depuis ce qu'on a
+/// tapé : sans casse ni accent — « sphere » est « sphère », une ligne de
+/// commande ne se tape pas en français accentué. Un mot inconnu est REFUSÉ
+/// en nommant les choix : le ramener au premier, c'est la conversion muette
+/// qui a fait planter « Naturaliser → Personnalisé ».
+pub fn choix(mots: &'static [&'static str], tape: &str) -> Result<&'static str, String> {
+    let cle = sans_accent(tape.trim());
+    mots.iter()
+        .copied()
+        .find(|m| sans_accent(m) == cle)
+        .ok_or_else(|| format!("« {tape} » n'est pas un choix — {}", mots.join(", ")))
+}
+
+/// Minuscules, sans accent : la forme sous laquelle deux mots tapés se
+/// comparent.
+fn sans_accent(s: &str) -> String {
+    s.chars()
+        .flat_map(char::to_lowercase)
+        .map(|c| match c {
+            'à' | 'â' | 'ä' => 'a',
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'î' | 'ï' => 'i',
+            'ô' | 'ö' => 'o',
+            'ù' | 'û' | 'ü' => 'u',
+            'ç' => 'c',
+            c => c,
+        })
+        .collect()
 }
 
 /// Ce qu'une opération demande de faire, une fois ses paramètres tenus pour
@@ -1183,6 +1308,52 @@ pub const AIRS: [&str; 3] = ["minecraft:air", "minecraft:cave_air", "minecraft:v
 ///
 /// `interner` est passé parce qu'un `StateId` n'a de sens que relativement au
 /// sien. Le lui faire deviner serait rouvrir une heure déjà perdue.
+/// **Le dégradé que ces paramètres décrivent**, sans le plan autour : ce
+/// que `construire` fait de « degrade », et ce qu'un APERÇU dessine.
+///
+/// Une seule lecture des mots — forme, passage, bouts — pour les deux : un
+/// aperçu qui les relirait de son côté finirait par tracer un autre dégradé
+/// que celui qui part, et la fiche refuserait autre chose que le moteur.
+/// Les paramètres sont normalisés ici ; les blocs sont internés dans
+/// `interner`, qu'un aperçu peut jeter.
+pub fn degrade_de(
+    p: &Params,
+    interner: &mut tf_anvil::Interner,
+) -> Result<crate::degrade::Degrade, Erreur> {
+    let d = descripteur("degrade").ok_or_else(|| Erreur::Inconnue("degrade".into()))?;
+    lire_degrade(d, &normaliser(d, p)?, interner)
+}
+
+/// Le dégradé de paramètres DÉJÀ normalisés.
+fn lire_degrade(
+    d: &Descripteur,
+    p: &Params,
+    interner: &mut tf_anvil::Interner,
+) -> Result<crate::degrade::Degrade, Erreur> {
+    use crate::degrade::{Degrade, FormeDegrade, Passage};
+    let v = match p.get("blocs") {
+        Some(Valeur::Melange(v)) => v.clone(),
+        _ => Vec::new(),
+    };
+    // Les mots ont été serrés par le normaliseur : un mot inconnu n'arrive
+    // pas jusqu'ici.
+    let forme = FormeDegrade::depuis_nom(p.texte("forme")).unwrap_or(FormeDegrade::Plan);
+    let passage = Passage::depuis_nom(p.texte("passage")).unwrap_or(Passage::Lineaire);
+    Degrade::nouveau(
+        v.iter().map(|(n, b)| (*n, interner.intern(b))).collect(),
+        p.vecteur("depuis"),
+        p.vecteur("vers"),
+        forme,
+        passage,
+        p.texte("bouts") == BOUTS[1],
+    )
+    .map_err(|r| Erreur::BlocInvalide {
+        op: d.id.into(),
+        nom: r.champ.into(),
+        raison: r.raison,
+    })
+}
+
 pub fn construire(
     nom: &str,
     p: &Params,
@@ -1237,6 +1408,21 @@ pub fn construire(
                     Masque::Tout,
                     Motif::melange(v.iter().map(|(n, b)| (*n, interner.intern(b))).collect()),
                 ),
+            }
+        }
+        "degrade" => {
+            let degrade = lire_degrade(d, &p, interner)?;
+            // Sur le BÂTI, le masque du pinceau : tout sauf les trois airs.
+            let masque = if p.texte("cible") == CIBLES[1] {
+                Masque::Tout
+            } else {
+                Masque::Non(Box::new(Masque::parmi(
+                    AIRS.iter().map(|a| interner.intern(a)).collect(),
+                )))
+            };
+            Travail::Direct {
+                id: "degrade",
+                plan: Plan::nouveau(masque, Motif::degrade(degrade)),
             }
         }
         "copier-vers" => Travail::Composee(Composee::CopierVers {
