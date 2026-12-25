@@ -39,7 +39,7 @@ fn valeur_plausible(s: Saisie) -> Valeur {
             (1, "minecraft:dirt".into()),
         ]),
         Saisie::Entier { min, .. } => Valeur::Entier(min),
-        Saisie::Vecteur => Valeur::Vecteur([1, 2, 3]),
+        Saisie::Vecteur | Saisie::Point => Valeur::Vecteur([1, 2, 3]),
         Saisie::Direction => Valeur::Direction(tf_world::selection::Direction::PlusZ),
         Saisie::Transformation => Valeur::Transformation(Some(tf_blocks::Transfo::Rot90)),
         Saisie::Choix(mots) => Valeur::texte(mots.first().copied().unwrap_or("")),

@@ -124,6 +124,43 @@ pub struct CompteRendu {
     pub bilan: Option<Bilan>,
 }
 
+impl CompteRendu {
+    /// **Ajoute le compte rendu d'une passe de plus** — ce qu'une opération
+    /// faite en plusieurs exécutions rend en UN : les correctifs bout à bout
+    /// (`RapportRegion::absorber`), les comptes additionnés, les états
+    /// intacts une fois chacun, les bilans de renommage UNIS — garder le
+    /// premier tairait ce que les passes suivantes ont renommé. La taille
+    /// d'un extrait et le pas d'un `//stack` sont ceux de la première passe.
+    pub fn absorber(&mut self, autre: CompteRendu) {
+        self.rapport.absorber(autre.rapport);
+        for s in autre.intacts {
+            if !self.intacts.contains(&s) {
+                self.intacts.push(s);
+            }
+        }
+        self.approches.extend(autre.approches);
+        self.sans_regle |= autre.sans_regle;
+        self.entites_copiees += autre.entites_copiees;
+        self.mobiles_copies += autre.mobiles_copies;
+        self.colonnes_relevees += autre.colonnes_relevees;
+        self.cases_materialisees += autre.cases_materialisees;
+        if self.extrait.is_none() {
+            self.extrait = autre.extrait;
+        }
+        if self.pas.is_none() {
+            self.pas = autre.pas;
+        }
+        match (&mut self.bilan, autre.bilan) {
+            (Some(b), Some(a)) => {
+                b.renommes.extend(a.renommes);
+                b.sans_equivalent.extend(a.sans_equivalent);
+            }
+            (b @ None, a) => *b = a,
+            (Some(_), None) => {}
+        }
+    }
+}
+
 /// **Exécute un travail. Le seul chemin.**
 ///
 /// `sel` est la sélection FINALE — les gestes (`//expand`, `//chunk`) ont déjà

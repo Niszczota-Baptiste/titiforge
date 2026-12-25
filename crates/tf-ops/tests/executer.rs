@@ -74,7 +74,7 @@ fn remplir(d: &tf_ops::catalogue::Descripteur) -> Params {
                         (1, "minecraft:stone".into()),
                     ]),
                     Saisie::Entier { min, .. } => Valeur::Entier(min),
-                    Saisie::Vecteur => Valeur::Vecteur([0, 0, 0]),
+                    Saisie::Vecteur | Saisie::Point => Valeur::Vecteur([0, 0, 0]),
                     Saisie::Direction => Valeur::Direction(tf_world::selection::Direction::PlusX),
                     Saisie::Transformation => Valeur::Transformation(None),
                     Saisie::Choix(mots) => Valeur::texte(mots[0]),
@@ -709,4 +709,87 @@ fn deplacer_sur_lui_meme_s_annule_dans_le_bon_ordre() {
         contenu(&avant),
         "un seul Ctrl+Z doit défaire le déplacement ENTIER"
     );
+}
+
+/// **Deux passes rendent UN compte rendu** : les comptes s'additionnent, un
+/// état intact se dit une fois, et les bilans de renommage s'UNISSENT — une
+/// opération faite en deux exécutions (une symétrie, par exemple) ne doit
+/// pas taire ce que la seconde a renommé. Chaque champ porte une valeur
+/// distincte, pour qu'aucun ne puisse passer pour un autre.
+#[test]
+fn deux_passes_rendent_un_seul_compte_rendu() {
+    use std::collections::BTreeSet;
+    use tf_ops::executer::CompteRendu;
+    use tf_ops::mobiles::Approche;
+    use tf_ops::Bilan;
+    let paire = |a: &str, b: &str| (a.to_string(), b.to_string());
+    let approche = |id: &str| Approche {
+        id: id.into(),
+        raison: "essai",
+    };
+    let mut total = CompteRendu {
+        extrait: Some([1, 2, 3]),
+        entites_copiees: 1,
+        mobiles_copies: 2,
+        approches: vec![approche("a")],
+        intacts: vec![7, 8],
+        sans_regle: false,
+        colonnes_relevees: 3,
+        cases_materialisees: 4,
+        pas: Some([1, 0, 0]),
+        bilan: Some(Bilan {
+            renommes: BTreeSet::from([paire("chene", "sapin")]),
+            sans_equivalent: BTreeSet::new(),
+        }),
+        ..CompteRendu::default()
+    };
+    total.absorber(CompteRendu {
+        extrait: Some([9, 9, 9]),
+        entites_copiees: 10,
+        mobiles_copies: 20,
+        approches: vec![approche("b")],
+        intacts: vec![8, 9],
+        sans_regle: true,
+        colonnes_relevees: 30,
+        cases_materialisees: 40,
+        pas: Some([0, 0, 1]),
+        bilan: Some(Bilan {
+            renommes: BTreeSet::from([paire("bouleau", "sapin")]),
+            sans_equivalent: BTreeSet::from([paire("minefield:banc_chene", "x")]),
+        }),
+        ..CompteRendu::default()
+    });
+    assert_eq!(total.entites_copiees, 11);
+    assert_eq!(total.mobiles_copies, 22);
+    assert_eq!(total.colonnes_relevees, 33);
+    assert_eq!(total.cases_materialisees, 44);
+    assert_eq!(
+        total.intacts,
+        vec![7, 8, 9],
+        "une fois chacun, dans l'ordre"
+    );
+    assert_eq!(total.approches, vec![approche("a"), approche("b")]);
+    assert!(total.sans_regle);
+    assert_eq!(total.extrait, Some([1, 2, 3]), "celui de la première passe");
+    assert_eq!(total.pas, Some([1, 0, 0]), "celui de la première passe");
+    let bilan = total.bilan.as_ref().unwrap();
+    assert_eq!(
+        bilan.renommes,
+        BTreeSet::from([paire("chene", "sapin"), paire("bouleau", "sapin")])
+    );
+    assert_eq!(
+        bilan.sans_equivalent,
+        BTreeSet::from([paire("minefield:banc_chene", "x")])
+    );
+
+    // Un bilan qui n'arrive qu'à la seconde passe n'est pas perdu, et une
+    // seconde passe sans bilan n'efface pas le premier.
+    let mut sans = CompteRendu::default();
+    sans.absorber(CompteRendu {
+        bilan: Some(Bilan::default()),
+        ..CompteRendu::default()
+    });
+    assert!(sans.bilan.is_some());
+    sans.absorber(CompteRendu::default());
+    assert!(sans.bilan.is_some());
 }

@@ -194,6 +194,7 @@ fn lignes_parametres() -> String {
                     Saisie::Bandes => "l:bloc,l:bloc dans l'ordre".to_string(),
                     Saisie::Entier { min, max } => format!("{min}..{max}"),
                     Saisie::Vecteur => "dx,dy,dz".to_string(),
+                    Saisie::Point => "x,y,z".to_string(),
                     Saisie::Direction => "est|ouest|nord|sud|haut|bas".to_string(),
                     Saisie::Transformation => "90|180|270|x|z".to_string(),
                     Saisie::Choix(mots) => mots.join("|"),

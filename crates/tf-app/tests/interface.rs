@@ -44,7 +44,7 @@ fn valeur_neutre(s: Saisie) -> Valeur {
         Saisie::Bloc | Saisie::Biome => Valeur::Texte(String::new()),
         Saisie::Melange | Saisie::Bandes => Valeur::Melange(vec![(1, "minecraft:stone".into())]),
         Saisie::Entier { min, .. } => Valeur::Entier(min.max(0)),
-        Saisie::Vecteur => Valeur::Vecteur([0; 3]),
+        Saisie::Vecteur | Saisie::Point => Valeur::Vecteur([0; 3]),
         Saisie::Direction => Valeur::Direction(tf_world::selection::Direction::PlusX),
         Saisie::Transformation => Valeur::Transformation(None),
         Saisie::Choix(mots) => Valeur::texte(mots.first().copied().unwrap_or("")),
@@ -1189,4 +1189,111 @@ fn le_rail_ne_se_chevauche_jamais() {
             }
         }
     }
+}
+
+/// **La fiche de la Symétrie dit ce qu'elle répète** — sans nœud, comment le
+/// poser ; avec, le nœud en blocs, les miroirs, la rotation et ce que ça
+/// donne, et de quoi le retirer ; sans rien envoyer d'elle-même. Et la barre
+/// d'état la RAPPELLE d'un outil à l'autre, en disant quand l'outil en main
+/// ne se répète pas : sans elle, on peindrait en double sans le savoir.
+#[test]
+fn la_fiche_de_la_symetrie_dit_ce_qu_elle_repete() {
+    use tf_app::etat::Outil;
+    use tf_app::gestes::ReglageSymetrie;
+    let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
+    e.mode = tf_render::controles::Mode::Conception;
+    e.choisir_outil(Outil::Symetrie);
+    let t = texte_affiche(&mut e);
+    assert!(t.contains("poser le NŒUD"), "{t}");
+    assert!(!t.contains("Retirer le nœud"), "rien à retirer :\n{t}");
+    for a in [
+        "miroir est-ouest",
+        "miroir nord-sud",
+        "rotation",
+        "quart de tour",
+    ] {
+        assert!(t.contains(a), "« {a} » absent :\n{t}");
+    }
+    assert!(
+        !t.contains("symétrie ×"),
+        "sans nœud, rien ne se répète :\n{t}"
+    );
+
+    assert!(e.regler_symetrie(ReglageSymetrie {
+        centre: Some([21, 128, -1]),
+        active: true,
+        miroir_x: true,
+        miroir_z: false,
+        ordre: 4,
+    }));
+    let t = texte_affiche(&mut e);
+    for a in [
+        "10,5 · 64 · -0,5",
+        "miroir est-ouest + quart de tour · ×8",
+        "Retirer le nœud",
+        "symétrie ×8",
+    ] {
+        assert!(t.contains(a), "« {a} » absent :\n{t}");
+    }
+    assert!(e.demande.is_none(), "dessiner n'envoie rien");
+
+    e.choisir_outil(Outil::Mur);
+    let t = texte_affiche(&mut e);
+    assert!(t.contains("symétrie ×8 · pas cet outil"), "{t}");
+    e.choisir_outil(Outil::Peindre);
+    let t = texte_affiche(&mut e);
+    assert!(t.contains("symétrie ×8"), "{t}");
+    assert!(!t.contains("pas cet outil"), "peindre se répète :\n{t}");
+}
+
+/// **Une phrase de l'interface n'a pas de TROU.** Une phrase longue se coupe
+/// sur plusieurs lignes de source par un `\`, qui mange le saut ET
+/// l'indentation qui suit. Perdu en route — un outil d'édition l'avait pris
+/// pour lui —, il laissait une vingtaine d'espaces au milieu de cinq phrases
+/// de l'interface, dont une bulle d'aide qu'aucun rendu sans survol ne
+/// montre : d'où un test qui lit la SOURCE, tous les fichiers de la coque,
+/// ceux de demain compris. Un alignement voulu (« départ   ») ne passe pas
+/// trois espaces, et un libellé complété à droite (`"poser    "`) finit sur
+/// son guillemet.
+#[test]
+fn aucune_phrase_de_la_coque_n_a_de_trou() {
+    let dossier = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut lus = 0;
+    for f in std::fs::read_dir(&dossier).unwrap() {
+        let chemin = f.unwrap().path();
+        if chemin.extension().is_none_or(|x| x != "rs") {
+            continue;
+        }
+        lus += 1;
+        let source = std::fs::read_to_string(&chemin).unwrap();
+        for (i, ligne) in source.lines().enumerate() {
+            if ligne.trim_start().starts_with("//") {
+                continue;
+            }
+            let Some(k) = ligne.find('"') else { continue };
+            // Un trou ENTRE deux mots : quatre espaces ou plus, avec un mot
+            // de chaque côté — ni au bord du texte, ni contre un guillemet.
+            let o = &ligne.as_bytes()[k..];
+            let mot = |c: Option<&u8>| c.is_some_and(|&c| c != b' ' && c != b'"');
+            let mut trou = false;
+            let mut j = 0;
+            while j < o.len() {
+                let debut = j;
+                while j < o.len() && o[j] == b' ' {
+                    j += 1;
+                }
+                if j - debut >= 4 && debut > 0 && mot(o.get(debut - 1)) && mot(o.get(j)) {
+                    trou = true;
+                }
+                j = j.max(debut + 1);
+            }
+            assert!(
+                !trou,
+                "{}:{} — un trou dans une phrase :\n{ligne}",
+                chemin.display(),
+                i + 1
+            );
+        }
+    }
+    assert!(lus >= 10, "la coque a été lue ({lus} fichiers)");
 }

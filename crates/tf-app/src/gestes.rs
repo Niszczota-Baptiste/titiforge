@@ -1312,7 +1312,7 @@ const fn r(touche: Touche, ctrl: bool, action: Action, texte: &'static str) -> R
 /// les deux claviers à la fois — un test le vérifie. Les lettres d'outils
 /// suivent SketchUp quand elles le peuvent (P pousser-tirer, E effacer,
 /// G composant, R rectangle), et le reste s'en déduit du nom.
-pub const RACCOURCIS: [Raccourci; 48] = [
+pub const RACCOURCIS: [Raccourci; 49] = [
     r(
         Touche::Lettre('f'),
         true,
@@ -1526,6 +1526,14 @@ pub const RACCOURCIS: [Raccourci; 48] = [
         Action::Outil(crate::etat::Outil::Metre),
         "Conception · mètre : mesurer entre deux cases",
     ),
+    // Ctrl+E : E comme « en miroir ». Ctrl+M est déjà « retourner », et
+    // c'est lui qui change les miroirs une fois l'outil en main.
+    r(
+        Touche::Lettre('e'),
+        true,
+        Action::Outil(crate::etat::Outil::Symetrie),
+        "Conception · symétrie : un nœud, des miroirs, une rotation",
+    ),
     r(
         Touche::Lettre('r'),
         false,
@@ -1612,4 +1620,241 @@ pub fn action(touche: Touche, ctrl: bool) -> Option<Action> {
 /// côté de son entrée de menu.
 pub fn raccourci_de(a: Action) -> Option<&'static Raccourci> {
     RACCOURCIS.iter().find(|r| r.action == a)
+}
+
+// ── la symétrie ─────────────────────────────────────────────────────────────
+
+/// **Le réglage de la symétrie** — le [*Setup Symmetry*](https://axiomdocs.moulberry.com/builder/buildertools/setupsymmetry.html)
+/// d'Axiom : un NŒUD, des miroirs, une rotation. Il survit aux changements
+/// d'outil : on pose le nœud, puis on peint, on sculpte, on pose des formes
+/// — et chaque geste se répète sur ses images.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReglageSymetrie {
+    /// Le nœud, en DEMI-blocs ([`tf_ops::Symetrie`]) ; `None` : pas de
+    /// symétrie.
+    pub centre: Option<[i64; 3]>,
+    /// Éteinte, elle garde son nœud — gris dans la vue, jaune allumée, comme
+    /// chez Axiom.
+    pub active: bool,
+    /// Le miroir est-ouest : `x → −x` autour du nœud.
+    pub miroir_x: bool,
+    /// Le miroir nord-sud : `z → −z`.
+    pub miroir_z: bool,
+    /// La rotation autour de la verticale : 1 (aucune), 2 (le demi-tour) ou 4
+    /// (le quart de tour).
+    pub ordre: u8,
+}
+
+impl Default for ReglageSymetrie {
+    /// Le miroir est-ouest : le cas de presque tout bâtiment, et celui
+    /// qu'Axiom propose d'abord.
+    fn default() -> Self {
+        ReglageSymetrie {
+            centre: None,
+            active: true,
+            miroir_x: true,
+            miroir_z: false,
+            ordre: 1,
+        }
+    }
+}
+
+impl ReglageSymetrie {
+    /// Les rotations qu'une grille de blocs connaît.
+    pub const ORDRES: [u8; 3] = [1, 2, 4];
+
+    /// **La symétrie que les gestes reçoivent** : `None` sans nœud, éteinte,
+    /// ou quand elle ne répète rien ; une erreur si le réglage ne tient pas.
+    pub fn symetrie(&self) -> Option<Result<tf_ops::Symetrie, String>> {
+        let c = self.centre.filter(|_| self.active)?;
+        match tf_ops::Symetrie::nouvelle(c, self.miroir_x, self.miroir_z, self.ordre) {
+            Ok(s) if s.est_triviale() => None,
+            r => Some(r),
+        }
+    }
+
+    /// Le réglage tient-il ? Sans nœud, tout tient : le nœud se pose après.
+    pub fn verifier(&self) -> Result<(), String> {
+        match self.centre {
+            None => Ok(()),
+            Some(c) => {
+                tf_ops::Symetrie::nouvelle(c, self.miroir_x, self.miroir_z, self.ordre).map(|_| ())
+            }
+        }
+    }
+
+    /// Combien d'exemplaires d'un geste, l'original compris — ce que le
+    /// réglage FERAIT, nœud posé ou non.
+    pub fn nombre(&self) -> usize {
+        // Le centre (0, 0) tient pour toute rotation : seul le GROUPE compte.
+        tf_ops::Symetrie::nouvelle([0; 3], self.miroir_x, self.miroir_z, self.ordre)
+            .map(|s| s.nombre())
+            .unwrap_or(1)
+    }
+
+    /// **Ctrl+R, l'outil en main** : la rotation suivante — aucune, le
+    /// demi-tour, le quart de tour. Le quart de tour se SAUTE quand le nœud
+    /// est au milieu d'une arête, où il ne retomberait pas sur la grille :
+    /// rester bloqué sur un refus ferait croire la touche cassée. Rend vrai
+    /// s'il a été sauté.
+    pub fn rotation_suivante(&mut self) -> bool {
+        self.ordre = match self.ordre {
+            1 => 2,
+            2 => 4,
+            _ => 1,
+        };
+        if self.ordre == 4 && self.verifier().is_err() {
+            self.ordre = 1;
+            return true;
+        }
+        false
+    }
+
+    /// **Ctrl+M, l'outil en main** : les miroirs suivants — est-ouest,
+    /// nord-sud, les deux, aucun.
+    pub fn miroirs_suivants(&mut self) {
+        (self.miroir_x, self.miroir_z) = match (self.miroir_x, self.miroir_z) {
+            (true, false) => (false, true),
+            (false, true) => (true, true),
+            (true, true) => (false, false),
+            (false, false) => (true, false),
+        };
+    }
+
+    /// **Un réglage TAPÉ** — l'option `--symetrie` de la capture : le nœud en
+    /// blocs (`10.5,64,-3` : un nœud tombe sur un bloc ou un demi-bloc), puis
+    /// ses miroirs (`x`, `z`), sa rotation (`2`, `4`) ou `eteinte`, dans
+    /// n'importe quel ordre. Sans miroir ni rotation : le réglage par défaut.
+    /// Ce qui ne se lit pas est REFUSÉ et nommé — une capture qui montrerait
+    /// un autre réglage que celui tapé ne prouverait rien.
+    pub fn depuis_texte(texte: &str) -> Result<ReglageSymetrie, String> {
+        let mut mots = texte
+            .split(|c: char| c == ',' || c.is_whitespace())
+            .filter(|m| !m.is_empty());
+        let mut centre = [0i64; 3];
+        for (k, axe) in ["x", "y", "z"].into_iter().enumerate() {
+            let m = mots
+                .next()
+                .ok_or_else(|| format!("le nœud : il manque {axe} (« x,y,z », en blocs)"))?;
+            let v: f64 = m
+                .parse()
+                .map_err(|_| format!("« {m} » n'est pas une coordonnée"))?;
+            let d = v * 2.0;
+            if !d.is_finite() || d.fract() != 0.0 {
+                return Err(format!(
+                    "« {m} » : un nœud tombe sur un bloc ou un demi-bloc (10 ou 10.5)"
+                ));
+            }
+            centre[k] = d as i64;
+        }
+        let mut r = ReglageSymetrie {
+            centre: Some(centre),
+            ..ReglageSymetrie::default()
+        };
+        let (mut regle, mut mx, mut mz, mut ordre) = (false, false, false, 1);
+        for m in mots {
+            match m.to_lowercase().as_str() {
+                "x" => mx = true,
+                "z" => mz = true,
+                "2" => ordre = 2,
+                "4" => ordre = 4,
+                "eteinte" | "éteinte" => {
+                    r.active = false;
+                    continue;
+                }
+                autre => {
+                    return Err(format!(
+                        "« {autre} » : un miroir (x, z), une rotation (2, 4) ou « eteinte »"
+                    ))
+                }
+            }
+            regle = true;
+        }
+        if regle {
+            (r.miroir_x, r.miroir_z, r.ordre) = (mx, mz, ordre);
+        }
+        r.verifier()?;
+        Ok(r)
+    }
+
+    /// Ce que le réglage fait, en mots : « miroir est-ouest + quart de tour
+    /// · ×8 ».
+    pub fn resume(&self) -> String {
+        let mut parts = Vec::new();
+        match (self.miroir_x, self.miroir_z) {
+            (true, true) => parts.push("deux miroirs"),
+            (true, false) => parts.push("miroir est-ouest"),
+            (false, true) => parts.push("miroir nord-sud"),
+            (false, false) => {}
+        }
+        match self.ordre {
+            2 => parts.push("demi-tour"),
+            4 => parts.push("quart de tour"),
+            _ => {}
+        }
+        if parts.is_empty() {
+            return "rien à répéter".into();
+        }
+        format!("{} · ×{}", parts.join(" + "), self.nombre())
+    }
+}
+
+/// **Le nœud de symétrie que la souris désigne** — Axiom pose le sien sur
+/// une face, une arête ou un coin. En DEMI-blocs : sur l'axe de la face
+/// visée, son PLAN ; sur les deux autres, le point touché ramené au plus
+/// proche demi-bloc — le milieu de la face dans sa moitié centrale, le bord
+/// au-delà. Neuf positions par face : son milieu, ceux de ses quatre arêtes,
+/// ses quatre coins.
+///
+/// `face` : l'axe de la face visée et son côté (`true` : celle des plus
+/// grandes coordonnées, le haut d'un bloc pour l'axe vertical). Sans face —
+/// un rayon parti de l'intérieur d'un solide —, le milieu de la case.
+pub fn noeud_de_symetrie(case: [i32; 3], face: Option<(usize, bool)>, point: [f32; 3]) -> [i64; 3] {
+    let mut n = [0i64; 3];
+    for k in 0..3 {
+        let bas = 2 * case[k] as i64;
+        n[k] = bas
+            + match face {
+                None => 1,
+                Some((axe, positif)) if axe == k => {
+                    if positif {
+                        2
+                    } else {
+                        0
+                    }
+                }
+                Some(_) => {
+                    // Le point touché, DANS la case : un flottant ne doit pas
+                    // désigner la case voisine pour un arrondi.
+                    let f = point[k] - case[k] as f32;
+                    if f < 0.25 {
+                        0
+                    } else if f < 0.75 {
+                        1
+                    } else {
+                        2
+                    }
+                }
+            };
+    }
+    n
+}
+
+/// Un nœud en blocs, pour un écran : `10,5 · 64 · −3`.
+pub fn nom_du_noeud(n: [i64; 3]) -> String {
+    let demi = |v: i64| {
+        if v.rem_euclid(2) == 0 {
+            format!("{}", v.div_euclid(2))
+        } else {
+            let e = v.div_euclid(2);
+            // −1 en demi-blocs vaut −0,5 : la partie entière par plancher est
+            // −1, et −1 + 0,5 s'écrit « −0,5 », pas « −1,5 ».
+            if e < 0 {
+                format!("-{},5", -(e + 1))
+            } else {
+                format!("{e},5")
+            }
+        }
+    };
+    format!("{} · {} · {}", demi(n[0]), demi(n[1]), demi(n[2]))
 }

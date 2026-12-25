@@ -209,7 +209,7 @@ contre 11 718 ms pour le moteur JS. Voir `docs/RESULTATS.md`.
 ## Commandes
 
 ```bash
-cargo test            # tous les crates (1848 tests aujourd’hui)
+cargo test            # tous les crates (1891 tests aujourd’hui)
 cargo clippy --all-targets
 cargo fmt
 
@@ -363,6 +363,9 @@ cargo run --release -p tf-app -- ../titisite/public/codex --capture degrade.png 
 # le peintre à BRUIT : genre, passage, échelle puis numéro de motif, chacun
 # facultatif (sans accent) ; la fiche montre la tranche que le moteur peindrait
 cargo run --release -p tf-app -- ../titisite/public/codex --capture bruit.png --bruit "cellules doux 12" --curseur 720,250
+# la SYMÉTRIE : le nœud en blocs (demi-blocs compris), puis ses miroirs (x, z)
+# et sa rotation (2, 4) ; avec un autre outil, ses aperçus se dédoublent
+cargo run --release -p tf-app -- ../titisite/public/codex --capture sym.png --symetrie "0.5,-10,0.5 x z" --forme "sphere 9" --curseur 720,250
 # la FICHE d'une opération, champs de bloc tapés comme au clavier
 cargo run --release -p tf-app -- ../titisite/public/codex --capture rempl.png --operation remplacer --param de=grass_block --param vers=dirt
 # l'autre THÈME : « graphite » (Apple, par défaut) ou « nuit » (le site)
@@ -503,6 +506,19 @@ crates/
                soit le champ ; un plateau se départage par hachage. Le
                rang se lit par un index de seaux EXACT (croisé à la
                dichotomie) ; sels FIGÉS, empreintes au bit près
+               SYMÉTRIE ✅ (`symetrie.rs`, le *Setup Symmetry*) : un NŒUD
+               en DEMI-blocs — milieu d'un bloc, d'une face, d'une arête,
+               ou un coin —, deux miroirs, une rotation ; le GROUPE se
+               calcule (deux miroirs font le demi-tour, un miroir et le
+               quart les huit) et le quart de tour refuse le seul nœud où
+               il sortirait de la grille. Les paramètres suivent selon ce
+               qu'ils SONT : un `Saisie::Point` comme une case, un vecteur
+               par sa partie linéaire, une direction, une transformation
+               conjuguée, un bloc par la règle du pack. Les images aux
+               mêmes paramètres font UNE passe sur l'union de leurs formes,
+               et toutes les passes UNE entrée de journal, tout ou rien
+               (`CompteRendu::absorber`). Pas de miroir haut-bas : aucune
+               règle ne sait renverser un escalier
   tf-formats/  .schem (Sponge v1–v3) ✅ · .litematic (v4–v7) ✅ · .nbt de
                structure ✅ — entre un fichier et le presse-papiers ; le
                .schematic d'avant 1.13 est refusé et NOMMÉ
@@ -697,6 +713,19 @@ crates/
                  sur deux étages — la répartition se remesure si les
                  paramètres changent, la tranche si la sélection ou la
                  graine bouge (`Etat::calculs_du_bruit`, compté)
+               · SYMÉTRIE ✅ (Ctrl+E) : le *Setup Symmetry* d'Axiom — gauche
+                 pose le nœud là où la souris le désigne sur la face visée
+                 (son milieu, celui d'une arête, un coin), droit le retire ;
+                 l'outil en main, Ctrl+M change les miroirs et Ctrl+R la
+                 rotation. Le réglage survit aux changements d'outil, et un
+                 réglage qui ne tiendrait pas n'est jamais pris. Les gestes
+                 d'outil (poser, casser, extruder, peindre, dégradé, bruit,
+                 sculpter, forme, texte, chemin) partent enveloppés
+                 (`Commande::Symetrique`) : le fil les répète, UNE entrée de
+                 journal. Jamais « Appliquer à la sélection » ni les éléments
+                 typés. La vue dessine le nœud (jaune, gris éteint), les
+                 plans et l'axe, et les IMAGES des aperçus, dérivées des
+                 coins du moteur (`scene::image_affine`)
                · ÉCHAP N'EST JAMAIS « QUITTER » ✅ : il abandonne le geste en
                  cours ; sur rien, il DIT où l'on ferme (Fichier › Quitter,
                  Alt+F4). Aucune touche ne ferme la fenêtre
@@ -784,6 +813,9 @@ couvriront le même terrain.
 | Un GENRE de bruit (simplex, *metaballs*…) | `GenreBruit` (`tf-ops/src/bruit.rs`) : sa variante, son `nom` — le mot du catalogue, dont `GENRES_DE_BRUIT` DÉRIVE —, sa place dans `TOUS`, `premier_bloc` (ce que tient son premier bloc, que la fiche affiche), `a_des_germes` si le désordre le concerne, et son champ dans `ChampCompile::valeur`, en f64, avec son propre sel FIGÉ. Puis ses deux empreintes dans `les_bruits_sont_figes`. Ses parts, sa graine, son motif et ses plafonds sont déjà tenus : `tests/bruit.rs` boucle sur `TOUS`. La coque n'a rien à écrire : la fiche dessine le `Choix` depuis le descripteur |
 | Un RÉGLAGE du champ de bruit | son champ dans `Champ` (`bruit.rs`) — avec un défaut qui ne change RIEN, sinon chaque bruit déjà journalisé changerait au rejeu —, sa borne dans `verifier` (qui nomme le champ), son effet dans `ChampCompile`, son `Param` dans le descripteur « bruit » et sa lecture dans `lire_bruit` (`catalogue.rs`). La fiche le dessine seule ; s'il ne veut rien dire pour certains genres, sa règle de MUET dans `interface::fiche_bruit` |
 | Une capacité de la BIBLIOTHÈQUE de plans (vignettes, étiquettes, auteurs) | `tf-app/src/bibliotheque.rs` (pur, testé sur un dossier temporaire dans `tests/bibliotheque.rs`) et la section `interface::plans`. Le DOSSIER est la vérité : jamais d'index à côté des fichiers — il se désaccorderait au premier plan copié à la main. Ce qui doit voyager AVEC un plan va dans le fichier (`tf_formats::Meta`), ce qui se recalcule (une vignette) va dans un cache qu'on peut effacer sans rien perdre |
+| Un paramètre de POSITION (un point du monde) | `Saisie::Point`, jamais `Saisie::Vecteur` : la symétrie réfléchit un point comme une CASE, un vecteur par sa seule partie linéaire. Confondus, le dégradé d'une image partirait de l'autre côté de l'origine du monde. Le champ de la fiche est le même |
+| Un geste qui doit se RÉPÉTER en symétrie | sa commande passe par `Etat::symetriser` là où l'état la CONSTRUIT — jamais dans un bouton —, son outil dans `Outil::repete_en_symetrie` (l'aperçu des images et la pastille le lisent), et si c'est une variante de `Commande` neuve, son bras dans `Chantier::symetrique` (`moteur.rs`) : sans lui, il part UNE fois. Ses images dans la vue : rien à écrire, `scene::images_de_symetrie` les tire de ses aperçus |
+| Un GÉNÉRATEUR de symétrie (un miroir diagonal, haut-bas) | `Image` et `Symetrie::nouvelle` (`tf-ops/src/symetrie.rs`) — le groupe se ferme tout seul ; un miroir haut-bas demande d'abord une règle d'état qui sache renverser (`half=top`), sinon il poserait des escaliers à l'envers. Côté coque : un champ de `ReglageSymetrie` et sa case dans `interface::fiche_symetrie` |
 | Un piège rencontré | ici, en disant ce qu'il a COÛTÉ et comment on l'a mesuré |
 
 ## Pièges déjà rencontrés
@@ -3195,3 +3227,23 @@ propres à ce dépôt.
   isolé loin des autres, des valeurs au ras des seaux). −21 % sur le
   perlin, −33 % sur le blanc. Une recherche dans une table FIGÉE se paie
   une fois, à la construction.
+- **Une option qui ne traverse pas une PASSE ne se voit sur aucun monde de
+  test.** La symétrie reconstruit les options de chaque passe ; perdre
+  `compter` ou `seed` en route ne faisait rougir AUCUN des seize tests —
+  ils posaient de la pierre, un bloc que nulle graine ne tire, et ne
+  lisaient pas le compte. Trouvé par mutation (5 survivantes sur 61) : un
+  mélange sous deux graines doit rendre deux mondes, la même graine celui
+  d'une exécution directe, et le compte demandé doit revenir. Même famille
+  que le normaliseur qui jette ce qu'il ne nomme pas : chaque recopie d'une
+  structure est un endroit où un champ peut tomber.
+- **Une phrase coupée en deux lignes de source peut garder le TROU.** Un `\`
+  en fin de ligne, dans une chaîne Rust, mange le saut ET l'indentation qui
+  suit. Passée par un outil d'édition qui l'a interprété pour lui, la
+  coupure n'a laissé que l'indentation : cinq phrases de l'interface
+  portaient une vingtaine d'espaces en leur milieu — trois dans la fiche du
+  Dégradé, LIVRÉES, dont une bulle d'aide qu'aucun rendu sans survol ne
+  montre, et deux dans la fiche neuve de la Symétrie. Ni le compilateur, ni
+  rustfmt, ni aucun test ne regardait l'INTÉRIEUR d'une chaîne. Trouvé en
+  écrivant le test de la fiche ; tenu par un test qui lit la source de
+  toute la coque (`aucune_phrase_de_la_coque_n_a_de_trou`), fichiers de
+  demain compris — vérifié en lui donnant un fichier troué à lire.

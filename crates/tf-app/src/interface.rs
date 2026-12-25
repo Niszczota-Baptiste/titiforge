@@ -613,6 +613,19 @@ fn barre_d_etat(ui: &mut Ui, e: &mut Etat) {
         if let Some(t) = &e.trait_en_cours {
             pastille(ui, &p, &format!("trait : {} cases", t.trait_.cases().len()));
         }
+        // La symétrie survit aux changements d'outil : la dire ici, c'est
+        // ce qui empêche de peindre en double sans le savoir — ou de croire
+        // peindre en double avec un outil qu'elle ne répète pas.
+        if e.mode == Mode::Conception {
+            if let Some(Ok(s)) = e.symetrie.symetrie() {
+                let pour = if e.outil.repete_en_symetrie() || e.outil == Outil::Symetrie {
+                    ""
+                } else {
+                    " · pas cet outil"
+                };
+                pastille(ui, &p, &format!("symétrie ×{}{pour}", s.nombre()));
+            }
+        }
         // La répartition de la caméra est FIXE, et écrite là où on la lit
         // sans chercher : la caméra a un bouton à elle, qu'aucun outil ne
         // prend.
@@ -969,6 +982,7 @@ pub fn icone_outil(o: Outil) -> &'static str {
         Outil::Composant => icone::PUZZLE_PIECE,
         Outil::Coller => icone::CLIPBOARD_TEXT,
         Outil::Metre => icone::RULER,
+        Outil::Symetrie => icone::FLIP_HORIZONTAL,
     }
 }
 
@@ -1379,7 +1393,7 @@ fn fiche_degrade(ui: &mut Ui, e: &mut Etat) {
         (Some(_), None) => {
             ui.label(
                 RichText::new(
-                    "gauche : peindre — l'arrivée se pose là où le trait commence ;                      Ctrl + droit la pose et la tient",
+                    "gauche : peindre — l'arrivée se pose là où le trait commence ; Ctrl + droit la pose et la tient",
                 )
                 .small()
                 .color(p.texte_3),
@@ -1415,7 +1429,7 @@ fn fiche_degrade(ui: &mut Ui, e: &mut Etat) {
                 bouton_principal(&p, &format!("{}  Appliquer à la sélection", icone::GRADIENT)),
             )
             .on_hover_text(
-                "Le dégradé sur TOUTE la sélection, sa forme comprise, d'un seul coup —                  un mur entier sans pinceau.",
+                "Le dégradé sur TOUTE la sélection, sa forme comprise, d'un seul coup — un mur entier sans pinceau.",
             )
             .clicked()
         {
@@ -1453,7 +1467,7 @@ fn fiche_degrade(ui: &mut Ui, e: &mut Etat) {
     }
     ui.label(
         RichText::new(
-            "Le premier bloc est pur au départ, le dernier à l'arrivée ; le passage se              TRAME entre deux — la graine du projet le rejoue. Un trait est UNE              opération : un seul Ctrl+Z le défait.",
+            "Le premier bloc est pur au départ, le dernier à l'arrivée ; le passage se TRAME entre deux — la graine du projet le rejoue. Un trait est UNE opération : un seul Ctrl+Z le défait.",
         )
         .small()
         .color(p.texte_3),
@@ -2739,6 +2753,80 @@ fn fiche_metre(ui: &mut Ui, e: &mut Etat) {
     );
 }
 
+/// **La fiche de la Symétrie** — le *Setup Symmetry* d'Axiom : le nœud, les
+/// miroirs, la rotation. Chaque changement passe par
+/// `Etat::regler_symetrie`, qui refuse ce qui ne tiendrait pas : l'écran ne
+/// montre jamais un réglage que le geste suivant refuserait.
+fn fiche_symetrie(ui: &mut Ui, e: &mut Etat) {
+    let p = pal(ui);
+    let mut r = e.symetrie;
+    match r.centre {
+        None => {
+            ui.label(
+                RichText::new(
+                    "Clic gauche pour poser le NŒUD : au milieu de la face visée, au milieu d'une de ses arêtes ou sur un coin, selon l'endroit où l'on clique. Chaque geste d'outil se répète alors sur ses images.",
+                )
+                .small()
+                .color(p.texte_3),
+            );
+        }
+        Some(n) => {
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut r.active, "active").on_hover_text(
+                    "Éteinte, elle garde son nœud — gris dans la vue, jaune allumée.",
+                );
+                ui.label(
+                    RichText::new(gestes::nom_du_noeud(n))
+                        .monospace()
+                        .color(p.texte_2),
+                );
+            });
+        }
+    }
+    ui.checkbox(&mut r.miroir_x, "miroir est-ouest")
+        .on_hover_text("Ce qui se pose à l'est du nœud se pose aussi à l'ouest.");
+    ui.checkbox(&mut r.miroir_z, "miroir nord-sud")
+        .on_hover_text("Ce qui se pose au sud du nœud se pose aussi au nord.");
+    ui.horizontal(|ui| {
+        ui.label("rotation");
+        for (ordre, nom) in [(1u8, "aucune"), (2, "demi-tour"), (4, "quart de tour")] {
+            let essai = gestes::ReglageSymetrie { ordre, ..r };
+            // Un quart de tour autour du milieu d'une arête ne retombe pas
+            // sur la grille : grisé, avec la raison au survol.
+            let tient = essai.verifier();
+            let b = ui.add_enabled(
+                tient.is_ok(),
+                egui::SelectableLabel::new(r.ordre == ordre, nom),
+            );
+            if b.clicked() {
+                r.ordre = ordre;
+            }
+            if let Err(raison) = tient {
+                b.on_disabled_hover_text(raison);
+            }
+        }
+    });
+    if r != e.symetrie {
+        e.regler_symetrie(r);
+    }
+    let r = e.symetrie;
+    ui.label(RichText::new(r.resume()).color(if r.symetrie().is_some() {
+        p.ok
+    } else {
+        p.texte_2
+    }));
+    if r.centre.is_some() && ui.button("Retirer le nœud").clicked() {
+        e.retirer_noeud_symetrie();
+    }
+    ui.label(
+        RichText::new(
+            "Se répètent : poser, casser, extruder, peindre, dégradé, bruit, sculpter, forme, texte, chemin — en UNE annulation. Pas la sélection, ni « Appliquer à la sélection », ni les éléments typés, ni ce qu'on colle. Il n'y a pas de miroir haut-bas : un escalier n'a pas d'état « à l'envers ».",
+        )
+        .small()
+        .color(p.texte_3),
+    );
+}
+
 /// **La fiche de l'outil de Conception choisi** — ce qu'est la fenêtre
 /// « Tool Options » d'Axiom : les réglages de l'outil, et ce qu'il fait
 /// pendant qu'on le fait.
@@ -2802,6 +2890,10 @@ fn fiche_outil(ui: &mut Ui, e: &mut Etat) {
         }
         Outil::Metre => {
             fiche_metre(ui, e);
+            return;
+        }
+        Outil::Symetrie => {
+            fiche_symetrie(ui, e);
             return;
         }
         Outil::Poser | Outil::Casser => {
@@ -4598,7 +4690,7 @@ pub fn champ(ui: &mut Ui, p: &Param, v: &mut Valeur, aide: Aide) -> bool {
             ui.add(egui::Slider::new(n, bas..=haut));
             true
         }
-        (Saisie::Vecteur, Valeur::Vecteur(d)) => {
+        (Saisie::Vecteur | Saisie::Point, Valeur::Vecteur(d)) => {
             ui.horizontal(|ui| {
                 for (k, axe) in ["x", "y", "z"].iter().enumerate() {
                     ui.label(*axe);

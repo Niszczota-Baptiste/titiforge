@@ -94,6 +94,10 @@ fn lancer() {
     // séparées de virgules ou d'espaces (PowerShell recolle les unes en les
     // autres, les deux se lisent).
     let mut mesure: Option<tf_app::gestes::Mesure> = None;
+    // La SYMÉTRIE réglée : `--symetrie "0.5,-10,0 x z 4"` — le nœud en blocs
+    // (demi-blocs compris), puis miroirs et rotation. L'outil est pris avec,
+    // sauf si un autre est demandé.
+    let mut symetrie: Option<tf_app::gestes::ReglageSymetrie> = None;
     // La FORME de l'outil Forme, et sa taille liée : `--forme "dome 15"` —
     // le nom se tape sans accent ; l'outil est pris avec.
     let mut forme: Option<(tf_app::gestes::GenreDeForme, Option<u32>)> = None;
@@ -304,6 +308,14 @@ fn lancer() {
                     rayon = r.min(tf_world::RAYON_MAX);
                 }
             }
+            "--symetrie" => {
+                match tf_app::gestes::ReglageSymetrie::depuis_texte(
+                    &args.next().unwrap_or_default(),
+                ) {
+                    Ok(r) => symetrie = Some(r),
+                    Err(e) => eprintln!("--symetrie : {e}"),
+                }
+            }
             "--mesure" => {
                 let v: Vec<i32> = args
                     .next()
@@ -508,6 +520,7 @@ fn lancer() {
                     theme,
                     vue,
                     mesure,
+                    symetrie,
                     forme,
                     plans,
                     ranger,
@@ -583,6 +596,8 @@ struct AMontrer {
     vue: VueDeCapture,
     /// Une mesure du mètre, figée.
     mesure: Option<tf_app::gestes::Mesure>,
+    /// La symétrie réglée.
+    symetrie: Option<tf_app::gestes::ReglageSymetrie>,
     /// La forme de l'outil Forme, et sa taille liée.
     forme: Option<(tf_app::gestes::GenreDeForme, Option<u32>)>,
     /// La bibliothèque dépliée.
@@ -693,6 +708,7 @@ fn capturer(
         theme,
         vue,
         mesure,
+        symetrie,
         forme,
         plans,
         ranger,
@@ -785,11 +801,19 @@ fn capturer(
             eprintln!("opération inconnue : « {op} »");
         }
     }
+    let outil_demande = outil.is_some();
     if let Some(o) = outil {
         etat.mode = tf_render::controles::Mode::Conception;
         etat.outil = o;
     }
     etat.metre = mesure;
+    if let Some(r) = symetrie {
+        etat.mode = tf_render::controles::Mode::Conception;
+        etat.symetrie = r;
+        if !outil_demande {
+            etat.outil = tf_app::etat::Outil::Symetrie;
+        }
+    }
     if let Some(t) = texte {
         etat.mode = tf_render::controles::Mode::Conception;
         etat.outil = tf_app::etat::Outil::Texte;

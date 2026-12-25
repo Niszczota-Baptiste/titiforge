@@ -60,6 +60,15 @@ pub enum Saisie {
     Entier { min: i64, max: i64 },
     /// Trois entiers : un décalage en blocs.
     Vecteur,
+    /// Trois entiers : une POSITION dans le monde.
+    ///
+    /// Même valeur qu'un [`Saisie::Vecteur`], pas le même sens — et c'est
+    /// ce qu'une symétrie doit savoir : un décalage n'a pas de centre, il ne
+    /// suit que la partie linéaire d'un miroir (est devient ouest) ; un
+    /// point le suit entier, centre compris. Le départ d'un dégradé réfléchi
+    /// comme un décalage tomberait de l'autre côté de l'ORIGINE du monde au
+    /// lieu de l'autre côté du plan de symétrie.
+    Point,
     /// Une des six directions du repère Minecraft.
     Direction,
     /// Une rotation ou un miroir, ou rien.
@@ -86,7 +95,7 @@ impl Saisie {
     ///
     /// Les bornes des entiers sont ici celles du type : cette table sert à
     /// énumérer des GENRES, pas à décrire un paramètre.
-    pub const TOUTES: [Saisie; 9] = [
+    pub const TOUTES: [Saisie; 10] = [
         Saisie::Bloc,
         Saisie::Biome,
         Saisie::Melange,
@@ -99,6 +108,7 @@ impl Saisie {
         Saisie::Direction,
         Saisie::Transformation,
         Saisie::Choix(&[]),
+        Saisie::Point,
     ];
 
     /// Un rang par variante. L'exhaustivité est portée par le `match` : une
@@ -115,6 +125,7 @@ impl Saisie {
             Saisie::Transformation => 6,
             Saisie::Choix(_) => 7,
             Saisie::Bandes => 8,
+            Saisie::Point => 9,
         }
     }
 }
@@ -159,7 +170,7 @@ impl Valeur {
                 | (Valeur::Texte(_), Saisie::Choix(_))
                 | (Valeur::Melange(_), Saisie::Melange | Saisie::Bandes)
                 | (Valeur::Entier(_), Saisie::Entier { .. })
-                | (Valeur::Vecteur(_), Saisie::Vecteur)
+                | (Valeur::Vecteur(_), Saisie::Vecteur | Saisie::Point)
                 | (Valeur::Direction(_), Saisie::Direction)
                 | (Valeur::Transformation(_), Saisie::Transformation)
         )
@@ -492,13 +503,13 @@ pub const OPS: &[Descripteur] = &[
             Param {
                 nom: "depuis",
                 label: "Départ (x, y, z)",
-                saisie: Saisie::Vecteur,
+                saisie: Saisie::Point,
                 defaut: Some(Defaut::Vecteur([0, 0, 0])),
             },
             Param {
                 nom: "vers",
                 label: "Arrivée (x, y, z)",
-                saisie: Saisie::Vecteur,
+                saisie: Saisie::Point,
                 defaut: Some(Defaut::Vecteur([0, 16, 0])),
             },
             Param {
@@ -1251,6 +1262,7 @@ fn attendu(s: Saisie) -> &'static str {
         Saisie::Bandes => "blocs dans l'ordre",
         Saisie::Entier { .. } => "entier",
         Saisie::Vecteur => "vecteur",
+        Saisie::Point => "point",
         Saisie::Direction => "direction",
         Saisie::Transformation => "transformation",
         Saisie::Choix(_) => "choix",

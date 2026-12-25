@@ -2351,3 +2351,83 @@ fn dupliquer_pose_une_copie_a_cote_en_une_entree() {
         }
     }
 }
+
+/// **Un geste en symétrie est UNE entrée de journal**, nommée par son geste et
+/// son nombre d'images ; chaque image tombe sur la case que la symétrie
+/// désigne — croisé à `Symetrie::case`, pas recopié — et rien d'autre ne
+/// bouge ; un seul Ctrl+Z les défait toutes, un Ctrl+Y les refait toutes.
+#[test]
+fn un_geste_en_symetrie_est_une_seule_entree() {
+    use tf_app::etat::{Etat, Outil};
+    use tf_app::gestes::{GenreDeForme, Pivot, ReglageSymetrie};
+    let (mut m, _, st) = en_seance();
+    let mut i = tf_anvil::Interner::new();
+    let or = i.intern("minecraft:gold_block");
+    let mut e = Etat::cadre([0.0; 3], [64.0; 3], 1.0);
+    e.mode = tf_render::controles::Mode::Conception;
+    e.choisir_outil(Outil::Forme);
+    e.reglage_forme.genre = GenreDeForme::Cube;
+    e.reglage_forme.taille = [3, 3, 3];
+    e.reglage_forme.pivot = Pivot::Centree;
+    e.bloc_tirage = "minecraft:gold_block".into();
+    e.vise.case = Some(BlockPos::new(20, -50, 8));
+    e.vise.pose = Some(BlockPos::new(20, -49, 8));
+    e.vise.sur_le_plan = false;
+    // Le nœud au milieu du bloc (12, ·, 15), deux miroirs : quatre cubes
+    // distincts, tous dans la région.
+    assert!(e.regler_symetrie(ReglageSymetrie {
+        centre: Some([25, -100, 31]),
+        active: true,
+        miroir_x: true,
+        miroir_z: true,
+        ordre: 1,
+    }));
+    let s = e.symetrie.symetrie().unwrap().unwrap();
+    let (cube, _) = e.placement_de_forme(false).expect("un cube");
+    let zone = BBox::new(BlockPos::new(0, -53, 0), BlockPos::new(31, -46, 31));
+    let avant = contenu(&st, zone, &mut i);
+    let mut cases = std::collections::BTreeSet::new();
+    for &im in s.images() {
+        for y in cube.min.y..=cube.max.y {
+            for z in cube.min.z..=cube.max.z {
+                for x in cube.min.x..=cube.max.x {
+                    cases.insert(s.case(im, BlockPos::new(x, y, z)));
+                }
+            }
+        }
+    }
+    assert_eq!(
+        cases.len(),
+        4 * 27,
+        "quatre cubes qui ne se chevauchent pas"
+    );
+
+    let c = e.poser_forme(false).expect("un cube");
+    let r = faire(&mut m, c);
+    let Reponse::Fait { op, .. } = &r else {
+        panic!("{r:?}")
+    };
+    assert_eq!(op, "Poser un cube · symétrie ×4");
+    let apres = contenu(&st, zone, &mut i);
+    let (sx, sz) = (32usize, 32usize);
+    for k in 0..apres.len() {
+        let q = BlockPos::new(
+            (k % sx) as i32,
+            zone.min.y + (k / (sx * sz)) as i32,
+            ((k / sx) % sz) as i32,
+        );
+        let attendu = if cases.contains(&q) { or } else { avant[k] };
+        assert_eq!(apres[k], attendu, "{q:?}");
+    }
+    let h = m.historique();
+    let labels: Vec<_> = h.entrees.iter().map(|e| e.label.as_str()).collect();
+    assert_eq!(labels, ["Poser un cube · symétrie ×4"], "UNE entrée");
+    faire(&mut m, Commande::Annuler);
+    assert_eq!(
+        contenu(&st, zone, &mut i),
+        avant,
+        "un Ctrl+Z défait les quatre"
+    );
+    faire(&mut m, Commande::Refaire);
+    assert_eq!(contenu(&st, zone, &mut i), apres, "un Ctrl+Y les refait");
+}

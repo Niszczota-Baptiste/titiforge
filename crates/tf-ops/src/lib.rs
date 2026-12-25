@@ -39,6 +39,7 @@ pub mod poi;
 pub mod presse;
 pub mod relief;
 pub mod renommer;
+pub mod symetrie;
 pub mod toit;
 pub mod trace;
 
@@ -68,4 +69,5 @@ pub use plan::{Etage, Operation, Plan, Rapport};
 pub use presse::{Collage, Presse, TransfoBoite, Transforme};
 pub use relief::{relever, Carte, Lissage, SANS_SOL};
 pub use renommer::{essence_depuis, Bilan, Issue, Noms, RegleDeNom, Renommer};
+pub use symetrie::{Image, Symetrie};
 pub use trace::{colonnes_de_poteaux, dalle, mur, pinceau, poteaux, Pointe, Refus, Trace, Trait};

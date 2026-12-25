@@ -506,6 +506,14 @@ impl ApplicationHandler for Coque {
                                 (Outil::Metre, MouseButton::Right) => {
                                     g.etat.effacer_metre();
                                 }
+                                // La symétrie non plus : elle RÈGLE ce que
+                                // les gestes suivants feront.
+                                (Outil::Symetrie, MouseButton::Left) => {
+                                    g.etat.cliquer_symetrie();
+                                }
+                                (Outil::Symetrie, MouseButton::Right) => {
+                                    g.etat.retirer_noeud_symetrie();
+                                }
                                 _ => {}
                             }
                         }

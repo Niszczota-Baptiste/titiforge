@@ -194,6 +194,10 @@ pub struct SousLeCurseur {
     /// ait un bloc devant ou non : c'est là que le mur et la dalle posent
     /// leurs points. Revit dessine sur le niveau, pas sur ce qui le cache.
     pub au_niveau: Option<[i32; 2]>,
+    /// Le NŒUD de symétrie que la souris désigne, en demi-blocs : le milieu
+    /// de la face visée, d'une de ses arêtes, ou un coin
+    /// ([`gestes::noeud_de_symetrie`]).
+    pub noeud: Option<[i64; 3]>,
 }
 
 /// **L'atelier : l'opération choisie et ses paramètres.**
@@ -287,7 +291,7 @@ impl Atelier {
             Some(Saisie::Bloc) | Some(Saisie::Biome) => Valeur::Texte(String::new()),
             Some(Saisie::Melange | Saisie::Bandes) => Valeur::Melange(Vec::new()),
             Some(Saisie::Entier { min, .. }) => Valeur::Entier(min),
-            Some(Saisie::Vecteur) => Valeur::Vecteur([0; 3]),
+            Some(Saisie::Vecteur | Saisie::Point) => Valeur::Vecteur([0; 3]),
             Some(Saisie::Direction) => Valeur::Direction(Direction::PlusX),
             Some(Saisie::Transformation) => Valeur::Transformation(None),
             Some(Saisie::Choix(mots)) => Valeur::texte(mots.first().copied().unwrap_or("")),
@@ -482,10 +486,14 @@ pub enum Outil {
     /// Le mètre de SketchUp, la règle d'Axiom : deux cases, et ce qui les
     /// sépare — en blocs, bornes comprises, et de centre à centre.
     Metre,
+    /// Le *Setup Symmetry* d'Axiom : un NŒUD posé sur une face, une arête ou
+    /// un coin, des miroirs, une rotation — et chaque geste d'outil se
+    /// répète sur ses images, en UNE entrée de journal.
+    Symetrie,
 }
 
 impl Outil {
-    pub const TOUS: [Outil; 19] = [
+    pub const TOUS: [Outil; 20] = [
         Outil::Tirer,
         Outil::Deplacer,
         Outil::Extruder,
@@ -505,11 +513,32 @@ impl Outil {
         Outil::Composant,
         Outil::Coller,
         Outil::Metre,
+        Outil::Symetrie,
     ];
 
     /// Un outil de TRACÉ : ses clics posent des points sur le niveau.
     pub const fn trace(self) -> bool {
         matches!(self, Outil::Mur | Outil::Dalle | Outil::Toit)
+    }
+
+    /// **Ses gestes se RÉPÈTENT-ils en symétrie ?** Ceux qui écrivent dans le
+    /// monde d'un geste d'outil. Pas la sélection, qui n'écrit rien ; ni un
+    /// élément typé, dont le document ne sait pas tenir une image ; ni ce
+    /// qu'on colle, qui porte déjà son orientation.
+    pub const fn repete_en_symetrie(self) -> bool {
+        matches!(
+            self,
+            Outil::Poser
+                | Outil::Casser
+                | Outil::Extruder
+                | Outil::Peindre
+                | Outil::Degrade
+                | Outil::Bruit
+                | Outil::Sculpter
+                | Outil::Forme
+                | Outil::Texte
+                | Outil::Chemin
+        )
     }
 
     pub const fn nom(self) -> &'static str {
@@ -533,6 +562,7 @@ impl Outil {
             Outil::Ouverture => "Porte ou fenêtre",
             Outil::Toit => "Toit",
             Outil::Metre => "Mètre",
+            Outil::Symetrie => "Symétrie",
         }
     }
 
@@ -595,6 +625,10 @@ impl Outil {
             Outil::Metre => {
                 "gauche : le premier point, puis le second (un troisième recommence) · droit : \
                  effacer la mesure"
+            }
+            Outil::Symetrie => {
+                "gauche : poser le nœud au milieu de la face visée, d'une arête ou sur un coin \
+                 · droit : le retirer · Ctrl+M : les miroirs · Ctrl+R : la rotation"
             }
         }
     }
@@ -1410,6 +1444,9 @@ pub struct Etat {
     pub degrade: ReglageDegrade,
     /// Le peintre à BRUIT : les paramètres de l'opération « bruit ».
     pub bruit: ReglageBruit,
+    /// La SYMÉTRIE : son nœud, ses miroirs, sa rotation. Elle survit aux
+    /// changements d'outil — c'est tout son intérêt.
+    pub symetrie: gestes::ReglageSymetrie,
     /// Le bruit compilé et son aperçu : la fiche les relit à chaque image.
     memo_bruit: std::cell::RefCell<MemoBruit>,
     /// Le trait en cours, s'il y en a un.
@@ -1881,6 +1918,7 @@ impl Etat {
                 .defauts(),
             degrade: ReglageDegrade::default(),
             bruit: ReglageBruit::default(),
+            symetrie: gestes::ReglageSymetrie::default(),
             memo_bruit: Default::default(),
             trait_en_cours: None,
             lasso: None,
@@ -2897,6 +2935,18 @@ impl Etat {
         };
         let case = BlockPos::new(t.case[0], t.case[1], t.case[2]);
         let pose = t.avant.map(|p| BlockPos::new(p[0], p[1], p[2]));
+        // Le point TOUCHÉ : la direction est normalisée, la distance est
+        // donc en blocs.
+        let point = [
+            o[0] + d[0] * t.distance,
+            o[1] + d[1] * t.distance,
+            o[2] + d[2] * t.distance,
+        ];
+        let noeud = Some(gestes::noeud_de_symetrie(
+            t.case,
+            t.face.map(|f| (f.axe(), f.positif())),
+            point,
+        ));
         let accroche = match (pose, t.face) {
             (Some(p), Some(f)) if self.tolerance > 0 => {
                 let dir = direction(f);
@@ -2919,6 +2969,7 @@ impl Etat {
             accroche,
             sur_le_plan,
             au_niveau,
+            noeud,
         };
     }
 
@@ -3572,14 +3623,14 @@ impl Etat {
         // Le monde va changer sous elle : la relire au retour.
         self.face_survolee = None;
         self.message = texte_extrusion(face.sortie, couches);
-        Some(Commande::Appliquer {
+        self.symetriser(Some(Commande::Appliquer {
             op: "extruder",
             params,
             sel,
             forme: Forme::Cases(face.cases.clone()),
             compter: self.compter,
             seed: self.seed,
-        })
+        }))
     }
 
     /// **Change de mode.** Un tirage en cours se lâche — la poignée suivrait
@@ -3634,7 +3685,8 @@ impl Etat {
     /// verrouillé.
     pub fn poser_un_bloc(&mut self) -> Option<crate::moteur::Commande> {
         let p = self.point_de_pose()?;
-        self.commande_une_case(p, self.bloc_tirage.clone())
+        let c = self.commande_une_case(p, self.bloc_tirage.clone());
+        self.symetriser(c)
     }
 
     /// Casse le bloc VISÉ — celui qui a arrêté le rayon, pas celui d'avant.
@@ -3650,8 +3702,9 @@ impl Etat {
             self.message = "rien à casser : c'est le plan de référence".into();
             return None;
         }
-        let c = self.vise.case?;
-        self.commande_une_case(c, "minecraft:air".to_string())
+        let case = self.vise.case?;
+        let c = self.commande_une_case(case, "minecraft:air".to_string());
+        self.symetriser(c)
     }
 
     /// Une opération sur UNE case. Elle ne paie que sa portée — c'est
@@ -3956,7 +4009,7 @@ impl Etat {
         }
         let t = self.trait_en_cours.take()?;
         let cases = t.trait_.fin();
-        match t.but {
+        let c = match t.but {
             But::Selection(c) => {
                 let n = cases.len();
                 if self.combiner(cases, c) {
@@ -4023,7 +4076,10 @@ impl Etat {
                     seed: self.seed,
                 })
             }
-        }
+        };
+        // Une sélection a déjà rendu `None` : seuls les traits qui ÉCRIVENT
+        // se répètent.
+        self.symetriser(c)
     }
 
     /// **La case qu'un trait suit**, s'il en suit une. Celle qu'on casserait
@@ -4421,7 +4477,7 @@ impl Etat {
         let mut params = Params::new();
         params.poser("bloc", Valeur::Texte(bloc));
         let verbe = if creuser { "Creuser" } else { "Poser" };
-        Some(Commande::Geste {
+        self.symetriser(Some(Commande::Geste {
             libelle: format!("{verbe} {}", r.genre.avec_article()),
             op,
             params,
@@ -4434,7 +4490,7 @@ impl Etat {
             },
             compter: self.compter,
             seed: self.seed,
-        })
+        }))
     }
 
     /// Change la forme. Tailles liées, la nouvelle prend ses PROPORTIONS :
@@ -4513,7 +4569,7 @@ impl Etat {
         let mut params = Params::new();
         params.poser("bloc", Valeur::Texte(bloc));
         let verbe = if graver { "Graver" } else { "Écrire" };
-        Some(Commande::Geste {
+        let c = Some(Commande::Geste {
             libelle: format!("{verbe} « {} »", r.extrait()),
             op,
             params,
@@ -4524,7 +4580,8 @@ impl Etat {
             },
             compter: self.compter,
             seed: self.seed,
-        })
+        });
+        self.symetriser(c)
     }
 
     // ── le chemin ───────────────────────────────────────────────────────────
@@ -4611,7 +4668,7 @@ impl Etat {
         let noeuds = std::mem::take(&mut self.noeuds_chemin);
         self.dernier_chemin = noeuds.clone();
         let verbe = if r.creuser { "Creuser" } else { "Poser" };
-        Some(Commande::Geste {
+        let c = Some(Commande::Geste {
             libelle: format!(
                 "{verbe} un chemin ({}, {} nœuds)",
                 r.courbe.nom(),
@@ -4626,7 +4683,8 @@ impl Etat {
             },
             compter: self.compter,
             seed: self.seed,
-        })
+        });
+        self.symetriser(c)
     }
 
     /// **Reprend le dernier chemin posé** : ses nœuds reviennent en main.
@@ -4724,6 +4782,110 @@ impl Etat {
         if let (Some(m), Some(c)) = (self.metre.as_mut(), self.vise.case) {
             if !m.fige {
                 m.b = c;
+            }
+        }
+    }
+
+    // ── la symétrie ─────────────────────────────────────────────────────────
+
+    /// L'outil Symétrie en main, en Conception : Ctrl+R et Ctrl+M règlent
+    /// ALORS la symétrie — comme ils tournent la pose avec Coller en main.
+    pub fn symetrie_en_main(&self) -> bool {
+        self.mode == Mode::Conception && self.outil == Outil::Symetrie
+    }
+
+    /// **Change le réglage de la symétrie — s'il TIENT.** Un réglage qui ne
+    /// tient pas (le quart de tour autour du milieu d'une arête) n'est pas
+    /// pris : le geste suivant le refuserait, et le refus arriverait trop
+    /// tard pour dire quel réglage l'a causé. Rend vrai s'il a été pris.
+    pub fn regler_symetrie(&mut self, r: gestes::ReglageSymetrie) -> bool {
+        match r.verifier() {
+            Ok(()) => {
+                self.symetrie = r;
+                true
+            }
+            Err(e) => {
+                self.message = format!("symétrie : {e}");
+                false
+            }
+        }
+    }
+
+    /// **Ctrl+R, l'outil en main** : la rotation suivante. Le quart de tour
+    /// se saute là où il ne retomberait pas sur la grille — et le message le
+    /// dit, sinon la touche aurait l'air de sauter une étape au hasard.
+    pub fn tourner_la_symetrie(&mut self) {
+        let mut r = self.symetrie;
+        let saute = r.rotation_suivante();
+        if self.regler_symetrie(r) {
+            self.message = if saute {
+                format!(
+                    "symétrie : {} — pas de quart de tour autour du milieu d'une arête",
+                    r.resume()
+                )
+            } else {
+                format!("symétrie : {}", r.resume())
+            };
+        }
+    }
+
+    /// **Ctrl+M, l'outil en main** : les miroirs suivants.
+    pub fn retourner_la_symetrie(&mut self) {
+        let mut r = self.symetrie;
+        r.miroirs_suivants();
+        if self.regler_symetrie(r) {
+            self.message = format!("symétrie : {}", r.resume());
+        }
+    }
+
+    /// **Le clic gauche de la Symétrie** : le nœud se pose là où la souris le
+    /// désigne — le milieu de la face visée, celui d'une de ses arêtes, ou
+    /// un coin — et la symétrie s'allume. Si le réglage ne tient pas avec ce
+    /// nœud, rien ne change, et le message dit pourquoi.
+    pub fn cliquer_symetrie(&mut self) {
+        let Some(n) = self.vise.noeud else {
+            self.message = "rien sous le curseur : viser une face pour y poser le nœud".into();
+            return;
+        };
+        let r = gestes::ReglageSymetrie {
+            centre: Some(n),
+            active: true,
+            ..self.symetrie
+        };
+        if self.regler_symetrie(r) {
+            self.message = format!(
+                "nœud de symétrie en {} · {}",
+                gestes::nom_du_noeud(n),
+                r.resume()
+            );
+        }
+    }
+
+    /// Le clic droit, ou « Retirer le nœud » : plus de symétrie. Le réglage
+    /// des miroirs reste, pour le prochain nœud.
+    pub fn retirer_noeud_symetrie(&mut self) {
+        if self.symetrie.centre.take().is_some() {
+            self.message = "nœud de symétrie retiré".into();
+        }
+    }
+
+    /// **Enveloppe un geste dans la symétrie**, s'il y en a une : la même
+    /// commande, répétée par le fil sur chaque image, en UNE entrée de
+    /// journal. Un réglage qui ne tient pas — `regler_symetrie` y veille,
+    /// mais le nœud peut venir d'ailleurs — REFUSE le geste plutôt que de le
+    /// poser seul : un geste posé sans ses images serait asymétrique en
+    /// silence, et c'est le seul défaut qu'on ne verrait pas tout de suite.
+    pub(crate) fn symetriser(&mut self, c: Option<Commande>) -> Option<Commande> {
+        let c = c?;
+        match self.symetrie.symetrie() {
+            None => Some(c),
+            Some(Ok(symetrie)) => Some(Commande::Symetrique {
+                commande: Box::new(c),
+                symetrie,
+            }),
+            Some(Err(e)) => {
+                self.message = format!("symétrie : {e}");
+                None
             }
         }
     }
@@ -5546,14 +5708,18 @@ impl Etat {
             }
             Action::Couper => self.demande = self.demande_couper(),
             Action::Tourner => {
-                if self.pose_en_main() {
+                if self.symetrie_en_main() {
+                    self.tourner_la_symetrie();
+                } else if self.pose_en_main() {
                     self.tourner_le_composant();
                 } else {
                     self.demande = self.demande_pivoter(tf_blocks::Transfo::Rot90);
                 }
             }
             Action::Retourner => {
-                if self.pose_en_main() {
+                if self.symetrie_en_main() {
+                    self.retourner_la_symetrie();
+                } else if self.pose_en_main() {
                     self.retourner_la_pose();
                 } else {
                     self.demande = self.demande_pivoter(self.miroir_vu());

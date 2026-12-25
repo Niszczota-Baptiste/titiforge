@@ -36,7 +36,7 @@ use tf_ops::composant::{self, Projet};
 use tf_ops::edition::{coller, copier_dans, rejouer, Pas, Sens};
 use tf_ops::elements::{self, Categorie, Choix, Gabarit, Implantation};
 use tf_ops::executer::{executer, Options};
-use tf_ops::{Forme, Presse};
+use tf_ops::{Forme, Presse, Symetrie};
 use tf_world::coords::{BBox, BlockPos, Height};
 use tf_world::journal::{Journal, Record};
 use tf_world::source::{Dimension, Folder, RegionSource};
@@ -255,6 +255,15 @@ pub enum Commande {
         compter: bool,
         seed: u64,
     },
+    /// **Un geste d'outil et ses IMAGES** — le *Setup Symmetry* d'Axiom.
+    /// La commande enveloppée est un `Appliquer`, un `Sculpter` ou un
+    /// `Geste` ; ses cases et ses paramètres se transportent ICI, dans le
+    /// fil, une fois les cases d'un `Geste` jugées. UNE entrée de journal :
+    /// un Ctrl+Z défait le geste et toutes ses images.
+    Symetrique {
+        commande: Box<Commande>,
+        symetrie: Symetrie,
+    },
     /// **Couper** — `//cut` : copier la sélection dans le presse-papiers,
     /// puis la vider, en UNE entrée de journal. Un Ctrl+Z rend les blocs ;
     /// le presse-papiers garde l'extrait.
@@ -337,6 +346,7 @@ impl Commande {
             Commande::Copier { .. } => "copier".into(),
             Commande::Sculpter { geste, .. } => format!("sculpter · {}", geste.nom()),
             Commande::Geste { libelle, .. } => libelle.to_lowercase(),
+            Commande::Symetrique { commande, .. } => format!("{} en symétrie", commande.nom()),
             Commande::Couper { .. } => "couper".into(),
             Commande::Pivoter { transfo, .. } => libelle_pivot(*transfo).to_lowercase(),
             Commande::Dupliquer { .. } => "dupliquer".into(),
@@ -351,15 +361,18 @@ impl Commande {
     /// séance « action en cours » : un export interrompu n'a rien laissé à
     /// réparer, et la reprise ne doit pas prétendre le contraire.
     fn ecrit(&self) -> bool {
-        !matches!(
-            self,
-            Commande::Exporter { .. }
-                | Commande::Importer { .. }
-                | Commande::RangerPlan { .. }
-                | Commande::Copier { .. }
-                | Commande::Baguette { .. }
-                | Commande::Arreter
-        )
+        match self {
+            Commande::Symetrique { commande, .. } => commande.ecrit(),
+            c => !matches!(
+                c,
+                Commande::Exporter { .. }
+                    | Commande::Importer { .. }
+                    | Commande::RangerPlan { .. }
+                    | Commande::Copier { .. }
+                    | Commande::Baguette { .. }
+                    | Commande::Arreter
+            ),
+        }
     }
 }
 
@@ -1165,29 +1178,7 @@ impl<S: RegionSource, O: RegionStore> Chantier<S, O> {
     }
 
     fn traiter(&mut self, c: Commande) -> Reponse {
-        let quoi = match &c {
-            Commande::Appliquer { op, .. } => tf_ops::catalogue::descripteur(op)
-                .map(|d| d.label.to_string())
-                .unwrap_or_else(|| op.to_string()),
-            Commande::Annuler => "Annuler".into(),
-            Commande::Refaire => "Refaire".into(),
-            Commande::Ecrire { .. } => "Écrire dans la save".into(),
-            Commande::Composant(a) => self.label_composant(a),
-            Commande::Element(a) => self.label_element(a),
-            Commande::Exporter { format, .. } => format!("Exporter en {}", format.nom()),
-            Commande::Importer { chemin } => format!("Importer « {} »", nom_de(chemin)),
-            Commande::RangerPlan { chemin, .. } => format!("Ranger « {} »", nom_de(chemin)),
-            Commande::Copier { .. } => "Copier la sélection".into(),
-            Commande::Sculpter { geste, .. } => libelle_sculpture(*geste),
-            Commande::Geste { libelle, .. } => libelle.clone(),
-            Commande::Couper { .. } => "Couper la sélection".into(),
-            Commande::Pivoter { transfo, .. } => libelle_pivot(*transfo),
-            Commande::Dupliquer { .. } => LIBELLE_DUPLIQUER.into(),
-            Commande::Coller { .. } => self.label_coller(),
-            Commande::Baguette { .. } => "Baguette magique".into(),
-            Commande::Remonter { .. } => "Remonter l'historique".into(),
-            Commande::Arreter => "Arrêter".into(),
-        };
+        let quoi = self.libelle(&c);
         // Ce qui a pu changer les documents du monde : une action sur les
         // composants ou les éléments, et le journal qu'on rejoue — il porte
         // leurs correctifs aussi.
@@ -1215,6 +1206,40 @@ impl<S: RegionSource, O: RegionStore> Chantier<S, O> {
             }
         }
         r
+    }
+
+    /// Le nom d'une commande dans la séance — celui que l'historique dira.
+    fn libelle(&self, c: &Commande) -> String {
+        match c {
+            Commande::Appliquer { op, .. } => tf_ops::catalogue::descripteur(op)
+                .map(|d| d.label.to_string())
+                .unwrap_or_else(|| op.to_string()),
+            Commande::Annuler => "Annuler".into(),
+            Commande::Refaire => "Refaire".into(),
+            Commande::Ecrire { .. } => "Écrire dans la save".into(),
+            Commande::Composant(a) => self.label_composant(a),
+            Commande::Element(a) => self.label_element(a),
+            Commande::Exporter { format, .. } => format!("Exporter en {}", format.nom()),
+            Commande::Importer { chemin } => format!("Importer « {} »", nom_de(chemin)),
+            Commande::RangerPlan { chemin, .. } => format!("Ranger « {} »", nom_de(chemin)),
+            Commande::Copier { .. } => "Copier la sélection".into(),
+            Commande::Sculpter { geste, .. } => libelle_sculpture(*geste),
+            Commande::Geste { libelle, .. } => libelle.clone(),
+            Commande::Symetrique { commande, symetrie } => {
+                format!(
+                    "{} · symétrie ×{}",
+                    self.libelle(commande),
+                    symetrie.nombre()
+                )
+            }
+            Commande::Couper { .. } => "Couper la sélection".into(),
+            Commande::Pivoter { transfo, .. } => libelle_pivot(*transfo),
+            Commande::Dupliquer { .. } => LIBELLE_DUPLIQUER.into(),
+            Commande::Coller { .. } => self.label_coller(),
+            Commande::Baguette { .. } => "Baguette magique".into(),
+            Commande::Remonter { .. } => "Remonter l'historique".into(),
+            Commande::Arreter => "Arrêter".into(),
+        }
     }
 
     fn label_coller(&self) -> String {
@@ -1319,6 +1344,7 @@ impl<S: RegionSource, O: RegionStore> Chantier<S, O> {
                 }
                 Err(e) => Reponse::Echec(format!("{} : {e}", libelle.to_lowercase())),
             },
+            Commande::Symetrique { commande, symetrie } => self.symetrique(*commande, &symetrie),
             Commande::Couper {
                 sel,
                 forme,
@@ -2001,6 +2027,78 @@ impl<S: RegionSource, O: RegionStore> Chantier<S, O> {
         seed: u64,
         libelle: Option<String>,
     ) -> Reponse {
+        self.appliquer_en(op, params, sel, forme, compter, seed, libelle, None)
+    }
+
+    /// Voir `Commande::Symetrique`. La commande enveloppée passe par le même
+    /// chemin que seule — mais avec ses images.
+    fn symetrique(&mut self, c: Commande, s: &Symetrie) -> Reponse {
+        match c {
+            Commande::Appliquer {
+                op,
+                params,
+                sel,
+                forme,
+                compter,
+                seed,
+            } => self.appliquer_en(op, &params, sel, forme, compter, seed, None, Some(s)),
+            Commande::Sculpter {
+                geste,
+                params,
+                sel,
+                forme,
+                compter,
+                seed,
+            } => self.appliquer_en(
+                geste.op(),
+                &params,
+                sel,
+                forme,
+                compter,
+                seed,
+                Some(libelle_sculpture(geste)),
+                Some(s),
+            ),
+            Commande::Geste {
+                libelle,
+                op,
+                params,
+                trace,
+                compter,
+                seed,
+            } => match trace.cases() {
+                Ok((sel, forme)) => self.appliquer_en(
+                    op,
+                    &params,
+                    sel,
+                    forme,
+                    compter,
+                    seed,
+                    Some(libelle),
+                    Some(s),
+                ),
+                Err(e) => Reponse::Echec(format!("{} : {e}", libelle.to_lowercase())),
+            },
+            // La coque n'enveloppe que des gestes d'outil ; le reste ne se
+            // répète pas, il se fait une fois.
+            autre => self.executer(autre),
+        }
+    }
+
+    /// Le chemin commun : une opération, ses images s'il y a une symétrie, et
+    /// UNE entrée de journal.
+    #[allow(clippy::too_many_arguments)]
+    fn appliquer_en(
+        &mut self,
+        op: &'static str,
+        params: &Params,
+        sel: BBox,
+        forme: Forme,
+        compter: bool,
+        seed: u64,
+        libelle: Option<String>,
+        symetrie: Option<&Symetrie>,
+    ) -> Reponse {
         let travail = match construire(op, params, &mut self.interner) {
             Ok(t) => t,
             Err(e) => return Reponse::Echec(e.to_string()),
@@ -2027,28 +2125,65 @@ impl<S: RegionSource, O: RegionStore> Chantier<S, O> {
             compter,
             seed,
             avec_air: false,
-            forme,
+            forme: forme.clone(),
             regle: Some(&regle),
             noms,
         };
-        let cr = match executer(
-            &travail,
-            self.staging.as_ref(),
-            &self.dim,
-            Folder::Region,
-            &sel,
-            &mut self.interner,
-            &opts,
-        ) {
-            Ok(cr) => cr,
-            Err(e) => return Reponse::Echec(e.to_string()),
-        };
-
         let label = libelle.unwrap_or_else(|| {
             tf_ops::catalogue::descripteur(op)
                 .map(|d| d.label.to_string())
                 .unwrap_or_else(|| op.to_string())
         });
+        let symetrie = symetrie.filter(|s| !s.est_triviale());
+        // **Les images d'abord, puis UNE exécution** : les passes se
+        // construisent avant la première écriture — une image que le moteur
+        // refuserait (une forme qu'on ne transporte pas, des paramètres hors
+        // bornes) ne laisse donc rien derrière elle.
+        let mut reflets = tf_ops::symetrie::Manques::default();
+        let resultat = match symetrie {
+            None => executer(
+                &travail,
+                self.staging.as_ref(),
+                &self.dim,
+                Folder::Region,
+                &sel,
+                &mut self.interner,
+                &opts,
+            ),
+            Some(s) => {
+                let Some(d) = tf_ops::catalogue::descripteur(op) else {
+                    return Reponse::Echec(format!("{label} : opération inconnue"));
+                };
+                let decoupe = match s.passes(d, params, &sel, &forme, Some(&regle)) {
+                    Ok(x) => x,
+                    Err(e) => return Reponse::Echec(format!("{label} en symétrie : {e}")),
+                };
+                let mut travaux = Vec::with_capacity(decoupe.passes.len());
+                for p in decoupe.passes {
+                    match construire(op, &p.params, &mut self.interner) {
+                        Ok(t) => travaux.push((t, p.sel, p.forme)),
+                        Err(e) => return Reponse::Echec(format!("{label} en symétrie : {e}")),
+                    }
+                }
+                reflets = decoupe.manques;
+                tf_ops::symetrie::executer_passes(
+                    &travaux,
+                    self.staging.as_ref(),
+                    &self.dim,
+                    Folder::Region,
+                    &mut self.interner,
+                    &opts,
+                )
+            }
+        };
+        let cr = match resultat {
+            Ok(cr) => cr,
+            Err(e) => return Reponse::Echec(e.to_string()),
+        };
+        let label = match symetrie {
+            Some(s) => format!("{label} · symétrie ×{}", s.nombre()),
+            None => label,
+        };
         // **Une opération qui n'écrit rien ne remplit pas le journal.**
         // `journaliser` le refuse déjà ; on le DIT plutôt que de laisser
         // croire à un bouton mort — et POURQUOI, quand c'est que rien de la
@@ -2108,6 +2243,16 @@ impl<S: RegionSource, O: RegionStore> Chantier<S, O> {
             blocs.push_str(&format!(
                 " · {} état(s) que le pack ne sait pas tourner, laissés tels quels",
                 cr.intacts.len()
+            ));
+        }
+        // **Une image à moitié réfléchie se DIT** — un escalier qui regarde du
+        // même côté des deux côtés du miroir se lit « bug », et ne désigne
+        // rien. Sans règles du tout, la phrase d'au-dessus l'a déjà dit.
+        if !reflets.intacts.is_empty() && regles.table().is_some() {
+            blocs.push_str(&format!(
+                " · {} orientation(s) que le pack ne sait pas refléter, laissée(s) telle(s) \
+                 quelle(s) dans les images",
+                reflets.intacts.len()
             ));
         }
         if let Some(b) = &cr.bilan {

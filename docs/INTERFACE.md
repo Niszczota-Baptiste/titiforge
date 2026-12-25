@@ -264,6 +264,21 @@ TYPÉS, posés sur des NIVEAUX. Dans l'ordre :
    droit tire un autre motif. Un trait, ou toute la sélection ; l'aperçu
    montre la tranche que le moteur peindrait. Prochain cran : les seuils
    et les *metaballs*.
+15. ~~La **symétrie**~~ ✅ ([*Setup Symmetry*](https://axiomdocs.moulberry.com/builder/buildertools/setupsymmetry.html))
+   — l'outil Symétrie (Ctrl+E) : un clic pose le NŒUD au milieu de la face
+   visée, d'une de ses arêtes ou sur un coin ; Ctrl+M change les miroirs,
+   Ctrl+R la rotation (demi-tour, quart de tour), le clic droit retire le
+   nœud. Ensuite chaque geste d'outil — poser, casser, extruder, peindre,
+   dégradé, bruit, sculpter, forme, texte, chemin — se répète sur ses
+   images, escaliers et portes réfléchis par la règle du pack, en UNE
+   annulation. La vue montre le nœud (jaune allumé, gris éteint), les plans
+   des miroirs, l'axe de rotation, et le geste en cours sur chaque image.
+   Écarts assumés avec Axiom : pas de miroir haut-bas (aucune règle ne sait
+   renverser un escalier) ; « Appliquer à la sélection » ne se répète pas —
+   c'est une opération sur une zone, pas un geste ; et le nœud ne s'efface
+   pas tout seul au-delà de 256 blocs, il se retire d'un clic droit.
+16. Les **vues enregistrées** ([*Saved Views*](https://axiomdocs.moulberry.com/editor/windows/views.html)),
+   puis le *Gradient Helper*, l'élévation et les annotations.
 
 Les phases du rendu (`docs/ROADMAP.md`, phase 8) continuent à côté : elles ne
 touchent pas à la coque.

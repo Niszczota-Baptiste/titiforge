@@ -2372,14 +2372,228 @@ pub fn calque(e: &crate::etat::Etat, camera: &tf_render::Camera, m: &Monde) -> C
         contours_composants(&e.composants.projet, e.composant_choisi, visee),
     );
     poser("arrivée", contour_d_arrivee(e.contour_d_arrivee()));
-    poser("geste", geste_en_cours(e));
-    poser("forme", filaire_de_la_forme(e));
-    poser("texte", apercu_du_texte(e));
-    poser("chemin", apercu_du_chemin(e));
-    poser("dégradé", apercu_du_degrade(e));
+    let geste = geste_en_cours(e);
+    let forme = filaire_de_la_forme(e);
+    let texte = apercu_du_texte(e);
+    let chemin = apercu_du_chemin(e);
+    let degrade = apercu_du_degrade(e);
+    let vise = contour_vise(e.vise.case);
+    // Les images se calculent sur les aperçus MÊMES, pas sur une seconde
+    // description du geste : elles ne peuvent pas montrer autre chose.
+    let images = images_de_symetrie(e, &[&geste, &forme, &texte, &chemin, &degrade, &vise]);
+    poser("geste", geste);
+    poser("forme", forme);
+    poser("texte", texte);
+    poser("chemin", chemin);
+    poser("dégradé", degrade);
     poser("mètre", trait_du_metre(e.metre.as_ref()));
-    poser("bloc visé", contour_vise(e.vise.case));
+    poser("bloc visé", vise);
+    poser("symétrie", symetrie_dans_la_vue(e));
+    poser("images de symétrie", images);
     c
+}
+
+/// Le demi-côté des plans de miroir dessinés, en blocs. Un plan est infini ;
+/// son dessin, non — assez grand pour se lire autour d'un bâtiment, assez
+/// petit pour ne pas barrer la vue.
+pub const PLAN_DE_MIROIR: f32 = 16.0;
+
+/// Au-delà de ce nombre de segments, les images d'un aperçu se réduisent à
+/// sa BOÎTE : un trait de pinceau de cent mille arêtes, répété huit fois,
+/// partirait au GPU à chaque image.
+pub const SEGMENTS_D_IMAGES_MAX: usize = 200_000;
+
+/// Un nœud en demi-blocs, en blocs.
+fn en_blocs(n: [i64; 3]) -> [f32; 3] {
+    [n[0] as f32 * 0.5, n[1] as f32 * 0.5, n[2] as f32 * 0.5]
+}
+
+/// **L'image d'un POINT quelconque**, dérivée de [`tf_ops::Symetrie::coin`] :
+/// une image est AFFINE, trois coins la déterminent. Une seconde écriture de
+/// la règle aurait fini par diverger de celle du moteur — c'est le piège des
+/// deux tables, déjà payé quatre fois ici — et l'aperçu aurait montré une
+/// case pendant que le moteur en écrivait une autre. Les coins de référence
+/// sont pris PRÈS du nœud : les flottants restent petits là où ils comptent.
+pub fn image_affine(s: &tf_ops::Symetrie, im: tf_ops::Image) -> impl Fn([f32; 3]) -> [f32; 3] {
+    let c = s.centre();
+    let k = [c[0].div_euclid(2), c[1].div_euclid(2), c[2].div_euclid(2)];
+    let o = s.coin(im, k);
+    let ex = s.coin(im, [k[0] + 1, k[1], k[2]]);
+    let ez = s.coin(im, [k[0], k[1], k[2] + 1]);
+    let a = [(ex[0] - o[0]) as f32, (ex[2] - o[2]) as f32];
+    let b = [(ez[0] - o[0]) as f32, (ez[2] - o[2]) as f32];
+    let (kx, kz) = (k[0] as f32, k[2] as f32);
+    let (ox, oz) = (o[0] as f32, o[2] as f32);
+    move |p| {
+        let (dx, dz) = (p[0] - kx, p[2] - kz);
+        [ox + dx * a[0] + dz * b[0], p[1], oz + dx * a[1] + dz * b[1]]
+    }
+}
+
+/// La couleur d'une image : celle de l'original, plus pâle — ce qui se
+/// posera AUSSI, pas ce qu'on tient.
+fn pali(couleur: u32) -> u32 {
+    let a = couleur >> 24;
+    (couleur & 0x00ff_ffff) | ((a * 11 / 20) << 24)
+}
+
+/// **Les IMAGES des aperçus** : ce qu'un geste écrira aussi, sur chaque image
+/// de la symétrie, en plus pâle. Seulement pour un outil que la symétrie
+/// répète — un aperçu d'images pour un geste qui ne se répète pas mentirait —,
+/// et pour l'outil Symétrie lui-même : le bloc visé s'y dédouble, ce qui
+/// montre ce que le nœud FERA avant de peindre.
+pub fn images_de_symetrie(e: &crate::etat::Etat, apercus: &[&Lignes]) -> Lignes {
+    use crate::etat::Outil;
+    let mut l = Lignes::new();
+    if e.mode != tf_render::controles::Mode::Conception
+        || !(e.outil.repete_en_symetrie() || e.outil == Outil::Symetrie)
+    {
+        return l;
+    }
+    let Some(Ok(s)) = e.symetrie.symetrie() else {
+        return l;
+    };
+    let total: usize = apercus.iter().map(|a| a.len()).sum();
+    let reduire = total * (s.nombre() - 1) > SEGMENTS_D_IMAGES_MAX;
+    for &im in s.images() {
+        if im == tf_ops::Image::IDENTITE {
+            continue;
+        }
+        let f = image_affine(&s, im);
+        for a in apercus {
+            if reduire {
+                // Une isométrie qui garde les axes envoie une boîte sur une
+                // boîte : deux coins opposés suffisent.
+                if let Some((min, max)) = boite_des_lignes(a) {
+                    let (p, q) = (f(min), f(max));
+                    let lo = [p[0].min(q[0]), p[1].min(q[1]), p[2].min(q[2])];
+                    let hi = [p[0].max(q[0]), p[1].max(q[1]), p[2].max(q[2])];
+                    let couleur = a.sommets.first().map_or(0, |s| s.couleur);
+                    l.contour(lo, hi, pali(couleur));
+                }
+                continue;
+            }
+            for paire in a.sommets.chunks_exact(2) {
+                l.segment(
+                    f(paire[0].position),
+                    f(paire[1].position),
+                    pali(paire[0].couleur),
+                );
+            }
+        }
+    }
+    l
+}
+
+/// La boîte de tous les sommets d'un aperçu.
+fn boite_des_lignes(l: &Lignes) -> Option<([f32; 3], [f32; 3])> {
+    let mut it = l.sommets.iter();
+    let premier = it.next()?.position;
+    let (mut min, mut max) = (premier, premier);
+    for s in it {
+        for k in 0..3 {
+            min[k] = min[k].min(s.position[k]);
+            max[k] = max[k].max(s.position[k]);
+        }
+    }
+    Some((min, max))
+}
+
+/// Une croix à trois branches, de demi-longueur `r`, sur un point.
+fn marque(l: &mut Lignes, p: [f32; 3], r: f32, couleur: u32) {
+    for k in 0..3 {
+        let (mut a, mut b) = (p, p);
+        a[k] -= r;
+        b[k] += r;
+        l.segment(a, b, couleur);
+    }
+}
+
+/// **La symétrie dans la vue** — ce qu'Axiom dessine : le NŒUD, jaune allumée
+/// et gris éteinte ; le PLAN de chaque miroir, avec sa médiane ; l'AXE de la
+/// rotation, et autour un cercle marqué d'un cran par position. Avec l'outil
+/// en main, aussi le nœud que le prochain clic poserait — au milieu de la
+/// face, d'une arête, ou sur un coin : c'est ce qu'on choisit en déplaçant
+/// la souris, il faut le voir. Rien en Édition, où aucun geste ne se répète.
+pub fn symetrie_dans_la_vue(e: &crate::etat::Etat) -> Lignes {
+    use crate::etat::Outil;
+    let mut l = Lignes::new();
+    if e.mode != tf_render::controles::Mode::Conception {
+        return l;
+    }
+    if e.outil == Outil::Symetrie {
+        if let Some(n) = e.vise.noeud {
+            marque(
+                &mut l,
+                en_blocs(n),
+                0.3,
+                tf_render::rgba(255, 255, 255, 230),
+            );
+        }
+    }
+    let r = &e.symetrie;
+    let Some(c) = r.centre else {
+        return l;
+    };
+    let (fort, leger) = if r.active {
+        (
+            tf_render::rgba(255, 214, 64, 255),
+            tf_render::rgba(255, 214, 64, 120),
+        )
+    } else {
+        (
+            tf_render::rgba(160, 160, 160, 230),
+            tf_render::rgba(160, 160, 160, 90),
+        )
+    };
+    let p = en_blocs(c);
+    marque(&mut l, p, 0.6, fort);
+    const R: f32 = PLAN_DE_MIROIR;
+    let h = R * 0.5;
+    // Un plan vertical : `axe` est l'axe qu'il coupe (0 : x, 2 : z).
+    let mut plan = |axe: usize| {
+        let autre = 2 - axe;
+        let coin = |u: f32, v: f32| {
+            let mut q = p;
+            q[autre] += u;
+            q[1] += v;
+            q
+        };
+        let c4 = [coin(-R, -h), coin(R, -h), coin(R, h), coin(-R, h)];
+        for k in 0..4 {
+            l.segment(c4[k], c4[(k + 1) % 4], leger);
+        }
+        l.segment(coin(-R, 0.0), coin(R, 0.0), leger);
+        l.segment(coin(0.0, -h), coin(0.0, h), leger);
+    };
+    if r.miroir_x {
+        plan(0);
+    }
+    if r.miroir_z {
+        plan(2);
+    }
+    if r.ordre > 1 {
+        l.segment([p[0], p[1] - h, p[2]], [p[0], p[1] + h, p[2]], fort);
+        const RAYON: f32 = 3.0;
+        const PAS: usize = 32;
+        let point = |t: f32| {
+            let a = t * std::f32::consts::TAU;
+            [p[0] + RAYON * a.cos(), p[1], p[2] + RAYON * a.sin()]
+        };
+        for k in 0..PAS {
+            l.segment(
+                point(k as f32 / PAS as f32),
+                point((k + 1) as f32 / PAS as f32),
+                leger,
+            );
+        }
+        for k in 0..r.ordre {
+            let a = point(k as f32 / r.ordre as f32);
+            let dedans = [p[0] + (a[0] - p[0]) * 0.7, p[1], p[2] + (a[2] - p[2]) * 0.7];
+            l.segment(dedans, a, fort);
+        }
+    }
+    l
 }
 
 /// **L'aperçu de l'outil Forme** : la forme qu'un clic GAUCHE poserait, en
