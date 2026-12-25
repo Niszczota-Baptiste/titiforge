@@ -209,7 +209,7 @@ contre 11 718 ms pour le moteur JS. Voir `docs/RESULTATS.md`.
 ## Commandes
 
 ```bash
-cargo test            # tous les crates (1891 tests aujourd’hui)
+cargo test            # tous les crates (1892 tests aujourd’hui)
 cargo clippy --all-targets
 cargo fmt
 

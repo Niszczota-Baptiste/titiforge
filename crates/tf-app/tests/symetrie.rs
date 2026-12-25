@@ -563,23 +563,50 @@ fn pas_d_images_pour_ce_qui_ne_se_repete_pas() {
 /// que l'image de l'aperçu entier aurait.
 #[test]
 fn un_apercu_trop_lourd_se_reduit_a_sa_boite() {
+    // `n` segments verticaux, de x = 0 à 96 — une boîte (0..96, 0..3, 2).
+    let lourd = |n: usize| {
+        let mut l = Lignes::new();
+        for k in 0..n {
+            let x = (k % 97) as f32;
+            l.segment(
+                [x, 0.0, 2.0],
+                [x, 3.0, 2.0],
+                tf_render::rgba(255, 196, 64, 255),
+            );
+        }
+        l
+    };
     let mut e = en_conception(Outil::Peindre);
     e.regler_symetrie(reglage([1, 0, 1], true, false, 1));
-    let mut lourd = Lignes::new();
-    for k in 0..=SEGMENTS_D_IMAGES_MAX {
-        let x = (k % 97) as f32;
-        lourd.segment(
-            [x, 0.0, 2.0],
-            [x, 3.0, 2.0],
-            tf_render::rgba(255, 196, 64, 255),
-        );
-    }
-    let images = images_de_symetrie(&e, &[&lourd]);
+    // **Le plafond compte les segments des IMAGES**, l'original non compris :
+    // un miroir double l'aperçu, il n'en ajoute qu'UN exemplaire. Pile au
+    // plafond, tout se dessine ; un segment de plus, et c'est la boîte.
+    let pile = lourd(SEGMENTS_D_IMAGES_MAX);
+    assert_eq!(
+        images_de_symetrie(&e, &[&pile]).len(),
+        SEGMENTS_D_IMAGES_MAX,
+        "pile au plafond : chaque segment"
+    );
+    let images = images_de_symetrie(&e, &[&lourd(SEGMENTS_D_IMAGES_MAX + 1)]);
     assert_eq!(images.len(), 12, "un contour de boîte");
     // La boîte (0..96, 0..3, 2) réfléchie autour de x = 0,5 : (−95..1).
     let mut attendu = Lignes::new();
     attendu.contour([-95.0, 0.0, 2.0], [1.0, 3.0, 2.0], 0);
     assert_eq!(segments(&images), segments(&attendu));
+
+    // Deux miroirs : TROIS images. Le plafond se partage entre elles.
+    e.regler_symetrie(reglage([1, 0, 1], true, true, 1));
+    let n = SEGMENTS_D_IMAGES_MAX / 3;
+    assert_eq!(
+        images_de_symetrie(&e, &[&lourd(n)]).len(),
+        3 * n,
+        "trois images qui tiennent sous le plafond : chaque segment"
+    );
+    assert_eq!(
+        images_de_symetrie(&e, &[&lourd(n + 1)]).len(),
+        3 * 12,
+        "une de plus chacune : trois boîtes"
+    );
 }
 
 /// **La symétrie se DESSINE** : le nœud, puis le plan de chaque miroir, l'axe

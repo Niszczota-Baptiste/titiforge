@@ -2431,3 +2431,62 @@ fn un_geste_en_symetrie_est_une_seule_entree() {
     faire(&mut m, Commande::Refaire);
     assert_eq!(contenu(&st, zone, &mut i), apres, "un Ctrl+Y les refait");
 }
+
+/// **Un bloc posé en symétrie l'est sur chaque image** — le chemin des
+/// commandes `Appliquer` (poser, casser, extruder, peindre), qui n'est pas
+/// celui des gestes tracés : un bras du fil qui l'exécuterait une seule fois
+/// poserait UN bloc sous un libellé « ×4 ». Les quatre cases sont celles de
+/// `Symetrie::case`, et rien d'autre ne change.
+#[test]
+fn un_bloc_pose_en_symetrie_l_est_sur_chaque_image() {
+    use tf_app::etat::{Etat, Outil};
+    use tf_app::gestes::ReglageSymetrie;
+    let (mut m, _, st) = en_seance();
+    let mut i = tf_anvil::Interner::new();
+    let or = i.intern("minecraft:gold_block");
+    let mut e = Etat::cadre([0.0; 3], [64.0; 3], 1.0);
+    e.mode = tf_render::controles::Mode::Conception;
+    e.choisir_outil(Outil::Poser);
+    e.bloc_tirage = "minecraft:gold_block".into();
+    e.vise.case = Some(BlockPos::new(20, -50, 8));
+    e.vise.pose = Some(BlockPos::new(20, -49, 8));
+    e.vise.sur_le_plan = false;
+    assert!(e.regler_symetrie(ReglageSymetrie {
+        centre: Some([25, -100, 31]),
+        active: true,
+        miroir_x: true,
+        miroir_z: true,
+        ordre: 1,
+    }));
+    let s = e.symetrie.symetrie().unwrap().unwrap();
+    let c = e.poser_un_bloc().expect("un bloc à poser");
+    assert!(
+        matches!(&c, Commande::Symetrique { commande, .. }
+            if matches!(**commande, Commande::Appliquer { .. })),
+        "{c:?}"
+    );
+    let cases: std::collections::BTreeSet<BlockPos> = s
+        .images()
+        .iter()
+        .map(|&im| s.case(im, BlockPos::new(20, -49, 8)))
+        .collect();
+    assert_eq!(cases.len(), 4, "quatre cases distinctes");
+    let zone = BBox::new(BlockPos::new(0, -53, 0), BlockPos::new(31, -46, 31));
+    let avant = contenu(&st, zone, &mut i);
+    let r = faire(&mut m, c);
+    let Reponse::Fait { op, .. } = &r else {
+        panic!("{r:?}")
+    };
+    assert!(op.ends_with(" · symétrie ×4"), "{op}");
+    let apres = contenu(&st, zone, &mut i);
+    for k in 0..apres.len() {
+        let q = BlockPos::new(
+            (k % 32) as i32,
+            zone.min.y + (k / (32 * 32)) as i32,
+            ((k / 32) % 32) as i32,
+        );
+        let attendu = if cases.contains(&q) { or } else { avant[k] };
+        assert_eq!(apres[k], attendu, "{q:?}");
+    }
+    assert_eq!(m.historique().entrees.len(), 1, "UNE entrée");
+}
