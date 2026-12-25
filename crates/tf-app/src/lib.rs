@@ -26,6 +26,9 @@
 //!   une caméra et vérifier que le monde arrive.
 //! - `plantage` : ce qu'une panique laisse — un rapport sur le disque, et de
 //!   quoi le citer à l'utilisateur. Sans fenêtre, donc testable.
+//! - `vues` : les vues enregistrées d'un monde — des endroits nommés, en
+//!   onglets, et leur fichier À CÔTÉ des séances (une séance sans travail
+//!   s'efface en se fermant). Pur, testable.
 
 #![forbid(unsafe_code)]
 
@@ -45,6 +48,7 @@ pub mod plantage;
 pub mod regles;
 pub mod scene;
 pub mod texte;
+pub mod vues;
 
 pub use etat::{Etat, Quadrillage, ResumeSelection, SousLeCurseur};
 pub use moteur::{Commande, Moteur, Reponse};

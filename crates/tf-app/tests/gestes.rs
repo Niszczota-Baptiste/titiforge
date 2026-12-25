@@ -395,7 +395,9 @@ fn toutes_les_actions() -> Vec<Action> {
         | Action::BasculerTrace
         | Action::VueEnPlan
         | Action::RangerPlan
+        | Action::NouvelleVue
         | Action::Case(_)
+        | Action::Vue(_)
         | Action::Outil(_)
         | Action::Selection(_) => a,
     };
@@ -416,11 +418,13 @@ fn toutes_les_actions() -> Vec<Action> {
         Action::BasculerTrace,
         Action::VueEnPlan,
         Action::RangerPlan,
+        Action::NouvelleVue,
     ]
     .into_iter()
     .map(temoin)
     .collect();
     v.extend((0..9).map(Action::Case));
+    v.extend((0..9).map(Action::Vue));
     // **Chaque outil a sa touche**, dans les deux modes : la liste vient des
     // `TOUS` des outils, donc un outil ajouté sans lettre fait rougir
     // `chaque_action_a_son_raccourci`.
@@ -484,8 +488,8 @@ fn les_modificateurs_absents_comptent() {
     );
     assert_eq!(
         action(Touche::Chiffre(1), true),
-        None,
-        "Ctrl+1 ne prend pas la case"
+        Some(Action::Vue(0)),
+        "Ctrl+1 va à la PREMIÈRE vue — il ne prend pas la case"
     );
     assert_eq!(action(Touche::Suppr, false), Some(Action::Vider));
     assert_eq!(action(Touche::Suppr, true), None);

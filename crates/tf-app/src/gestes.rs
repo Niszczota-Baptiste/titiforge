@@ -1259,6 +1259,12 @@ pub enum Action {
     /// **Ranger le presse-papiers dans la bibliothèque** — le Ctrl+P
     /// d'Axiom, qui ouvre son *Create Blueprint*.
     RangerPlan,
+    /// **Enregistrer une vue là où l'on est** — le « + » des onglets de
+    /// vues, le *New View* d'Axiom.
+    NouvelleVue,
+    /// **Aller à la vue `n`** (0..9), comme Ctrl+1 … 9 va à un onglet de
+    /// navigateur.
+    Vue(usize),
 }
 
 impl Action {
@@ -1312,7 +1318,7 @@ const fn r(touche: Touche, ctrl: bool, action: Action, texte: &'static str) -> R
 /// les deux claviers à la fois — un test le vérifie. Les lettres d'outils
 /// suivent SketchUp quand elles le peuvent (P pousser-tirer, E effacer,
 /// G composant, R rectangle), et le reste s'en déduit du nom.
-pub const RACCOURCIS: [Raccourci; 49] = [
+pub const RACCOURCIS: [Raccourci; 59] = [
     r(
         Touche::Lettre('f'),
         true,
@@ -1600,6 +1606,21 @@ pub const RACCOURCIS: [Raccourci; 49] = [
         Action::VueEnPlan,
         "Vue en plan, coupée au niveau — ou retour au vol",
     ),
+    r(
+        Touche::Lettre('t'),
+        true,
+        Action::NouvelleVue,
+        "Enregistrer une vue, là où l'on est",
+    ),
+    r(Touche::Chiffre(1), true, Action::Vue(0), "Aller à la vue 1"),
+    r(Touche::Chiffre(2), true, Action::Vue(1), "Aller à la vue 2"),
+    r(Touche::Chiffre(3), true, Action::Vue(2), "Aller à la vue 3"),
+    r(Touche::Chiffre(4), true, Action::Vue(3), "Aller à la vue 4"),
+    r(Touche::Chiffre(5), true, Action::Vue(4), "Aller à la vue 5"),
+    r(Touche::Chiffre(6), true, Action::Vue(5), "Aller à la vue 6"),
+    r(Touche::Chiffre(7), true, Action::Vue(6), "Aller à la vue 7"),
+    r(Touche::Chiffre(8), true, Action::Vue(7), "Aller à la vue 8"),
+    r(Touche::Chiffre(9), true, Action::Vue(8), "Aller à la vue 9"),
 ];
 
 /// **Les lettres du VOL**, sur les deux claviers : WASD en QWERTY, ZQSD en

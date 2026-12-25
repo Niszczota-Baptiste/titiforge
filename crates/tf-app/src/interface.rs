@@ -21,6 +21,7 @@ use crate::etat::{Etat, EtatDuType, Note, Outil, TypeEnMain, PLAN_Y};
 use crate::gestes::{self, Action, OutilSelection};
 use crate::habit::{self, Allure, Palette, Sections, Theme, Titres};
 use crate::nuancier::Nuancier;
+use crate::vues;
 use tf_ops::elements::{self, Categorie, Gabarit};
 
 /// **Ce qu'un champ de bloc propose** : le nuancier, et le bloc visé — la
@@ -95,6 +96,7 @@ pub fn dessiner(ctx: &egui::Context, e: &mut Etat) {
     // visé se montre par son contour, dans la scène. Un « + » au milieu de
     // l'écran désignerait un endroit où rien ne se passe.
     barre_de_blocs(ctx, e);
+    onglets_de_vues(ctx, e);
     trace_du_lasso(ctx, e);
     etiquette_du_metre(ctx, e);
     if e.accueil.ouvert && accueil(ctx, &mut e.accueil, e.dialogues_natifs) {
@@ -426,7 +428,8 @@ fn aide_d_action(nom: &str, a: Action) -> String {
 }
 
 /// **Les raccourcis, tels que la table les déclare.** Les neuf cases de la
-/// barre tiennent sur une ligne : elles disent la même chose neuf fois.
+/// barre tiennent sur une ligne, les neuf vues aussi : elles disent la même
+/// chose neuf fois.
 fn raccourcis(ui: &mut Ui) {
     let p = pal(ui);
     etiquette(ui, &p, "Raccourcis");
@@ -436,10 +439,11 @@ fn raccourcis(ui: &mut Ui) {
         .show(ui, |ui| {
             for r in gestes::RACCOURCIS
                 .iter()
-                .filter(|r| !matches!(r.action, Action::Case(i) if i > 0))
+                .filter(|r| !matches!(r.action, Action::Case(i) | Action::Vue(i) if i > 0))
             {
                 let (touche, texte) = match r.action {
                     Action::Case(_) => ("1 … 9".to_string(), "Prendre la case de la barre"),
+                    Action::Vue(_) => ("Ctrl+1 … 9".to_string(), "Aller à la vue 1 … 9"),
                     _ => (r.combinaison(), r.texte),
                 };
                 ui.label(RichText::new(touche).monospace().color(p.accent));
@@ -2318,6 +2322,182 @@ fn barre_de_blocs(ctx: &egui::Context, e: &mut Etat) {
         });
 }
 
+/// Ce qu'un onglet de vue demande — appliqué APRÈS la rangée : on ne change
+/// pas la liste qu'on est en train de dessiner.
+enum GesteDeVue {
+    Aller(usize),
+    Nouvelle,
+    Epingler(usize),
+    Renommer(usize),
+    FinirRenommage,
+    AnnulerRenommage,
+    Deplacer(usize, usize),
+    Retirer(usize),
+}
+
+/// **Les vues enregistrées, en onglets** au coin de la vue — les
+/// [*Saved Views*](https://axiomdocs.moulberry.com/editor/windows/views.html)
+/// d'Axiom. Un clic va à une vue, et recliquer une vue ÉPINGLÉE y ramène ;
+/// un double clic la renomme ; le clic droit dit tout ce qu'on peut en
+/// faire ; « + » en enregistre une là où l'on est. Toujours là, même seule :
+/// c'est ce qui dit qu'elles existent.
+fn onglets_de_vues(ctx: &egui::Context, e: &mut Etat) {
+    let p = e.habit.palette();
+    let a = e.habit.allure();
+    let zone = ctx.available_rect();
+    let mut geste = None;
+    egui::Area::new(egui::Id::new("vues"))
+        .pivot(egui::Align2::LEFT_TOP)
+        .fixed_pos(zone.left_top() + egui::vec2(10.0, 10.0))
+        .show(ctx, |ui| {
+            ui.set_max_width((zone.width() - 20.0).max(120.0));
+            egui::Frame::none()
+                .fill(p.panneau)
+                .stroke(egui::Stroke::new(habit::TRAIT, p.ligne))
+                .rounding(a.rayon_carte)
+                .inner_margin(egui::Margin::same(4.0))
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.x = 3.0;
+                    ui.horizontal_wrapped(|ui| {
+                        let n = e.vues.len();
+                        let active = e.vues.active();
+                        for (i, v) in e.vues.liste().iter().enumerate() {
+                            if let Some((_, texte)) =
+                                e.renommage_vue.as_mut().filter(|(j, _)| *j == i)
+                            {
+                                let r = ui.add(
+                                    egui::TextEdit::singleline(texte)
+                                        .desired_width(120.0)
+                                        .char_limit(vues::NOM_MAX),
+                                );
+                                if r.lost_focus() {
+                                    let echap = ui.input(|k| k.key_pressed(egui::Key::Escape));
+                                    geste = Some(if echap {
+                                        GesteDeVue::AnnulerRenommage
+                                    } else {
+                                        GesteDeVue::FinirRenommage
+                                    });
+                                } else if !r.has_focus() {
+                                    r.request_focus();
+                                }
+                                continue;
+                            }
+                            let actif = i == active;
+                            let titre = if v.epinglee {
+                                format!("{} {}", icone::PUSH_PIN, v.nom)
+                            } else {
+                                v.nom.clone()
+                            };
+                            let texte = RichText::new(titre).small().color(if actif {
+                                p.texte
+                            } else {
+                                p.texte_2
+                            });
+                            let r = ui
+                                .add(egui::SelectableLabel::new(actif, texte))
+                                .on_hover_text(aide_de_vue(i, v.epinglee));
+                            if r.clicked() {
+                                geste = Some(GesteDeVue::Aller(i));
+                            }
+                            if r.double_clicked() {
+                                geste = Some(GesteDeVue::Renommer(i));
+                            }
+                            r.context_menu(|ui| {
+                                let epingle = match (v.epinglee, actif) {
+                                    (true, _) => (icone::PUSH_PIN_SLASH, "Désépingler"),
+                                    (false, true) => (icone::PUSH_PIN, "Épingler ici"),
+                                    (false, false) => (icone::PUSH_PIN, "Épingler"),
+                                };
+                                let mut choix = |ui: &mut Ui, ok: bool, ic: &str, nom: &str, g| {
+                                    if ui
+                                        .add_enabled(ok, egui::Button::new(format!("{ic}  {nom}")))
+                                        .clicked()
+                                    {
+                                        geste = Some(g);
+                                        ui.close_menu();
+                                    }
+                                };
+                                choix(ui, true, epingle.0, epingle.1, GesteDeVue::Epingler(i));
+                                choix(
+                                    ui,
+                                    true,
+                                    icone::PENCIL_SIMPLE,
+                                    "Renommer",
+                                    GesteDeVue::Renommer(i),
+                                );
+                                choix(
+                                    ui,
+                                    i > 0,
+                                    icone::CARET_LEFT,
+                                    "Déplacer à gauche",
+                                    GesteDeVue::Deplacer(i, i.saturating_sub(1)),
+                                );
+                                choix(
+                                    ui,
+                                    i + 1 < n,
+                                    icone::CARET_RIGHT,
+                                    "Déplacer à droite",
+                                    GesteDeVue::Deplacer(i, i + 1),
+                                );
+                                ui.separator();
+                                choix(
+                                    ui,
+                                    n > 1,
+                                    icone::TRASH,
+                                    "Retirer la vue",
+                                    GesteDeVue::Retirer(i),
+                                );
+                            });
+                        }
+                        let plus = ui
+                            .add_enabled(
+                                n < vues::VUES_MAX,
+                                egui::Button::new(RichText::new(icone::PLUS).small()).frame(false),
+                            )
+                            .on_hover_text(aide_d_action(
+                                "Enregistrer une vue, là où l'on est",
+                                Action::NouvelleVue,
+                            ));
+                        if plus.clicked() {
+                            geste = Some(GesteDeVue::Nouvelle);
+                        }
+                    });
+                });
+        });
+    match geste {
+        Some(GesteDeVue::Aller(i)) => e.aller_a_la_vue(i),
+        Some(GesteDeVue::Nouvelle) => {
+            e.agir(Action::NouvelleVue);
+        }
+        Some(GesteDeVue::Epingler(i)) => e.epingler_vue(i),
+        Some(GesteDeVue::Renommer(i)) => e.commencer_renommage(i),
+        Some(GesteDeVue::FinirRenommage) => e.finir_renommage(),
+        Some(GesteDeVue::AnnulerRenommage) => e.renommage_vue = None,
+        Some(GesteDeVue::Deplacer(i, vers)) => e.deplacer_vue(i, vers),
+        Some(GesteDeVue::Retirer(i)) => e.retirer_vue(i),
+        None => {}
+    }
+}
+
+/// La bulle d'un onglet de vue : son raccourci, et ce que l'épingle change.
+fn aide_de_vue(i: usize, epinglee: bool) -> String {
+    let touche = match gestes::raccourci_de(Action::Vue(i)) {
+        Some(r) => format!("{} · ", r.combinaison()),
+        None => String::new(),
+    };
+    if epinglee {
+        format!(
+            "{touche}épinglée : elle ramène toujours au même endroit, et un clic \
+             de plus y ramène encore — clic droit pour le reste"
+        )
+    } else {
+        format!(
+            "{touche}elle retient où l'on était en la quittant — double clic : \
+             renommer, clic droit : épingler, déplacer, retirer"
+        )
+    }
+}
+
 /// Coupe un nom à `n` caractères — des CARACTÈRES, pas des octets : un nom de
 /// bloc en hangeul se couperait au milieu d'une lettre.
 fn couper(s: &str, n: usize) -> String {
@@ -2536,6 +2716,37 @@ fn placer(ui: &mut Ui, e: &mut Etat) {
 /// menu « Affichage » : ce n'est le réglage d'aucun outil.
 fn affichage(ui: &mut Ui, e: &mut Etat) {
     let p = pal(ui);
+    etiquette(ui, &p, "Vues enregistrées");
+    entree_d_action(
+        ui,
+        e,
+        e.vues.len() < vues::VUES_MAX,
+        icone::PLUS,
+        "Nouvelle vue",
+        Action::NouvelleVue,
+    );
+    let active = e.vues.active();
+    let liste: Vec<(String, bool)> = e
+        .vues
+        .liste()
+        .iter()
+        .map(|v| (v.nom.clone(), v.epinglee))
+        .collect();
+    for (i, (nom, epinglee)) in liste.into_iter().enumerate() {
+        let ic = match (i == active, epinglee) {
+            (true, _) => icone::CHECK,
+            (false, true) => icone::PUSH_PIN,
+            (false, false) => icone::FRAME_CORNERS,
+        };
+        if i < 9 {
+            entree_d_action(ui, e, true, ic, &nom, Action::Vue(i));
+        } else if ui.button(format!("{ic}  {nom}")).clicked() {
+            e.aller_a_la_vue(i);
+            ui.close_menu();
+        }
+    }
+
+    ui.separator();
     etiquette(ui, &p, "Vue");
     let mut en_plan = e.en_plan.is_some();
     let r = ui.checkbox(&mut en_plan, "Vue en plan");

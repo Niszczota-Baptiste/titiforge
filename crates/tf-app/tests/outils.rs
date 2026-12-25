@@ -878,12 +878,21 @@ fn retour_arriere_efface_la_saisie_puis_les_points() {
     );
 }
 
+/// Ctrl et un chiffre vont à une VUE enregistrée — jamais dans la longueur
+/// qu'on tape, et le tracé en cours survit au voyage : on change de point de
+/// vue au milieu d'un mur pour mieux viser le coin suivant.
 #[test]
 fn ctrl_et_un_chiffre_ne_tapent_pas_de_longueur() {
     let mut e = conception(Outil::Mur);
     cliquer(&mut e, 0, 0);
-    assert_eq!(e.touche(Touche::Chiffre(4), true, false), Reaction::Rien);
+    assert_eq!(e.touche(Touche::Chiffre(4), true, false), Reaction::Prise);
     assert!(e.saisie.vide());
+    assert!(e.message.starts_with("pas de vue n° 4"), "{}", e.message);
+    e.nouvelle_vue();
+    e.touche(Touche::Chiffre(1), true, false);
+    assert_eq!(e.vues.active(), 0, "Ctrl+1 : la première vue");
+    assert!(e.saisie.vide());
+    assert_eq!(e.polyligne.points.len(), 1, "le tracé continue");
 }
 
 #[test]

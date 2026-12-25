@@ -110,6 +110,7 @@ pub fn lancer(
         gpu: None,
         fatale: None,
         dialogue: None,
+        vues: None,
     };
     if let Err(e) = boucle.run_app(&mut app) {
         return Err(format!("boucle interrompue : {e}"));
@@ -191,6 +192,10 @@ struct Coque {
     /// La boîte de dialogue ouverte, UNE à la fois : elle vit dans son fil,
     /// et sa réponse arrive ici.
     dialogue: Option<Receiver<(Parcourir, Option<std::path::PathBuf>)>>,
+    /// Le fichier des vues enregistrées du monde ouvert (`vues::fichier_de`) ;
+    /// `None` pour la fixture, qui n'a pas de save — ses vues vivent le temps
+    /// de la fenêtre.
+    vues: Option<std::path::PathBuf>,
 }
 
 impl ApplicationHandler for Coque {
@@ -243,6 +248,12 @@ impl ApplicationHandler for Coque {
                     let chemin = std::path::PathBuf::from(&self.ouvert.nom);
                     let niveau = tf_world::niveau::lire_fichier(&chemin);
                     regler_pour_le_monde(&mut g, &self.ouvert.monde, niveau.as_ref());
+                    let fichier = self
+                        .depart
+                        .seances
+                        .as_deref()
+                        .and_then(|s| tf_app::vues::fichier_de(s, &chemin));
+                    self.vues = reprendre_vues(&mut g.etat, fichier);
                     g.etat.situer_echanges(
                         tf_app::accueil::installation_de(&chemin),
                         Some(chemin),
@@ -275,7 +286,10 @@ impl ApplicationHandler for Coque {
         let pris = g.etat_egui.on_window_event(f, &ev).consumed;
 
         match ev {
-            WindowEvent::CloseRequested => evb.exit(),
+            WindowEvent::CloseRequested => {
+                garder_vues(&mut g.etat, self.vues.as_deref(), true);
+                evb.exit()
+            }
             // **Glisser le dossier d'une save sur la fenêtre l'ouvre** ; un
             // FICHIER est un fichier d'échange à importer — c'est sa lecture,
             // par ses octets, qui dira s'il en est un. Ce qui n'est ni l'un ni
@@ -644,9 +658,11 @@ impl ApplicationHandler for Coque {
                 // restent sur le disque : la séance se reprend au lancement
                 // suivant, comme après la croix de la fenêtre.
                 if g.etat.quitter {
+                    garder_vues(&mut g.etat, self.vues.as_deref(), true);
                     evb.exit();
                     return;
                 }
+                garder_vues(&mut g.etat, self.vues.as_deref(), false);
                 // « Parcourir… » : la boîte s'ouvre dans SON fil — la fenêtre
                 // continue de se dessiner derrière —, et le chemin rendu
                 // passe par l'état, comme un chemin tapé.
@@ -821,7 +837,11 @@ impl Coque {
         if let Some(f) = &self.fenetre {
             f.set_title(&titre(&self.ouvert));
         }
+        let mut vues = tf_app::vues::fichier_de(&racine, &chemin);
         if let Some(g) = self.gpu.as_mut() {
+            // Les vues de l'ANCIEN monde d'abord : la caméra est encore la
+            // sienne, et la vue active doit retenir où l'on était.
+            garder_vues(&mut g.etat, self.vues.as_deref(), true);
             let aspect = g.config.width as f32 / g.config.height.max(1) as f32;
             let m = &self.ouvert.monde;
             g.etat.recadrer(m.min, m.max, aspect);
@@ -836,6 +856,8 @@ impl Coque {
                     nom_du_jeu.clone().unwrap_or_else(|| nom.clone())
                 )
             });
+            // APRÈS le message : un fichier de vues illisible doit se lire.
+            vues = reprendre_vues(&mut g.etat, vues);
             g.etat.accueil.ouvert = false;
             g.etat.accueil.erreur = None;
             g.etat.situer_echanges(
@@ -846,6 +868,7 @@ impl Coque {
             );
             regarnir(g, &mut self.ouvert);
         }
+        self.vues = vues;
     }
 
     /// Dit quelque chose — dans l'accueil aussi quand c'est lui qui a demandé,
@@ -858,6 +881,35 @@ impl Coque {
             g.etat.message = m;
         } else {
             eprintln!("{m}");
+        }
+    }
+}
+
+/// **Les vues enregistrées du monde qu'on ouvre**, relues de leur fichier
+/// (la fixture n'en a pas), et rend le fichier où les garder — `None` s'il
+/// n'a pas pu se lire : on n'écrit jamais par-dessus ce qu'on n'a pas lu.
+fn reprendre_vues(e: &mut Etat, fichier: Option<std::path::PathBuf>) -> Option<std::path::PathBuf> {
+    let lu = fichier
+        .as_deref()
+        .map_or(tf_app::vues::Lecture::Absent, tf_app::vues::lire);
+    let garder = lu.laisse_ecrire();
+    e.reprendre_vues(lu);
+    fichier.filter(|_| garder)
+}
+
+/// **Écrit les vues si elles ont changé** — ou, `en_partant`, toujours, la
+/// vue active retenant d'abord où l'on est. Un échec se DIT : des vues qu'on
+/// croit gardées et qui ne le sont pas ne se découvriraient qu'au lancement
+/// suivant.
+fn garder_vues(e: &mut Etat, fichier: Option<&std::path::Path>, en_partant: bool) {
+    let texte = if en_partant {
+        Some(e.vues_en_partant())
+    } else {
+        e.vues_a_garder()
+    };
+    if let (Some(f), Some(t)) = (fichier, texte) {
+        if let Err(err) = tf_app::vues::ecrire(f, &t) {
+            e.message = format!("vues : {} — {err}", f.display());
         }
     }
 }

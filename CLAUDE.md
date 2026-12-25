@@ -209,7 +209,7 @@ contre 11 718 ms pour le moteur JS. Voir `docs/RESULTATS.md`.
 ## Commandes
 
 ```bash
-cargo test            # tous les crates (1892 tests aujourd’hui)
+cargo test            # tous les crates (1918 tests aujourd’hui)
 cargo clippy --all-targets
 cargo fmt
 
@@ -366,6 +366,9 @@ cargo run --release -p tf-app -- ../titisite/public/codex --capture bruit.png --
 # la SYMÉTRIE : le nœud en blocs (demi-blocs compris), puis ses miroirs (x, z)
 # et sa rotation (2, 4) ; avec un autre outil, ses aperçus se dédoublent
 cargo run --release -p tf-app -- ../titisite/public/codex --capture sym.png --symetrie "0.5,-10,0.5 x z" --forme "sphere 9" --curseur 720,250
+# les VUES enregistrées, en onglets : des noms séparés par « ; », une étoile
+# à la fin épingle la vue
+cargo run --release -p tf-app -- ../titisite/public/codex --capture vues.png --vues "Tour nord;Pont*;Cour"
 # la FICHE d'une opération, champs de bloc tapés comme au clavier
 cargo run --release -p tf-app -- ../titisite/public/codex --capture rempl.png --operation remplacer --param de=grass_block --param vers=dirt
 # l'autre THÈME : « graphite » (Apple, par défaut) ou « nuit » (le site)
@@ -726,6 +729,16 @@ crates/
                  typés. La vue dessine le nœud (jaune, gris éteint), les
                  plans et l'axe, et les IMAGES des aperçus, dérivées des
                  coins du moteur (`scene::image_affine`)
+               · VUES ENREGISTRÉES ✅ (`vues.rs`, Ctrl+T, Ctrl+1 … 9) : les
+                 *Saved Views* d'Axiom, en onglets au coin de la vue — une
+                 vue RETIENT où on la quitte et y ramène ; épinglée, elle
+                 ramène toujours au même endroit. Elle garde ce dont l'IMAGE
+                 dépend : vol, plan, plan de référence (le niveau suit) et
+                 coupe. Clic droit : épingler, renommer (ou double-clic),
+                 déplacer, retirer. Un fichier par monde À CÔTÉ des séances
+                 — une séance sans travail s'efface en se fermant —, relu au
+                 bit près ; au moindre doute il part de côté, et un fichier
+                 qu'on n'a pas pu LIRE ne s'écrase jamais
                · ÉCHAP N'EST JAMAIS « QUITTER » ✅ : il abandonne le geste en
                  cours ; sur rien, il DIT où l'on ferme (Fichier › Quitter,
                  Alt+F4). Aucune touche ne ferme la fenêtre
@@ -816,6 +829,8 @@ couvriront le même terrain.
 | Un paramètre de POSITION (un point du monde) | `Saisie::Point`, jamais `Saisie::Vecteur` : la symétrie réfléchit un point comme une CASE, un vecteur par sa seule partie linéaire. Confondus, le dégradé d'une image partirait de l'autre côté de l'origine du monde. Le champ de la fiche est le même |
 | Un geste qui doit se RÉPÉTER en symétrie | sa commande passe par `Etat::symetriser` là où l'état la CONSTRUIT — jamais dans un bouton —, son outil dans `Outil::repete_en_symetrie` (l'aperçu des images et la pastille le lisent), et si c'est une variante de `Commande` neuve, son bras dans `Chantier::symetrique` (`moteur.rs`) : sans lui, il part UNE fois. Ses images dans la vue : rien à écrire, `scene::images_de_symetrie` les tire de ses aperçus |
 | Un GÉNÉRATEUR de symétrie (un miroir diagonal, haut-bas) | `Image` et `Symetrie::nouvelle` (`tf-ops/src/symetrie.rs`) — le groupe se ferme tout seul ; un miroir haut-bas demande d'abord une règle d'état qui sache renverser (`half=top`), sinon il poserait des escaliers à l'envers. Côté coque : un champ de `ReglageSymetrie` et sa case dans `interface::fiche_symetrie` |
+| Un fichier PAR MONDE qui doit survivre aux séances (vues, réglages d'un monde) | à côté des séances, sous la clé de `tf_world::session::dossier_de` (comme `vues::fichier_de`) — jamais DANS le dossier de séance, que `Seance::fermer` efface quand rien n'attend d'être écrit. Écrit d'un coup (un voisin, puis renommé) ; relu en `None` au moindre doute ; mis de côté s'il ne se relit pas ; jamais écrasé s'il n'a pas pu se LIRE (`vues::Lecture::laisse_ecrire`) |
+| Ce qu'une VUE enregistrée retient de plus | un champ de `vues::Cadrage`, rempli par `Etat::cadrage` et rendu par `prendre_cadrage` ; son encodage juste AVANT le nom, qui prend le reste de la ligne, avec une version d'en-tête de plus ; sa lecture dans `vue_de_ligne`, qui REFUSE ce qu'elle ne sait pas tenir. `le_fichier_rend_les_memes_vues_au_bit_pres` le tient |
 | Un piège rencontré | ici, en disant ce qu'il a COÛTÉ et comment on l'a mesuré |
 
 ## Pièges déjà rencontrés
@@ -3247,3 +3262,40 @@ propres à ce dépôt.
   écrivant le test de la fiche ; tenu par un test qui lit la source de
   toute la coque (`aucune_phrase_de_la_coque_n_a_de_trou`), fichiers de
   demain compris — vérifié en lui donnant un fichier troué à lire.
+- **Un fichier rangé DANS la séance meurt avec elle.** Les vues d'un monde
+  allaient vivre dans le dossier de sa séance, à côté de la copie de
+  travail. Or `Seance::fermer` EFFACE ce dossier quand rien n'attend d'être
+  écrit — c'est-à-dire juste après chaque « Écrire dans la save », au
+  moment où l'on vient de finir un travail. Les vues seraient parties à
+  chaque fois, sans un mot, et seulement chez qui écrit dans sa save :
+  jamais pendant un essai. Vu en lisant `fermer` avant d'écrire la première
+  ligne. Ce qui décrit un ENDROIT vit tant que le monde existe ; ce qui
+  décrit un TRAVAIL vit avec la séance. Un test ferme une séance vide et
+  relit les vues.
+- **Un fichier qu'on n'a pas pu lire n'est pas un fichier abîmé.** La
+  première version de `vues::lire` traitait toute erreur de lecture comme
+  un contenu fautif : mis de côté, puis remplacé en partant par la seule vue
+  principale. Sous Windows, un antivirus ou l'indexeur qui tient le fichier
+  une fraction de seconde suffit, et des vues parfaitement bonnes
+  disparaissaient. Un accès refusé n'est pas un contenu refusé :
+  `Lecture::Inaccessible` laisse le fichier où il est, et la coque n'écrit
+  plus rien par-dessus de toute la séance.
+- **Une `egui::Area` neuve ne se montre pas à sa première image** : elle
+  s'y MESURE, sans rien dessiner. Le test des onglets de vues cherchait
+  leurs noms dans la première image, n'en trouvait aucun, et accusait
+  l'interface d'un défaut qu'elle n'avait pas. Un test qui lit ce qu'une
+  `Area` dessine passe d'abord une image d'échauffement.
+- **Le texte et Échap dans la même image ne testent rien.** egui ôte le
+  clavier au champ focalisé AU DÉBUT de l'image où arrive Échap
+  (`Focus::begin_frame`) : le texte de cette image n'entre jamais, le champ
+  garde l'ancien nom — et un Échap qui VALIDERAIT validerait l'ancien nom.
+  La mutation « Échap valide le renommage » passait. Les touches arrivent
+  dans des images distinctes, comme sous des doigts, et le test vérifie que
+  le champ a PRIS le texte avant de presser la touche de fin.
+- **`0.1 + 0.2` n'est un flottant difficile qu'en f64.** En f32 il vaut
+  0,3 tout rond : la fixture censée exiger l'écriture qui se relit au bit
+  près se relisait aussi bien à trois décimales, et la mutation passait.
+  Dans la même fixture, la vue qui portait la borne haute du plan de
+  référence la perdait en route — ajouter une vue fait retenir à l'active
+  où l'on est. Une fixture construite par l'API qu'elle teste VÉRIFIE ce
+  qu'elle porte : sinon elle s'érode sans que rien ne rougisse.

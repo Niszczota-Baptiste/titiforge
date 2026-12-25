@@ -98,6 +98,11 @@ fn lancer() {
     // (demi-blocs compris), puis miroirs et rotation. L'outil est pris avec,
     // sauf si un autre est demandé.
     let mut symetrie: Option<tf_app::gestes::ReglageSymetrie> = None;
+    // Des VUES enregistrées, pour voir leurs onglets : `--vues "Tour;Pont*"`
+    // — des noms séparés de points-virgules, `*` au bout pour une vue
+    // épinglée. Elles naissent là où la capture regarde ; la dernière est
+    // l'active.
+    let mut vues: Vec<(String, bool)> = Vec::new();
     // La FORME de l'outil Forme, et sa taille liée : `--forme "dome 15"` —
     // le nom se tape sans accent ; l'outil est pris avec.
     let mut forme: Option<(tf_app::gestes::GenreDeForme, Option<u32>)> = None;
@@ -307,6 +312,19 @@ fn lancer() {
                 if let Some(r) = args.next().and_then(|r| r.parse::<u32>().ok()) {
                     rayon = r.min(tf_world::RAYON_MAX);
                 }
+            }
+            "--vues" => {
+                vues = args
+                    .next()
+                    .unwrap_or_default()
+                    .split(';')
+                    .map(str::trim)
+                    .filter(|n| !n.is_empty())
+                    .map(|n| match n.strip_suffix('*') {
+                        Some(n) => (n.trim().to_string(), true),
+                        None => (n.to_string(), false),
+                    })
+                    .collect();
             }
             "--symetrie" => {
                 match tf_app::gestes::ReglageSymetrie::depuis_texte(
@@ -521,6 +539,7 @@ fn lancer() {
                     vue,
                     mesure,
                     symetrie,
+                    vues,
                     forme,
                     plans,
                     ranger,
@@ -598,6 +617,8 @@ struct AMontrer {
     mesure: Option<tf_app::gestes::Mesure>,
     /// La symétrie réglée.
     symetrie: Option<tf_app::gestes::ReglageSymetrie>,
+    /// Des vues enregistrées en plus de la principale : nom, épinglée.
+    vues: Vec<(String, bool)>,
     /// La forme de l'outil Forme, et sa taille liée.
     forme: Option<(tf_app::gestes::GenreDeForme, Option<u32>)>,
     /// La bibliothèque dépliée.
@@ -709,6 +730,7 @@ fn capturer(
         vue,
         mesure,
         symetrie,
+        vues,
         forme,
         plans,
         ranger,
@@ -807,6 +829,16 @@ fn capturer(
         etat.outil = o;
     }
     etat.metre = mesure;
+    for (nom, epinglee) in vues {
+        etat.nouvelle_vue();
+        let i = etat.vues.active();
+        if let Err(m) = etat.vues.renommer(i, &nom) {
+            eprintln!("--vues : {m}");
+        }
+        if epinglee {
+            etat.epingler_vue(i);
+        }
+    }
     if let Some(r) = symetrie {
         etat.mode = tf_render::controles::Mode::Conception;
         etat.symetrie = r;

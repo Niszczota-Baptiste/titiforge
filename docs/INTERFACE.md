@@ -71,6 +71,7 @@ d'appoint (historique, palette, presse-papiers, vues…).
 | *Style Editor* (thèmes) | *Affichage › Thème* | ✅ deux thèmes, Graphite par défaut |
 | *History* : la liste des opérations, un clic pour revenir à un point | la section **Historique** : chaque entrée du journal, les défaites en retrait, un clic remonte JUSQU'À elle | ✅ — chaque pas est un vrai Ctrl+Z (`Commande::Remonter`), donc la même séance et le même retour en arrière sur erreur. Le nombre de blocs par entrée reste à afficher |
 | *Palette* : les derniers blocs, des palettes nommées | la **barre de blocs** en bas de la vue, neuf cases, 1 … 9 | ✅ — la case active RETIENT le bloc en main, d'où qu'il vienne (pipette, champ, proposition). Les palettes nommées restent à faire |
+| [*Saved Views*](https://axiomdocs.moulberry.com/editor/windows/views.html) : des onglets ; une vue retient où on la quitte, épinglée elle ramène toujours au même endroit ; « + » à côté de *Main* | les **vues enregistrées** : des onglets au coin haut-gauche de la vue, « Principale » d'abord ; Ctrl+T (ou « + ») en enregistre une là où l'on est, Ctrl+1 … 9 ou un clic y ramène ; clic droit pour épingler, renommer (ou double-clic), déplacer, retirer ; elles sont aussi dans *Affichage* | ✅ — une vue retient ce dont l'IMAGE dépend : le vol, le plan s'il est actif, le plan de référence (le niveau actif suit) et la coupe — la règle de Revit, où chaque vue a son plan de travail. Un fichier par monde, à côté des séances, relu au bit près ; illisible il part de côté, inaccessible il n'est jamais écrasé |
 | Sélection *Magic* | la **baguette magique** : ce qui est RELIÉ au bloc cliqué — même bloc, même état exact, ou tout sauf l'air ; par les faces ou aussi les arêtes ; portée et limite réglables | ✅ — calculée par le fil moteur, tronquée ou coupée elle le DIT |
 | Sélection *Freehand* | le **pinceau de sélection** (rayon, pointe) | ✅ |
 | Combiner les sélections | gauche remplace, **Ctrl** ajoute, droit retire | ✅ — Ctrl et pas Maj : Maj fait DESCENDRE la caméra, comme dans le jeu |
@@ -277,8 +278,15 @@ TYPÉS, posés sur des NIVEAUX. Dans l'ordre :
    renverser un escalier) ; « Appliquer à la sélection » ne se répète pas —
    c'est une opération sur une zone, pas un geste ; et le nœud ne s'efface
    pas tout seul au-delà de 256 blocs, il se retire d'un clic droit.
-16. Les **vues enregistrées** ([*Saved Views*](https://axiomdocs.moulberry.com/editor/windows/views.html)),
-   puis le *Gradient Helper*, l'élévation et les annotations.
+16. ~~Les **vues enregistrées**~~ ✅ ([*Saved Views*](https://axiomdocs.moulberry.com/editor/windows/views.html))
+   — des onglets au coin de la vue : Ctrl+T enregistre l'endroit où l'on
+   est, Ctrl+1 … 9 (ou un clic) y ramène. Une vue RETIENT où on la quitte ;
+   épinglée, elle ramène toujours au même endroit, et recliquer son onglet
+   y ramène encore. Elle garde l'IMAGE entière — vol, plan, plan de
+   référence et coupe —, donc une vue « Étage » en plan coupe à l'étage.
+   Clic droit : épingler, renommer, déplacer, retirer. Les vues d'un monde
+   se gardent d'une séance à l'autre, même après « Écrire dans la save ».
+17. Le *Gradient Helper*, l'élévation et les annotations.
 
 Les phases du rendu (`docs/ROADMAP.md`, phase 8) continuent à côté : elles ne
 touchent pas à la coque.

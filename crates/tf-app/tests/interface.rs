@@ -1297,3 +1297,159 @@ fn aucune_phrase_de_la_coque_n_a_de_trou() {
     }
     assert!(lus >= 10, "la coque a été lue ({lus} fichiers)");
 }
+
+/// Un clic — appuyé puis relâché — à cet endroit, de ce bouton ; rend ce que
+/// l'image d'après affiche.
+fn cliquer_en(
+    ctx: &egui::Context,
+    e: &mut Etat,
+    pos: egui::Pos2,
+    bouton: egui::PointerButton,
+) -> Vec<(String, egui::Rect)> {
+    for presse in [true, false] {
+        let entree = egui::RawInput {
+            events: vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: bouton,
+                    pressed: presse,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            ..Default::default()
+        };
+        textes_places(ctx, e, entree);
+    }
+    textes_places(ctx, e, egui::RawInput::default())
+}
+
+fn place(v: &[(String, egui::Rect)], fin: &str) -> Option<egui::Rect> {
+    v.iter().find(|(t, _)| t.ends_with(fin)).map(|(_, r)| *r)
+}
+
+/// Trois vues : la principale, « Tour », « Pont » épinglée — chacune à son
+/// endroit.
+fn trois_vues() -> Etat {
+    use tf_render::controles::Vue;
+    let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
+    e.nouvelle_vue();
+    e.vues.renommer(1, "Tour").unwrap();
+    e.vue = Vue::nouvelle([3.0, 70.0, 3.0], 1.0, -0.3);
+    e.nouvelle_vue();
+    e.vues.renommer(2, "Pont").unwrap();
+    e.epingler_vue(2);
+    e
+}
+
+/// **Les onglets des vues se dessinent au coin de la vue**, dans l'ordre et
+/// sur une rangée, l'épinglée avec son épingle — et un clic sur un onglet
+/// MÈNE à sa vue, image comprise : déclaré, branché, et atteignable.
+#[test]
+fn les_onglets_de_vues_se_dessinent_et_menent_aux_vues() {
+    let ctx = egui::Context::default();
+    ctx.style_mut(|s| s.animation_time = 0.0);
+    let mut e = trois_vues();
+    let tour = e.vues.liste()[1].cadrage;
+    // Une `Area` neuve se MESURE à sa première image, sans se montrer.
+    textes_places(&ctx, &mut e, egui::RawInput::default());
+    let v = textes_places(&ctx, &mut e, egui::RawInput::default());
+    let principale = place(&v, "Principale").expect("l'onglet de la principale");
+    let r_tour = place(&v, "Tour").expect("l'onglet Tour");
+    let pont = format!("{} Pont", egui_phosphor::regular::PUSH_PIN);
+    let r_pont = place(&v, &pont).expect("l'onglet épinglé porte son épingle");
+    assert!(principale.max.x <= r_tour.min.x && r_tour.max.x <= r_pont.min.x);
+    assert!(
+        (principale.center().y - r_pont.center().y).abs() < 2.0,
+        "une rangée"
+    );
+    // Au coin haut-gauche de la VUE : sous la barre de menus, à droite du
+    // rail d'outils.
+    let menu = place(&v, "Fichier").expect("la barre de menus");
+    assert!(principale.min.y > menu.max.y, "sous la barre de menus");
+    assert!(principale.min.x > 56.0, "à droite du rail");
+    assert!(principale.min.y < menu.max.y + 40.0, "en haut de la vue");
+
+    cliquer_en(&ctx, &mut e, r_tour.center(), egui::PointerButton::Primary);
+    assert_eq!(e.vues.active(), 1, "un clic sur l'onglet y mène");
+    assert_eq!(e.cadrage(), tour, "l'image comprise");
+}
+
+/// **Le clic droit dit ce qu'on peut faire d'une vue**, et le fait.
+#[test]
+fn le_clic_droit_sur_un_onglet_retire_la_vue() {
+    let ctx = egui::Context::default();
+    ctx.style_mut(|s| s.animation_time = 0.0);
+    let mut e = trois_vues();
+    textes_places(&ctx, &mut e, egui::RawInput::default());
+    let v = textes_places(&ctx, &mut e, egui::RawInput::default());
+    let r_tour = place(&v, "Tour").unwrap();
+    let menu = cliquer_en(
+        &ctx,
+        &mut e,
+        r_tour.center(),
+        egui::PointerButton::Secondary,
+    );
+    for item in [
+        "Épingler",
+        "Renommer",
+        "Déplacer à gauche",
+        "Déplacer à droite",
+    ] {
+        assert!(place(&menu, item).is_some(), "« {item} » manque au menu");
+    }
+    let retirer = place(&menu, "Retirer la vue").expect("« Retirer la vue »");
+    cliquer_en(&ctx, &mut e, retirer.center(), egui::PointerButton::Primary);
+    assert_eq!(e.vues.len(), 2);
+    assert_eq!(e.message, "vue « Tour » retirée");
+}
+
+/// **Renommer au clavier** : l'onglet devient un champ qui prend le clavier
+/// tout seul ; Entrée valide, Échap annule.
+#[test]
+fn un_onglet_se_renomme_au_clavier() {
+    let ctx = egui::Context::default();
+    let mut e = trois_vues();
+    let touche = |key, modifiers| egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers,
+    };
+    let taper = |ctx: &egui::Context, e: &mut Etat, texte: &str, fin: egui::Key| {
+        // Une image pour que le champ apparaisse et prenne le clavier.
+        textes_places(ctx, e, egui::RawInput::default());
+        let entree = egui::RawInput {
+            events: vec![
+                touche(egui::Key::A, egui::Modifiers::COMMAND),
+                egui::Event::Text(texte.into()),
+            ],
+            ..Default::default()
+        };
+        textes_places(ctx, e, entree);
+        assert_eq!(
+            e.renommage_vue.as_ref().map(|(_, t)| t.as_str()),
+            Some(texte),
+            "le champ a pris le texte"
+        );
+        // La touche de fin à l'image SUIVANTE, comme sous des doigts. Dans
+        // la même image, Échap ôterait le clavier au champ avant qu'il ne
+        // lise le texte — egui le fait au début de l'image —, et un Échap
+        // qui VALIDERAIT validerait l'ancien nom : le test ne verrait rien.
+        let entree = egui::RawInput {
+            events: vec![touche(fin, egui::Modifiers::NONE)],
+            ..Default::default()
+        };
+        textes_places(ctx, e, entree);
+    };
+    e.commencer_renommage(1);
+    taper(&ctx, &mut e, "Donjon", egui::Key::Enter);
+    assert_eq!(e.vues.liste()[1].nom, "Donjon", "Entrée valide");
+    assert!(e.renommage_vue.is_none());
+
+    e.commencer_renommage(1);
+    taper(&ctx, &mut e, "Oubliette", egui::Key::Escape);
+    assert_eq!(e.vues.liste()[1].nom, "Donjon", "Échap annule");
+    assert!(e.renommage_vue.is_none());
+}

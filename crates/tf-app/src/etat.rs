@@ -1293,6 +1293,15 @@ pub struct Etat {
     /// Couper AUSSI la vue 3D au-dessus du niveau, comme le plan : regarder
     /// dans un bâtiment sans lui ôter son toit.
     pub coupe_3d: bool,
+    /// **Les vues enregistrées du monde** — les *Saved Views* d'Axiom, en
+    /// onglets au-dessus de la vue (`crate::vues`).
+    pub vues: crate::vues::Vues,
+    /// Le nom qu'on est en train de taper pour une vue, `(vue, texte)` :
+    /// l'onglet devient un champ tant qu'il est là.
+    pub renommage_vue: Option<(usize, String)>,
+    /// Les vues ont changé depuis la dernière écriture : la coque les écrit
+    /// dans la séance du monde, et remet le drapeau.
+    pub vues_a_ecrire: bool,
     pub selection: Selection,
     pub quadrillage: Quadrillage,
     /// Tolérance d'accrochage, en blocs. Zéro l'éteint.
@@ -1859,11 +1868,20 @@ impl Familles {
 impl Etat {
     /// L'état d'ouverture, cadré sur ce qu'on vient de charger.
     pub fn cadre(min: [f32; 3], max: [f32; 3], aspect: f32) -> Etat {
+        let vue = Vue::cadrer(min, max, aspect);
         Etat {
             mode: Mode::Edition,
-            vue: Vue::cadrer(min, max, aspect),
+            vue,
             en_plan: None,
             coupe_3d: false,
+            vues: crate::vues::Vues::principale(crate::vues::Cadrage {
+                vol: vue,
+                plan: None,
+                reference: PlanDeReference::default(),
+                coupe_3d: false,
+            }),
+            renommage_vue: None,
+            vues_a_ecrire: false,
             selection: Selection::nouvelle(),
             quadrillage: Quadrillage::default(),
             tolerance: TOLERANCE,
@@ -1955,6 +1973,11 @@ impl Etat {
         self.vue = Vue::cadrer(min, max, aspect);
         // Le plan regardait les coordonnées de l'ANCIEN monde.
         self.en_plan = None;
+        // Ses vues aussi : celles du nouveau arrivent de SA séance
+        // (`reprendre_vues`), ou c'est la principale seule.
+        self.vues = crate::vues::Vues::principale(self.cadrage());
+        self.renommage_vue = None;
+        self.vues_a_ecrire = false;
         self.selection = Selection::nouvelle();
         self.tirage = None;
         self.extrusion = None;
@@ -5611,6 +5634,195 @@ impl Etat {
         self.niveaux.liste.iter().position(|n| n.y == self.plan.y)
     }
 
+    // ── les vues enregistrées ───────────────────────────────────────────────
+
+    /// **Ce que l'image montre en ce moment** — ce qu'une vue retient.
+    pub fn cadrage(&self) -> crate::vues::Cadrage {
+        crate::vues::Cadrage {
+            vol: self.vue,
+            plan: self.en_plan,
+            reference: self.plan,
+            coupe_3d: self.coupe_3d,
+        }
+    }
+
+    /// Prend un cadrage. Le niveau actif suit le plan de référence quand un
+    /// niveau porte sa hauteur : l'inspecteur le montre comme si on l'avait
+    /// choisi.
+    fn prendre_cadrage(&mut self, c: crate::vues::Cadrage) {
+        self.vue = c.vol;
+        self.en_plan = c.plan;
+        self.plan = c.reference;
+        self.coupe_3d = c.coupe_3d;
+        if let Some(i) = self.niveau_du_plan() {
+            self.niveaux.actif = i;
+        }
+    }
+
+    /// **Va à la vue `i`** — son onglet, ou Ctrl+1 … 9. Celle qu'on quitte
+    /// retient où l'on était ; une vue ÉPINGLÉE qu'on reprend alors qu'on y
+    /// est ramène à son épingle.
+    pub fn aller_a_la_vue(&mut self, i: usize) {
+        let Some(nom) = self.vues.liste().get(i).map(|v| v.nom.clone()) else {
+            self.message = format!(
+                "pas de vue n° {} — Ctrl+T en enregistre une là où l'on est",
+                i + 1
+            );
+            return;
+        };
+        let deja = i == self.vues.active();
+        match self.vues.aller(i, self.cadrage()) {
+            Some(c) => {
+                self.prendre_cadrage(c);
+                self.message = if deja {
+                    format!("vue « {nom} » : retour à l'épingle")
+                } else {
+                    format!("vue « {nom} »")
+                };
+                self.vues_a_ecrire = true;
+            }
+            None => self.message = format!("vue « {nom} » : on y est"),
+        }
+    }
+
+    /// **Une vue de plus, là où l'on est** — Ctrl+T, ou le « + » des onglets.
+    pub fn nouvelle_vue(&mut self) {
+        match self.vues.ajouter(self.cadrage()) {
+            Ok(i) => {
+                let nom = &self.vues.liste()[i].nom;
+                self.message = if i < 9 {
+                    format!("vue « {nom} » enregistrée — Ctrl+{} pour y revenir", i + 1)
+                } else {
+                    format!("vue « {nom} » enregistrée")
+                };
+                self.vues_a_ecrire = true;
+            }
+            Err(m) => self.message = m,
+        }
+    }
+
+    /// **Épingle la vue `i`, ou la désépingle** : l'active s'épingle là où
+    /// l'on est.
+    pub fn epingler_vue(&mut self, i: usize) {
+        let Some(epinglee) = self.vues.epingler(i, self.cadrage()) else {
+            return;
+        };
+        let nom = &self.vues.liste()[i].nom;
+        self.message = if epinglee {
+            format!("vue « {nom} » épinglée : elle ramènera toujours au même endroit")
+        } else {
+            format!("vue « {nom} » désépinglée : elle retient de nouveau où on la quitte")
+        };
+        self.vues_a_ecrire = true;
+    }
+
+    /// Commence à renommer la vue `i` : son onglet devient un champ.
+    pub fn commencer_renommage(&mut self, i: usize) {
+        if let Some(v) = self.vues.liste().get(i) {
+            self.renommage_vue = Some((i, v.nom.clone()));
+        }
+    }
+
+    /// **Valide le nom tapé.** Refusé, la vue garde le sien et le message dit
+    /// pourquoi — un champ qui resterait ouvert sur une faute retiendrait
+    /// l'onglet.
+    pub fn finir_renommage(&mut self) {
+        let Some((i, nom)) = self.renommage_vue.take() else {
+            return;
+        };
+        match self.vues.renommer(i, &nom) {
+            Ok(()) => {
+                self.message = format!("vue renommée « {} »", self.vues.liste()[i].nom);
+                self.vues_a_ecrire = true;
+            }
+            Err(m) => self.message = m,
+        }
+    }
+
+    /// **Retire la vue `i`** ; retirer l'active passe à sa voisine, comme un
+    /// onglet qu'on ferme.
+    pub fn retirer_vue(&mut self, i: usize) {
+        let Some(nom) = self.vues.liste().get(i).map(|v| v.nom.clone()) else {
+            return;
+        };
+        match self.vues.retirer(i) {
+            Ok(aller) => {
+                if let Some(c) = aller {
+                    self.prendre_cadrage(c);
+                }
+                self.message = format!("vue « {nom} » retirée");
+                self.renommage_vue = None;
+                self.vues_a_ecrire = true;
+            }
+            Err(m) => self.message = m,
+        }
+    }
+
+    /// Déplace la vue `i` à la place `vers` de la rangée d'onglets.
+    pub fn deplacer_vue(&mut self, i: usize, vers: usize) {
+        if self.vues.deplacer(i, vers) {
+            self.renommage_vue = None;
+            self.vues_a_ecrire = true;
+        }
+    }
+
+    /// **Les vues du monde qu'on vient d'ouvrir**, relues de leur fichier —
+    /// et l'image prend celle qui était active : on rouvre là où l'on était.
+    /// Sans fichier, la principale seule, là où l'ouverture a cadré ; un
+    /// fichier illisible a été mis de côté, un fichier inaccessible est
+    /// laissé tel quel, et on le DIT.
+    pub fn reprendre_vues(&mut self, lu: crate::vues::Lecture) {
+        use crate::vues::Lecture;
+        let note = match lu {
+            Lecture::Lues(v) => {
+                let c = v.liste()[v.active()].cadrage;
+                self.vues = v;
+                self.prendre_cadrage(c);
+                None
+            }
+            Lecture::Absent => {
+                self.vues = crate::vues::Vues::principale(self.cadrage());
+                None
+            }
+            Lecture::Illisible(de_cote) => Some(format!(
+                "les vues de ce monde ne se relisent pas : mises de côté dans {}, \
+                 et le monde s'ouvre sur sa vue principale",
+                de_cote.display()
+            )),
+            Lecture::Inaccessible(err) => Some(format!(
+                "les vues de ce monde ne s'ouvrent pas ({err}) : le fichier reste \
+                 tel quel, rien ne s'écrira par-dessus, et le monde s'ouvre sur sa \
+                 vue principale"
+            )),
+        };
+        if let Some(note) = note {
+            self.vues = crate::vues::Vues::principale(self.cadrage());
+            // AJOUTÉE à ce que l'ouverture vient de dire — la reprise d'un
+            // travail en cours compte autant.
+            self.message = if self.message.is_empty() {
+                note
+            } else {
+                format!("{} · {note}", self.message)
+            };
+        }
+        self.renommage_vue = None;
+        self.vues_a_ecrire = false;
+    }
+
+    /// **Les vues à écrire, si elles ont changé** depuis la dernière fois — la
+    /// coque l'appelle à chaque image, et n'écrit que si `Some`.
+    pub fn vues_a_garder(&mut self) -> Option<String> {
+        std::mem::take(&mut self.vues_a_ecrire).then(|| crate::vues::encoder(&self.vues))
+    }
+
+    /// **Le texte à écrire en quittant le monde** : la vue active retient
+    /// d'abord où l'on est, pour qu'on y rouvre.
+    pub fn vues_en_partant(&mut self) -> String {
+        self.vues.retenir(self.cadrage());
+        self.vues_a_ecrire = false;
+        crate::vues::encoder(&self.vues)
+    }
+
     // ── la barre de blocs ───────────────────────────────────────────────────
 
     /// Met en main la case `i` de la barre.
@@ -5762,6 +5974,8 @@ impl Etat {
             }
             Action::Case(i) => self.choisir_case(i),
             Action::VueEnPlan => self.basculer_plan(),
+            Action::NouvelleVue => self.nouvelle_vue(),
+            Action::Vue(i) => self.aller_a_la_vue(i),
             Action::Outil(o) => {
                 self.choisir_mode(Mode::Conception);
                 self.choisir_outil(o);
