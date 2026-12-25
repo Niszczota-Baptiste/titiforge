@@ -1003,3 +1003,189 @@ fn ctrl_p_fait_defiler_l_inspecteur_jusqu_a_la_bibliotheque() {
         assert!(e.plans.a_ranger.is_some(), "le rangement reste ouvert");
     }
 }
+
+/// **À l'aise, le rail garde sa taille ; serré, il tient dans sa hauteur ;
+/// trop serré, il défile — jamais il ne déborde.** Balayé au point près,
+/// sur les nombres de boutons des deux modes et au-delà, et sur quatre
+/// planchers : boutons et écarts rétrécissent ENSEMBLE et en proportion,
+/// l'écart ne passe jamais sous deux points, le bouton jamais sous le
+/// plancher, rien ne grandit quand l'écran rapetisse — et le rail ne défile
+/// que quand le plancher et l'écart minimal ne tiennent plus, pas avant :
+/// défiler alors qu'il y avait la place cachait la pipette pour rien.
+#[test]
+fn la_mesure_du_rail_tient_dans_sa_hauteur() {
+    use tf_app::interface::{MesureRail, BOUTON_RAIL, ICONE_RAIL_MIN, RESERVE_RAIL};
+    let (ecart_normal, ecart_min) = (6.0f32, 2.0f32);
+    assert_eq!(
+        MesureRail::pour(4000.0, 22, 18.0),
+        MesureRail {
+            bouton: BOUTON_RAIL,
+            ecart: ecart_normal,
+            icone: 19.0,
+            defiler: false
+        }
+    );
+    for n in [9, 22, 30] {
+        // 40 : un plancher au-dessus de la taille normale n'est QUE la
+        // taille normale — sinon l'écart prendrait toute la place laissée.
+        for brut in [10.0f32, 18.0, 24.0, 27.0, 40.0] {
+            let plancher = brut.min(BOUTON_RAIL);
+            let mut avant = (0.0f32, 0.0f32);
+            for h in 100..1800 {
+                let h = h as f32;
+                let m = MesureRail::pour(h, n, brut);
+                let tient = n as f32 * (plancher + ecart_min) + RESERVE_RAIL <= h;
+                assert_eq!(
+                    m.defiler, !tient,
+                    "{n} boutons, plancher {plancher}, {h} : {m:?}"
+                );
+                if m.defiler {
+                    assert_eq!(
+                        (m.bouton, m.ecart, m.icone),
+                        (plancher, ecart_min, ICONE_RAIL_MIN)
+                    );
+                    continue;
+                }
+                let total = n as f32 * (m.bouton + m.ecart) + RESERVE_RAIL;
+                assert!(total <= h + 1e-3, "{n} boutons à {h} : {total} — {m:?}");
+                assert!(
+                    m.bouton >= plancher && m.bouton <= BOUTON_RAIL,
+                    "{h} : {m:?}"
+                );
+                assert!(
+                    m.ecart >= ecart_min && m.ecart <= ecart_normal,
+                    "{h} : {m:?}"
+                );
+                assert!((ICONE_RAIL_MIN..=19.0).contains(&m.icone), "{h} : {m:?}");
+                if m.bouton > plancher && m.ecart > ecart_min {
+                    assert!(
+                        (m.ecart * BOUTON_RAIL - m.bouton * ecart_normal).abs() < 1e-3,
+                        "{h} : ils ne rétrécissent pas ensemble — {m:?}"
+                    );
+                }
+                assert!(
+                    m.bouton >= avant.0 - 1e-4 && m.ecart >= avant.1 - 1e-4,
+                    "{n} boutons, plancher {plancher} : il rapetisse à {h} en grandissant — {m:?}"
+                );
+                avant = (m.bouton, m.ecart);
+            }
+        }
+    }
+}
+
+/// Les icônes du RAIL, chacune rognée à ce qu'elle laisse voir — image
+/// faite.
+fn icones_du_rail(
+    ctx: &egui::Context,
+    e: &mut Etat,
+    entree: egui::RawInput,
+) -> Vec<(String, egui::Rect)> {
+    fn recueillir(s: &egui::Shape, clip: egui::Rect, v: &mut Vec<(String, egui::Rect)>) {
+        match s {
+            egui::Shape::Text(x) => {
+                let r = s.visual_bounding_rect().intersect(clip);
+                if r.is_positive() {
+                    v.push((x.galley.text().to_string(), r));
+                }
+            }
+            egui::Shape::Vec(l) => l.iter().for_each(|s| recueillir(s, clip, v)),
+            _ => {}
+        }
+    }
+    let sortie = ctx.run(entree, |ctx| tf_app::interface::dessiner(ctx, e));
+    let rail = egui::containers::panel::PanelState::load(ctx, egui::Id::new("outils"))
+        .expect("le rail est un panneau")
+        .rect;
+    let mut v = Vec::new();
+    for s in &sortie.shapes {
+        recueillir(&s.shape, s.clip_rect, &mut v);
+    }
+    v.retain(|(_, r)| rail.contains(r.center()));
+    v
+}
+
+/// **Le rail ne se chevauche jamais, et sur l'écran d'un portable il
+/// montre TOUT.** À 900 points de haut, les dix-sept outils de Conception
+/// passaient sous les boutons de vue — le mètre et la pipette dessous, les
+/// quadrillages dessus — et aucun test ne le voyait : un écran de test
+/// egui fait dix mille points. Le rail se mesure maintenant avant de se
+/// dessiner (`MesureRail`) ; ici on regarde ce qu'il DESSINE : aucune icône
+/// n'en recouvre une autre, les quatre boutons de vue sont toujours là, et
+/// dès 600 points de haut aucune ne manque, dans les deux thèmes et les
+/// deux modes — bien en deçà d'un écran de 1366 × 768.
+#[test]
+fn le_rail_ne_se_chevauche_jamais() {
+    use egui_phosphor::regular as icone;
+    use tf_app::etat::Outil;
+    use tf_app::gestes::OutilSelection;
+    use tf_app::habit::Theme;
+    use tf_app::interface::{icone_outil, icone_selection};
+    use tf_render::controles::Mode;
+    let vues = [
+        icone::BLUEPRINT,
+        icone::STACK,
+        icone::GRID_FOUR,
+        icone::SQUARES_FOUR,
+    ];
+    for theme in [Theme::Graphite, Theme::Nuit] {
+        for mode in [Mode::Edition, Mode::Conception] {
+            let mut attendues: Vec<&str> = match mode {
+                Mode::Edition => OutilSelection::TOUS
+                    .iter()
+                    .map(|&o| icone_selection(o))
+                    .collect(),
+                Mode::Conception => Outil::TOUS.iter().map(|&o| icone_outil(o)).collect(),
+            };
+            attendues.push(icone::EYEDROPPER);
+            attendues.extend(vues);
+            for hauteur in [
+                480.0, 520.0, 560.0, 600.0, 640.0, 700.0, 760.0, 864.0, 900.0, 1080.0,
+            ] {
+                let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
+                e.habit = theme;
+                e.mode = mode;
+                let ctx = egui::Context::default();
+                let ecran = || egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1400.0, hauteur),
+                    )),
+                    ..Default::default()
+                };
+                // Les panneaux se mesurent à la première image.
+                let mut icones = Vec::new();
+                for _ in 0..3 {
+                    icones = icones_du_rail(&ctx, &mut e, ecran());
+                }
+                let cas = format!("{theme:?}, {mode:?}, {hauteur} points");
+                icones.sort_by(|a, b| a.1.min.y.total_cmp(&b.1.min.y));
+                for p in icones.windows(2) {
+                    assert!(
+                        p[0].1.max.y <= p[1].1.min.y + 0.5,
+                        "{cas} : {:?} recouvre {:?}",
+                        p[0].1,
+                        p[1].1
+                    );
+                }
+                for v in vues {
+                    assert!(
+                        icones.iter().any(|(t, _)| t == v),
+                        "{cas} : un bouton de vue manque"
+                    );
+                }
+                if hauteur >= 600.0 {
+                    let manque = attendues
+                        .iter()
+                        .filter(|a| !icones.iter().any(|(t, _)| t == *a))
+                        .count();
+                    assert_eq!(
+                        manque,
+                        0,
+                        "{cas} : {manque} icône(s) sur {} manquent",
+                        attendues.len()
+                    );
+                }
+            }
+        }
+    }
+}

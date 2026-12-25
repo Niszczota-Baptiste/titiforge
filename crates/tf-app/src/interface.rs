@@ -698,128 +698,252 @@ fn barre_d_etat(ui: &mut Ui, e: &mut Etat) {
 
 /// **Le rail d'outils**, à gauche comme dans Axiom et SketchUp : les outils
 /// du MODE en haut, ce qu'on allume ou éteint dans la vue en bas.
+/// Les boutons du bas du rail : la vue en plan, le plan de référence, les
+/// fichiers .mca, les chunks.
+pub const BOUTONS_DE_VUE: usize = 4;
+
+/// Un bouton du rail à sa taille normale, l'écart entre deux, la taille de
+/// son icône — puis ce qu'ils deviennent au plus serré.
+pub const BOUTON_RAIL: f32 = 38.0;
+const ECART_RAIL: f32 = 6.0;
+const ECART_RAIL_MIN: f32 = 2.0;
+const ICONE_RAIL: f32 = 19.0;
+pub const ICONE_RAIL_MIN: f32 = 14.0;
+/// La marge verticale d'un bouton du rail, autour de son icône.
+const MARGE_RAIL: f32 = 2.0;
+/// Ce que prennent, en plus des boutons, le trait sous les outils et une
+/// marge pour les arrondis de mise en page.
+pub const RESERVE_RAIL: f32 = 18.0;
+
+/// **La mesure du rail** : la hauteur d'un bouton, l'écart entre deux, la
+/// taille de l'icône — et s'il faut défiler.
+///
+/// Les outils se rangent depuis le haut, les boutons de vue depuis le bas.
+/// Quand ils ne tiennent pas à leur taille normale, boutons et écarts
+/// RÉTRÉCISSENT ensemble ; l'écart jamais sous deux points, le bouton
+/// jamais sous le `plancher` où l'icône la plus petite tient encore — là,
+/// c'est l'écart qui cède. Les outils ne défilent que quand même le
+/// plancher et l'écart minimal ne tiennent plus : défiler plus tôt
+/// cacherait la pipette sous le pli d'un rail qui avait la place. Le
+/// dix-septième outil faisait passer le bas des outils SOUS les boutons de
+/// vue d'un écran de portable, et rien ne le disait : seule une capture l'a
+/// montré.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MesureRail {
+    pub bouton: f32,
+    pub ecart: f32,
+    pub icone: f32,
+    pub defiler: bool,
+}
+
+impl MesureRail {
+    /// Pour `boutons` boutons dans `hauteur` points, aucun moins haut que
+    /// `plancher` — ce que mesurent les polices (`plancher_du_rail`).
+    pub fn pour(hauteur: f32, boutons: usize, plancher: f32) -> MesureRail {
+        let plancher = plancher.min(BOUTON_RAIL);
+        // Ce qu'un bouton peut prendre, son écart compris.
+        let pas = (hauteur - RESERVE_RAIL).max(0.0) / boutons.max(1) as f32;
+        let s = (pas / (BOUTON_RAIL + ECART_RAIL)).min(1.0);
+        let (mut bouton, mut ecart) = (BOUTON_RAIL * s, ECART_RAIL * s);
+        if ecart < ECART_RAIL_MIN {
+            (bouton, ecart) = (pas - ECART_RAIL_MIN, ECART_RAIL_MIN);
+        }
+        if bouton < plancher {
+            (bouton, ecart) = (plancher, pas - plancher);
+        }
+        if ecart < ECART_RAIL_MIN {
+            return MesureRail {
+                bouton: plancher,
+                ecart: ECART_RAIL_MIN,
+                icone: ICONE_RAIL_MIN,
+                defiler: true,
+            };
+        }
+        MesureRail {
+            bouton,
+            ecart,
+            icone: (ICONE_RAIL * bouton / BOUTON_RAIL).max(ICONE_RAIL_MIN),
+            defiler: false,
+        }
+    }
+}
+
+/// La hauteur sous laquelle un bouton du rail ne tient plus son icône la
+/// plus petite : la ligne de la police à cette taille et la marge du
+/// bouton, mesurées avec les VRAIES polices. La hauteur de contrôle du
+/// thème n'y entre pas : le rail l'annule (`rail`).
+fn plancher_du_rail(ui: &Ui) -> f32 {
+    let police = egui::FontId {
+        size: ICONE_RAIL_MIN,
+        ..egui::TextStyle::Button.resolve(ui.style())
+    };
+    let ligne = ui.fonts(|f| f.row_height(&police));
+    (ligne + 2.0 * ui.spacing().button_padding.y).ceil()
+}
+
 fn rail(ui: &mut Ui, e: &mut Etat) {
     let p = pal(ui);
-    ui.vertical_centered(|ui| {
-        ui.spacing_mut().item_spacing.y = 6.0;
-        match e.mode {
-            // En Édition, l'outil est la sélection : gauche et droit en posent
-            // les deux coins, comme WorldEdit.
-            Mode::Edition => {
-                for o in OutilSelection::TOUS {
-                    if bouton_outil(
-                        ui,
-                        &p,
-                        icone_selection(o),
-                        e.outil_selection == o,
-                        &format!(
-                            "{} — {}",
-                            aide_d_action(o.nom(), Action::Selection(o)),
-                            o.legende()
-                        ),
-                    )
-                    .clicked()
-                    {
-                        e.agir(Action::Selection(o));
-                    }
-                }
-            }
-            Mode::Conception => {
-                for o in Outil::TOUS {
-                    if bouton_outil(
-                        ui,
-                        &p,
-                        icone_outil(o),
-                        e.outil == o,
-                        &format!(
-                            "{} — {}",
-                            aide_d_action(o.nom(), Action::Outil(o)),
-                            o.legende()
-                        ),
-                    )
-                    .clicked()
-                    {
-                        e.agir(Action::Outil(o));
-                    }
-                }
-            }
-        }
-        ui.separator();
-        // **Le bouton ARME la pipette, il ne la déclenche pas.** Pour
-        // l'atteindre, la souris a quitté ce qu'elle désignait.
-        if bouton_outil(
-            ui,
-            &p,
-            icone::EYEDROPPER,
-            e.pipette_armee,
-            "Pipette — puis cliquer un bloc dans la scène : il devient le bloc en main. \
-             Aussi : Alt + clic gauche.",
-        )
-        .clicked()
-        {
-            e.armer_pipette(!e.pipette_armee);
-        }
-    });
+    // **Un bouton d'icône n'a pas les marges d'un bouton de texte.** Sa
+    // taille est fixée par la mesure ; les marges et la hauteur de contrôle
+    // du thème n'y seraient que des MINIMUMS — et ceux du site, pensés pour
+    // une ligne de texte, faisaient défiler le rail dès 700 points de haut.
+    ui.spacing_mut().button_padding.y = MARGE_RAIL;
+    ui.spacing_mut().interact_size.y = 0.0;
+    let outils = match e.mode {
+        Mode::Edition => OutilSelection::TOUS.len(),
+        Mode::Conception => Outil::TOUS.len(),
+    };
+    // Les outils, la pipette, et les boutons de vue.
+    let m = MesureRail::pour(
+        ui.available_height(),
+        outils + 1 + BOUTONS_DE_VUE,
+        plancher_du_rail(ui),
+    );
+    // Le bas d'abord : ce qui reste au-dessus est la place des outils, et
+    // ils ne peuvent plus passer dessous.
     ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
-        ui.spacing_mut().item_spacing.y = 6.0;
-        // La vue en plan passe par `agir`, comme F5 : un bouton qui
-        // basculerait à sa façon finirait par ne pas cadrer pareil.
-        if bouton_outil(
-            ui,
-            &p,
-            icone::BLUEPRINT,
-            e.en_plan.is_some(),
-            &aide_d_action(
-                "Vue en plan, coupée au niveau — ou retour au vol",
-                Action::VueEnPlan,
-            ),
-        )
-        .clicked()
-        {
-            e.agir(Action::VueEnPlan);
-        }
-        if bouton_outil(
-            ui,
-            &p,
-            icone::STACK,
-            e.plan.actif,
-            "Plan de référence — ce que vise un rayon qui ne touche aucun bloc",
-        )
-        .clicked()
-        {
-            e.plan.actif = !e.plan.actif;
-        }
-        if bouton_outil(
-            ui,
-            &p,
-            icone::GRID_FOUR,
-            e.quadrillage.mca.is_some(),
-            "Fichiers .mca (512 blocs)",
-        )
-        .clicked()
-        {
-            e.quadrillage.mca = if e.quadrillage.mca.is_some() {
-                None
+        ui.spacing_mut().item_spacing.y = m.ecart;
+        boutons_de_vue(ui, e, &p, m);
+        ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
+            if m.defiler {
+                egui::ScrollArea::vertical()
+                    .id_salt("rail")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| outils_du_rail(ui, e, &p, m));
             } else {
-                Some(1)
-            };
-        }
-        if bouton_outil(
-            ui,
-            &p,
-            icone::SQUARES_FOUR,
-            e.quadrillage.chunks.is_some(),
-            "Chunks (16 blocs)",
-        )
-        .clicked()
-        {
-            e.quadrillage.chunks = if e.quadrillage.chunks.is_some() {
-                None
-            } else {
-                Some(2)
-            };
-        }
+                outils_du_rail(ui, e, &p, m);
+            }
+        });
     });
+}
+
+/// Les outils du mode, puis la pipette.
+fn outils_du_rail(ui: &mut Ui, e: &mut Etat, p: &Palette, m: MesureRail) {
+    match e.mode {
+        // En Édition, l'outil est la sélection : gauche et droit en posent
+        // les deux coins, comme WorldEdit.
+        Mode::Edition => {
+            for o in OutilSelection::TOUS {
+                if bouton_outil(
+                    ui,
+                    p,
+                    m,
+                    icone_selection(o),
+                    e.outil_selection == o,
+                    &format!(
+                        "{} — {}",
+                        aide_d_action(o.nom(), Action::Selection(o)),
+                        o.legende()
+                    ),
+                )
+                .clicked()
+                {
+                    e.agir(Action::Selection(o));
+                }
+            }
+        }
+        Mode::Conception => {
+            for o in Outil::TOUS {
+                if bouton_outil(
+                    ui,
+                    p,
+                    m,
+                    icone_outil(o),
+                    e.outil == o,
+                    &format!(
+                        "{} — {}",
+                        aide_d_action(o.nom(), Action::Outil(o)),
+                        o.legende()
+                    ),
+                )
+                .clicked()
+                {
+                    e.agir(Action::Outil(o));
+                }
+            }
+        }
+    }
+    ui.separator();
+    // **Le bouton ARME la pipette, il ne la déclenche pas.** Pour
+    // l'atteindre, la souris a quitté ce qu'elle désignait.
+    if bouton_outil(
+        ui,
+        p,
+        m,
+        icone::EYEDROPPER,
+        e.pipette_armee,
+        "Pipette — puis cliquer un bloc dans la scène : il devient le bloc en main. \
+         Aussi : Alt + clic gauche.",
+    )
+    .clicked()
+    {
+        e.armer_pipette(!e.pipette_armee);
+    }
+}
+
+/// Les boutons de vue, rangés depuis le BAS du rail.
+fn boutons_de_vue(ui: &mut Ui, e: &mut Etat, p: &Palette, m: MesureRail) {
+    // La vue en plan passe par `agir`, comme F5 : un bouton qui
+    // basculerait à sa façon finirait par ne pas cadrer pareil.
+    if bouton_outil(
+        ui,
+        p,
+        m,
+        icone::BLUEPRINT,
+        e.en_plan.is_some(),
+        &aide_d_action(
+            "Vue en plan, coupée au niveau — ou retour au vol",
+            Action::VueEnPlan,
+        ),
+    )
+    .clicked()
+    {
+        e.agir(Action::VueEnPlan);
+    }
+    if bouton_outil(
+        ui,
+        p,
+        m,
+        icone::STACK,
+        e.plan.actif,
+        "Plan de référence — ce que vise un rayon qui ne touche aucun bloc",
+    )
+    .clicked()
+    {
+        e.plan.actif = !e.plan.actif;
+    }
+    if bouton_outil(
+        ui,
+        p,
+        m,
+        icone::GRID_FOUR,
+        e.quadrillage.mca.is_some(),
+        "Fichiers .mca (512 blocs)",
+    )
+    .clicked()
+    {
+        e.quadrillage.mca = if e.quadrillage.mca.is_some() {
+            None
+        } else {
+            Some(1)
+        };
+    }
+    if bouton_outil(
+        ui,
+        p,
+        m,
+        icone::SQUARES_FOUR,
+        e.quadrillage.chunks.is_some(),
+        "Chunks (16 blocs)",
+    )
+    .clicked()
+    {
+        e.quadrillage.chunks = if e.quadrillage.chunks.is_some() {
+            None
+        } else {
+            Some(2)
+        };
+    }
 }
 
 /// L'icône d'un outil de Conception. Ici et pas dans `etat.rs` : c'est du
@@ -863,11 +987,18 @@ pub fn icone_selection(o: OutilSelection) -> &'static str {
 /// prend la couleur du TEXTE sur le voile d'accent : de l'accent sur un fond
 /// teinté d'accent ne se lit plus, et c'est la paire que `tests/habit.rs`
 /// mesure (« texte d'un élément choisi »).
-fn bouton_outil(ui: &mut Ui, p: &Palette, ic: &str, actif: bool, aide: &str) -> egui::Response {
+fn bouton_outil(
+    ui: &mut Ui,
+    p: &Palette,
+    m: MesureRail,
+    ic: &str,
+    actif: bool,
+    aide: &str,
+) -> egui::Response {
     let texte = RichText::new(ic)
-        .size(19.0)
+        .size(m.icone)
         .color(if actif { p.texte } else { p.texte_2 });
-    ui.add_sized([40.0, 38.0], egui::SelectableLabel::new(actif, texte))
+    ui.add_sized([40.0, m.bouton], egui::SelectableLabel::new(actif, texte))
         .on_hover_text(aide)
 }
 

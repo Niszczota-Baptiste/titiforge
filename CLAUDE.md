@@ -209,7 +209,7 @@ contre 11 718 ms pour le moteur JS. Voir `docs/RESULTATS.md`.
 ## Commandes
 
 ```bash
-cargo test            # tous les crates (1780 tests aujourd’hui)
+cargo test            # tous les crates (1782 tests aujourd’hui)
 cargo clippy --all-targets
 cargo fmt
 
@@ -681,7 +681,7 @@ couvriront le même terrain.
 | Une COULEUR, une police, un thème de l'interface | `habit.rs` : un champ de `Palette`, nommé par ce qu'il VEUT DIRE (`attention`, pas `orange`), sa valeur dans CHAQUE thème — et `tests/habit.rs` le mesure à 4,5:1 sur le fond composé. Jamais un `Color32` écrit dans `interface.rs`, sauf la légende du quadrillage, qui doit rester celle des lignes 3D. Une police : son fichier et sa licence dans `polices/`, sa ligne dans `LISEZMOI.md` |
 | Une FORME de l'interface (coins, densité, sections, manière d'écrire un titre) | un champ d'`Allure` (`habit.rs`), sa valeur dans CHAQUE thème ; `tests/habit.rs` en tient les règles — un contrôle jamais plus rond que ce qui le contient, un texte qui TIENT dans son contrôle, mesuré avec nos polices. L'interface lit `allure(ui)`, jamais `if theme == …`. Un titre de section ou une étiquette s'écrit en casse de PHRASE à l'appel : les capitales du site sont une manière de l'afficher (`Titres::Capitales`) |
 | Une section de l'INSPECTEUR | `interface::section` — sa clé (stable : elle ne suit pas le titre), son icône, son titre, ouverte ou non d'abord. Elle se replie d'un clic sur toute la rangée du titre, et prend la forme du thème : carte sur le site, filet chez Apple |
-| Un outil dans le RAIL | `Outil` (`etat.rs`) comme avant, et son icône dans `interface::icone_outil` — le `match` exhaustif l'exige |
+| Un outil dans le RAIL | `Outil` (`etat.rs`) comme avant, et son icône dans `interface::icone_outil` — le `match` exhaustif l'exige. Rien à mesurer : le rail rétrécit puis défile tout seul (`MesureRail`), et `le_rail_ne_se_chevauche_jamais` dit quand un outil de plus ne tient plus à 600 points de haut — c'est alors qu'il faudra des GROUPES d'outils, pas un rail plus serré |
 | Une fenêtre à la Axiom (historique, palette, vues…) | une section de `interface::inspecteur` (`interface::section`), ou une entrée de `interface::menus`. La cible et l'ordre : `docs/INTERFACE.md` |
 | Un RACCOURCI clavier | `RACCOURCIS` (`tf-app/src/gestes.rs`) — sa `Touche`, Ctrl ou non, son `Action` — et le bras de l'action dans `Etat::agir`, que les menus appellent AUSSI : un menu qui referait l'action à sa façon finirait par ne pas faire la même chose. `tests/gestes.rs` refuse deux actions sur une touche et une action sans touche (son `match` exhaustif l'exige). Une action qui doit se rejouer touche tenue : `Action::se_repete`. Une LETTRE sans Ctrl ne peut pas être une lettre de vol (`LETTRES_DE_VOL`) : le vol lit la position physique, les raccourcis la lettre, et une touche prise par un raccourci ne vole plus — un test l'exige. Tab est inutilisable : egui-winit le consomme toujours |
 | Un GESTE pur (combiner des sélections, coucher un segment, compter une saisie) | `tf-app/src/gestes.rs`, testé seul dans `tests/gestes.rs` ; ce que l'état en FAIT se teste dans `tests/outils.rs` |
@@ -3071,3 +3071,19 @@ propres à ce dépôt.
   tomber a été CHERCHÉE par le calcul, pas devinée — deux essais à la main
   n'y étaient pas tombés, ni cinq des sept segments que le calcul a
   essayés.
+- **Un repli qui se déclenche trop tôt se lit comme un repli juste.** Le
+  dix-septième outil faisait passer le bas du rail SOUS les boutons de vue
+  d'un écran de portable — vu sur une capture, invisible aux tests, dont
+  l'écran fait dix mille points. Le rail se mesure maintenant avant de se
+  dessiner (`MesureRail`), et la première règle défilait dès qu'un bouton
+  touchait son plancher. Or en défilement l'écart tombe à son minimum : à
+  760 points, le rail « défilait » en montrant TOUT, pendant qu'à 700 il
+  cachait la pipette alors que serrer les écarts aurait suffi. Ce sont trois
+  mutations du plancher, SURVIVANTES, qui l'ont dit — un défilement qui ne
+  cache rien ne fait tomber aucun test. La règle : le bouton ne descend
+  jamais sous le plancher, c'est l'écart qui cède, et l'on ne défile que
+  quand plancher et écart minimal ne tiennent plus ; un test fige ce seuil
+  À ÉGALITÉ (`defiler == !tient`), pas par un « assez haut ». Même famille :
+  les marges d'un bouton de TEXTE du site (cinq points) ne veulent rien dire
+  sur un bouton d'icône de taille fixe, et elles faisaient défiler le rail
+  à 700 points.
