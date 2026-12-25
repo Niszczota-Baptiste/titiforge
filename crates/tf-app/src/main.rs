@@ -112,6 +112,10 @@ fn lancer() {
     // 0,64,0 30,64,0"` — forme et passage facultatifs, sans accent, puis le
     // départ et l'arrivée, qui est TENUE.
     let mut degrade: Option<DegradeTape> = None;
+    // Le peintre à BRUIT : `--bruit "cellules doux 24 3"` — le genre, le
+    // passage, l'échelle puis le numéro de motif, chacun facultatif et dans
+    // n'importe quel ordre, sans accent ; le premier nombre est l'échelle.
+    let mut bruit: Option<BruitTape> = None;
     while let Some(o) = args.next() {
         match o.as_str() {
             "--monde" => monde = args.next(),
@@ -252,6 +256,32 @@ fn lancer() {
                     _ => eprintln!("--degrade attend deux cases : [forme] [passage] x,y,z x,y,z"),
                 }
             }
+            "--bruit" => {
+                let texte = args.next().unwrap_or_default();
+                let mut b = BruitTape::default();
+                let mut nombres: Vec<i64> = Vec::new();
+                for mot in texte.split_whitespace() {
+                    if let Ok(n) = mot.parse::<i64>() {
+                        nombres.push(n);
+                    } else if let Ok(g) =
+                        tf_ops::catalogue::choix(&tf_ops::catalogue::GENRES_DE_BRUIT, mot)
+                    {
+                        b.genre = Some(g);
+                    } else if let Ok(p) =
+                        tf_ops::catalogue::choix(&tf_ops::catalogue::PASSAGES, mot)
+                    {
+                        b.passage = Some(p);
+                    } else {
+                        eprintln!(
+                            "--bruit : « {mot} » n'est ni un genre (perlin, veines, cellules, \
+                             fissures, blanc), ni un passage (net, lineaire, doux), ni un nombre"
+                        );
+                    }
+                }
+                b.echelle = nombres.first().copied();
+                b.variante = nombres.get(1).copied();
+                bruit = Some(b);
+            }
             "--ranger" => ranger = args.next(),
             "--zone" => {
                 let v: Vec<i32> = args
@@ -354,7 +384,8 @@ fn lancer() {
              \x20                 [--curseur x,y] [--accueil] [--bloc <texte>] [--mode conception] [--theme graphite]\n\
              \x20                 [--outil composant] [--importer <fichier>] [--plans]\n\
              \x20                 [--ranger <nom>] [--texte <texte>] [--chemin \"[courbe] x,y,z x,y,z …\"]\n\
-             \x20                 [--degrade \"[forme] [passage] x,y,z x,y,z\"]\n\n\
+             \x20                 [--degrade \"[forme] [passage] x,y,z x,y,z\"]\n\
+             \x20                 [--bruit \"[genre] [passage] [echelle] [motif]\"]\n\n\
              <assets> : un codex extrait, un pack, ou une INSTALLATION de launcher.\n\
              Le genre se reconnaît au CONTENU — demander de le choisir serait\n\
              demander de connaître nos formats.",
@@ -483,6 +514,7 @@ fn lancer() {
                     texte,
                     chemin,
                     degrade,
+                    bruit,
                 },
             )
         }
@@ -566,6 +598,8 @@ struct AMontrer {
     )>,
     /// Le peintre en dégradé en main, sur ces deux points.
     degrade: Option<DegradeTape>,
+    /// Le peintre à bruit en main, ainsi réglé.
+    bruit: Option<BruitTape>,
 }
 
 /// Un dégradé tel qu'on le TAPE après `--degrade` : les mots sont déjà
@@ -575,6 +609,17 @@ struct DegradeTape {
     forme: Option<&'static str>,
     passage: Option<&'static str>,
     points: [tf_world::coords::BlockPos; 2],
+}
+
+/// Un bruit tel qu'on le TAPE après `--bruit` : les mots sont déjà ceux du
+/// catalogue ; les nombres passent tels quels, et le normaliseur du
+/// catalogue les ramènera dans les bornes, comme n'importe quelle saisie.
+#[derive(Default)]
+struct BruitTape {
+    genre: Option<&'static str>,
+    passage: Option<&'static str>,
+    echelle: Option<i64>,
+    variante: Option<i64>,
 }
 
 /// Un nom d'outil tel qu'on le TAPE : en minuscules et sans accent —
@@ -654,6 +699,7 @@ fn capturer(
         texte,
         chemin,
         degrade,
+        bruit,
     } = montrer;
     let app = match Appareil::ouvrir() {
         Ok(a) => a,
@@ -771,6 +817,23 @@ fn capturer(
         etat.degrade.depart = Some(a);
         etat.degrade.arrivee = Some(b);
         etat.degrade.tenue = true;
+    }
+    if let Some(b) = bruit {
+        use tf_ops::catalogue::Valeur;
+        etat.mode = tf_render::controles::Mode::Conception;
+        etat.outil = tf_app::etat::Outil::Bruit;
+        if let Some(g) = b.genre {
+            etat.bruit.params.poser("genre", Valeur::texte(g));
+        }
+        if let Some(p) = b.passage {
+            etat.bruit.params.poser("passage", Valeur::texte(p));
+        }
+        if let Some(e) = b.echelle {
+            etat.bruit.params.poser("echelle", Valeur::Entier(e));
+        }
+        if let Some(v) = b.variante {
+            etat.bruit.params.poser("variante", Valeur::Entier(v));
+        }
     }
     if let Some((g, taille)) = forme {
         etat.mode = tf_render::controles::Mode::Conception;

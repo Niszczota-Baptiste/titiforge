@@ -666,6 +666,21 @@ fn le_degrade_se_prend_a_ctrl_i() {
     );
 }
 
+/// **Le bruit se prend à Ctrl+B** — B comme bruit, avec Ctrl puisque B
+/// seul est la baguette, qu'on ne déplace pas.
+#[test]
+fn le_bruit_se_prend_a_ctrl_b() {
+    assert_eq!(
+        tf_app::gestes::action(Touche::Lettre('b'), true),
+        Some(Action::Outil(Outil::Bruit))
+    );
+    assert_eq!(
+        tf_app::gestes::action(Touche::Lettre('b'), false),
+        Some(Action::Selection(tf_app::gestes::OutilSelection::Baguette)),
+        "sans Ctrl, B reste la baguette"
+    );
+}
+
 /// **Le mètre se prend à la lettre J**, comme les autres outils de
 /// Conception — et la table le dit à l'aide comme aux menus.
 #[test]

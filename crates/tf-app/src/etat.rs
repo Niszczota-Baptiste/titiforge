@@ -449,6 +449,10 @@ pub enum Outil {
     /// l'arrivée, en plan ou en sphère — le pinceau peint ce qui est bâti
     /// du bloc que la POSITION désigne, net ou tramé.
     Degrade,
+    /// Le *Noise Painter* d'Axiom : le pinceau peint ce qui est bâti de
+    /// blocs tirés par un champ de BRUIT — perlin, veines, cellules,
+    /// fissures, blanc —, chacun sa part des cases.
+    Bruit,
     /// Les pinceaux de sculpture d'Axiom : changent la FORME de ce qui est
     /// bâti — ajouter, creuser, lisser. Un trait est une opération.
     Sculpter,
@@ -481,7 +485,7 @@ pub enum Outil {
 }
 
 impl Outil {
-    pub const TOUS: [Outil; 18] = [
+    pub const TOUS: [Outil; 19] = [
         Outil::Tirer,
         Outil::Deplacer,
         Outil::Extruder,
@@ -489,6 +493,7 @@ impl Outil {
         Outil::Casser,
         Outil::Peindre,
         Outil::Degrade,
+        Outil::Bruit,
         Outil::Sculpter,
         Outil::Forme,
         Outil::Texte,
@@ -518,6 +523,7 @@ impl Outil {
             Outil::Coller => "Coller",
             Outil::Peindre => "Peindre",
             Outil::Degrade => "Dégradé",
+            Outil::Bruit => "Bruit",
             Outil::Sculpter => "Sculpter",
             Outil::Forme => "Forme",
             Outil::Texte => "Texte",
@@ -558,6 +564,7 @@ impl Outil {
                 "gauche : le départ, puis peindre depuis l'arrivée · droit : oublier les deux \
                  points · Ctrl + gauche : déplacer le départ · Ctrl + droit : tenir l'arrivée"
             }
+            Outil::Bruit => "gauche : peindre le bruit sur ce qui est bâti · droit : un autre motif",
             Outil::Sculpter => {
                 "gauche : ajouter le bloc en main · droit : creuser · Ctrl + gauche : lisser"
             }
@@ -683,6 +690,124 @@ pub struct ApercuDegrade {
     /// Où commence chaque bande, de 0 à 1 — vide quand le dégradé ne tient
     /// pas (deux fois la même case, un axe trop long, aucun bloc).
     pub debuts: Vec<f32>,
+}
+
+// ── le bruit ────────────────────────────────────────────────────────────────
+
+/// La palette d'un premier bruit — une maçonnerie usée, du plus courant au
+/// plus rare : sans elle, le premier trait ne poserait rien.
+pub const BLOCS_DU_BRUIT: [(u32, &str); 4] = [
+    (4, "minecraft:stone"),
+    (3, "minecraft:andesite"),
+    (2, "minecraft:cobblestone"),
+    (1, "minecraft:mossy_cobblestone"),
+];
+
+/// **Le peintre à bruit** : les paramètres de l'opération « bruit » du
+/// catalogue. La fiche les dessine depuis son descripteur ; rien n'est
+/// recopié ici, pas même les bornes du numéro de motif.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReglageBruit {
+    pub params: Params,
+}
+
+impl Default for ReglageBruit {
+    fn default() -> Self {
+        let mut params = catalogue::descripteur("bruit")
+            .expect("le bruit est au catalogue")
+            .defauts();
+        params.poser(
+            "blocs",
+            Valeur::Melange(
+                BLOCS_DU_BRUIT
+                    .iter()
+                    .map(|(n, b)| (*n, b.to_string()))
+                    .collect(),
+            ),
+        );
+        ReglageBruit { params }
+    }
+}
+
+impl ReglageBruit {
+    /// **Le bruit que ces paramètres donnent**, ou ce qui l'en empêche — par
+    /// [`catalogue::bruit_de`], la lecture même de l'opération : l'aperçu ne
+    /// peut pas montrer un autre bruit que celui qui part. Les blocs sont
+    /// internés dans une table qu'on rend avec : l'aperçu les NOMME.
+    pub fn compiler(&self) -> Result<(tf_ops::Bruit, tf_anvil::Interner), String> {
+        let mut i = tf_anvil::Interner::new();
+        let b = catalogue::bruit_de(&self.params, &mut i).map_err(|e| e.to_string())?;
+        Ok((b, i))
+    }
+
+    /// Le numéro du motif.
+    pub fn variante(&self) -> i64 {
+        match self.params.get("variante") {
+            Some(Valeur::Entier(n)) => *n,
+            _ => 0,
+        }
+    }
+
+    /// **Le motif suivant** — le clic droit : après le dernier, on revient
+    /// au premier. La borne est celle du DESCRIPTEUR.
+    pub fn motif_suivant(&mut self) -> i64 {
+        let max = catalogue::descripteur("bruit")
+            .and_then(|d| d.params.iter().find(|p| p.nom == "variante"))
+            .and_then(|p| match p.saisie {
+                catalogue::Saisie::Entier { max, .. } => Some(max),
+                _ => None,
+            })
+            .unwrap_or(0);
+        let v = if self.variante() >= max {
+            0
+        } else {
+            self.variante() + 1
+        };
+        self.params.poser("variante", Valeur::Entier(v));
+        v
+    }
+}
+
+/// Le côté de l'aperçu du bruit, en points.
+pub const COTE_APERCU_BRUIT: usize = 64;
+
+/// **Ce que l'aperçu du bruit montre** : une tranche horizontale, vue d'en
+/// haut et centrée sur la sélection — le bloc que l'opération poserait en
+/// chaque point, tramage compris. Nord en haut, ouest à gauche : l'ordre de
+/// la vue en plan.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ApercuBruit {
+    /// Le point en haut à gauche — le coin nord-ouest —, à la hauteur de la
+    /// tranche.
+    pub origine: BlockPos,
+    /// Les blocs entre deux points voisins : un point par bloc tant que
+    /// quatre motifs tiennent dans [`COTE_APERCU_BRUIT`] blocs, sinon assez
+    /// pour qu'ils y tiennent — un motif de cent blocs dans soixante-quatre
+    /// ne montrerait qu'une tache.
+    pub pas: i32,
+    /// Le rang du bloc en chaque point, ligne par ligne :
+    /// `bandes[ligne * COTE_APERCU_BRUIT + colonne]` est en
+    /// `(origine.x + colonne × pas, origine.y, origine.z + ligne × pas)`.
+    pub bandes: Vec<u8>,
+    /// Les blocs, dans l'ordre des bandes, chacun avec sa largeur — sa
+    /// part des cases sur la somme.
+    pub blocs: Vec<(u32, String)>,
+}
+
+/// Un bruit compilé, et ses bandes NOMMÉES — largeur et bloc, dans l'ordre.
+pub type BruitCompile = (Arc<tf_ops::bruit::TirageBruit>, Vec<(u32, String)>);
+
+/// **Le bruit compilé et l'aperçu, gardés** — sur deux étages, parce
+/// qu'ils ne changent pas pour les mêmes raisons : la répartition se
+/// MESURE quand les paramètres changent (32 768 cases), la tranche se
+/// refait quand la sélection bouge (4 096). Déplacer la sélection ne doit
+/// pas remesurer le champ.
+#[derive(Debug, Clone, Default)]
+struct MemoBruit {
+    compile: Option<(Params, Result<BruitCompile, String>)>,
+    apercu: Option<((u64, BlockPos), Arc<ApercuBruit>)>,
+    mesures: u64,
+    tranches: u64,
 }
 
 /// Une case, comme on l'écrit à quelqu'un.
@@ -1283,6 +1408,10 @@ pub struct Etat {
     /// Le peintre en DÉGRADÉ : les paramètres de l'opération « degrade »,
     /// et ses deux points.
     pub degrade: ReglageDegrade,
+    /// Le peintre à BRUIT : les paramètres de l'opération « bruit ».
+    pub bruit: ReglageBruit,
+    /// Le bruit compilé et son aperçu : la fiche les relit à chaque image.
+    memo_bruit: std::cell::RefCell<MemoBruit>,
     /// Le trait en cours, s'il y en a un.
     pub trait_en_cours: Option<TraitEnCours>,
     /// Le LASSO en cours de tracé, en pixels physiques.
@@ -1751,6 +1880,8 @@ impl Etat {
                 .expect("le lissage est au catalogue")
                 .defauts(),
             degrade: ReglageDegrade::default(),
+            bruit: ReglageBruit::default(),
+            memo_bruit: Default::default(),
             trait_en_cours: None,
             lasso: None,
             reglage_lasso: ReglageLasso::default(),
@@ -3766,6 +3897,10 @@ impl Etat {
                         self.message =
                             "le dégradé peint ce qui est bâti — rien sous le curseur".into();
                     }
+                    But::Bruit { .. } => {
+                        self.message =
+                            "le bruit peint ce qui est bâti — rien sous le curseur".into();
+                    }
                     But::Sculpture {
                         geste: g @ (Sculpture::Creuser | Sculpture::Lisser),
                         ..
@@ -3877,6 +4012,17 @@ impl Etat {
                     seed: self.seed,
                 })
             }
+            But::Bruit { params } => {
+                let sel = cases.bornes()?;
+                Some(Commande::Appliquer {
+                    op: "bruit",
+                    params,
+                    sel,
+                    forme: Forme::cases(cases),
+                    compter: self.compter,
+                    seed: self.seed,
+                })
+            }
         }
     }
 
@@ -3896,9 +4042,10 @@ impl Etat {
                 geste: Sculpture::Ajouter,
                 ..
             } => self.vise.pose,
-            But::Peinture { .. } | But::Degrade { .. } | But::Sculpture { .. } => {
-                self.vise.case.filter(|_| !self.vise.sur_le_plan)
-            }
+            But::Peinture { .. }
+            | But::Degrade { .. }
+            | But::Bruit { .. }
+            | But::Sculpture { .. } => self.vise.case.filter(|_| !self.vise.sur_le_plan),
         }
     }
 
@@ -4081,6 +4228,154 @@ impl Etat {
                 .map(|d| d.compiler().debuts_de_bande())
                 .unwrap_or_default(),
         })
+    }
+
+    // ── le bruit ────────────────────────────────────────────────────────────
+
+    /// **Un clic de l'outil Bruit.** Gauche commence un trait qui peint le
+    /// bruit réglé sur ce qui est bâti ; droit tire le motif SUIVANT — même
+    /// champ, mêmes parts, un autre dessin — sans toucher à la graine du
+    /// projet. Pendant un trait, le droit ne fait rien : le trait peint le
+    /// motif qu'il avait à la pression.
+    ///
+    /// Rend vrai quand un trait a commencé.
+    pub fn cliquer_bruit(&mut self, droit: bool) -> bool {
+        if droit {
+            if self.trait_en_cours.is_none() {
+                let v = self.bruit.motif_suivant();
+                self.message = format!("bruit : motif n° {v} — gauche pour le peindre");
+            }
+            return false;
+        }
+        if !self.bruit_pret() {
+            return false;
+        }
+        let params = self.bruit.params.clone();
+        self.commencer_trait(But::Bruit { params }, false)
+    }
+
+    /// Le bruit réglé peut-il partir ? Sinon, le message dit pourquoi — avec
+    /// les mots du moteur, ou « aucun bloc » : un bruit vide est VALIDE pour
+    /// le moteur (il ne touche à rien), mais un trait qui ne fait rien se lit
+    /// « l'outil ne marche pas ».
+    fn bruit_pret(&mut self) -> bool {
+        let pret = match &self.bruit_compile() {
+            Ok((t, _)) if t.bandes() == 0 => {
+                Err("bruit : aucun bloc — en ajouter dans la fiche".into())
+            }
+            Ok(_) => Ok(()),
+            Err(e) => Err(e.clone()),
+        };
+        match pret {
+            Ok(()) => true,
+            Err(m) => {
+                self.message = m;
+                false
+            }
+        }
+    }
+
+    /// **« Appliquer à la sélection »** : le bruit réglé sur TOUTE la
+    /// sélection, sa forme comprise, sans pinceau.
+    pub fn demande_bruit(&mut self) -> Option<Commande> {
+        let Some(sel) = self.selection.boite() else {
+            self.message = "bruit : aucune sélection".into();
+            return None;
+        };
+        if !self.bruit_pret() {
+            return None;
+        }
+        // Le catalogue dit si l'opération prend une forme : c'est lui qu'on
+        // lit, pas une constante recopiée ici.
+        let accepte = catalogue::descripteur("bruit").is_some_and(|d| d.cout.forme);
+        Some(Commande::Appliquer {
+            op: "bruit",
+            params: self.bruit.params.clone(),
+            sel,
+            forme: self.forme_de_la_selection(&sel, accepte),
+            compter: self.compter,
+            seed: self.seed,
+        })
+    }
+
+    /// **Le bruit réglé, compilé** — et ses bandes nommées, dans l'ordre.
+    /// Gardé tant que les paramètres ne changent pas : la compilation MESURE
+    /// la répartition du champ.
+    pub fn bruit_compile(&self) -> Result<BruitCompile, String> {
+        let mut m = self.memo_bruit.borrow_mut();
+        if let Some((p, r)) = &m.compile {
+            if *p == self.bruit.params {
+                return r.clone();
+            }
+        }
+        let r = self.bruit.compiler().map(|(b, i)| {
+            let noms = b
+                .bandes()
+                .iter()
+                .map(|(l, id)| (*l, i.resolve(*id).unwrap_or("?").to_string()))
+                .collect();
+            (Arc::new(b.compiler()), noms)
+        });
+        m.mesures += 1;
+        m.compile = Some((self.bruit.params.clone(), r.clone()));
+        // Un autre bruit : la tranche gardée ne le montre plus.
+        m.apercu = None;
+        r
+    }
+
+    /// **La tranche que l'aperçu du bruit montre** — centrée sur la
+    /// sélection, ou sur l'origine du monde sans elle ; `Err` dit pourquoi
+    /// le bruit ne tient pas. Gardée tant que ni le bruit, ni la graine, ni
+    /// le centre ne changent.
+    pub fn apercu_bruit(&self) -> Result<Arc<ApercuBruit>, String> {
+        let (t, blocs) = self.bruit_compile()?;
+        let centre = self.selection.boite().map_or(BlockPos::new(0, 64, 0), |b| {
+            BlockPos::new(
+                b.min.x + (b.max.x - b.min.x) / 2,
+                b.min.y + (b.max.y - b.min.y) / 2,
+                b.min.z + (b.max.z - b.min.z) / 2,
+            )
+        });
+        let cle = (self.seed, centre);
+        let mut m = self.memo_bruit.borrow_mut();
+        if let Some((c, a)) = &m.apercu {
+            if *c == cle {
+                return Ok(a.clone());
+            }
+        }
+        let n = COTE_APERCU_BRUIT as i32;
+        let echelle = match self.bruit.params.get("echelle") {
+            Some(Valeur::Entier(e)) => *e as i32,
+            _ => 1,
+        };
+        // Quatre motifs dans la tranche, et au moins un point par bloc.
+        let pas = ((4 * echelle.max(1) + n - 1) / n).max(1);
+        let origine = BlockPos::new(centre.x - n / 2 * pas, centre.y, centre.z - n / 2 * pas);
+        let mut bandes = Vec::with_capacity(COTE_APERCU_BRUIT * COTE_APERCU_BRUIT);
+        for ligne in 0..n {
+            for colonne in 0..n {
+                let (x, z) = (origine.x + colonne * pas, origine.z + ligne * pas);
+                let b = t.indice(x, origine.y, z, self.seed).unwrap_or(0);
+                bandes.push(u8::try_from(b).unwrap_or(u8::MAX));
+            }
+        }
+        let a = Arc::new(ApercuBruit {
+            origine,
+            pas,
+            bandes,
+            blocs,
+        });
+        m.tranches += 1;
+        m.apercu = Some((cle, a.clone()));
+        Ok(a)
+    }
+
+    /// Combien de fois la répartition du bruit a été MESURÉE, et combien de
+    /// tranches d'aperçu ont été calculées — ce qui doit rester rare se
+    /// compte.
+    pub fn calculs_du_bruit(&self) -> (u64, u64) {
+        let m = self.memo_bruit.borrow();
+        (m.mesures, m.tranches)
     }
 
     // ── la forme posée au clic ──────────────────────────────────────────────

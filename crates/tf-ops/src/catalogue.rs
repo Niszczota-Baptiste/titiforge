@@ -335,6 +335,15 @@ pub const BOUTS: [&str; 2] = ["prolonger", "rien"];
 /// Ce que le dégradé peint : ce qui est BÂTI (l'air reste de l'air, comme le
 /// pinceau d'Axiom), ou tout — l'air compris.
 pub const CIBLES: [&str; 2] = ["bâti", "tout"];
+/// Les mots des genres de bruit, tirés des `nom` de `bruit.rs` — la même
+/// règle que les formes de dégradé.
+pub const GENRES_DE_BRUIT: [&str; 5] = [
+    crate::bruit::GenreBruit::TOUS[0].nom(),
+    crate::bruit::GenreBruit::TOUS[1].nom(),
+    crate::bruit::GenreBruit::TOUS[2].nom(),
+    crate::bruit::GenreBruit::TOUS[3].nom(),
+    crate::bruit::GenreBruit::TOUS[4].nom(),
+];
 
 /// **Le catalogue.** Une opération qui n'y est pas est inatteignable ; une
 /// opération qui y est doit se construire, et un test l'exige pour chacune.
@@ -509,6 +518,106 @@ pub const OPS: &[Descripteur] = &[
                 label: "Au-delà des bouts",
                 saisie: Saisie::Choix(&BOUTS),
                 defaut: Some(Defaut::Texte(BOUTS[0])),
+            },
+            Param {
+                nom: "cible",
+                label: "Peint",
+                saisie: Saisie::Choix(&CIBLES),
+                defaut: Some(Defaut::Texte(CIBLES[0])),
+            },
+        ],
+        cout: AVEC_FORME,
+    },
+    Descripteur {
+        id: "bruit",
+        // WorldEdit n'en a pas : le nom qu'on TAPERAIT — le *Noise Painter*
+        // d'Axiom s'y retrouve.
+        we: &["//noise"],
+        label: "Bruit",
+        resume: "Des blocs tirés par un champ de BRUIT — le Noise Painter d'Axiom : \
+                 perlin, veines, cellules, fissures ou blanc. Le champ est ÉGALISÉ : la \
+                 largeur d'un bloc est sa PART des cases. Haché sur la position : rejouable.",
+        params: &[
+            Param {
+                nom: "blocs",
+                label: "Blocs, du creux à la crête",
+                saisie: Saisie::Bandes,
+                defaut: Some(Defaut::MelangeVide),
+            },
+            Param {
+                nom: "genre",
+                label: "Bruit",
+                saisie: Saisie::Choix(&GENRES_DE_BRUIT),
+                defaut: Some(Defaut::Texte(GENRES_DE_BRUIT[0])),
+            },
+            Param {
+                nom: "echelle",
+                label: "Échelle (blocs)",
+                saisie: Saisie::Entier {
+                    min: 1,
+                    max: crate::bruit::ECHELLE_MAX as i64,
+                },
+                defaut: Some(Defaut::Entier(16)),
+            },
+            Param {
+                nom: "etirement",
+                label: "Hauteur (% de la largeur, 0 : à plat)",
+                saisie: Saisie::Entier {
+                    min: 0,
+                    max: crate::bruit::ETIREMENT_MAX as i64,
+                },
+                defaut: Some(Defaut::Entier(100)),
+            },
+            Param {
+                nom: "octaves",
+                label: "Octaves",
+                saisie: Saisie::Entier {
+                    min: 1,
+                    max: crate::bruit::OCTAVES_MAX as i64,
+                },
+                defaut: Some(Defaut::Entier(1)),
+            },
+            Param {
+                nom: "lacunarite",
+                label: "Finesse d'une octave à l'autre (%)",
+                saisie: Saisie::Entier {
+                    min: crate::bruit::LACUNARITE_MIN as i64,
+                    max: crate::bruit::LACUNARITE_MAX as i64,
+                },
+                defaut: Some(Defaut::Entier(200)),
+            },
+            Param {
+                nom: "gain",
+                label: "Force d'une octave à l'autre (%)",
+                saisie: Saisie::Entier {
+                    min: 0,
+                    max: crate::bruit::GAIN_MAX as i64,
+                },
+                defaut: Some(Defaut::Entier(50)),
+            },
+            Param {
+                nom: "desordre",
+                label: "Désordre des germes (%)",
+                saisie: Saisie::Entier {
+                    min: 0,
+                    max: crate::bruit::DESORDRE_MAX as i64,
+                },
+                defaut: Some(Defaut::Entier(100)),
+            },
+            Param {
+                nom: "variante",
+                label: "Motif n°",
+                saisie: Saisie::Entier {
+                    min: 0,
+                    max: crate::bruit::VARIANTE_MAX as i64,
+                },
+                defaut: Some(Defaut::Entier(0)),
+            },
+            Param {
+                nom: "passage",
+                label: "Passage",
+                saisie: Saisie::Choix(&PASSAGES),
+                defaut: Some(Defaut::Texte(PASSAGES[0])),
             },
             Param {
                 nom: "cible",
@@ -1354,6 +1463,68 @@ fn lire_degrade(
     })
 }
 
+/// **Le bruit que des paramètres décrivent** — la même lecture pour
+/// l'opération, l'aperçu de la fiche et la ligne de commande, comme
+/// [`degrade_de`]. Il MESURE la répartition du champ : quelques
+/// millisecondes, à ne pas refaire à chaque image.
+pub fn bruit_de(
+    p: &Params,
+    interner: &mut tf_anvil::Interner,
+) -> Result<crate::bruit::Bruit, Erreur> {
+    let d = descripteur("bruit").ok_or_else(|| Erreur::Inconnue("bruit".into()))?;
+    lire_bruit(d, &normaliser(d, p)?, interner)
+}
+
+/// Le bruit de paramètres DÉJÀ normalisés : les entiers sont serrés dans
+/// leurs bornes, les mots sont des mots de la liste.
+fn lire_bruit(
+    d: &Descripteur,
+    p: &Params,
+    interner: &mut tf_anvil::Interner,
+) -> Result<crate::bruit::Bruit, Erreur> {
+    use crate::bruit::{Bruit, Champ, GenreBruit};
+    use crate::degrade::Passage;
+    let v = match p.get("blocs") {
+        Some(Valeur::Melange(v)) => v.clone(),
+        _ => Vec::new(),
+    };
+    let entier = |nom: &str| p.entier(nom).clamp(0, u32::MAX as i64) as u32;
+    let champ = Champ {
+        genre: GenreBruit::depuis_nom(p.texte("genre")).unwrap_or(GenreBruit::Perlin),
+        echelle: entier("echelle"),
+        etirement: entier("etirement"),
+        octaves: entier("octaves"),
+        lacunarite: entier("lacunarite"),
+        gain: entier("gain"),
+        desordre: entier("desordre"),
+        variante: entier("variante"),
+    };
+    let passage = Passage::depuis_nom(p.texte("passage")).unwrap_or(Passage::Net);
+    Bruit::nouveau(
+        v.iter().map(|(n, b)| (*n, interner.intern(b))).collect(),
+        champ,
+        passage,
+    )
+    .map_err(|r| Erreur::BlocInvalide {
+        op: d.id.into(),
+        nom: r.champ.into(),
+        raison: r.raison,
+    })
+}
+
+/// **Ce que peint une opération à `cible`** — le dégradé, le bruit : sur
+/// le BÂTI, le masque du pinceau, tout sauf les trois airs ; sur « tout »,
+/// l'air compris. Une règle, pour que deux peintres ne divergent pas.
+fn masque_de_cible(p: &Params, interner: &mut tf_anvil::Interner) -> Masque {
+    if p.texte("cible") == CIBLES[1] {
+        Masque::Tout
+    } else {
+        Masque::Non(Box::new(Masque::parmi(
+            AIRS.iter().map(|a| interner.intern(a)).collect(),
+        )))
+    }
+}
+
 pub fn construire(
     nom: &str,
     p: &Params,
@@ -1412,17 +1583,16 @@ pub fn construire(
         }
         "degrade" => {
             let degrade = lire_degrade(d, &p, interner)?;
-            // Sur le BÂTI, le masque du pinceau : tout sauf les trois airs.
-            let masque = if p.texte("cible") == CIBLES[1] {
-                Masque::Tout
-            } else {
-                Masque::Non(Box::new(Masque::parmi(
-                    AIRS.iter().map(|a| interner.intern(a)).collect(),
-                )))
-            };
             Travail::Direct {
                 id: "degrade",
-                plan: Plan::nouveau(masque, Motif::degrade(degrade)),
+                plan: Plan::nouveau(masque_de_cible(&p, interner), Motif::degrade(degrade)),
+            }
+        }
+        "bruit" => {
+            let bruit = lire_bruit(d, &p, interner)?;
+            Travail::Direct {
+                id: "bruit",
+                plan: Plan::nouveau(masque_de_cible(&p, interner), Motif::bruit(bruit)),
             }
         }
         "copier-vers" => Travail::Composee(Composee::CopierVers {

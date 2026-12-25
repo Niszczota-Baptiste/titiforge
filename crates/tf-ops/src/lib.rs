@@ -15,6 +15,7 @@
 
 pub mod baguette;
 pub mod biome;
+pub mod bruit;
 pub mod catalogue;
 mod codec;
 pub mod colonnes;
@@ -43,6 +44,7 @@ pub mod trace;
 
 pub use baguette::{baguette, diffuser, Critere, Diffusion, Reglage, Voisinage};
 pub use biome::PoserBiome;
+pub use bruit::{Bruit, Champ, GenreBruit};
 pub use catalogue::{
     chercher, construire, descripteur, normaliser, Composee, Cout, Defaut, Descripteur, Param,
     Params, Saisie, Travail, Valeur, OPS,

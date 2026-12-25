@@ -2812,6 +2812,7 @@ pub fn geste_en_cours(e: &crate::etat::Etat) -> Lignes {
             But::Selection(_) => tf_render::rgba(170, 240, 190, 255),
             But::Peinture { .. }
             | But::Degrade { .. }
+            | But::Bruit { .. }
             | But::Sculpture {
                 geste: Sculpture::Ajouter,
                 ..
@@ -2845,6 +2846,7 @@ pub fn geste_en_cours(e: &crate::etat::Etat) -> Lignes {
             e.outil,
             crate::etat::Outil::Peindre
                 | crate::etat::Outil::Degrade
+                | crate::etat::Outil::Bruit
                 | crate::etat::Outil::Sculpter
         ),
     };

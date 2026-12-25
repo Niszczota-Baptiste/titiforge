@@ -8,10 +8,11 @@
 //!
 //! La ligne de partage est nette : un motif qui rend le même état pour tout le
 //! monde (`Bloc`) se pose sur la palette ; un motif qui dépend de la POSITION
-//! (`Melange`, `Degrade`) doit voir chaque case.
+//! (`Melange`, `Degrade`, `Bruit`) doit voir chaque case.
 
 use tf_anvil::StateId;
 
+use crate::bruit::{Bruit, TirageBruit};
 use crate::degrade::{Degrade, TirageDegrade};
 use crate::hash::hash3;
 
@@ -30,6 +31,10 @@ pub enum Motif {
     /// d'un axe ou d'un rayon (`degrade.rs`) — le *Gradient Painter*
     /// d'Axiom.
     Degrade(Degrade),
+    /// Des blocs dans l'ordre, tirés selon le RANG d'un champ de bruit en
+    /// chaque case (`bruit.rs`) — le *Noise Painter* d'Axiom. Les bandes et
+    /// le passage sont ceux du dégradé.
+    Bruit(Bruit),
     /// Laisse en place ce qui est là. Utile comme branche d'un motif composé,
     /// et comme non-opération explicite.
     Garder,
@@ -62,6 +67,17 @@ impl Motif {
         }
     }
 
+    /// Un bruit, simplifié comme un mélange : sans bande il ne pose rien,
+    /// et d'une seule bande il pose ce bloc partout — un bruit n'a pas de
+    /// bouts qui découperaient l'espace.
+    pub fn bruit(b: Bruit) -> Motif {
+        match b.bandes() {
+            [] => Motif::Garder,
+            [(_, id)] => Motif::Bloc(*id),
+            _ => Motif::Bruit(b),
+        }
+    }
+
     /// L'état que ce motif pose partout, s'il en pose un seul.
     ///
     /// `None` veut dire « ça dépend de la position » — et c'est exactement la
@@ -89,6 +105,7 @@ impl Motif {
         let i = match self.compiler() {
             Compile::Poids(t) => t.indice(x, y, z, seed),
             Compile::Degrade(t) => t.indice(x, y, z, seed),
+            Compile::Bruit(t) => t.indice(x, y, z, seed),
         };
         match i {
             None => actuel,
@@ -96,12 +113,17 @@ impl Motif {
         }
     }
 
-    /// **Ce motif, COMPILÉ** : un tirage pondéré, ou la géométrie d'un
-    /// dégradé. À construire une fois, hors de la boucle.
+    /// **Ce motif, COMPILÉ** : un tirage pondéré, la géométrie d'un
+    /// dégradé, ou le champ d'un bruit. À construire une fois, hors de la
+    /// boucle.
     pub fn compiler(&self) -> Compile {
         match self {
             Motif::Degrade(d) => Compile::Degrade(d.compiler()),
-            m => Compile::Poids(m.tirage().expect("seul un dégradé n'a pas de poids")),
+            Motif::Bruit(b) => Compile::Bruit(b.compiler()),
+            m => Compile::Poids(
+                m.tirage()
+                    .expect("seuls un dégradé et un bruit n'ont pas de poids"),
+            ),
         }
     }
 
@@ -113,14 +135,14 @@ impl Motif {
     /// 64 bits ne se pipeline pas, et une somme de trois entiers refaite cent
     /// millions de fois reste cent millions de sommes.
     ///
-    /// `None` pour un dégradé, qui se tire par sa GÉOMÉTRIE
-    /// ([`Motif::compiler`]) : lui inventer des poids le ferait tirer au
-    /// hasard, sans ordre.
+    /// `None` pour un dégradé et un bruit, qui se tirent par leur
+    /// GÉOMÉTRIE ou leur CHAMP ([`Motif::compiler`]) : leur inventer des
+    /// poids les ferait tirer au hasard, sans ordre.
     pub fn tirage(&self) -> Option<Tirage> {
         Some(match self {
             Motif::Bloc(_) => Tirage::UNIQUE,
             Motif::Garder => Tirage::MUET,
-            Motif::Degrade(_) => return None,
+            Motif::Degrade(_) | Motif::Bruit(_) => return None,
             Motif::Melange(v) => {
                 let mut seuils = Vec::with_capacity(v.len());
                 let mut cumul = 0u64;
@@ -146,6 +168,7 @@ impl Motif {
             Motif::Garder => Vec::new(),
             Motif::Melange(v) => v.iter().map(|(_, id)| *id).collect(),
             Motif::Degrade(d) => d.bandes().iter().map(|(_, id)| *id).collect(),
+            Motif::Bruit(b) => b.bandes().iter().map(|(_, id)| *id).collect(),
         }
     }
 }
@@ -155,6 +178,7 @@ impl Motif {
 pub enum Compile {
     Poids(Tirage),
     Degrade(TirageDegrade),
+    Bruit(TirageBruit),
 }
 
 /// **Ce qui dit, pour une case, lequel des états d'un motif y tombe.**
@@ -179,6 +203,13 @@ impl Tireur for TirageDegrade {
     #[inline]
     fn indice(&self, x: i32, y: i32, z: i32, seed: u64) -> Option<usize> {
         TirageDegrade::indice(self, x, y, z, seed)
+    }
+}
+
+impl Tireur for TirageBruit {
+    #[inline]
+    fn indice(&self, x: i32, y: i32, z: i32, seed: u64) -> Option<usize> {
+        TirageBruit::indice(self, x, y, z, seed)
     }
 }
 

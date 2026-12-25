@@ -6,14 +6,19 @@
 //! descend donc toujours à l'étage bloc, et n'en paie que la portée.
 //!
 //! **Le modèle des BANDES.** Chaque bloc occupe une bande dont la largeur
-//! est son poids ; le passage d'un bloc au suivant se fait entre les CENTRES
-//! de deux bandes voisines. « Net » coupe au bord de la bande ; « linéaire »
-//! tire le bloc suivant avec une chance qui monte d'un centre à l'autre ;
-//! « doux » fait de même sur une courbe en S (3f² − 2f³) — vive au milieu,
-//! adoucie aux bouts. Avant le premier centre et après le dernier, le bloc
-//! est pur. À poids égaux, chaque bloc couvre donc la même part du dégradé,
-//! en « net » comme en « linéaire » — ce que des arrêts posés aux deux bouts
-//! ne donnent pas : les deux blocs extrêmes n'y auraient qu'une demi-part.
+//! est son poids. « Net » coupe au BORD entre deux bandes ; « linéaire »
+//! tire le bloc suivant avec une chance qui monte en ligne droite à travers
+//! un PASSAGE centré sur ce bord ; « doux » fait de même sur une courbe en S
+//! (3f² − 2f³) — vive au milieu, adoucie aux bouts. Le passage s'étend de
+//! part et d'autre du bord de la moitié de la PLUS ÉTROITE des deux bandes :
+//! à largeurs égales, il va d'un centre à l'autre ; à largeurs inégales, le
+//! bloc étroit ne déborde pas plus chez son voisin que le voisin chez lui.
+//! Un passage symétrique rend à chaque bloc ce qu'il lui prend, donc chaque
+//! bloc couvre sa PART — sa largeur sur la somme —, en net comme tramé. Un
+//! passage d'un centre à l'autre ne la tiendrait qu'à largeurs égales :
+//! « 1 de mousse pour 9 de pierre » donnerait 30 % de mousse. Et des arrêts
+//! posés aux deux bouts n'en donneraient qu'une demi-part aux blocs
+//! extrêmes : avant le premier passage et après le dernier, le bloc est pur.
 //!
 //! **Tout est ENTIER.** La position d'une case le long du plan est une
 //! fraction exacte (un produit scalaire sur un carré de longueur), comparée
@@ -63,7 +68,7 @@ impl FormeDegrade {
 pub enum Passage {
     /// Au bord de la bande, sans mélange : des rayures.
     Net,
-    /// La chance du bloc suivant monte en ligne droite d'un centre à l'autre.
+    /// La chance du bloc suivant monte en ligne droite à travers le passage.
     Lineaire,
     /// La même chose sur une courbe en S : le *Bezier* d'Axiom, « plus vif
     /// au milieu, adouci aux bouts ».
@@ -94,6 +99,10 @@ pub const AXE_MAX: i64 = 65_536;
 /// La somme des largeurs de bande.
 pub const LARGEUR_MAX: u64 = 65_535;
 pub const BANDES_MAX: usize = 256;
+/// **La longueur d'une RAMPE** ([`Degrade::rampe`]) : un dégradé dont un
+/// autre motif calcule la position, de 0 à `RAMPE`. Le plafond de l'axe —
+/// seize bits de finesse, plus qu'aucun nuancier n'en demandera.
+pub const RAMPE: i32 = AXE_MAX as i32;
 
 /// Le sel du tramage : « gradient » en ASCII. **FIGÉ**, comme `hash3` — le
 /// changer changerait tous les dégradés déjà posés, sans que rien ne le dise.
@@ -187,6 +196,21 @@ impl Degrade {
         })
     }
 
+    /// **Une RAMPE** : les mêmes bandes et le même passage, le long d'un axe
+    /// de `0` à [`RAMPE`] — pour un motif qui CALCULE la position de chaque
+    /// case au lieu de la mesurer (le bruit, qui la tire d'un champ). Elle
+    /// refuse ce que [`Degrade::nouveau`] refuse des bandes, et rien d'autre.
+    pub fn rampe(bandes: Vec<(u32, StateId)>, passage: Passage) -> Result<Degrade, Refus> {
+        Degrade::nouveau(
+            bandes,
+            [0, 0, 0],
+            [RAMPE, 0, 0],
+            FormeDegrade::Plan,
+            passage,
+            false,
+        )
+    }
+
     pub fn bandes(&self) -> &[(u32, StateId)] {
         &self.bandes
     }
@@ -217,16 +241,24 @@ impl Degrade {
         let d2 = axe[0] * axe[0] + axe[1] * axe[1] + axe[2] * axe[2];
         let sphere = self.forme == FormeDegrade::Sphere;
         // Les positions sont en unités DOUBLÉES : le centre d'une bande de
-        // largeur impaire reste entier.
-        let mut centres = Vec::with_capacity(self.bandes.len());
-        let mut largeurs = Vec::with_capacity(self.bandes.len());
+        // largeur impaire, et le bout d'un passage, restent entiers.
+        let mut departs = Vec::with_capacity(self.bandes.len());
         let mut cumul = 0i64;
         for (w, _) in &self.bandes {
-            let w = *w as i64;
-            centres.push(2 * cumul + w);
-            largeurs.push(w);
-            cumul += w;
+            departs.push(2 * cumul);
+            cumul += *w as i64;
         }
+        // Un passage par bord : de part et d'autre, la moitié de la plus
+        // étroite des deux bandes — soit sa largeur entière, doublée.
+        let passages: Vec<(i64, i64)> = self
+            .bandes
+            .windows(2)
+            .zip(departs.iter().skip(1))
+            .map(|(w, &bord)| {
+                let m = w[0].0.min(w[1].0) as i64;
+                (bord - m, bord + m)
+            })
+            .collect();
         let echelle = |m: i64| -> i128 {
             if sphere {
                 (m as i128) * (m as i128) * d2 as i128
@@ -234,12 +266,9 @@ impl Degrade {
                 m as i128 * d2 as i128
             }
         };
-        let seuils = centres.iter().map(|&m| echelle(m)).collect();
-        let bords = centres
-            .iter()
-            .zip(&largeurs)
-            .map(|(&m, &w)| echelle(m + w))
-            .collect();
+        let debuts = passages.iter().map(|&(a, _)| echelle(a)).collect();
+        let fins = passages.iter().map(|&(_, b)| echelle(b)).collect();
+        let bords = departs.iter().skip(1).map(|&b| echelle(b)).collect();
         TirageDegrade {
             depuis: [
                 self.depuis[0] as i64,
@@ -252,9 +281,10 @@ impl Degrade {
             borne: self.borne,
             passage: self.passage,
             deux_w: 2 * cumul,
-            centres,
-            largeurs,
-            seuils,
+            departs,
+            passages,
+            debuts,
+            fins,
             bords,
         }
     }
@@ -274,23 +304,27 @@ pub struct TirageDegrade {
     passage: Passage,
     /// La longueur du dégradé, en unités doublées.
     deux_w: i64,
-    /// Le centre de chaque bande, en unités doublées, croissants.
-    centres: Vec<i64>,
-    /// La largeur de chaque bande, en unités simples : le bord entre la
-    /// bande k et la suivante est à `centres[k] + largeurs[k]`.
-    largeurs: Vec<i64>,
-    /// Chaque centre à l'ÉCHELLE de la position d'une case : `M·d2` le long
-    /// d'un plan, `M²·d2` le long d'une sphère. Comparés à elle, ils trouvent
-    /// le segment sans une division.
-    seuils: Vec<i128>,
-    /// Le bord NET entre une bande et la suivante, à la même échelle.
+    /// Le début de chaque bande, en unités doublées, croissants ; le premier
+    /// vaut 0.
+    departs: Vec<i64>,
+    /// Le passage de la bande k à la suivante, en unités doublées : `[bord −
+    /// m, bord + m[`, m la plus étroite des deux largeurs. Rangés et
+    /// disjoints — chacun tient entre les centres de ses deux bandes.
+    passages: Vec<(i64, i64)>,
+    /// Le début et la fin de chaque passage à l'ÉCHELLE de la position d'une
+    /// case : `M·d2` le long d'un plan, `M²·d2` le long d'une sphère.
+    /// Comparés à elle, ils trouvent le passage sans une division.
+    debuts: Vec<i128>,
+    fins: Vec<i128>,
+    /// Le bord NET entre une bande et la suivante, à la même échelle — le
+    /// milieu de son passage.
     bords: Vec<i128>,
 }
 
 impl TirageDegrade {
     /// Le nombre de bandes — donc d'états que le motif peut poser.
     pub fn bandes(&self) -> usize {
-        self.centres.len()
+        self.departs.len()
     }
 
     /// **La position de la case le long du dégradé**, à l'échelle des seuils
@@ -340,34 +374,55 @@ impl TirageDegrade {
     /// avec une graine doit se rejouer à l'identique.
     #[inline]
     pub fn indice(&self, x: i32, y: i32, z: i32, seed: u64) -> Option<usize> {
-        let n = self.centres.len();
-        if n == 0 {
+        if self.departs.is_empty() {
             return None;
         }
         let pos = self.position(x, y, z)?;
-        // Une seule bande : son seuil est le premier ET le dernier, et l'un
-        // des deux retours la rend.
-        if pos < self.seuils[0] {
-            return Some(0);
+        Some(self.choisir(pos, [x, y, z], seed ^ SEL))
+    }
+
+    /// **Le long d'une RAMPE** ([`Degrade::rampe`]) : la bande de la position
+    /// `u`, de 0 à [`RAMPE`], que l'appelant a CALCULÉE. Le tramage se hache
+    /// sur la `case` et sur la `graine` déjà salée par l'appelant — jamais
+    /// sur `u` : toutes les cases d'un même niveau de bruit trameraient
+    /// pareil, et le passage dessinerait des courbes de niveau.
+    #[inline]
+    pub(crate) fn indice_le_long(&self, u: i32, case: [i32; 3], graine: u64) -> Option<usize> {
+        if self.departs.is_empty() {
+            return None;
         }
-        if pos >= self.seuils[n - 1] {
-            return Some(n - 1);
-        }
-        // Le segment : le dernier centre que la case a passé. `pos` est sous
-        // le dernier seuil, donc la boucle s'arrête avant lui. Les dégradés
-        // ont deux à vingt blocs : une recherche linéaire y bat une binaire.
+        let pos = self.position(u, 0, 0)?;
+        Some(self.choisir(pos, case, graine))
+    }
+
+    /// **Le choix, la position connue** : le passage, puis net ou tramé.
+    /// Une seule règle pour le dégradé et pour ce qui en reprend les bandes.
+    #[inline]
+    fn choisir(&self, pos: i128, case: [i32; 3], graine: u64) -> usize {
+        // Le premier passage dont la case n'a pas atteint la fin. Les
+        // dégradés ont deux à vingt blocs : une recherche linéaire y bat une
+        // binaire. Au-delà du dernier — et pour une seule bande, qui n'en a
+        // aucun —, le dernier bloc.
+        let n = self.departs.len();
         let mut i = 0;
-        while pos >= self.seuils[i + 1] {
+        while i + 1 < n && pos >= self.fins[i] {
             i += 1;
+        }
+        if i + 1 == n {
+            return i;
+        }
+        // Avant le passage : la bande pure.
+        if pos < self.debuts[i] {
+            return i;
         }
         let suivant = match self.passage {
             Passage::Net => pos >= self.bords[i],
             Passage::Lineaire | Passage::Doux => {
-                let g = hash3(x, y, z, seed ^ SEL) >> 32;
+                let g = hash3(case[0], case[1], case[2], graine) >> 32;
                 if self.passage == Passage::Lineaire && !self.sphere {
                     // `g < ⌊f·2³²⌋`, écrit sans diviser : f = rem / den.
-                    let rem = (pos - self.seuils[i]) as u128;
-                    let den = (self.seuils[i + 1] - self.seuils[i]) as u128;
+                    let rem = (pos - self.debuts[i]) as u128;
+                    let den = (self.fins[i] - self.debuts[i]) as u128;
                     (g as u128 + 1) * den <= rem << 32
                 } else {
                     let f = self.fraction(i, pos);
@@ -380,11 +435,15 @@ impl TirageDegrade {
                 }
             }
         };
-        Some(if suivant { i + 1 } else { i })
+        if suivant {
+            i + 1
+        } else {
+            i
+        }
     }
 
-    /// **Où la case en est entre le centre `i` et le suivant** : `⌊f·2³²⌋`,
-    /// f de 0 (au centre `i`) à 1 (au suivant).
+    /// **Où la case en est dans le passage `i`** : `⌊f·2³²⌋`, f de 0 (à son
+    /// début) à 1 (à sa fin).
     ///
     /// Le long d'un plan, f est une fraction EXACTE. Le long d'une sphère, la
     /// position vraie est une racine : on la prend en virgule fixe — 2²⁰ par
@@ -392,41 +451,36 @@ impl TirageDegrade {
     /// fixe la règle sans un flottant, à un vingt-millionième d'unité près.
     fn fraction(&self, i: usize, pos: i128) -> u64 {
         let (rem, den) = if self.sphere {
-            // U·2²⁰ = √(pos · 2⁴⁰ / d2). La case est sous le seuil suivant,
+            // U·2²⁰ = √(pos · 2⁴⁰ / d2). La case est sous la fin du passage,
             // donc pos < 2⁶⁸ (largeur et axe plafonnés) et pos · 2⁴⁰ tient
             // dans un u128.
             let u = (((pos as u128) << 40) / self.d2 as u128).isqrt();
-            let debut = (self.centres[i] as u128) << 20;
-            let fin = (self.centres[i + 1] as u128) << 20;
-            // debut ≤ u < fin : pos est entre M_i²·d2 (compris) et
-            // M_{i+1}²·d2 (exclu), et les deux planchers — la division,
-            // puis la racine — ne font franchir aucun des deux bords.
+            let (a, b) = self.passages[i];
+            let debut = (a as u128) << 20;
+            let fin = (b as u128) << 20;
+            // debut ≤ u < fin : pos est entre a²·d2 (compris) et b²·d2
+            // (exclu), et les deux planchers — la division, puis la racine —
+            // ne font franchir aucun des deux bords.
             (u - debut, fin - debut)
         } else {
             (
-                (pos - self.seuils[i]) as u128,
-                (self.seuils[i + 1] - self.seuils[i]) as u128,
+                (pos - self.debuts[i]) as u128,
+                (self.fins[i] - self.debuts[i]) as u128,
             )
         };
         // rem < den : le quotient est sous 2³².
         ((rem << 32) / den) as u64
     }
 
-    /// Le rang de la bande dont la case est au CENTRE ou au-delà, sans
-    /// tramage : la bande « nette » qu'elle verrait. Sert aux aperçus — et
-    /// aux tests, qui y lisent l'ordre.
+    /// Le rang de la bande où tombe la case sans tramage : la bande
+    /// « nette » qu'elle verrait. Sert aux aperçus — et aux tests, qui y
+    /// lisent l'ordre.
     pub fn bande_nette(&self, x: i32, y: i32, z: i32) -> Option<usize> {
-        let n = self.centres.len();
         let pos = self.position(x, y, z)?;
-        if n == 0 {
+        if self.departs.is_empty() {
             return None;
         }
-        Some(
-            self.bords[..n - 1]
-                .iter()
-                .take_while(|&&b| pos >= b)
-                .count(),
-        )
+        Some(self.bords.iter().take_while(|&&b| pos >= b).count())
     }
 
     /// La part du dégradé où commence chaque bande, de 0 à 1 — pour dessiner
@@ -434,11 +488,7 @@ impl TirageDegrade {
     /// que de bandes.
     pub fn debuts_de_bande(&self) -> Vec<f32> {
         let total = self.deux_w.max(1) as f32;
-        self.centres
-            .iter()
-            .zip(&self.largeurs)
-            .map(|(&m, &w)| (m - w) as f32 / total)
-            .collect()
+        self.departs.iter().map(|&d| d as f32 / total).collect()
     }
 }
 

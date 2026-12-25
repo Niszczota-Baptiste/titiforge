@@ -455,6 +455,11 @@ impl ApplicationHandler for Coque {
                                     let droit = b == MouseButton::Right;
                                     g.etat.cliquer_degrade(g.ctrl, droit);
                                 }
+                                // Le bruit : gauche peint, droit tire le motif
+                                // suivant — l'ÉTAT décide.
+                                (Outil::Bruit, MouseButton::Left | MouseButton::Right) => {
+                                    g.etat.cliquer_bruit(b == MouseButton::Right);
+                                }
                                 // Sculpter : l'ÉTAT choisit le geste — droit
                                 // creuse, Ctrl + gauche lisse, gauche ajoute.
                                 (Outil::Sculpter, MouseButton::Left | MouseButton::Right) => {

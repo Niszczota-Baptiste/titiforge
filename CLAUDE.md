@@ -209,7 +209,7 @@ contre 11 718 ms pour le moteur JS. Voir `docs/RESULTATS.md`.
 ## Commandes
 
 ```bash
-cargo test            # tous les crates (1811 tests aujourd’hui)
+cargo test            # tous les crates (1848 tests aujourd’hui)
 cargo clippy --all-targets
 cargo fmt
 
@@ -297,6 +297,11 @@ cargo run --release -p tf-ops --example editer -- D:\monde-essai --sel "0,-60,0,
 # le DÉGRADÉ : des blocs dans l'ordre, du départ à l'arrivée ; --choix règle
 # forme, passage, bouts et cible, les mots tapés sans accent
 cargo run --release -p tf-ops --example editer -- D:\monde-essai --sel "0,-60,0,31,-20,31" --degrade "1:deepslate,1:stone,1:diorite,1:calcite" "0,-60,0" "0,-20,0" --choix passage=doux
+# le BRUIT : des blocs tirés par un champ, chacun SA part des cases ;
+# --choix règle genre, passage et cible, --entier échelle, octaves, motif…
+cargo run --release -p tf-ops --example editer -- D:\monde-essai --sel "0,-60,0,63,-20,63" --bruit "3:stone,1:diorite" --choix genre=cellules --entier echelle=12
+# ce que coûte une case de bruit, genre par genre : le champ, le rang, le bloc
+cargo run --release -p tf-ops --example couts_bruit
 # //hollow : TOPOLOGIQUE. Ce qu'aucun chemin de vide ne relie au dehors s'en va.
 # C'est la seule opération qui matérialise toute la sélection — elle l'annonce.
 cargo run --release -p tf-ops --example editer -- D:\monde-essai --sel "0,-40,0,20,-20,20" --creuser
@@ -355,6 +360,9 @@ cargo run --release -p tf-app -- ../titisite/public/codex --capture chemin.png -
 # le peintre en DÉGRADÉ : forme et passage facultatifs (sans accent), puis
 # le départ et l'arrivée, qui est TENUE ; la vue gradue chaque relais
 cargo run --release -p tf-app -- ../titisite/public/codex --capture degrade.png --degrade "sphere doux 0,-10,0 40,-10,0" --curseur 720,250
+# le peintre à BRUIT : genre, passage, échelle puis numéro de motif, chacun
+# facultatif (sans accent) ; la fiche montre la tranche que le moteur peindrait
+cargo run --release -p tf-app -- ../titisite/public/codex --capture bruit.png --bruit "cellules doux 12" --curseur 720,250
 # la FICHE d'une opération, champs de bloc tapés comme au clavier
 cargo run --release -p tf-app -- ../titisite/public/codex --capture rempl.png --operation remplacer --param de=grass_block --param vers=dirt
 # l'autre THÈME : « graphite » (Apple, par défaut) ou « nuit » (le site)
@@ -483,7 +491,18 @@ crates/
                unités, `r²` sur 128 bits), tramage haché sur la position
                avec un sel figé ; ce que les types ne tiendraient pas est
                REFUSÉ et nommé. Toujours l'étage bloc, par le chemin du
-               mélange (`Tireur`, monomorphisé)
+               mélange (`Tireur`, monomorphisé). Un passage est centré
+               sur le BORD de deux bandes, sur la moitié de la plus
+               étroite : chaque bloc garde sa PART, largeurs inégales
+               comprises
+               BRUIT ✅ (`bruit.rs`, le *Noise Painter*) : perlin, veines,
+               cellules, fissures, blanc ; échelle, étirement vertical,
+               octaves, désordre des germes, numéro de MOTIF. Le champ est
+               ÉGALISÉ par sa répartition MESURÉE, puis découpé comme un
+               dégradé — chaque bloc couvre SA PART des cases, quel que
+               soit le champ ; un plateau se départage par hachage. Le
+               rang se lit par un index de seaux EXACT (croisé à la
+               dichotomie) ; sels FIGÉS, empreintes au bit près
   tf-formats/  .schem (Sponge v1–v3) ✅ · .litematic (v4–v7) ✅ · .nbt de
                structure ✅ — entre un fichier et le presse-papiers ; le
                .schematic d'avant 1.13 est refusé et NOMMÉ
@@ -668,6 +687,16 @@ crates/
                  seule lecture des paramètres (`catalogue::degrade_de`) pour
                  l'opération, l'aperçu et la fiche : les graduations de la
                  vue sont croisées au choix du moteur
+               · BRUIT ✅ (Ctrl+B) : le *Noise Painter* d'Axiom — gauche
+                 peint sur ce qui est bâti, droit tire le motif SUIVANT
+                 (même champ, mêmes parts, la graine du projet intacte) ;
+                 les paramètres sont FIGÉS à la pression. La fiche cache ce
+                 qui ne changerait rien (finesse et force à une octave, le
+                 désordre sans germes) et montre la TRANCHE que le moteur
+                 peindrait, croisée point pour point à son tirage ; gardée
+                 sur deux étages — la répartition se remesure si les
+                 paramètres changent, la tranche si la sélection ou la
+                 graine bouge (`Etat::calculs_du_bruit`, compté)
                · ÉCHAP N'EST JAMAIS « QUITTER » ✅ : il abandonne le geste en
                  cours ; sur rien, il DIT où l'on ferme (Fichier › Quitter,
                  Alt+F4). Aucune touche ne ferme la fenêtre
@@ -752,6 +781,8 @@ couvriront le même terrain.
 | Une COURBE du chemin (B-spline, arc de cercle…) | `Courbe` (`tf-app/src/chemin.rs`) : sa variante, `nom`, `aide`, `depuis_nom` (ses noms tapés sans accent), sa place dans `TOUTES`, `passe_par_les_noeuds` si elle n'atteint pas chaque nœud, et son bras dans `morceaux` — des morceaux paramétrés de 0 à 1 qui déclarent leurs bouts EXACTS (`debut`, `fin` : l'échantillonnage pose le dernier point par `fin`, jamais par `f(1)`, qu'un arrondi décalerait). Ses tests dans `tests/chemin.rs` disent ce qu'elle doit VOULOIR DIRE — passer par les nœuds, rester dans leur enveloppe, avoir sa longueur —, jamais une liste de cases recopiée |
 | Un RÉGLAGE du chemin | son champ dans `ReglageChemin` — `Copy + PartialEq`, et c'est la CLÉ du mémo de l'aperçu : un champ qui change le dessin le refait sans une ligne de plus —, son effet dans `morceaux` ou `cases_plafonnees`, son champ dans `interface::fiche_chemin`. Un plafond est une constante de `chemin.rs` (`RAYON_MAX`, `MOU_MAX`…) que le curseur de la fiche lit ; s'il ne peut pas être atteint avec les constantes du jour, il se PARAMÈTRE pour se tester (`cases_plafonnees`) |
 | Une FORME ou un PASSAGE de dégradé | `FormeDegrade` / `Passage` (`tf-ops/src/degrade.rs`) : la variante, son `nom` — le mot du catalogue, dont `FORMES_DE_DEGRADE` / `PASSAGES` DÉRIVENT —, sa place dans `TOUTES` / `TOUS`, son effet dans `position` ou `fraction`, en ENTIERS ; ce que les types ne tiendraient pas se refuse dans `Degrade::nouveau`, en nommant le champ. `tests/degrade.rs` boucle sur les variantes, et `chaque_forme_et_chaque_passage_ont_leur_mot` exige le mot. La coque n'a rien à écrire : la fiche dessine le `Choix` depuis le descripteur |
+| Un GENRE de bruit (simplex, *metaballs*…) | `GenreBruit` (`tf-ops/src/bruit.rs`) : sa variante, son `nom` — le mot du catalogue, dont `GENRES_DE_BRUIT` DÉRIVE —, sa place dans `TOUS`, `premier_bloc` (ce que tient son premier bloc, que la fiche affiche), `a_des_germes` si le désordre le concerne, et son champ dans `ChampCompile::valeur`, en f64, avec son propre sel FIGÉ. Puis ses deux empreintes dans `les_bruits_sont_figes`. Ses parts, sa graine, son motif et ses plafonds sont déjà tenus : `tests/bruit.rs` boucle sur `TOUS`. La coque n'a rien à écrire : la fiche dessine le `Choix` depuis le descripteur |
+| Un RÉGLAGE du champ de bruit | son champ dans `Champ` (`bruit.rs`) — avec un défaut qui ne change RIEN, sinon chaque bruit déjà journalisé changerait au rejeu —, sa borne dans `verifier` (qui nomme le champ), son effet dans `ChampCompile`, son `Param` dans le descripteur « bruit » et sa lecture dans `lire_bruit` (`catalogue.rs`). La fiche le dessine seule ; s'il ne veut rien dire pour certains genres, sa règle de MUET dans `interface::fiche_bruit` |
 | Une capacité de la BIBLIOTHÈQUE de plans (vignettes, étiquettes, auteurs) | `tf-app/src/bibliotheque.rs` (pur, testé sur un dossier temporaire dans `tests/bibliotheque.rs`) et la section `interface::plans`. Le DOSSIER est la vérité : jamais d'index à côté des fichiers — il se désaccorderait au premier plan copié à la main. Ce qui doit voyager AVEC un plan va dans le fichier (`tf_formats::Meta`), ce qui se recalcule (une vignette) va dans un cache qu'on peut effacer sans rien perdre |
 | Un piège rencontré | ici, en disant ce qu'il a COÛTÉ et comment on l'a mesuré |
 
@@ -3133,3 +3164,34 @@ propres à ce dépôt.
   mort est parti, l'invariant est écrit à sa place, et les trente-neuf
   mutations suivantes sont toutes tuées. Un garde-fou qui ne garde rien
   laisse croire qu'un cas existe.
+- **Un test à poids ÉGAUX ne peut pas voir une faute de PARTS.** Le
+  passage du dégradé allait d'un centre de bande à l'autre : à largeurs
+  égales, c'est la même chose qu'un passage centré sur le bord, et les
+  vingt tests étaient verts. Le bruit, qui découpe par parts, l'a montré
+  à la première bande étroite : « 1 de mousse pour 9 de pierre » donnait
+  **30 %** de mousse en linéaire au lieu de 10, parce que le passage
+  mordait autant sur la bande étroite que sur la large. Corrigé dans le
+  dégradé lui-même — le bruit en hérite —, et tenu par un test à
+  largeurs `[1, 9]` et `[1, 3, 2]`. Un test qui ne prend que des valeurs
+  symétriques ne teste pas ce qui les distingue.
+- **Un champ continu prend des valeurs ÉGALES.** Le perlin à l'échelle 1
+  ne vaut que 17 valeurs distinctes, un bruit blanc une par case du
+  réseau. Égalisé par rang, un plateau qui chevauche un seuil tombait TOUT
+  ENTIER d'un côté : la part d'un bloc dépendait de l'échelle. Le plateau
+  s'étale sur son intervalle de rangs par un hachage de la position, à sel
+  figé — et la répartition reste rejouable.
+- **`4 + 0,999 − 0,999` ne vaut pas 4.** Le test du bruit blanc visait le
+  bord d'une case du réseau en écrivant `c + 0.999 - d` : évalué de gauche
+  à droite, `(4 + 0,999) − 0,999` donne 3,9999999999999996, la case
+  VOISINE, et le test accusait un champ juste. `c + (0.999 - d)` garde
+  l'entier exact. Une expression flottante se parenthèse pour ce qu'elle
+  doit tenir, pas pour l'œil.
+- **Une dichotomie est une chaîne de chargements DÉPENDANTS.** Le rang
+  dans 1 025 quantiles coûtait 24 ns par case — plus que le champ perlin
+  qu'il départage —, parce que chaque comparaison attend la précédente :
+  rien ne se recouvre. Un index de 4 096 seaux dit d'où partir, deux
+  marches locales finissent, et le résultat est EXACTEMENT celui de
+  `partition_point`, croisé sur six répartitions dont les pires (un point
+  isolé loin des autres, des valeurs au ras des seaux). −21 % sur le
+  perlin, −33 % sur le blanc. Une recherche dans une table FIGÉE se paie
+  une fois, à la construction.

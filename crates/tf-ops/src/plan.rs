@@ -417,6 +417,7 @@ impl Plan {
         match self.motif.compiler() {
             Compile::Poids(t) => self.etage_bloc_tire::<BORDE, _>(section, zone, pos, &t),
             Compile::Degrade(t) => self.etage_bloc_tire::<BORDE, _>(section, zone, pos, &t),
+            Compile::Bruit(t) => self.etage_bloc_tire::<BORDE, _>(section, zone, pos, &t),
         }
     }
 

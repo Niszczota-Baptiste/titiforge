@@ -957,6 +957,7 @@ pub fn icone_outil(o: Outil) -> &'static str {
         Outil::Casser => icone::HAMMER,
         Outil::Peindre => icone::PAINT_BRUSH_BROAD,
         Outil::Degrade => icone::GRADIENT,
+        Outil::Bruit => icone::WAVES,
         Outil::Sculpter => icone::MOUNTAINS,
         Outil::Forme => icone::SHAPES,
         Outil::Texte => icone::TEXT_T,
@@ -1457,6 +1458,193 @@ fn fiche_degrade(ui: &mut Ui, e: &mut Etat) {
         .small()
         .color(p.texte_3),
     );
+}
+
+/// **La fiche du peintre à bruit** : le pinceau, les paramètres de
+/// l'opération « bruit » — DESSINÉS depuis son descripteur, comme ceux du
+/// dégradé —, l'aperçu, et « Appliquer à la sélection ». Un réglage qui ne
+/// changerait rien ne s'affiche pas : la finesse et la force d'une octave
+/// à l'autre n'ont rien à dire avec une seule octave, le désordre rien à
+/// un champ sans germes. Un champ muet se lit « l'outil ne marche pas ».
+fn fiche_bruit(ui: &mut Ui, e: &mut Etat) {
+    let p = pal(ui);
+    reglage_pinceau(ui, e);
+    let genre = match e.bruit.params.get("genre") {
+        Some(Valeur::Texte(g)) => tf_ops::GenreBruit::depuis_nom(g),
+        _ => None,
+    };
+    let octaves = match e.bruit.params.get("octaves") {
+        Some(Valeur::Entier(n)) => *n,
+        _ => 1,
+    };
+    if let Some(d) = tf_ops::catalogue::descripteur("bruit") {
+        for decl in d.params {
+            let muet = match decl.nom {
+                "lacunarite" | "gain" => octaves <= 1,
+                "desordre" => !genre.is_some_and(|g| g.a_des_germes()),
+                _ => false,
+            };
+            if muet {
+                continue;
+            }
+            let Some(mut v) = e.bruit.params.get(decl.nom).cloned() else {
+                continue;
+            };
+            ui.label(decl.label);
+            let aide = Aide {
+                nuancier: &e.nuancier,
+                vise: e.bloc_vise.as_deref(),
+            };
+            if champ(ui, decl, &mut v, aide) {
+                e.bruit.params.poser(decl.nom, v);
+            }
+            if decl.nom == "genre" {
+                if let Some(g) = genre {
+                    ui.label(RichText::new(g.premier_bloc()).small().color(p.texte_3));
+                }
+            }
+        }
+    }
+    ui.add_space(4.0);
+    etiquette(ui, &p, "Aperçu");
+    match e.apercu_bruit() {
+        Ok(a) => apercu_bruit(ui, &p, &a),
+        Err(m) => {
+            ui.label(RichText::new(m).color(p.attention));
+        }
+    }
+    let actif = e.editable && !e.occupe;
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .add_enabled(
+                actif && e.selection.boite().is_some(),
+                bouton_principal(&p, &format!("{}  Appliquer à la sélection", icone::WAVES)),
+            )
+            .on_hover_text(
+                "Le bruit sur TOUTE la sélection, sa forme comprise, d'un seul coup — \
+                 un mur entier sans pinceau.",
+            )
+            .clicked()
+        {
+            if let Some(d) = e.demande_bruit() {
+                e.demande = Some(d);
+            }
+        }
+        if ui
+            .button(format!("{}  Autre motif", icone::DICE_FIVE))
+            .on_hover_text(
+                "Comme un clic droit dans la vue : même champ, mêmes parts, un autre dessin.",
+            )
+            .clicked()
+        {
+            e.cliquer_bruit(true);
+        }
+    });
+    for (geste, quoi) in [
+        (
+            "gauche",
+            "peint le bruit sur ce qui est bâti sous le pinceau",
+        ),
+        ("droit", "tire le motif suivant — même champ, mêmes parts"),
+    ] {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(geste).strong());
+            ui.label(RichText::new(quoi).small().color(p.texte_2));
+        });
+    }
+    ui.label(
+        RichText::new(
+            "Chaque bloc couvre SA PART des cases : sa largeur sur la somme, quel que soit \
+             le bruit — le champ est égalisé. Le motif se hache sur la position : la \
+             graine du projet et le numéro de motif le rejouent. Un trait est UNE \
+             opération : un seul Ctrl+Z le défait.",
+        )
+        .small()
+        .color(p.texte_3),
+    );
+}
+
+/// La teinte de la bande `k` sur `n` dans l'aperçu du bruit : du fond d'un
+/// champ vers le texte, pour se lire sur les deux thèmes — calculée entre
+/// deux couleurs de la PALETTE, aucune n'est écrite ici.
+fn teinte_de_bande(p: &Palette, k: usize, n: usize) -> egui::Color32 {
+    let t = if n <= 1 {
+        0.5
+    } else {
+        0.18 + 0.82 * k as f32 / (n - 1) as f32
+    };
+    let (a, b) = (p.champ, p.texte);
+    let m = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
+    egui::Color32::from_rgb(m(a.r(), b.r()), m(a.g(), b.g()), m(a.b(), b.b()))
+}
+
+/// **L'aperçu du bruit** : la tranche vue d'en haut, une teinte par bloc,
+/// les rangées fusionnées là où le bloc ne change pas ; le survol nomme le
+/// bloc et la case. Puis la légende : chaque bloc, sa teinte, sa part.
+fn apercu_bruit(ui: &mut Ui, p: &Palette, a: &crate::etat::ApercuBruit) {
+    let n = crate::etat::COTE_APERCU_BRUIT;
+    let cote = ui.available_width().clamp(96.0, 224.0);
+    let (rect, reponse) = ui.allocate_exact_size(egui::vec2(cote, cote), egui::Sense::hover());
+    let pas_px = cote / n as f32;
+    let nb = a.blocs.len();
+    let mut maillage = egui::Mesh::default();
+    for ligne in 0..n {
+        let rangee = &a.bandes[ligne * n..(ligne + 1) * n];
+        let mut debut = 0;
+        while debut < n {
+            let b = rangee[debut];
+            let mut fin = debut + 1;
+            while fin < n && rangee[fin] == b {
+                fin += 1;
+            }
+            let r = egui::Rect::from_min_max(
+                rect.min + egui::vec2(debut as f32 * pas_px, ligne as f32 * pas_px),
+                rect.min + egui::vec2(fin as f32 * pas_px, (ligne + 1) as f32 * pas_px),
+            );
+            maillage.add_colored_rect(r, teinte_de_bande(p, b as usize, nb));
+            debut = fin;
+        }
+    }
+    ui.painter().add(egui::Shape::mesh(maillage));
+    ui.painter()
+        .rect_stroke(rect, 0.0, egui::Stroke::new(1.0_f32, p.ligne_forte));
+    if let Some(pos) = reponse.hover_pos() {
+        let c = (((pos.x - rect.min.x) / pas_px) as usize).min(n - 1);
+        let l = (((pos.y - rect.min.y) / pas_px) as usize).min(n - 1);
+        let (x, z) = (
+            a.origine.x + c as i32 * a.pas,
+            a.origine.z + l as i32 * a.pas,
+        );
+        let nom = a
+            .blocs
+            .get(a.bandes[l * n + c] as usize)
+            .map_or("?", |(_, b)| b.as_str());
+        reponse.on_hover_text(format!("{nom}\n{x}, {}, {z}", a.origine.y));
+    }
+    let largeur = n as i32 * a.pas;
+    ui.label(
+        RichText::new(format!(
+            "vu d'en haut, nord en haut · {largeur} × {largeur} blocs · y = {}",
+            a.origine.y
+        ))
+        .small()
+        .color(p.texte_3),
+    );
+    let total: u32 = a.blocs.iter().map(|(l, _)| l).sum::<u32>().max(1);
+    for (k, (l, b)) in a.blocs.iter().enumerate() {
+        ui.horizontal(|ui| {
+            let (r, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
+            ui.painter().rect_filled(r, 2.0, teinte_de_bande(p, k, nb));
+            ui.label(
+                RichText::new(format!(
+                    "{}  {} %",
+                    b.strip_prefix("minecraft:").unwrap_or(b),
+                    (100 * l + total / 2) / total
+                ))
+                .small(),
+            );
+        });
+    }
 }
 
 fn fiche_sculpture(ui: &mut Ui, e: &mut Etat) {
@@ -2578,6 +2766,10 @@ fn fiche_outil(ui: &mut Ui, e: &mut Etat) {
         }
         Outil::Degrade => {
             fiche_degrade(ui, e);
+            return;
+        }
+        Outil::Bruit => {
+            fiche_bruit(ui, e);
             return;
         }
         Outil::Sculpter => {

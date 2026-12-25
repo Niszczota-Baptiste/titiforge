@@ -189,6 +189,10 @@ pub enum But {
         depuis: tf_world::coords::BlockPos,
         vers: tf_world::coords::BlockPos,
     },
+    /// Il peint du BRUIT sur ce qui est bâti, avec les paramètres FIGÉS à
+    /// la pression — comme les points du dégradé : un clic droit pendant
+    /// le trait ne change pas le motif qu'il peint.
+    Bruit { params: tf_ops::catalogue::Params },
 }
 
 /// **Ce qu'un trait de sculpture fait de la matière sous lui** — les
@@ -1308,7 +1312,7 @@ const fn r(touche: Touche, ctrl: bool, action: Action, texte: &'static str) -> R
 /// les deux claviers à la fois — un test le vérifie. Les lettres d'outils
 /// suivent SketchUp quand elles le peuvent (P pousser-tirer, E effacer,
 /// G composant, R rectangle), et le reste s'en déduit du nom.
-pub const RACCOURCIS: [Raccourci; 47] = [
+pub const RACCOURCIS: [Raccourci; 48] = [
     r(
         Touche::Lettre('f'),
         true,
@@ -1445,6 +1449,13 @@ pub const RACCOURCIS: [Raccourci; 47] = [
         true,
         Action::Outil(crate::etat::Outil::Degrade),
         "Conception · dégradé : des blocs dans l'ordre, du départ à l'arrivée",
+    ),
+    // Le bruit aussi : Ctrl+B, B comme bruit — B seul reste la baguette.
+    r(
+        Touche::Lettre('b'),
+        true,
+        Action::Outil(crate::etat::Outil::Bruit),
+        "Conception · bruit : des blocs tirés par un champ, chacun sa part",
     ),
     r(
         Touche::Lettre('k'),

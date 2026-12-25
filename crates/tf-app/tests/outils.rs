@@ -3457,3 +3457,237 @@ fn les_graduations_de_l_apercu_tombent_ou_le_bloc_change() {
         );
     }
 }
+
+// ── le peintre à bruit ──────────────────────────────────────────────────────
+
+fn params_bruit(c: &Commande) -> &tf_ops::catalogue::Params {
+    match c {
+        Commande::Appliquer { op, params, .. } => {
+            assert_eq!(*op, "bruit");
+            params
+        }
+        autre => panic!("{autre:?}"),
+    }
+}
+
+/// **Un trait de bruit est UNE opération** : le clic gauche commence le
+/// trait sur ce qui est bâti, il part sur ses cases, et le moteur le lit
+/// comme la fiche l'a réglé — la palette d'un premier bruit comprise.
+#[test]
+fn un_trait_de_bruit_part_en_une_operation() {
+    let mut e = conception(Outil::Bruit);
+    e.pinceau.rayon = 1;
+    viser(&mut e, 0, 0, 0);
+    assert!(e.cliquer_bruit(false));
+    viser(&mut e, 6, 0, 0);
+    e.prolonger_trait();
+    let n = e.trait_en_cours.as_ref().unwrap().trait_.cases().len();
+    let c = e.finir_trait(false).expect("le trait part");
+    let p = params_bruit(&c);
+    assert_eq!(*p, e.bruit.params);
+    let Commande::Appliquer {
+        forme, sel, seed, ..
+    } = &c
+    else {
+        unreachable!()
+    };
+    assert_eq!(*seed, e.seed);
+    let Forme::Cases(cases) = forme else {
+        panic!("{forme:?}")
+    };
+    assert_eq!(cases.len(), n, "tout le trait, en une fois");
+    assert_eq!(Some(*sel), cases.bornes());
+    let mut i = tf_anvil::Interner::new();
+    assert!(tf_ops::catalogue::construire("bruit", p, &mut i).is_ok());
+    let b = tf_ops::catalogue::bruit_de(p, &mut i).unwrap();
+    let voulu: Vec<(u32, String)> = tf_app::etat::BLOCS_DU_BRUIT
+        .iter()
+        .map(|(l, n)| (*l, n.to_string()))
+        .collect();
+    let lu: Vec<(u32, String)> = b
+        .bandes()
+        .iter()
+        .map(|(l, id)| (*l, i.resolve(*id).unwrap().to_string()))
+        .collect();
+    assert_eq!(lu, voulu);
+    // Le bruit peint ce qui est BÂTI : le plan n'est pas un départ.
+    let mut e = conception(Outil::Bruit);
+    e.vise.case = Some(BlockPos::new(0, 63, 0));
+    e.vise.sur_le_plan = true;
+    assert!(!e.cliquer_bruit(false));
+    assert!(e.message.contains("bâti"), "{}", e.message);
+}
+
+/// **Le motif est figé à la PRESSION** : changer la fiche pendant le trait
+/// ne change pas ce qu'il peint, et un clic droit pendant le trait ne tire
+/// pas d'autre motif.
+#[test]
+fn le_motif_du_bruit_est_fige_a_la_pression() {
+    let mut e = conception(Outil::Bruit);
+    viser(&mut e, 0, 0, 0);
+    let avant = e.bruit.params.clone();
+    assert!(e.cliquer_bruit(false));
+    assert!(!e.cliquer_bruit(true), "le droit ne commence rien");
+    assert_eq!(e.bruit.variante(), 0, "pas d'autre motif pendant le trait");
+    e.bruit.params.poser("genre", Valeur::texte("cellules"));
+    e.bruit.params.poser("variante", Valeur::Entier(5));
+    let c = e.finir_trait(false).unwrap();
+    assert_eq!(*params_bruit(&c), avant);
+}
+
+/// **Le clic droit tire le motif SUIVANT** — même champ, mêmes parts — et
+/// revient au premier après le dernier, la borne lue dans le descripteur.
+/// Le motif voyage dans les paramètres : un trait le porte, donc le
+/// journal le rejoue.
+#[test]
+fn le_clic_droit_du_bruit_tire_le_motif_suivant() {
+    let mut e = conception(Outil::Bruit);
+    assert!(!e.cliquer_bruit(true));
+    assert!(e.trait_en_cours.is_none());
+    assert_eq!(e.bruit.variante(), 1);
+    assert!(e.message.contains("motif n° 1"), "{}", e.message);
+    e.cliquer_bruit(true);
+    assert_eq!(e.bruit.variante(), 2);
+
+    let max = tf_ops::bruit::VARIANTE_MAX as i64;
+    e.bruit.params.poser("variante", Valeur::Entier(max));
+    e.cliquer_bruit(true);
+    assert_eq!(e.bruit.variante(), 0, "après le dernier, le premier");
+
+    e.bruit.params.poser("variante", Valeur::Entier(3));
+    viser(&mut e, 0, 0, 0);
+    assert!(e.cliquer_bruit(false));
+    let c = e.finir_trait(false).unwrap();
+    let p = params_bruit(&c);
+    assert_eq!(p.get("variante"), Some(&Valeur::Entier(3)));
+    let mut i = tf_anvil::Interner::new();
+    let b = tf_ops::catalogue::bruit_de(p, &mut i).unwrap();
+    assert_eq!(b.champ().variante, 3, "le motif arrive au champ");
+}
+
+/// **Ce que le moteur refuserait se refuse AVANT le trait**, avec ses
+/// mots — et un bruit sans bloc, valide pour le moteur mais inutile.
+#[test]
+fn un_bruit_impossible_se_refuse_avant_le_trait() {
+    let mut e = conception(Outil::Bruit);
+    viser(&mut e, 0, 0, 0);
+    e.bruit.params.poser("blocs", Valeur::Melange(Vec::new()));
+    assert!(!e.cliquer_bruit(false));
+    assert!(e.trait_en_cours.is_none());
+    assert!(e.message.contains("aucun bloc"), "{}", e.message);
+
+    let trop = vec![(1, "minecraft:stone".to_string()); tf_ops::degrade::BANDES_MAX + 1];
+    e.bruit.params.poser("blocs", Valeur::Melange(trop));
+    e.message.clear();
+    assert!(!e.cliquer_bruit(false));
+    assert!(e.trait_en_cours.is_none());
+    assert!(
+        !e.message.is_empty() && !e.message.contains("aucun bloc"),
+        "{}",
+        e.message
+    );
+    assert!(e.apercu_bruit().is_err(), "l'aperçu dit la même chose");
+}
+
+/// **« Appliquer à la sélection »** : le bruit réglé sur TOUTE la
+/// sélection, sa forme libre comprise.
+#[test]
+fn le_bruit_s_applique_a_toute_la_selection() {
+    let mut e = conception(Outil::Bruit);
+    assert!(e.demande_bruit().is_none());
+    assert!(e.message.contains("sélection"), "{}", e.message);
+
+    let boite = b([-5, 0, -5], [5, 30, 5]);
+    e.selection.poser_coin1(boite.min);
+    e.selection.poser_coin2(boite.max);
+    let c = e.demande_bruit().unwrap();
+    let Commande::Appliquer { sel, forme, .. } = &c else {
+        unreachable!()
+    };
+    assert_eq!(*sel, boite);
+    assert_eq!(*forme, Forme::Boite);
+    assert_eq!(*params_bruit(&c), e.bruit.params);
+
+    e.poser_cases(Some(en_l()));
+    let c = e.demande_bruit().unwrap();
+    let Commande::Appliquer { forme, .. } = &c else {
+        unreachable!()
+    };
+    assert!(matches!(forme, Forme::Cases(_)), "la forme libre part avec");
+}
+
+/// **L'aperçu montre le choix du MOTEUR** — point pour point, croisé au
+/// tirage que l'opération ferait, par sa propre lecture des paramètres —,
+/// centré sur la sélection, et assez large pour quatre motifs.
+#[test]
+fn l_apercu_du_bruit_est_le_choix_du_moteur() {
+    use tf_app::etat::COTE_APERCU_BRUIT as N;
+    let mut e = conception(Outil::Bruit);
+    e.seed = 77;
+    e.bruit.params.poser("passage", Valeur::texte("doux"));
+    let boite = b([100, 10, -40], [140, 30, 0]);
+    e.selection.poser_coin1(boite.min);
+    e.selection.poser_coin2(boite.max);
+    let a = e.apercu_bruit().unwrap();
+    assert_eq!(a.pas, 1, "échelle 16 : quatre motifs tiennent en 64 blocs");
+    assert_eq!(a.origine, BlockPos::new(120 - 32, 20, -20 - 32));
+    assert_eq!(a.bandes.len(), N * N);
+    let mut i = tf_anvil::Interner::new();
+    let t = tf_ops::catalogue::bruit_de(&e.bruit.params, &mut i)
+        .unwrap()
+        .compiler();
+    for ligne in 0..N {
+        for colonne in 0..N {
+            let (x, z) = (a.origine.x + colonne as i32, a.origine.z + ligne as i32);
+            assert_eq!(
+                Some(a.bandes[ligne * N + colonne] as usize),
+                t.indice(x, a.origine.y, z, 77),
+                "en {x}, {z}"
+            );
+        }
+    }
+    let noms: Vec<&str> = a.blocs.iter().map(|(_, n)| n.as_str()).collect();
+    assert_eq!(noms[0], "minecraft:stone");
+    assert_eq!(a.blocs.len(), tf_app::etat::BLOCS_DU_BRUIT.len());
+    // Une grande échelle élargit la tranche plutôt que de n'en montrer
+    // qu'une tache.
+    e.bruit.params.poser("echelle", Valeur::Entier(100));
+    let a = e.apercu_bruit().unwrap();
+    assert_eq!(a.pas, 7, "400 blocs en 64 points");
+    assert_eq!(a.origine.x, 120 - 32 * 7);
+}
+
+/// **L'aperçu se garde, sur deux étages** : la répartition se MESURE quand
+/// les paramètres changent, la tranche se refait quand la sélection ou la
+/// graine bouge — et rien ne se refait d'une image à l'autre.
+#[test]
+fn l_apercu_du_bruit_ne_se_refait_que_s_il_le_faut() {
+    let mut e = conception(Outil::Bruit);
+    let premier = e.apercu_bruit().unwrap();
+    assert_eq!(e.calculs_du_bruit(), (1, 1));
+    for _ in 0..5 {
+        assert!(std::sync::Arc::ptr_eq(&premier, &e.apercu_bruit().unwrap()));
+    }
+    assert_eq!(
+        e.calculs_du_bruit(),
+        (1, 1),
+        "une image de plus ne coûte rien"
+    );
+
+    e.selection.poser_coin1(BlockPos::new(200, 0, 200));
+    e.selection.poser_coin2(BlockPos::new(210, 0, 210));
+    e.apercu_bruit().unwrap();
+    assert_eq!(
+        e.calculs_du_bruit(),
+        (1, 2),
+        "la sélection bouge : la tranche"
+    );
+    e.seed += 1;
+    e.apercu_bruit().unwrap();
+    assert_eq!(e.calculs_du_bruit(), (1, 3), "la graine : la tranche");
+
+    e.cliquer_bruit(true);
+    let autre = e.apercu_bruit().unwrap();
+    assert_eq!(e.calculs_du_bruit(), (2, 4), "un autre motif : tout");
+    assert_ne!(autre.bandes, premier.bandes);
+}

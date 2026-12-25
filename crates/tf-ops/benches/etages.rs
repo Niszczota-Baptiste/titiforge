@@ -13,7 +13,9 @@ use tf_anvil::region::read;
 use tf_anvil::{Interner, Section, StateId};
 use tf_bench::{region, Terrain};
 use tf_ops::plan::{Etage, Plan};
-use tf_ops::{Degrade, Ensemble, Forme, FormeDegrade, Masque, Motif, Passage};
+use tf_ops::{
+    Bruit, Champ, Degrade, Ensemble, Forme, FormeDegrade, GenreBruit, Masque, Motif, Passage,
+};
 use tf_world::coords::{BBox, BlockPos, SectionPos};
 
 fn sections_de(src: &[u8]) -> (Vec<Section>, Interner) {
@@ -226,6 +228,54 @@ fn bench(c: &mut Criterion) {
         });
     }
 
+    g.finish();
+
+    // Le BRUIT : un champ par case — huit nœuds hachés pour le Perlin,
+    // vingt-sept germes pour les cellules, par octave —, puis son rang dans
+    // la répartition. Le plus cher des motifs, donc mesuré sur un PILIER
+    // d'un seizième de la région, avec le mélange pour témoin sur le même
+    // pilier : le coût se lit en rapport, pas en absolu.
+    let pilier = BBox::new(
+        BlockPos { x: 0, y: -64, z: 0 },
+        BlockPos {
+            x: 127,
+            y: 319,
+            z: 127,
+        },
+    );
+    let mut g = c.benchmark_group("bruit");
+    g.sample_size(10);
+    g.throughput(Throughput::Elements(128 * 384 * 128));
+    let bandes = vec![(3, pierre), (1, terre), (2, pierre)];
+    let bruit = |genre, octaves, passage| {
+        let champ = Champ {
+            genre,
+            echelle: 12,
+            octaves,
+            ..Champ::default()
+        };
+        let b = Bruit::nouveau(bandes.clone(), champ, passage).expect("un bruit valide");
+        Plan::nouveau(Masque::Tout, Motif::bruit(b)).avec_seed(7)
+    };
+    for (nom, plan) in [
+        ("0_melange_temoin", melanger.clone()),
+        ("1_perlin", bruit(GenreBruit::Perlin, 1, Passage::Net)),
+        ("2_perlin_doux", bruit(GenreBruit::Perlin, 1, Passage::Doux)),
+        (
+            "3_perlin_3_octaves",
+            bruit(GenreBruit::Perlin, 3, Passage::Net),
+        ),
+        ("4_cellules", bruit(GenreBruit::Cellules, 1, Passage::Net)),
+        ("5_blanc", bruit(GenreBruit::Blanc, 1, Passage::Net)),
+    ] {
+        g.bench_function(nom, |b| {
+            b.iter_batched_ref(
+                || sections.clone(),
+                |secs| black_box(joue(&plan, secs, &pilier)),
+                BatchSize::LargeInput,
+            )
+        });
+    }
     g.finish();
 }
 

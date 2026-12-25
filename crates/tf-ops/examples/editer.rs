@@ -134,9 +134,13 @@ fn usage() -> ! {
                              les règles de rotation. Sans lui, les cases
                              bougent mais les états ne sont pas réécrits
   --dim nether|end           (défaut : le monde principal)
-  --seed <n>                 la graine du mélange et du dégradé (défaut 0)
+  --seed <n>                 la graine du mélange, du dégradé et du bruit
+                             (défaut 0)
   --choix <nom>=<mot>        un paramètre CHOIX de l'opération — --degrade
-                             prend forme=sphère, passage=net, bouts=rien…
+                             prend forme=sphère, passage=net, bouts=rien… ;
+                             --bruit genre=cellules, passage=doux…
+  --entier <nom>=<n>         un paramètre ENTIER de l'opération — --bruit
+                             prend echelle=24, octaves=3, etirement=0…
   --compter                  compter les blocs modifiés — coûte 31 × l'opération
   --ecrire                   ÉCRIRE dans la save (sinon : essai à blanc)
 
@@ -316,6 +320,28 @@ fn lire_args() -> Args {
                     args.params.poser(nom, Valeur::Vecteur([p[0], p[1], p[2]]));
                 }
             }
+            // `--bruit "4:stone,1:andesite"` : les blocs, du creux à la crête.
+            // Le champ se règle par `--choix genre=…` et `--entier nom=n`.
+            "--bruit" => {
+                let v = a.next().unwrap_or_else(|| usage());
+                let entrees = tf_ops::catalogue::lire_melange(&v).unwrap_or_else(|e| {
+                    eprintln!("--bruit : {e}");
+                    std::process::exit(2)
+                });
+                args.op = Some("bruit");
+                args.params.poser("blocs", Valeur::Melange(entrees));
+            }
+            // Un paramètre ENTIER de l'opération, par son nom : le normaliseur
+            // le ramène dans les bornes du descripteur.
+            "--entier" => match a.next().as_deref().and_then(|t| t.split_once('=')) {
+                Some((nom, n)) => match n.trim().parse::<i64>() {
+                    Ok(n) => {
+                        args.params.poser(nom, Valeur::Entier(n));
+                    }
+                    Err(_) => usage(),
+                },
+                None => usage(),
+            },
             // Un paramètre CHOIX de l'opération, par son nom : le normaliseur
             // vérifie le mot et nomme les choix s'il n'y est pas.
             "--choix" => match a.next().as_deref().and_then(|t| t.split_once('=')) {

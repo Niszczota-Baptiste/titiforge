@@ -204,6 +204,87 @@ fn le_doux_suit_la_courbe_en_s() {
     mesurer(Passage::Doux, |f| f * f * (3.0 - 2.0 * f));
 }
 
+/// **À largeurs inégales, chaque bloc garde sa PART** — tramé comme net.
+/// Le passage se centre sur le BORD, sur la moitié de la plus étroite des
+/// deux bandes de chaque côté : d'un centre à l'autre, le bloc étroit
+/// déborderait de la moitié de son voisin, et « 1 de mousse pour 9 de
+/// pierre » donnerait 30 % de mousse. Les tests à poids égaux ne pouvaient
+/// pas le voir : c'est le seul cas où les deux règles coïncident.
+#[test]
+fn a_largeurs_inegales_chaque_bloc_garde_sa_part() {
+    for passage in Passage::TOUS {
+        for bandes in [&[(1, A), (9, B)][..], &[(1, A), (3, B), (2, C)][..]] {
+            let w: u32 = bandes.iter().map(|(l, _)| l).sum();
+            let t = degrade(
+                bandes,
+                [0, 0, 0],
+                [600, 0, 0],
+                FormeDegrade::Plan,
+                passage,
+                true,
+            )
+            .compiler();
+            let mut compte = vec![0usize; bandes.len()];
+            for x in 0..600 {
+                for y in 0..16 {
+                    for z in 0..16 {
+                        compte[t.indice(x, y, z, 5).unwrap()] += 1;
+                    }
+                }
+            }
+            for (k, &(l, _)) in bandes.iter().enumerate() {
+                let part = compte[k] as f64 / (600 * 256) as f64;
+                let voulu = l as f64 / w as f64;
+                assert!(
+                    (part - voulu).abs() < 0.01,
+                    "{passage:?} {bandes:?} : bande {k} → {part:.3}, voulu {voulu:.3}"
+                );
+            }
+        }
+    }
+    // Le profil, tranche par tranche : 1 puis 3 sur 400 blocs, le bord à
+    // 100 ; la plus étroite fait 100 blocs, donc le passage va de 50 à 150
+    // — du centre de la bande étroite à mi-chemin dans la large. Et la même
+    // géométrie à trois ÉCHELLES de largeurs : multiplier toutes les
+    // largeurs par un même nombre ne change rien. À largeur 1, une demi-
+    // largeur entière vaut zéro — un passage mal calculé n'y laisse aucune
+    // trace, il faut des largeurs plus grandes pour le voir.
+    type Profil = fn(f64) -> f64;
+    let profils: [(Passage, Profil); 2] = [
+        (Passage::Lineaire, |f| f),
+        (Passage::Doux, |f| f * f * (3.0 - 2.0 * f)),
+    ];
+    for (passage, voulu) in profils {
+        for k in [1u32, 2, 5] {
+            let t = degrade(
+                &[(k, A), (3 * k, B)],
+                [0, 0, 0],
+                [400, 0, 0],
+                FormeDegrade::Plan,
+                passage,
+                false,
+            )
+            .compiler();
+            for x in (0..=400).step_by(5) {
+                let mut b = 0usize;
+                for y in 0..64 {
+                    for z in 0..64 {
+                        b += (t.indice(x, y, z, 0xC0FFEE) == Some(1)) as usize;
+                    }
+                }
+                let mesure = b as f64 / 4096.0;
+                let attendu = voulu(((x as f64 - 50.0) / 100.0).clamp(0.0, 1.0));
+                assert!(
+                    (mesure - attendu).abs() < 0.03,
+                    "{passage:?}, largeurs {k} et {} : en x = {x}, {mesure:.3} au lieu de \
+                     {attendu:.3}",
+                    3 * k
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn la_courbe_en_s_est_exacte_aux_points_qui_comptent() {
     assert_eq!(douce(0), 0);
