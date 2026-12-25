@@ -331,6 +331,26 @@ impl VueElevation {
     }
 }
 
+/// **Une ligne de niveau dans l'élévation** — le trait que Revit tire sur une
+/// coupe à la hauteur de chaque niveau, avec sa TÊTE : le nom et la hauteur.
+/// C'est ce qui dit, sur une façade, où est le premier étage sans aller le
+/// chercher dans l'inspecteur.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LigneDeNiveau {
+    /// Son rang dans `Niveaux::liste` : ce que la tête rend quand on la
+    /// clique ou qu'on la glisse.
+    pub niveau: usize,
+    pub nom: String,
+    /// Sa hauteur, une frontière de cases comme celle du plan : `y = 64`
+    /// sépare la case 63 de la 64.
+    pub y: i32,
+    /// Où elle tombe à l'ÉCRAN, en coordonnées normalisées : −1 en bas de
+    /// l'image, 1 en haut.
+    pub ndc_y: f32,
+    /// Elle porte le plan de référence allumé — c'est le niveau où l'on bâtit.
+    pub porte_le_plan: bool,
+}
+
 /// Ce que le CURSEUR désigne, tel que la dernière image l'a trouvé.
 ///
 /// **Sous la souris, pas au centre de l'écran.** La souris est libre — la
@@ -1684,6 +1704,11 @@ pub struct Etat {
     /// relevé à chaque image avec la caméra : l'interface y écrit la mesure
     /// sans savoir fabriquer une caméra. `None` derrière l'œil.
     pub repere_metre: Option<[f32; 2]>,
+    /// **Les lignes de niveau de l'élévation**, du bas vers le haut, relevées
+    /// avec la caméra comme le repère du mètre — l'interface les trace sans
+    /// savoir fabriquer une caméra. Vide hors de l'élévation : en plan, un
+    /// niveau est le plan lui-même ; en vol, Revit n'en trace pas non plus.
+    pub lignes_de_niveau: Vec<LigneDeNiveau>,
     /// Les réglages de l'outil Forme : genre, taille, creux, pivot.
     pub reglage_forme: gestes::ReglageForme,
     /// Les réglages de l'outil Texte : le texte, sa police, sa hauteur.
@@ -2184,6 +2209,7 @@ impl Etat {
             extrusion: None,
             metre: None,
             repere_metre: None,
+            lignes_de_niveau: Vec::new(),
             reglage_forme: gestes::ReglageForme::default(),
             reglage_texte: crate::texte::ReglageTexte::default(),
             memo_texte: Default::default(),
@@ -3371,6 +3397,37 @@ impl Etat {
         self.viser(camera, aspect, curseur, portee, solide);
         self.suivre_metre();
         self.repere_metre = self.metre.and_then(|m| camera.projeter(m.milieu(), aspect));
+        self.relever_lignes_de_niveau(camera, aspect);
+    }
+
+    /// Les lignes de niveau de CETTE image : celles qui tombent dans l'image,
+    /// à la hauteur où la caméra les projette. Un trait hors de l'image n'est
+    /// pas collé au bord : il désignerait une hauteur qu'on ne voit pas.
+    fn relever_lignes_de_niveau(&mut self, camera: &tf_render::Camera, aspect: f32) {
+        self.lignes_de_niveau.clear();
+        let Some(e) = self.en_elevation else { return };
+        for (i, n) in self.niveaux.liste.iter().enumerate() {
+            // Un point du plan de coupe à la hauteur du niveau : l'image est
+            // orthogonale et son haut est celui du monde, la ligne est donc
+            // horizontale — n'importe quel point de la hauteur la donne.
+            let mut q = e.centre;
+            q[1] = n.y as f32;
+            let Some(ndc) = camera.projeter(q, aspect) else {
+                continue;
+            };
+            if !(-1.0..=1.0).contains(&ndc[1]) {
+                continue;
+            }
+            self.lignes_de_niveau.push(LigneDeNiveau {
+                niveau: i,
+                nom: n.nom.clone(),
+                y: n.y,
+                ndc_y: ndc[1],
+                porte_le_plan: self.plan.actif && self.plan.y == n.y,
+            });
+        }
+        self.lignes_de_niveau
+            .sort_by(|a, b| a.y.cmp(&b.y).then(a.niveau.cmp(&b.niveau)));
     }
 
     fn viser(
@@ -6098,6 +6155,35 @@ impl Etat {
     /// Le niveau dont la hauteur est celle du plan, s'il y en a un.
     pub fn niveau_du_plan(&self) -> Option<usize> {
         self.niveaux.liste.iter().position(|n| n.y == self.plan.y)
+    }
+
+    /// **La hauteur sous un pixel de l'élévation** : la frontière de cases la
+    /// plus proche, lue sur le plan de coupe par `VueElevation::au_mur` — la
+    /// même règle que la caméra dessinée. `None` hors de l'élévation, où une
+    /// hauteur d'écran ne désigne rien, et pour un pixel qui n'en est pas un.
+    ///
+    /// Pas bornée : c'est ce que le pixel MONTRE. La borne vit dans
+    /// `regler_niveau`, par où passe toute hauteur de niveau — une seconde
+    /// borne ici serait morte, donc invérifiable.
+    pub fn hauteur_au_pixel(&self, ndc_y: f32, aspect: f32) -> Option<i32> {
+        let e = self.en_elevation?;
+        let y = e.au_mur([0.0, ndc_y], aspect)[1];
+        y.is_finite().then(|| y.round() as i32)
+    }
+
+    /// **Glisse le niveau `i` jusqu'à la hauteur sous le pixel** — sa tête,
+    /// tirée dans l'élévation, comme on tire un niveau dans une coupe de
+    /// Revit. Le plan suit s'il le portait (`regler_niveau`).
+    pub fn glisser_niveau(&mut self, i: usize, ndc_y: f32, aspect: f32) {
+        let Some(y) = self.hauteur_au_pixel(ndc_y, aspect) else {
+            return;
+        };
+        if i >= self.niveaux.liste.len() {
+            return;
+        }
+        self.regler_niveau(i, y);
+        let n = &self.niveaux.liste[i];
+        self.message = format!("{} : y = {}", n.nom, n.y);
     }
 
     // ── les vues enregistrées ───────────────────────────────────────────────

@@ -8,8 +8,8 @@
 
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 
-use tf_app::etat::{cap_de, cardinal_de, Etat, VueElevation, CAP_NORD, DEMI_PLAN};
-use tf_app::gestes::{Action, Combinaison, Touche};
+use tf_app::etat::{cap_de, cardinal_de, Etat, VueElevation, CAP_NORD, DEMI_PLAN, PLAN_Y};
+use tf_app::gestes::{Action, Combinaison, Niveaux, Touche};
 use tf_render::controles::Vue;
 use tf_render::Camera;
 use tf_world::coords::{BBox, BlockPos};
@@ -789,5 +789,128 @@ fn l_annonce_nomme_la_facade_et_la_coupe() {
         e.message,
         "élévation est — la façade est, vue depuis l'est ; coupe en x = 5.5 (Z/W et S la \
          poussent, F6 : retour au vol)"
+    );
+}
+
+/// **Les lignes de niveau de l'élévation** — un trait par niveau DANS
+/// l'image, du bas vers le haut, à la hauteur où la caméra DESSINÉE met les
+/// blocs de cette hauteur : un point du niveau pris ailleurs sur la façade
+/// tombe à la même hauteur d'écran. Seul le niveau qui porte le plan ALLUMÉ
+/// est marqué. En vol et en plan, aucune ligne. Les niveaux sont donnés dans
+/// le désordre : l'ordre de la liste n'est pas celui des hauteurs.
+#[test]
+fn les_lignes_de_niveau_tombent_a_leur_hauteur() {
+    let aspect = 1.5;
+    let rien = |_: [i32; 3]| false;
+    let (niveaux, actif) = Niveaux::depuis_texte("Étage 2:70;Sol:60;Ciel:300;Étage 1:65*").unwrap();
+    let mut e = Etat::cadre([0.0; 3], [8.0; 3], 1.0);
+    e.niveaux = niveaux;
+    e.activer_niveau(actif.unwrap());
+    let cam = e.camera(&modele());
+    e.relever_vise(&cam, aspect, None, 256.0, &rien);
+    assert!(e.lignes_de_niveau.is_empty(), "en vol, aucune ligne");
+
+    // De y = 50 à 82, sous les quatre regards.
+    for regard in CARDINAUX {
+        e.en_elevation = VueElevation::nouvelle([3.25, 66.0, -2.75], 16.0, regard);
+        let cam = e.camera(&modele());
+        e.relever_vise(&cam, aspect, None, 256.0, &rien);
+        let noms: Vec<&str> = e.lignes_de_niveau.iter().map(|l| l.nom.as_str()).collect();
+        assert_eq!(
+            noms,
+            ["Sol", "Étage 1", "Étage 2"],
+            "{regard:?} : du bas vers le haut, le ciel hors de l'image"
+        );
+        let v = e.en_elevation.unwrap();
+        for l in &e.lignes_de_niveau {
+            let mut q = v.au_mur([0.8, 0.3], aspect);
+            q[1] = l.y as f32;
+            let ndc = cam.projeter(q, aspect).unwrap();
+            assert!(
+                proche(ndc[1], l.ndc_y),
+                "{regard:?} {} : {} contre {}",
+                l.nom,
+                ndc[1],
+                l.ndc_y
+            );
+            assert_eq!(l.porte_le_plan, l.nom == "Étage 1", "{}", l.nom);
+            assert_eq!(
+                e.niveaux.liste[l.niveau].nom, l.nom,
+                "le rang rend le niveau"
+            );
+        }
+    }
+
+    // Le plan éteint : la même hauteur ne porte plus rien.
+    e.plan.actif = false;
+    let cam = e.camera(&modele());
+    e.relever_vise(&cam, aspect, None, 256.0, &rien);
+    assert_eq!(e.lignes_de_niveau.len(), 3);
+    assert!(e.lignes_de_niveau.iter().all(|l| !l.porte_le_plan));
+
+    // En plan : aucune ligne — un niveau y est le plan lui-même.
+    e.agir(Action::VueEnPlan);
+    assert!(e.en_plan.is_some() && e.en_elevation.is_none());
+    let cam = e.camera(&modele());
+    e.relever_vise(&cam, aspect, None, 256.0, &rien);
+    assert!(e.lignes_de_niveau.is_empty(), "en plan, aucune ligne");
+}
+
+/// **Glisser la tête d'un niveau change sa hauteur** — jusqu'à la frontière
+/// de cases la plus PROCHE du pixel, lue sur la caméra dessinée : 72,4 donne
+/// 72 et 72,6 donne 73. Le plan suit le niveau qui le porte, et lui seul ;
+/// la hauteur se borne comme le plan. Hors de l'élévation, ou sur un pixel
+/// qui n'en est pas un, rien ne bouge.
+#[test]
+fn glisser_une_tete_de_niveau_change_sa_hauteur() {
+    let aspect = 1.5;
+    let (niveaux, actif) = Niveaux::depuis_texte("Sol:60;Étage 1:65*;Étage 2:70").unwrap();
+    let mut e = Etat::cadre([0.0; 3], [8.0; 3], 1.0);
+    e.niveaux = niveaux;
+    e.activer_niveau(actif.unwrap());
+    assert_eq!(
+        e.hauteur_au_pixel(0.0, aspect),
+        None,
+        "en vol, un pixel n'a pas de hauteur"
+    );
+    e.glisser_niveau(2, 0.0, aspect);
+    assert_eq!(e.niveaux.liste[2].y, 70, "en vol, rien ne bouge");
+
+    e.en_elevation = VueElevation::nouvelle([3.25, 66.0, -2.75], 16.0, Direction::PlusX);
+    let cam = e.camera(&modele());
+    let v = e.en_elevation.unwrap();
+    let ndc_de = |y: f32| {
+        let mut q = v.au_mur([-0.4, 0.0], aspect);
+        q[1] = y;
+        cam.projeter(q, aspect).unwrap()[1]
+    };
+    e.glisser_niveau(2, ndc_de(72.4), aspect);
+    assert_eq!(e.niveaux.liste[2].y, 72);
+    e.glisser_niveau(2, ndc_de(72.6), aspect);
+    assert_eq!(e.niveaux.liste[2].y, 73);
+    assert_eq!(e.plan.y, 65, "le plan reste sur le niveau qui le porte");
+    assert_eq!(e.message, "Étage 2 : y = 73");
+
+    e.glisser_niveau(1, ndc_de(61.8), aspect);
+    assert_eq!(e.niveaux.liste[1].y, 62);
+    assert_eq!(
+        (e.plan.actif, e.plan.y),
+        (true, 62),
+        "le plan suit son niveau"
+    );
+
+    e.glisser_niveau(0, 1.0e3, aspect);
+    assert_eq!(e.niveaux.liste[0].y, PLAN_Y.1, "borné comme le plan");
+    assert_eq!(e.hauteur_au_pixel(f32::NAN, aspect), None);
+    e.glisser_niveau(1, f32::NAN, aspect);
+    assert_eq!(
+        e.niveaux.liste[1].y, 62,
+        "un pixel qui n'en est pas un ne bouge rien"
+    );
+    e.glisser_niveau(9, ndc_de(70.0), aspect);
+    assert_eq!(
+        e.niveaux.liste.len(),
+        3,
+        "un niveau qui n'existe pas ne naît pas"
     );
 }

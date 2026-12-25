@@ -1095,3 +1095,33 @@ fn la_base_d_un_cone_ou_d_une_pyramide_est_entiere() {
         }
     }
 }
+
+/// **Des niveaux TAPÉS** — un nom et sa hauteur par niveau, l'étoile sur
+/// celui où l'on bâtit. Le nom se coupe au DERNIER deux-points : un nom peut
+/// en porter un. Ce qui ne se lit pas est refusé en nommant le morceau,
+/// jamais deviné.
+#[test]
+fn des_niveaux_se_tapent() {
+    use tf_app::gestes::Niveaux;
+    let (n, actif) = Niveaux::depuis_texte(" Sol:-10 ; Étage 1 : -5 * ;Toit:2;").unwrap();
+    let lus: Vec<(&str, i32)> = n.liste.iter().map(|n| (n.nom.as_str(), n.y)).collect();
+    assert_eq!(lus, [("Sol", -10), ("Étage 1", -5), ("Toit", 2)]);
+    assert_eq!((actif, n.actif), (Some(1), 1));
+    assert_eq!(n.hauteur_d_etage, Niveaux::default().hauteur_d_etage);
+    let (n, actif) = Niveaux::depuis_texte("Salle : des fêtes:70").unwrap();
+    assert_eq!(
+        (n.liste[0].nom.as_str(), n.liste[0].y, actif, n.actif),
+        ("Salle : des fêtes", 70, None, 0)
+    );
+    for (t, dit) in [
+        ("Sol", "« Sol »"),
+        (":64", "pas de nom"),
+        ("Sol:haut", "« haut »"),
+        ("", "aucun niveau"),
+        (" ; ", "aucun niveau"),
+        ("A:1*;B:2*", "une seule étoile"),
+    ] {
+        let erreur = Niveaux::depuis_texte(t).unwrap_err();
+        assert!(erreur.contains(dit), "{t:?} : {erreur}");
+    }
+}

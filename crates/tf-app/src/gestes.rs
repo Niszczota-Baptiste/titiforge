@@ -491,6 +491,55 @@ impl Niveaux {
         n
     }
 
+    /// **Des niveaux TAPÉS** — `"Sol:-10;Étage 1:-5*;Toit:2"` : un nom et
+    /// sa hauteur par niveau, séparés de points-virgules ; une étoile au bout
+    /// désigne celui où l'on bâtit, rendu à part pour que l'appelant allume
+    /// le plan. Ce qui ne se lit pas est REFUSÉ, en nommant le morceau :
+    /// deviné, un niveau sans hauteur se poserait à une hauteur que
+    /// personne n'a dite.
+    pub fn depuis_texte(t: &str) -> Result<(Niveaux, Option<usize>), String> {
+        let mut liste = Vec::new();
+        let mut etoile = None;
+        for morceau in t.split(';').map(str::trim).filter(|m| !m.is_empty()) {
+            let (m, actif) = match morceau.strip_suffix('*') {
+                Some(m) => (m.trim_end(), true),
+                None => (morceau, false),
+            };
+            let Some((nom, y)) = m.rsplit_once(':') else {
+                return Err(format!(
+                    "« {morceau} » : il faut un nom et sa hauteur, « Étage 1:69 »"
+                ));
+            };
+            let nom = nom.trim();
+            if nom.is_empty() {
+                return Err(format!("« {morceau} » : le niveau n'a pas de nom"));
+            }
+            let y = y
+                .trim()
+                .parse::<i32>()
+                .map_err(|_| format!("« {morceau} » : « {} » n'est pas une hauteur", y.trim()))?;
+            if actif {
+                if etoile.is_some() {
+                    return Err("une seule étoile : on ne bâtit que sur un niveau à la fois".into());
+                }
+                etoile = Some(liste.len());
+            }
+            liste.push(Niveau {
+                nom: nom.to_string(),
+                y,
+            });
+        }
+        if liste.is_empty() {
+            return Err("aucun niveau — « Sol:64;Étage 1:69 »".into());
+        }
+        let niveaux = Niveaux {
+            liste,
+            actif: etoile.unwrap_or(0),
+            ..Niveaux::default()
+        };
+        Ok((niveaux, etoile))
+    }
+
     /// Retire un niveau. Le dernier reste : on bâtit toujours SUR quelque
     /// chose.
     pub fn retirer(&mut self, i: usize) -> bool {

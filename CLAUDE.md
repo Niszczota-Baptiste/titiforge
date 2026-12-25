@@ -209,7 +209,7 @@ contre 11 718 ms pour le moteur JS. Voir `docs/RESULTATS.md`.
 ## Commandes
 
 ```bash
-cargo test            # tous les crates (1950 tests aujourd’hui)
+cargo test            # tous les crates (1954 tests aujourd’hui)
 cargo clippy --all-targets
 cargo fmt
 
@@ -366,6 +366,9 @@ cargo run --release -p tf-app -- ../titisite/public/codex --capture bruit.png --
 # la SYMÉTRIE : le nœud en blocs (demi-blocs compris), puis ses miroirs (x, z)
 # et sa rotation (2, 4) ; avec un autre outil, ses aperçus se dédoublent
 cargo run --release -p tf-app -- ../titisite/public/codex --capture sym.png --symetrie "0.5,-10,0.5 x z" --forme "sphere 9" --curseur 720,250
+# l'ÉLÉVATION, sa coupe poussée de 100 blocs, et des NIVEAUX nommés (un nom
+# et sa hauteur ; l'étoile sur celui où l'on bâtit) : leurs lignes s'y tracent
+cargo run --release -p tf-app -- ../titisite/public/codex --capture niveaux.png --vue "elevation 100" --niveaux "Sol:-20;Étage 1:-10*;Toit:12"
 # les VUES enregistrées, en onglets : des noms séparés par « ; », une étoile
 # à la fin épingle la vue
 cargo run --release -p tf-app -- ../titisite/public/codex --capture vues.png --vues "Tour nord;Pont*;Cour"
@@ -642,7 +645,9 @@ crates/
                  couche (`Coupe::verticale`), d'abord à l'œil — Z/W, S et
                  Ctrl + molette la poussent, la molette enfoncée tourne
                  d'un QUART ; F5 ↔ F6 passe du plan à la coupe qui le
-                 traverse, et l'on en sort où l'on volait. Visée, lasso
+                 traverse, et l'on en sort où l'on volait. Chaque niveau
+                 nommé y tire sa LIGNE (`Etat::lignes_de_niveau`), sa tête
+                 au bout droit : un clic y bâtit, la glisser le déplace. Visée, lasso
                  et gestes de placement (la DROITE de l'image) y lisent la
                  même caméra, rien d'autre
                · LASSO ✅ (`lasso.rs`, L) : ce qui est PLEIN et VU dans le
@@ -848,6 +853,7 @@ couvriront le même terrain.
 | Un GÉNÉRATEUR de symétrie (un miroir diagonal, haut-bas) | `Image` et `Symetrie::nouvelle` (`tf-ops/src/symetrie.rs`) — le groupe se ferme tout seul ; un miroir haut-bas demande d'abord une règle d'état qui sache renverser (`half=top`), sinon il poserait des escaliers à l'envers. Côté coque : un champ de `ReglageSymetrie` et sa case dans `interface::fiche_symetrie` |
 | Un fichier PAR MONDE qui doit survivre aux séances (vues, réglages d'un monde) | à côté des séances, sous la clé de `tf_world::session::dossier_de` (comme `vues::fichier_de`) — jamais DANS le dossier de séance, que `Seance::fermer` efface quand rien n'attend d'être écrit. Écrit d'un coup (un voisin, puis renommé) ; relu en `None` au moindre doute ; mis de côté s'il ne se relit pas ; jamais écrasé s'il n'a pas pu se LIRE (`vues::Lecture::laisse_ecrire`) |
 | Ce qu'une VUE enregistrée retient de plus | un champ de `vues::Cadrage`, rempli par `Etat::cadrage` et rendu par `prendre_cadrage` ; son encodage juste AVANT le nom, qui prend le reste de la ligne, avec une version d'en-tête de plus ; sa lecture dans `vue_de_ligne`, qui REFUSE ce qu'elle ne sait pas tenir. `le_fichier_rend_les_memes_vues_au_bit_pres` le tient |
+| Un REPÈRE par-dessus la vue (une étiquette, une ligne de niveau, une cote) | son relevé dans `Etat::relever_vise`, AVEC la caméra — comme `repere_metre` et `lignes_de_niveau` : l'interface ne sait pas fabriquer une caméra —, puis son dessin dans `interface::dessiner`, rogné à la vue libre (`ctx.available_rect()`). Ce qui répond à la main est une zone d'egui (`egui::Area`) : le clic ne part alors pas aux outils. Un glisser se mesure depuis la PRESSION (`press_origin`) |
 | Un piège rencontré | ici, en disant ce qu'il a COÛTÉ et comment on l'a mesuré |
 
 ## Pièges déjà rencontrés
@@ -3367,7 +3373,9 @@ propres à ce dépôt.
   aucun test ne pouvait le voir, et la mutation qui le retirait passait —
   le jour où un autre appelant aurait oublié le premier, plus rien ne
   bornait. La borne vit maintenant à UN endroit, celui que tout le monde
-  traverse, et un test d'entrée de tout près l'exige.
+  traverse, et un test d'entrée de tout près l'exige. Refermé une seconde
+  fois le jour même : `hauteur_au_pixel` bornait ce que `regler_niveau`
+  borne déjà, et c'est encore une mutation survivante qui l'a dit.
 - **Un cadrage qui ignore ce que la souris désigne cadre le VIDE.** F6
   depuis le vol se centrait là où le regard coupe le niveau — et, sans
   niveau, trente-deux blocs devant l'œil. Tous les tests passaient : chacun
@@ -3380,3 +3388,17 @@ propres à ce dépôt.
   la fenêtre, sinon elle ne cadrerait pas ce que la fenêtre cadre. Un
   repli se teste là où il SERT, et l'image se regarde : c'est elle qui l'a
   trouvé, pas les dix-sept tests.
+- **Un glisser se mesure depuis la PRESSION, pas depuis le glisser.** egui
+  ne reconnaît un glisser qu'après quelques points de mouvement ; l'écart
+  entre la souris et la ligne de niveau, pris à `drag_started`, perdait ces
+  points — la ligne restait en arrière de la main. Pris à zéro, elle sautait
+  SOUS la souris : de vingt blocs, de loin. Mesuré par le test de l'interface,
+  une tête attrapée douze points sous sa ligne et tirée de quatre-vingt-dix :
+  57 juste, 56 sans écart, 59 avec l'écart du début du glisser — les trois
+  mutations se distinguent parce que la prise est à plus d'un DEMI-BLOC de
+  la ligne. À sept points, les trois arrondissaient à 57.
+- **Un texte se mesure à ses glyphes, pas à sa place.** La tête d'un niveau
+  centrée sur sa ligne sortait 4,25 points trop bas au test : la boîte d'un
+  texte d'egui est celle de ses GLYPHES, et le jambage de « y » la tire vers
+  le bas. Ce qui se pose se mesure à la boîte qui le porte
+  (`AreaState::rect`) ; le texte n'y sert qu'à dire qu'il est DEDANS.

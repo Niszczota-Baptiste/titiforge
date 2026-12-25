@@ -97,6 +97,7 @@ pub fn dessiner(ctx: &egui::Context, e: &mut Etat) {
     // l'écran désignerait un endroit où rien ne se passe.
     barre_de_blocs(ctx, e);
     onglets_de_vues(ctx, e);
+    lignes_de_niveau(ctx, e);
     trace_du_lasso(ctx, e);
     etiquette_du_metre(ctx, e);
     if e.accueil.ouvert && accueil(ctx, &mut e.accueil, e.dialogues_natifs) {
@@ -106,6 +107,99 @@ pub fn dessiner(ctx: &egui::Context, e: &mut Etat) {
     // — un champ tapé, la pipette. C'est l'état qui le fait ; l'appeler ici
     // garantit qu'aucune image ne l'oublie, la capture comprise.
     e.retenir_en_main();
+}
+
+/// Ce qu'une tête de niveau demande — appliqué APRÈS la boucle : on ne
+/// change pas les niveaux qu'on est en train de tracer.
+enum GesteDeNiveau {
+    Activer(usize),
+    Glisser(usize, f32),
+}
+
+/// **Les lignes de niveau de l'élévation** — les niveaux de Revit sur une
+/// coupe : un trait à la hauteur de chaque niveau, et sa TÊTE au bout droit
+/// de la vue, le nom et la hauteur. Le niveau où l'on bâtit en trait plein,
+/// couleur d'accent ; les autres en tirets. Un clic sur la tête y bâtit ; la
+/// glisser change la hauteur du niveau, et le plan suit s'il le portait.
+///
+/// Le trait se peint sous les panneaux, rogné à la vue ; la tête est une
+/// zone d'egui, donc un clic sur elle ne part pas aux outils.
+fn lignes_de_niveau(ctx: &egui::Context, e: &mut Etat) {
+    if e.lignes_de_niveau.is_empty() {
+        return;
+    }
+    let p = e.habit.palette();
+    let a = e.habit.allure();
+    let ecran = ctx.screen_rect();
+    let zone = ctx.available_rect();
+    let aspect = ecran.width() / ecran.height().max(1.0);
+    let ndc_du_point = |y: f32| 1.0 - 2.0 * (y - ecran.top()) / ecran.height().max(1.0);
+    let peintre = ctx
+        .layer_painter(egui::LayerId::new(
+            egui::Order::Background,
+            egui::Id::new("lignes de niveau"),
+        ))
+        .with_clip_rect(zone);
+    let mut geste = None;
+    for l in &e.lignes_de_niveau {
+        let y = ecran.top() + (1.0 - l.ndc_y) * 0.5 * ecran.height();
+        let couleur = if l.porte_le_plan { p.accent } else { p.texte_2 };
+        let bouts = [egui::pos2(zone.left(), y), egui::pos2(zone.right(), y)];
+        if l.porte_le_plan {
+            peintre.line_segment(bouts, egui::Stroke::new(1.5_f32, couleur));
+        } else {
+            peintre.extend(egui::Shape::dashed_line(
+                &bouts,
+                egui::Stroke::new(1.0_f32, couleur),
+                8.0,
+                5.0,
+            ));
+        }
+        let id = egui::Id::new(("tête de niveau", l.niveau));
+        let tete = egui::Area::new(id)
+            .pivot(egui::Align2::RIGHT_CENTER)
+            .fixed_pos(egui::pos2(zone.right() - 10.0, y))
+            .show(ctx, |ui| {
+                egui::Frame::none()
+                    .fill(p.panneau)
+                    .stroke(egui::Stroke::new(habit::TRAIT, couleur))
+                    .rounding(a.rayon)
+                    .inner_margin(egui::Margin::symmetric(7.0, 2.0))
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new(format!("{} · y {}", l.nom, l.y))
+                                .small()
+                                .color(if l.porte_le_plan { p.texte } else { p.texte_2 }),
+                        )
+                    })
+                    .response
+            })
+            .inner
+            .interact(egui::Sense::click_and_drag())
+            .on_hover_text("clic : bâtir sur ce niveau · glisser : changer sa hauteur");
+        // L'écart entre la souris et la ligne, pris là où le bouton s'est
+        // ENFONCÉ — egui ne reconnaît un glisser qu'après quelques points de
+        // mouvement, et le prendre à ce moment-là perdrait ces points. Sans
+        // écart, la ligne sauterait sous la souris : de vingt blocs, de loin.
+        if tete.drag_started() {
+            if let Some(o) = ctx.input(|i| i.pointer.press_origin()) {
+                ctx.data_mut(|d| d.insert_temp(id, o.y - y));
+            }
+        }
+        if tete.dragged() {
+            if let Some(m) = tete.interact_pointer_pos() {
+                let ecart = ctx.data(|d| d.get_temp::<f32>(id)).unwrap_or(0.0);
+                geste = Some(GesteDeNiveau::Glisser(l.niveau, ndc_du_point(m.y - ecart)));
+            }
+        } else if tete.clicked() {
+            geste = Some(GesteDeNiveau::Activer(l.niveau));
+        }
+    }
+    match geste {
+        Some(GesteDeNiveau::Activer(i)) => e.activer_niveau(i),
+        Some(GesteDeNiveau::Glisser(i, ndc_y)) => e.glisser_niveau(i, ndc_y, aspect),
+        None => {}
+    }
 }
 
 /// **Le contour du lasso** pendant qu'on le trace, par-dessus la scène : un

@@ -105,6 +105,10 @@ fn lancer() {
     // épinglée. Elles naissent là où la capture regarde ; la dernière est
     // l'active.
     let mut vues: Vec<(String, bool)> = Vec::new();
+    // Des NIVEAUX nommés, pour voir leurs lignes dans l'élévation :
+    // `--niveaux "Sol:-10;Étage 1:-5*"` — un nom et sa hauteur par niveau,
+    // `*` au bout de celui où l'on bâtit (il allume le plan).
+    let mut niveaux: Option<(tf_app::gestes::Niveaux, Option<usize>)> = None;
     // La FORME de l'outil Forme, et sa taille liée : `--forme "dome 15"` —
     // le nom se tape sans accent ; l'outil est pris avec.
     let mut forme: Option<(tf_app::gestes::GenreDeForme, Option<u32>)> = None;
@@ -341,6 +345,12 @@ fn lancer() {
                     })
                     .collect();
             }
+            "--niveaux" => {
+                match tf_app::gestes::Niveaux::depuis_texte(&args.next().unwrap_or_default()) {
+                    Ok(n) => niveaux = Some(n),
+                    Err(e) => eprintln!("--niveaux : {e}"),
+                }
+            }
             "--symetrie" => {
                 match tf_app::gestes::ReglageSymetrie::depuis_texte(
                     &args.next().unwrap_or_default(),
@@ -555,6 +565,7 @@ fn lancer() {
                     mesure,
                     symetrie,
                     vues,
+                    niveaux,
                     forme,
                     plans,
                     ranger,
@@ -634,6 +645,8 @@ struct AMontrer {
     symetrie: Option<tf_app::gestes::ReglageSymetrie>,
     /// Des vues enregistrées en plus de la principale : nom, épinglée.
     vues: Vec<(String, bool)>,
+    /// Des niveaux nommés, et celui où l'on bâtit s'il est désigné.
+    niveaux: Option<(tf_app::gestes::Niveaux, Option<usize>)>,
     /// La forme de l'outil Forme, et sa taille liée.
     forme: Option<(tf_app::gestes::GenreDeForme, Option<u32>)>,
     /// La bibliothèque dépliée.
@@ -748,6 +761,7 @@ fn capturer(
         mesure,
         symetrie,
         vues,
+        niveaux,
         forme,
         plans,
         ranger,
@@ -846,6 +860,12 @@ fn capturer(
         etat.outil = o;
     }
     etat.metre = mesure;
+    if let Some((n, actif)) = niveaux {
+        etat.niveaux = n;
+        if let Some(i) = actif {
+            etat.activer_niveau(i);
+        }
+    }
     for (nom, epinglee) in vues {
         etat.nouvelle_vue();
         let i = etat.vues.active();

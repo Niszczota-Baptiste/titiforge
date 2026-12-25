@@ -204,7 +204,10 @@ TYPÉS, posés sur des NIVEAUX. Dans l'ordre :
    MONTRE : regarder vers le nord, c'est l'élévation sud. Elle se cadre sur
    ce que la SOURIS désigne — un mur au centre de l'image, un sol au quart
    bas pour montrer ce qui est bâti dessus —, et à défaut sur le niveau sous
-   le regard. Elle est COUPÉE
+   le regard. Chaque niveau nommé y tire sa LIGNE, comme sur une coupe de
+   Revit : un trait à sa hauteur, sa tête au bout droit (le nom et la
+   hauteur) ; celui où l'on bâtit en trait plein, les autres en tirets. Un
+   clic sur une tête y bâtit, la glisser change la hauteur du niveau. Elle est COUPÉE
    verticalement, au milieu d'une couche de blocs, d'abord à l'œil : ce qui
    est entre l'œil et la coupe disparaît, et ce qu'elle tranche se remplit du
    même poché qu'en plan, hachuré dans SON plan. Z et S (W et S en QWERTY) —
@@ -315,9 +318,10 @@ TYPÉS, posés sur des NIVEAUX. Dans l'ordre :
    et le passage F5 ↔ F6 entre le plan et la coupe qui le traverse. Le
    bouton de plus dans le rail a demandé les GROUPES d'outils repliables :
    vingt-six boutons ne tenaient plus à 600 points de haut sans défiler.
-18. Le *Gradient Helper*, les lignes de niveau dans l'élévation (un trait
-   nommé par niveau, comme les niveaux de Revit sur une coupe), et les
-   annotations.
+18. ~~Les **lignes de niveau** dans l'élévation~~ ✅ — un trait nommé par
+   niveau, comme les niveaux de Revit sur une coupe ; sa tête se clique
+   (bâtir sur ce niveau) et se glisse (changer sa hauteur).
+19. Le *Gradient Helper*, et les annotations.
 
 Les phases du rendu (`docs/ROADMAP.md`, phase 8) continuent à côté : elles ne
 touchent pas à la coque.

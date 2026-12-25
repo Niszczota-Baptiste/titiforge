@@ -1650,3 +1650,140 @@ fn un_onglet_se_renomme_au_clavier() {
     assert_eq!(e.vues.liste()[1].nom, "Donjon", "Échap annule");
     assert!(e.renommage_vue.is_none());
 }
+
+/// **Les têtes de niveau se posent SUR leur ligne, et répondent à la main.**
+/// En élévation, la tête de chaque niveau de l'image s'écrit au bout droit
+/// de la vue — à gauche de l'inspecteur, jamais dessous — à la hauteur où la
+/// caméra met ce niveau. Un clic sur une tête y bâtit ; la glisser déplace
+/// le niveau de ce que la souris a parcouru — pas jusqu'à la souris : on
+/// l'attrape rarement pile sur la ligne.
+#[test]
+fn les_tetes_de_niveau_se_posent_sur_leur_ligne() {
+    use tf_app::etat::VueElevation;
+    use tf_world::selection::Direction;
+    let ctx = egui::Context::default();
+    ctx.style_mut(|s| s.animation_time = 0.0);
+    let (larg, haut) = (1400.0_f32, 900.0_f32);
+    let ecran = || egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(larg, haut),
+        )),
+        ..Default::default()
+    };
+    let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
+    let (niveaux, _) =
+        tf_app::gestes::Niveaux::depuis_texte("Sol:60;Étage 1:65;Étage 2:70").unwrap();
+    e.niveaux = niveaux;
+    e.en_elevation = VueElevation::nouvelle([3.25, 66.0, -2.75], 16.0, Direction::MoinsZ);
+    let relever = |e: &mut Etat| {
+        let c = e.camera(&tf_render::Camera {
+            fov: 50f32.to_radians(),
+            proche: 0.1,
+            loin: 4096.0,
+            ..Default::default()
+        });
+        e.relever_vise(&c, larg / haut, None, 256.0, &|_: [i32; 3]| false);
+    };
+    relever(&mut e);
+    assert_eq!(e.lignes_de_niveau.len(), 3);
+    let mut v = Vec::new();
+    for _ in 0..2 {
+        v = textes_places(&ctx, &mut e, ecran());
+    }
+    let inspecteur = egui::containers::panel::PanelState::load(&ctx, egui::Id::new("inspecteur"))
+        .expect("l'inspecteur est un panneau")
+        .rect;
+    let tete = |v: &[(String, egui::Rect)], t: &str| {
+        v.iter()
+            .find(|(x, _)| x == t)
+            .map(|(_, r)| *r)
+            .unwrap_or_else(|| panic!("pas de tête « {t} »"))
+    };
+    // La BOÎTE de la tête — le texte seul se mesure à ses glyphes, qu'un
+    // jambage de « y » tire vers le bas.
+    let boite = |i: usize| {
+        egui::AreaState::load(&ctx, egui::Id::new(("tête de niveau", i)))
+            .expect("une tête est une zone d'egui")
+            .rect()
+    };
+    for l in &e.lignes_de_niveau {
+        let texte = tete(&v, &format!("{} · y {}", l.nom, l.y));
+        let r = boite(l.niveau);
+        assert!(
+            r.contains(texte.center()),
+            "{} : le texte est dans sa tête",
+            l.nom
+        );
+        let y = (1.0 - l.ndc_y) * 0.5 * haut;
+        assert!(
+            (r.center().y - y).abs() <= 1.0,
+            "{} : la tête centrée à {} pour une ligne à {y}",
+            l.nom,
+            r.center().y
+        );
+        assert!(
+            r.right() <= inspecteur.left(),
+            "{} : pas sous l'inspecteur",
+            l.nom
+        );
+        assert!(
+            r.right() >= inspecteur.left() - 40.0,
+            "{} : au bout DROIT",
+            l.nom
+        );
+    }
+
+    // Un clic sur la tête de l'étage 2 y bâtit.
+    let r = tete(&v, "Étage 2 · y 70");
+    for presse in [true, false] {
+        let mut entree = ecran();
+        entree.events = vec![
+            egui::Event::PointerMoved(r.center()),
+            egui::Event::PointerButton {
+                pos: r.center(),
+                button: egui::PointerButton::Primary,
+                pressed: presse,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ];
+        textes_places(&ctx, &mut e, entree);
+    }
+    assert_eq!((e.plan.actif, e.plan.y, e.niveaux.actif), (true, 70, 2));
+    relever(&mut e);
+
+    // La tête du sol, attrapée douze points SOUS sa ligne et glissée de
+    // quatre-vingt-dix points vers le bas : un bloc fait 900 / 32 points,
+    // donc 3,2 blocs — 56,8, la frontière la plus proche est 57. Jusqu'à la
+    // souris, ce serait 102 points, 56 ; mesuré depuis l'endroit où egui
+    // reconnaît le glisser, 59.
+    let r = boite(0);
+    let prise = r.center() + egui::vec2(0.0, 12.0);
+    assert!(r.contains(prise), "témoin : on attrape bien la tête");
+    let etapes = [
+        (prise, Some(true)),
+        (prise + egui::vec2(0.0, 40.0), None),
+        (prise + egui::vec2(0.0, 90.0), None),
+        (prise + egui::vec2(0.0, 90.0), Some(false)),
+    ];
+    for (ou, bouton) in etapes {
+        let mut entree = ecran();
+        entree.events = vec![egui::Event::PointerMoved(ou)];
+        if let Some(presse) = bouton {
+            entree.events.push(egui::Event::PointerButton {
+                pos: ou,
+                button: egui::PointerButton::Primary,
+                pressed: presse,
+                modifiers: egui::Modifiers::NONE,
+            });
+        }
+        textes_places(&ctx, &mut e, entree);
+        relever(&mut e);
+    }
+    assert_eq!(e.niveaux.liste[0].y, 57, "de ce que la souris a parcouru");
+    assert_eq!(
+        (e.plan.y, e.niveaux.actif),
+        (70, 2),
+        "glisser le sol ne bâtit pas dessus"
+    );
+}
