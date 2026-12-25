@@ -131,6 +131,11 @@ fn lancer() {
     // passage, l'échelle puis le numéro de motif, chacun facultatif et dans
     // n'importe quel ordre, sans accent ; le premier nombre est l'échelle.
     let mut bruit: Option<BruitTape> = None;
+    // L'ASSISTANT DE DÉGRADÉ : `--gamme "12 deepslate calcite"` — un nombre
+    // de cases facultatif, puis les blocs à épingler, répartis du premier au
+    // dernier. Sans peintre en main, le dégradé est pris : l'assistant ne se
+    // montre qu'avec lui ou avec le bruit.
+    let mut gamme: Option<tf_app::gamme::Gamme> = None;
     while let Some(o) = args.next() {
         match o.as_str() {
             "--monde" => monde = args.next(),
@@ -282,6 +287,12 @@ fn lancer() {
                         degrade = Some(d);
                     }
                     _ => eprintln!("--degrade attend deux cases : [forme] [passage] x,y,z x,y,z"),
+                }
+            }
+            "--gamme" => {
+                match tf_app::gamme::Gamme::depuis_texte(&args.next().unwrap_or_default()) {
+                    Ok(g) => gamme = Some(g),
+                    Err(e) => eprintln!("--gamme : {e}"),
                 }
             }
             "--bruit" => {
@@ -551,6 +562,7 @@ fn lancer() {
                     accueil,
                     nuancier,
                     familles: ouvert.assets.familles(),
+                    couleurs: ouvert.assets.couleurs(),
                     bloc: bloc_tape,
                     operation,
                     params: params_tapes,
@@ -573,6 +585,7 @@ fn lancer() {
                     chemin,
                     degrade,
                     bruit,
+                    gamme,
                 },
             )
         }
@@ -621,6 +634,8 @@ struct AMontrer {
     accueil: Option<tf_app::accueil::Accueil>,
     nuancier: tf_app::nuancier::Nuancier,
     familles: tf_app::etat::Familles,
+    /// La couleur des blocs du pack — l'assistant de dégradé la lit.
+    couleurs: std::sync::Arc<tf_assets::couleur::Couleurs>,
     bloc: Option<String>,
     /// L'opération dont la fiche s'affiche, et ce qu'on a tapé dans ses
     /// champs de bloc.
@@ -664,6 +679,8 @@ struct AMontrer {
     degrade: Option<DegradeTape>,
     /// Le peintre à bruit en main, ainsi réglé.
     bruit: Option<BruitTape>,
+    /// La rangée de l'assistant de dégradé.
+    gamme: Option<tf_app::gamme::Gamme>,
 }
 
 /// Un dégradé tel qu'on le TAPE après `--degrade` : les mots sont déjà
@@ -769,6 +786,8 @@ fn capturer(
         chemin,
         degrade,
         bruit,
+        gamme,
+        couleurs,
     } = montrer;
     let app = match Appareil::ouvrir() {
         Ok(a) => a,
@@ -835,6 +854,7 @@ fn capturer(
     }
     etat.nuancier = nuancier;
     etat.familles = familles;
+    etat.poser_couleurs(couleurs);
     if let Some(op) = operation {
         if etat.atelier.choisir(&op) {
             for (k, v) in &params {
@@ -926,6 +946,25 @@ fn capturer(
         }
         if let Some(v) = b.variante {
             etat.bruit.params.poser("variante", Valeur::Entier(v));
+        }
+    }
+    if let Some(g) = gamme {
+        use tf_app::etat::Outil;
+        etat.mode = tf_render::controles::Mode::Conception;
+        if !matches!(etat.outil, Outil::Degrade | Outil::Bruit) {
+            etat.outil = Outil::Degrade;
+        }
+        etat.gamme = g;
+        etat.montrer_gamme = true;
+        // La première case LIBRE est choisie : la capture montre ce qu'on
+        // règle d'une case, ses boutons compris.
+        let libre = etat
+            .gamme
+            .cases
+            .iter()
+            .position(|c| matches!(c, tf_app::gamme::Case::Libre { .. }));
+        if let Some(i) = libre {
+            etat.choisir_case_de_gamme(i);
         }
     }
     if let Some((g, taille)) = forme {

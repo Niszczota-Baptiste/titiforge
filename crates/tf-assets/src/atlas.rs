@@ -29,6 +29,10 @@ pub struct Couche {
     pub images: u32,
     pub transparente: bool,
     pub moyenne: [f32; 3],
+    /// Voir `Tuile::moyenne_lineaire` : la couleur vue de loin.
+    pub moyenne_lineaire: [f32; 3],
+    /// Voir `Tuile::couverture` : la part de la face que la texture masque.
+    pub couverture: f32,
 }
 
 /// Un tableau de textures : toutes les couches au même côté.
@@ -98,6 +102,8 @@ impl Atlas {
                 images: t.images,
                 transparente: t.transparente,
                 moyenne: t.moyenne,
+                moyenne_lineaire: t.moyenne_lineaire,
+                couverture: t.couverture,
             });
             pixels.extend_from_slice(&redim);
         }
@@ -211,6 +217,8 @@ impl Atlas {
                 images: t.images,
                 transparente: t.transparente,
                 moyenne: t.moyenne,
+                moyenne_lineaire: t.moyenne_lineaire,
+                couverture: t.couverture,
             });
             self.pixels.extend_from_slice(&redim);
             ajout.ajoutees += 1;

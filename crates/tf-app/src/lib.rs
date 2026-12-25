@@ -37,6 +37,7 @@ pub mod bibliotheque;
 pub mod chargeur;
 pub mod chemin;
 pub mod etat;
+pub mod gamme;
 pub mod gestes;
 pub mod habit;
 pub mod interface;

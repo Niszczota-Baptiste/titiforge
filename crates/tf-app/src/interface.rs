@@ -1439,6 +1439,45 @@ fn inspecteur(ui: &mut Ui, e: &mut Etat) {
             section(ui, "outil", icone_outil(e.outil), &titre, true, |ui| {
                 fiche_outil(ui, e)
             });
+            // L'assistant ne sert que les deux peintres qui prennent une
+            // SUITE de blocs : ailleurs, il proposerait un envoi sans
+            // destinataire.
+            if matches!(e.outil, Outil::Degrade | Outil::Bruit) {
+                // « Choisir par la couleur » le demande : il se déplie, et
+                // l'inspecteur défile jusqu'à lui — sous la fiche du
+                // peintre, il est presque toujours sous le pli.
+                let amener = e.montrer_gamme;
+                if amener {
+                    let id = ui.make_persistent_id("gamme");
+                    let mut pli = egui::collapsing_header::CollapsingState::load_with_default_open(
+                        ui.ctx(),
+                        id,
+                        true,
+                    );
+                    pli.set_open(true);
+                    pli.store(ui.ctx());
+                }
+                let haut = ui.cursor().top();
+                let ic = icone::PALETTE;
+                section(ui, "gamme", ic, "Assistant de dégradé", true, |ui| {
+                    assistant_de_degrade(ui, e)
+                });
+                if amener {
+                    let place = egui::Rect::from_x_y_ranges(
+                        ui.max_rect().x_range(),
+                        haut..=ui.cursor().top(),
+                    );
+                    ui.scroll_to_rect(place, Some(egui::Align::TOP));
+                    // La demande tient jusqu'à ce que le titre soit À
+                    // L'ÉCRAN : à la première image, ce qui est au-dessus
+                    // n'a pas toujours sa hauteur finale, et une cible
+                    // prise alors dépasse — egui met la cible à jour sans
+                    // relancer l'animation.
+                    if ui.clip_rect().y_range().contains(haut) {
+                        e.montrer_gamme = false;
+                    }
+                }
+            }
             if let Some(c) = e.categorie_de_l_outil() {
                 let titre = match c {
                     Categorie::Mur => "Type de mur",
@@ -1603,6 +1642,9 @@ fn fiche_degrade(ui: &mut Ui, e: &mut Etat) {
             if champ(ui, decl, &mut v, aide) {
                 e.degrade.params.poser(decl.nom, v);
             }
+            if decl.nom == "blocs" {
+                bouton_vers_l_assistant(ui, e);
+            }
         }
     }
     ui.add_space(4.0);
@@ -1705,6 +1747,358 @@ fn fiche_degrade(ui: &mut Ui, e: &mut Etat) {
     );
 }
 
+/// « Choisir par la couleur… », sous les blocs d'un peintre : amène
+/// l'assistant de dégradé à l'écran.
+fn bouton_vers_l_assistant(ui: &mut Ui, e: &mut Etat) {
+    if ui
+        .small_button(format!("{}  Choisir par la couleur…", icone::PALETTE))
+        .on_hover_text(
+            "L'assistant de dégradé : épinglez deux blocs, il trouve ceux qui vont entre — puis « Vers le … » les met ici.",
+        )
+        .clicked()
+    {
+        e.montrer_gamme = true;
+    }
+}
+
+/// L'identifiant sous lequel la rangée de l'assistant range sa boîte, une
+/// image après l'autre : c'est par lui qu'un test sait où cliquer — les
+/// cases n'ont pas de texte à chercher.
+pub const ID_RANGEE_DE_GAMME: &str = "rangée de l'assistant de dégradé";
+
+/// Ce qu'un geste sur la rangée demande — appliqué APRÈS elle : on ne
+/// change pas la liste qu'on est en train de dessiner.
+enum GesteDeGamme {
+    Choisir(usize),
+    Tourner(usize, i64),
+    Liberer(usize),
+    EpinglerLeChoix(usize),
+    EpinglerEnMain(usize),
+    PrendreEnMain(usize),
+}
+
+/// Une couleur LINÉAIRE à l'écran : egui attend du sRGB.
+fn en_ecran(l: [f32; 3]) -> Color32 {
+    use tf_assets::couleur::en_srgb8;
+    Color32::from_rgb(en_srgb8(l[0]), en_srgb8(l[1]), en_srgb8(l[2]))
+}
+
+/// Ce que l'infobulle d'une case dit d'elle.
+fn bulle_de_case(r: &crate::gamme::Resolue, connue: bool) -> String {
+    let pourquoi_vide = || {
+        if r.cible.is_none() {
+            "aucune case épinglée dont le pack connaisse la couleur"
+        } else {
+            "aucun bloc ne passe les filtres"
+        }
+    };
+    match (&r.bloc, r.epinglee) {
+        (Some(b), true) if connue => format!("{b}\népinglé"),
+        (Some(b), true) => {
+            format!("{b}\népinglé — le pack ne dit pas sa couleur : il ne guide pas le dégradé")
+        }
+        (Some(b), false) => format!(
+            "{b}\nle {}{} plus proche sur {} · écart {:.3}\nclic droit : le suivant",
+            r.rang + 1,
+            if r.rang == 0 { "er" } else { "e" },
+            r.candidats,
+            r.ecart.unwrap_or(0.0)
+        ),
+        (None, _) => format!("libre — {}", pourquoi_vide()),
+    }
+}
+
+/// **L'assistant de dégradé** — le
+/// [*Gradient Helper*](https://axiomdocs.moulberry.com/builder/gradienthelper.html)
+/// d'Axiom : une rangée de pastilles, la couleur de chaque bloc et, en
+/// bande fine dessous, celle qui l'ATTENDAIT — l'écart entre les deux dit
+/// ce que le pack n'a pas. Un clic choisit une case, le clic droit donne à
+/// une case libre le bloc suivant. Tout ce qui décide est dans l'état
+/// (`gamme.rs`, `Etat::gamme_resolue`) ; ici on dessine.
+fn assistant_de_degrade(ui: &mut Ui, e: &mut Etat) {
+    let p = pal(ui);
+    let resolue = e.gamme_resolue();
+    let n = resolue.len();
+    if e.couleurs().is_empty() {
+        ui.label(
+            RichText::new(
+                "Le pack ne donne la couleur d'aucun bloc : rien à proposer. Les cases épinglées partent quand même.",
+            )
+            .small()
+            .color(p.attention),
+        );
+    }
+    let mut geste = None;
+    // La rangée : une marque d'épingle au-dessus, la pastille, puis la bande
+    // de la cible. Les marques et le contour vivent HORS des pastilles —
+    // sur le fond du panneau, où leur contraste se mesure ; posés sur une
+    // couleur de bloc quelconque, ils disparaîtraient sur la moitié d'elles.
+    let pas = (ui.available_width() / n.max(1) as f32)
+        .floor()
+        .clamp(6.0, 40.0);
+    let (marque, haut, bande) = (6.0, 28.0, 6.0);
+    let (boite, _) = ui.allocate_exact_size(
+        egui::vec2(pas * n as f32, marque + haut + 3.0 + bande),
+        egui::Sense::hover(),
+    );
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(egui::Id::new(ID_RANGEE_DE_GAMME), boite));
+    let peintre = ui.painter_at(boite.expand(3.0));
+    let mut choisie = None;
+    for (i, r) in resolue.iter().enumerate() {
+        let x = boite.left() + pas * i as f32;
+        let case = egui::Rect::from_min_size(
+            egui::pos2(x + 1.0, boite.top() + marque),
+            egui::vec2(pas - 2.0, haut),
+        );
+        let cible = egui::Rect::from_min_size(
+            egui::pos2(case.left(), case.bottom() + 3.0),
+            egui::vec2(case.width(), bande),
+        );
+        let couleur = r
+            .bloc
+            .as_deref()
+            .and_then(|b| crate::gamme::couleur_de(e.couleurs(), b));
+        match couleur {
+            Some(c) => {
+                peintre.rect_filled(case, 2.0, en_ecran(c.lineaire));
+            }
+            None => {
+                peintre.rect_stroke(case, 2.0, egui::Stroke::new(habit::TRAIT, p.ligne));
+                peintre.text(
+                    case.center(),
+                    egui::Align2::CENTER_CENTER,
+                    "?",
+                    egui::FontId::proportional(11.0),
+                    p.texte_3,
+                );
+            }
+        }
+        if let Some(t) = r.cible {
+            let l = tf_assets::couleur::lineaire_de_oklab(t);
+            peintre.rect_filled(cible, 1.0, en_ecran(l));
+        }
+        if r.epinglee {
+            let haut_case = case.center_top();
+            peintre.circle_filled(haut_case - egui::vec2(0.0, marque * 0.5), 2.0, p.texte);
+        }
+        if e.case_de_gamme == Some(i) {
+            choisie = Some(case.union(cible).expand(2.0));
+        }
+        let rep = ui
+            .interact(
+                case.union(cible),
+                egui::Id::new((ID_RANGEE_DE_GAMME, i)),
+                egui::Sense::click(),
+            )
+            .on_hover_text(bulle_de_case(r, couleur.is_some()));
+        if rep.clicked() {
+            geste = Some(GesteDeGamme::Choisir(i));
+        }
+        // Une épinglée ne tourne pas : `Gamme::tourner` la refuse, c'est
+        // l'état qui décide.
+        if rep.secondary_clicked() {
+            geste = Some(GesteDeGamme::Tourner(i, 1));
+        }
+    }
+    // Le contour de la choisie APRÈS toutes les pastilles : la voisine,
+    // peinte ensuite, en mangerait le bord.
+    if let Some(c) = choisie {
+        peintre.rect_stroke(c, 3.0, egui::Stroke::new(2.0_f32, p.accent));
+    }
+    // La case choisie.
+    match e.case_de_gamme.filter(|&i| i < n) {
+        Some(i) => {
+            let r = &resolue[i];
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(format!("Case {}", i + 1)).strong());
+                let etat = match (&r.bloc, r.epinglee) {
+                    (_, true) => "épinglée".to_string(),
+                    (Some(b), false) => format!(
+                        "libre · {}, le {}{} plus proche sur {}",
+                        gestes::nom_court(b),
+                        r.rang + 1,
+                        if r.rang == 0 { "er" } else { "e" },
+                        r.candidats
+                    ),
+                    (None, false) => "libre · vide".to_string(),
+                };
+                ui.label(RichText::new(etat).small().color(p.texte_2));
+            });
+            let id = egui::Id::new("gamme-bloc");
+            let aide = Aide {
+                nuancier: &e.nuancier,
+                vise: e.bloc_vise.as_deref(),
+            };
+            let largeur = ui.available_width();
+            champ_de_bloc(ui, id, &mut e.saisie_de_gamme, aide, largeur);
+            if !ui.memory(|m| m.has_focus(id)) {
+                e.valider_saisie_de_gamme();
+            }
+            ui.horizontal_wrapped(|ui| {
+                if r.epinglee {
+                    if ui
+                        .button(format!("{}  Libérer", icone::PUSH_PIN_SLASH))
+                        .on_hover_text("La case reprend le bloc le plus proche de sa couleur.")
+                        .clicked()
+                    {
+                        geste = Some(GesteDeGamme::Liberer(i));
+                    }
+                } else {
+                    let plusieurs = r.candidats > 1;
+                    if ui
+                        .add_enabled(plusieurs, egui::Button::new(icone::CARET_LEFT))
+                        .on_hover_text("Le bloc précédent, plus proche.")
+                        .clicked()
+                    {
+                        geste = Some(GesteDeGamme::Tourner(i, -1));
+                    }
+                    if ui
+                        .add_enabled(plusieurs, egui::Button::new(icone::CARET_RIGHT))
+                        .on_hover_text("Le bloc suivant, un peu plus loin — comme le clic droit.")
+                        .clicked()
+                    {
+                        geste = Some(GesteDeGamme::Tourner(i, 1));
+                    }
+                    if ui
+                        .add_enabled(
+                            r.bloc.is_some(),
+                            egui::Button::new(format!("{}  Épingler", icone::PUSH_PIN)),
+                        )
+                        .on_hover_text("Ce bloc ne bougera plus quand les épinglées changeront.")
+                        .clicked()
+                    {
+                        geste = Some(GesteDeGamme::EpinglerLeChoix(i));
+                    }
+                }
+                if ui
+                    .button(format!("{}  Bloc en main", icone::HAND_GRABBING))
+                    .on_hover_text(format!(
+                        "Épingle le bloc en main : {}",
+                        gestes::nom_court(&e.bloc_tirage)
+                    ))
+                    .clicked()
+                {
+                    geste = Some(GesteDeGamme::EpinglerEnMain(i));
+                }
+                if ui
+                    .add_enabled(
+                        r.bloc.is_some(),
+                        egui::Button::new(format!("{}  Prendre", icone::EYEDROPPER)),
+                    )
+                    .on_hover_text("Met ce bloc EN MAIN, pour peindre avec.")
+                    .clicked()
+                {
+                    geste = Some(GesteDeGamme::PrendreEnMain(i));
+                }
+            });
+        }
+        None => {
+            ui.label(
+                RichText::new("Un clic sur une case la règle ; clic droit : le bloc suivant.")
+                    .small()
+                    .color(p.texte_3),
+            );
+        }
+    }
+    match geste {
+        Some(GesteDeGamme::Choisir(i)) => e.choisir_case_de_gamme(i),
+        Some(GesteDeGamme::Tourner(i, pas)) => {
+            e.tourner_case(i, pas);
+        }
+        Some(GesteDeGamme::Liberer(i)) => {
+            e.liberer_case(i);
+        }
+        Some(GesteDeGamme::EpinglerLeChoix(i)) => {
+            if e.epingler_le_choix(i) {
+                e.choisir_case_de_gamme(i);
+            }
+        }
+        Some(GesteDeGamme::EpinglerEnMain(i)) => {
+            if e.epingler_en_main(i) {
+                e.choisir_case_de_gamme(i);
+            }
+        }
+        Some(GesteDeGamme::PrendreEnMain(i)) => {
+            e.prendre_case_en_main(i);
+        }
+        None => {}
+    }
+    // Les cases, puis ce qu'on propose.
+    let epinglees = e.gamme.epinglees().len();
+    let mut cases = e.gamme.cases.len();
+    let plancher = epinglees.max(crate::gamme::CASES_MIN);
+    if ui
+        .add(egui::Slider::new(&mut cases, plancher..=crate::gamme::CASES_MAX).text("cases"))
+        .on_hover_text("Les épinglées gardent leur place relative, celles des bouts aux bouts.")
+        .changed()
+    {
+        e.redimensionner_gamme(cases);
+    }
+    etiquette(ui, &p, "Proposer seulement");
+    ui.horizontal_wrapped(|ui| {
+        let f = &mut e.gamme.filtres;
+        ui.toggle_value(&mut f.cube, "cubes pleins").on_hover_text(
+            "Rien qu'un cube qui remplit sa case : ni dalle, ni escalier, ni fleur.",
+        );
+        ui.toggle_value(&mut f.opaque, "opaques")
+            .on_hover_text("Rien qu'on voie au travers : ni verre, ni feuilles, ni glace.");
+        ui.toggle_value(&mut f.une_texture, "une seule texture")
+            .on_hover_text("La même texture sur les six faces : pas de bûche, pas de citrouille.");
+    });
+    let (quoi, vers_bruit) = match e.outil {
+        Outil::Bruit => ("bruit", true),
+        _ => ("dégradé", false),
+    };
+    // Rien de tout ça n'écrit dans le monde : ni copie de travail ni moteur
+    // libre ne sont requis — c'est le peintre qui écrira.
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .add(bouton_principal(
+                &p,
+                &format!("{}  Vers le {quoi}", icone::ARROW_SQUARE_IN),
+            ))
+            .on_hover_text(format!(
+                "La rangée devient les blocs du {quoi} — une bande par suite de cases au même bloc, aussi large que la suite."
+            ))
+            .clicked()
+        {
+            if vers_bruit {
+                e.gamme_vers_bruit();
+            } else {
+                e.gamme_vers_degrade();
+            }
+        }
+        if ui
+            .button(format!("{}  Reprendre ses blocs", icone::ARROW_SQUARE_OUT))
+            .on_hover_text(format!(
+                "Les blocs du {quoi} s'épinglent dans l'ordre, répartis sur la rangée."
+            ))
+            .clicked()
+        {
+            if vers_bruit {
+                e.gamme_depuis_bruit();
+            } else {
+                e.gamme_depuis_degrade();
+            }
+        }
+        if ui
+            .button(format!("{}  Vers la barre", icone::TRAY_ARROW_DOWN))
+            .on_hover_text("Les blocs de la rangée dans la barre, touches 1 et suivantes — neuf au plus.")
+            .clicked()
+        {
+            e.gamme_vers_barre();
+        }
+    });
+    ui.label(
+        RichText::new(
+            "Épinglez deux blocs ou plus : chaque case libre prend le bloc le plus proche de la couleur qui l'attend entre ses voisines, mêlée et comparée en OKLab — l'espace où un même écart se VOIT pareil partout. La bande fine montre cette couleur : l'écart entre les deux dit ce que le pack n'a pas.",
+        )
+        .small()
+        .color(p.texte_3),
+    );
+}
+
 /// **La fiche du peintre à bruit** : le pinceau, les paramètres de
 /// l'opération « bruit » — DESSINÉS depuis son descripteur, comme ceux du
 /// dégradé —, l'aperçu, et « Appliquer à la sélection ». Un réglage qui ne
@@ -1742,6 +2136,9 @@ fn fiche_bruit(ui: &mut Ui, e: &mut Etat) {
             };
             if champ(ui, decl, &mut v, aide) {
                 e.bruit.params.poser(decl.nom, v);
+            }
+            if decl.nom == "blocs" {
+                bouton_vers_l_assistant(ui, e);
             }
             if decl.nom == "genre" {
                 if let Some(g) = genre {

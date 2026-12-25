@@ -1787,3 +1787,95 @@ fn les_tetes_de_niveau_se_posent_sur_leur_ligne() {
         "glisser le sol ne bâtit pas dessus"
     );
 }
+
+/// **L'assistant de dégradé se dessine sous le peintre, et répond à la
+/// main** : un clic choisit une case, le clic droit donne à une case libre
+/// le bloc suivant — rien à une épinglée —, « Vers le dégradé » remplit le
+/// peintre. Les pastilles n'ont pas de texte : leur boîte se relit sous
+/// `ID_RANGEE_DE_GAMME`.
+#[test]
+fn l_assistant_de_degrade_se_dessine_et_repond() {
+    use std::sync::Arc;
+    use tf_app::gamme::{bandes, Case, Filtres, Gamme};
+    use tf_app::interface::ID_RANGEE_DE_GAMME;
+    use tf_assets::couleur::{oklab, table_lineaire, CouleurDeBloc, Couleurs};
+    let ctx = egui::Context::default();
+    ctx.style_mut(|s| s.animation_time = 0.0);
+    let ecran = || egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1400.0, 900.0),
+        )),
+        ..Default::default()
+    };
+    let gris = |v: u8| {
+        let l = [table_lineaire()[v as usize]; 3];
+        CouleurDeBloc {
+            nom: format!("minecraft:gris_{v:03}"),
+            lineaire: l,
+            oklab: oklab(l),
+            cube: true,
+            opaque: true,
+            une_texture: true,
+        }
+    };
+    let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
+    e.poser_couleurs(Arc::new(Couleurs::depuis(
+        (0..=51).map(|k| gris((k * 5) as u8)).collect(),
+    )));
+    e.mode = tf_render::controles::Mode::Conception;
+    e.outil = tf_app::etat::Outil::Degrade;
+    let bouts = ["minecraft:gris_000", "minecraft:gris_255"].map(String::from);
+    e.gamme = Gamme::repartie(&bouts, 6, Filtres::default());
+    // Sous la fiche du peintre, il est sous le pli : on le fait amener —
+    // une demi-seconde d'images, le défilement s'anime.
+    e.montrer_gamme = true;
+    let mut v = Vec::new();
+    for _ in 0..30 {
+        v = textes_places(&ctx, &mut e, ecran());
+    }
+    assert!(
+        v.iter().any(|(t, _)| t == "Assistant de dégradé"),
+        "{:?}",
+        v.iter()
+            .map(|(t, r)| (t.as_str(), r.top() as i32))
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        !e.montrer_gamme,
+        "la demande retombe une fois le titre à l'écran — sinon elle disputerait la molette"
+    );
+    let boite = ctx
+        .data(|d| d.get_temp::<egui::Rect>(egui::Id::new(ID_RANGEE_DE_GAMME)))
+        .expect("la rangée range sa boîte");
+    let inspecteur = egui::containers::panel::PanelState::load(&ctx, egui::Id::new("inspecteur"))
+        .expect("l'inspecteur est un panneau")
+        .rect;
+    assert!(
+        inspecteur.contains_rect(boite) && boite.bottom() < 900.0,
+        "amenée à l'écran : {boite:?} dans {inspecteur:?}"
+    );
+    let centre = |i: usize| {
+        let pas = boite.width() / 6.0;
+        egui::pos2(boite.left() + pas * (i as f32 + 0.5), boite.center().y)
+    };
+    let v = cliquer_en(&ctx, &mut e, centre(2), egui::PointerButton::Primary);
+    assert_eq!(e.case_de_gamme, Some(2));
+    assert!(
+        v.iter().any(|(t, _)| t == "Case 3"),
+        "la case choisie se règle"
+    );
+    let avant = e.gamme_resolue()[2].bloc.clone();
+    cliquer_en(&ctx, &mut e, centre(2), egui::PointerButton::Secondary);
+    assert_eq!(e.gamme.cases[2], Case::Libre { rang: 1 });
+    assert_ne!(e.gamme_resolue()[2].bloc, avant, "le bloc suivant");
+    cliquer_en(&ctx, &mut e, centre(0), egui::PointerButton::Secondary);
+    assert_eq!(e.gamme.cases[0], Case::Epinglee(bouts[0].clone()));
+    let v = textes_places(&ctx, &mut e, ecran());
+    let b = place(&v, "Vers le dégradé").expect("le bouton d'envoi");
+    cliquer_en(&ctx, &mut e, b.center(), egui::PointerButton::Primary);
+    assert_eq!(
+        e.degrade.params.get("blocs"),
+        Some(&Valeur::Melange(bandes(&e.gamme_resolue())))
+    );
+}

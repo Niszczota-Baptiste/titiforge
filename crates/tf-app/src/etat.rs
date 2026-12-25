@@ -17,11 +17,13 @@ use tf_ops::{Ensemble, Forme};
 use tf_render::controles::{Mode, Vue};
 use tf_world::coords::{BBox, BlockPos, Height};
 
+use crate::gamme::{self, Filtres, Gamme};
 use crate::gestes::{
     self, Action, Barre, But, Clic, Combinaison, ModeDeTrace, Niveaux, OutilSelection, Pinceau,
     Polyligne, Sculpture, Touche, TraitEnCours,
 };
 use crate::moteur::{ActionElement, Commande};
+use tf_assets::couleur::Couleurs;
 use tf_ops::elements::{self, Categorie, Choix, Gabarit, Implantation, TypeElement};
 use tf_world::decoupe::Niveau;
 use tf_world::inference::{accrocher, Accroche, Raison, TOLERANCE};
@@ -1107,6 +1109,16 @@ pub type BruitCompile = (Arc<tf_ops::bruit::TirageBruit>, Vec<(u32, String)>);
 /// MESURE quand les paramètres changent (32 768 cases), la tranche se
 /// refait quand la sélection bouge (4 096). Déplacer la sélection ne doit
 /// pas remesurer le champ.
+/// **La rangée de l'assistant, résolue et gardée** tant que ni elle ni la
+/// table des couleurs ne changent : la fiche la relit à chaque image, et la
+/// résoudre trie toute la table pour chaque case libre.
+#[derive(Debug, Clone, Default)]
+struct MemoGamme {
+    cle: Option<(Gamme, u64)>,
+    resolue: Arc<Vec<gamme::Resolue>>,
+    calculs: u64,
+}
+
 #[derive(Debug, Clone, Default)]
 struct MemoBruit {
     compile: Option<(Params, Result<BruitCompile, String>)>,
@@ -1736,6 +1748,24 @@ pub struct Etat {
     pub degrade: ReglageDegrade,
     /// Le peintre à BRUIT : les paramètres de l'opération « bruit ».
     pub bruit: ReglageBruit,
+    /// L'ASSISTANT DE DÉGRADÉ (`gamme.rs`) : la rangée et ses filtres. Elle
+    /// survit aux changements d'outil, comme la symétrie.
+    pub gamme: Gamme,
+    /// La case choisie dans la rangée de l'assistant.
+    pub case_de_gamme: Option<usize>,
+    /// L'inspecteur doit amener l'assistant à l'écran à la prochaine image
+    /// — sous la fiche du peintre, il est presque toujours sous le pli.
+    pub montrer_gamme: bool,
+    /// Ce que le champ de bloc de la case choisie porte — validé en le
+    /// QUITTANT (`valider_saisie_de_gamme`) : « oak st » est une recherche
+    /// en cours, pas un bloc à épingler.
+    pub saisie_de_gamme: String,
+    /// La couleur de chaque bloc du pack (`poser_couleurs`).
+    couleurs: Arc<Couleurs>,
+    /// Le numéro de la table posée : le mémo compare des NUMÉROS, jamais des
+    /// adresses — une table neuve peut réoccuper celle d'une table jetée.
+    version_couleurs: u64,
+    memo_gamme: std::cell::RefCell<MemoGamme>,
     /// La SYMÉTRIE : son nœud, ses miroirs, sa rotation. Elle survit aux
     /// changements d'outil — c'est tout son intérêt.
     pub symetrie: gestes::ReglageSymetrie,
@@ -2223,6 +2253,22 @@ impl Etat {
                 .defauts(),
             degrade: ReglageDegrade::default(),
             bruit: ReglageBruit::default(),
+            // Les deux bouts du dégradé de départ, et ce qu'il y a entre.
+            gamme: Gamme::repartie(
+                &[
+                    BLOCS_DU_DEGRADE[0],
+                    BLOCS_DU_DEGRADE[BLOCS_DU_DEGRADE.len() - 1],
+                ]
+                .map(String::from),
+                gamme::CASES_PAR_DEFAUT,
+                Filtres::default(),
+            ),
+            case_de_gamme: None,
+            saisie_de_gamme: String::new(),
+            montrer_gamme: false,
+            couleurs: Arc::default(),
+            version_couleurs: 0,
+            memo_gamme: Default::default(),
             symetrie: gestes::ReglageSymetrie::default(),
             memo_bruit: Default::default(),
             trait_en_cours: None,
@@ -4978,6 +5024,272 @@ impl Etat {
     pub fn calculs_du_bruit(&self) -> (u64, u64) {
         let m = self.memo_bruit.borrow();
         (m.mesures, m.tranches)
+    }
+
+    // ── l'assistant de dégradé ──────────────────────────────────────────────
+
+    /// **Pose la couleur des blocs du pack** — à l'ouverture, et à chaque
+    /// pack relu. La rangée se résoudra à nouveau.
+    pub fn poser_couleurs(&mut self, c: Arc<Couleurs>) {
+        self.couleurs = c;
+        self.version_couleurs += 1;
+    }
+
+    pub fn couleurs(&self) -> &Couleurs {
+        &self.couleurs
+    }
+
+    /// **Ce que la rangée de l'assistant donne**, case par case — gardé tant
+    /// que ni la rangée ni la table ne changent (`calculs_de_gamme`).
+    pub fn gamme_resolue(&self) -> Arc<Vec<gamme::Resolue>> {
+        let mut m = self.memo_gamme.borrow_mut();
+        let a_jour = m
+            .cle
+            .as_ref()
+            .is_some_and(|(g, v)| *v == self.version_couleurs && *g == self.gamme);
+        if !a_jour {
+            m.resolue = Arc::new(gamme::resoudre(&self.gamme, &self.couleurs));
+            m.cle = Some((self.gamme.clone(), self.version_couleurs));
+            m.calculs += 1;
+        }
+        m.resolue.clone()
+    }
+
+    /// Combien de fois la rangée a été résolue.
+    pub fn calculs_de_gamme(&self) -> u64 {
+        self.memo_gamme.borrow().calculs
+    }
+
+    /// **Épingle un bloc TAPÉ sur la case `i`**, lu par `cle_de_bloc` — la
+    /// lecture de toute opération : ce qui ne se lit pas est refusé et DIT.
+    /// Un bloc dont le pack ne connaît pas la couleur s'épingle quand même,
+    /// et le message dit qu'il ne guidera pas le dégradé.
+    pub fn epingler_case(&mut self, i: usize, texte: &str) -> bool {
+        let cle = match catalogue::cle_de_bloc(texte) {
+            Ok(c) => c,
+            Err(m) => {
+                self.message = m;
+                return false;
+            }
+        };
+        let connu = gamme::couleur_de(&self.couleurs, &cle).is_some();
+        let nom = gestes::nom_court(&cle);
+        if !self.gamme.epingler(i, cle) {
+            return false;
+        }
+        self.message = if connu {
+            format!("{nom} épinglé, case {}", i + 1)
+        } else {
+            format!("{nom} : le pack ne dit pas sa couleur — épinglé, il ne guide pas le dégradé")
+        };
+        true
+    }
+
+    /// Rend la case `i` libre : elle reprend le bloc le plus proche.
+    pub fn liberer_case(&mut self, i: usize) -> bool {
+        let fait = self.gamme.liberer(i);
+        if fait && self.case_de_gamme == Some(i) {
+            self.saisie_de_gamme.clear();
+        }
+        fait
+    }
+
+    /// **Choisit la case `i`** ; son champ reprend son bloc épinglé, ou
+    /// rien pour une case libre.
+    pub fn choisir_case_de_gamme(&mut self, i: usize) {
+        let Some(c) = self.gamme.cases.get(i) else {
+            return;
+        };
+        self.saisie_de_gamme = match c {
+            gamme::Case::Epinglee(b) => b.clone(),
+            gamme::Case::Libre { .. } => String::new(),
+        };
+        self.case_de_gamme = Some(i);
+    }
+
+    /// **Le champ de la case choisie a été quitté** : ce qu'il porte
+    /// s'épingle, s'il a changé. Refusé, le champ reprend le bloc d'avant —
+    /// le message dit pourquoi —, sinon il réessaierait à chaque image.
+    pub fn valider_saisie_de_gamme(&mut self) {
+        let Some(i) = self.case_de_gamme else {
+            return;
+        };
+        let avant = match self.gamme.cases.get(i) {
+            Some(gamme::Case::Epinglee(b)) => Some(b.clone()),
+            Some(gamme::Case::Libre { .. }) => None,
+            None => return,
+        };
+        let tape = self.saisie_de_gamme.trim().to_string();
+        if tape.is_empty() || avant.as_deref() == Some(tape.as_str()) {
+            return;
+        }
+        // Le même bloc écrit autrement (« stone » pour « minecraft:stone ») :
+        // rien à épingler, le champ prend l'écriture canonique.
+        if let (Ok(c), Some(a)) = (catalogue::cle_de_bloc(&tape), &avant) {
+            if c == *a {
+                self.saisie_de_gamme = c;
+                return;
+            }
+        }
+        if self.epingler_case(i, &tape) {
+            if let Some(gamme::Case::Epinglee(b)) = self.gamme.cases.get(i) {
+                self.saisie_de_gamme = b.clone();
+            }
+        } else {
+            self.saisie_de_gamme = avant.unwrap_or_default();
+        }
+    }
+
+    /// **Met en main le bloc de la case `i`** — pour peindre avec.
+    pub fn prendre_case_en_main(&mut self, i: usize) -> bool {
+        let Some(b) = self.gamme_resolue().get(i).and_then(|r| r.bloc.clone()) else {
+            return false;
+        };
+        self.message = format!("en main : {}", gestes::nom_court(&b));
+        self.bloc_tirage = b;
+        true
+    }
+
+    /// **Le bloc suivant (ou précédent) d'une case libre**, parmi ceux que
+    /// les filtres laissent passer — en bouclant.
+    pub fn tourner_case(&mut self, i: usize, pas: i64) -> bool {
+        let n = self.gamme_resolue().get(i).map_or(0, |r| r.candidats);
+        self.gamme.tourner(i, pas, n)
+    }
+
+    /// **Épingle ce qu'une case libre montre** : il ne bougera plus quand les
+    /// épinglées changeront.
+    pub fn epingler_le_choix(&mut self, i: usize) -> bool {
+        let r = self.gamme_resolue();
+        let Some(b) = r
+            .get(i)
+            .filter(|r| !r.epinglee)
+            .and_then(|r| r.bloc.clone())
+        else {
+            return false;
+        };
+        self.gamme.epingler(i, b)
+    }
+
+    /// Épingle le bloc EN MAIN sur la case `i`.
+    pub fn epingler_en_main(&mut self, i: usize) -> bool {
+        let b = self.bloc_tirage.clone();
+        self.epingler_case(i, &b)
+    }
+
+    /// Change le nombre de cases, les épinglées gardant leur place relative.
+    pub fn redimensionner_gamme(&mut self, n: usize) {
+        self.gamme.redimensionner(n);
+        if self
+            .case_de_gamme
+            .is_some_and(|c| c >= self.gamme.cases.len())
+        {
+            self.case_de_gamme = None;
+        }
+    }
+
+    /// **Part des blocs d'un peintre** : ils s'épinglent dans l'ordre,
+    /// répartis sur la rangée, qui garde son nombre de cases — ou le monte au
+    /// nombre de blocs. Rien à prendre : rien ne change.
+    fn gamme_depuis(&mut self, blocs: Valeur, quoi: &str) -> bool {
+        let Valeur::Melange(v) = blocs else {
+            return false;
+        };
+        if v.is_empty() {
+            self.message = format!("{quoi} n'a aucun bloc à reprendre");
+            return false;
+        }
+        let blocs: Vec<String> = v.into_iter().map(|(_, b)| b).collect();
+        let n = self.gamme.cases.len();
+        self.gamme = Gamme::repartie(&blocs, n, self.gamme.filtres);
+        self.case_de_gamme = None;
+        self.message = format!(
+            "{} bloc(s) de {quoi} épinglés sur {} cases",
+            blocs.len().min(gamme::CASES_MAX),
+            self.gamme.cases.len()
+        );
+        true
+    }
+
+    /// La rangée part des blocs du peintre en dégradé.
+    pub fn gamme_depuis_degrade(&mut self) -> bool {
+        let v = self.degrade.params.get("blocs").cloned();
+        v.is_some_and(|v| self.gamme_depuis(v, "dégradé"))
+    }
+
+    /// La rangée part des blocs du peintre à bruit.
+    pub fn gamme_depuis_bruit(&mut self) -> bool {
+        let v = self.bruit.params.get("blocs").cloned();
+        v.is_some_and(|v| self.gamme_depuis(v, "bruit"))
+    }
+
+    /// Les bandes de la rangée, ou ce qui l'empêche — dit dans le message.
+    fn bandes_de_gamme(&mut self) -> Option<Vec<(u32, String)>> {
+        let b = gamme::bandes(&self.gamme_resolue());
+        if b.is_empty() {
+            self.message =
+                "la rangée est vide : épinglez au moins un bloc dont le pack connaît la couleur"
+                    .into();
+            return None;
+        }
+        Some(b)
+    }
+
+    fn dire_les_bandes(&mut self, quoi: &str, b: &[(u32, String)]) {
+        let (premier, dernier) = (&b[0].1, &b[b.len() - 1].1);
+        self.message = format!(
+            "{quoi} : {} bloc(s), de {} à {}",
+            b.len(),
+            gestes::nom_court(premier),
+            gestes::nom_court(dernier)
+        );
+    }
+
+    /// **La rangée devient les blocs du peintre en dégradé** : une bande par
+    /// suite de cases au même bloc, aussi large que la suite.
+    pub fn gamme_vers_degrade(&mut self) -> bool {
+        let Some(b) = self.bandes_de_gamme() else {
+            return false;
+        };
+        self.dire_les_bandes("dégradé", &b);
+        self.degrade.params.poser("blocs", Valeur::Melange(b));
+        true
+    }
+
+    /// **La rangée devient les blocs du peintre à bruit**, chacun une part
+    /// de la largeur de sa suite.
+    pub fn gamme_vers_bruit(&mut self) -> bool {
+        let Some(b) = self.bandes_de_gamme() else {
+            return false;
+        };
+        self.dire_les_bandes("bruit", &b);
+        self.bruit.params.poser("blocs", Valeur::Melange(b));
+        true
+    }
+
+    /// **La rangée dans la barre de blocs**, touches 1 et suivantes — neuf
+    /// au plus, répartis du premier au dernier s'il y en a plus. Le premier
+    /// passe EN MAIN : la case active retient le bloc en main à chaque image,
+    /// et sans ça elle reprendrait l'ancien.
+    pub fn gamme_vers_barre(&mut self) -> bool {
+        let Some(b) = self.bandes_de_gamme() else {
+            return false;
+        };
+        let pris = gamme::pour_la_barre(&b, self.barre.cases.len());
+        for (case, bloc) in self.barre.cases.iter_mut().zip(&pris) {
+            *case = bloc.clone();
+        }
+        self.choisir_case(0);
+        self.message = if pris.len() < b.len() {
+            format!(
+                "barre : {} des {} blocs, répartis du premier au dernier",
+                pris.len(),
+                b.len()
+            )
+        } else {
+            format!("barre : {} bloc(s), touches 1 à {}", pris.len(), pris.len())
+        };
+        true
     }
 
     // ── la forme posée au clic ──────────────────────────────────────────────

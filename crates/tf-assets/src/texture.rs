@@ -39,6 +39,20 @@ pub struct Tuile {
     /// les multiplie par une couleur de biome. Le facteur se DIVISE par cette
     /// moyenne, sinon `gris × vert` donne un vert deux fois trop sombre.
     pub moyenne: [f32; 3],
+    /// Moyenne en lumière LINÉAIRE, de 0 à 1, chaque pixel pesant son alpha :
+    /// la couleur qu'a la texture vue de LOIN.
+    ///
+    /// Ce n'est pas `moyenne` convertie. La lumière s'additionne en linéaire :
+    /// un damier noir et blanc vu de loin est un gris de 0,5 LINÉAIRE — 188 en
+    /// sRGB —, pas les 128 de la moyenne des octets. Sert à la couleur des
+    /// blocs (`couleur.rs`), où une luminosité fausse ferait choisir le
+    /// mauvais bloc d'un dégradé.
+    pub moyenne_lineaire: [f32; 3],
+    /// La part de la texture qui MASQUE, de 0 à 1 : la moyenne de l'alpha sur
+    /// tous les pixels. 1 pour une pierre ; pour la frange d'herbe posée sur
+    /// les côtés de `grass_block`, la petite part de la face qu'elle couvre —
+    /// c'est ce qu'elle pèse dans la couleur du bloc.
+    pub couverture: f32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -131,6 +145,9 @@ pub fn decoder(octets: &[u8], nom: &str) -> std::result::Result<Tuile, TextureEr
     let mut transparente = false;
     let mut somme = [0u64; 3];
     let mut compte = 0u64;
+    let lineaire = crate::couleur::table_lineaire();
+    let mut somme_lineaire = [0f64; 3];
+    let mut poids = 0f64;
     for p in pixels.chunks_exact(4) {
         if p[3] < 255 {
             transparente = true;
@@ -142,8 +159,20 @@ pub fn decoder(octets: &[u8], nom: &str) -> std::result::Result<Tuile, TextureEr
             somme[1] += p[1] as u64;
             somme[2] += p[2] as u64;
             compte += 1;
+            let a = p[3] as f64 / 255.0;
+            for k in 0..3 {
+                somme_lineaire[k] += a * lineaire[p[k] as usize] as f64;
+            }
+            poids += a;
         }
     }
+    let moyenne_lineaire = if poids > 0.0 {
+        somme_lineaire.map(|s| (s / poids) as f32)
+    } else {
+        [0.0; 3]
+    };
+    let nb_pixels = (pixels.len() / 4).max(1);
+    let couverture = (poids / nb_pixels as f64) as f32;
     let moyenne = if compte == 0 {
         [0.0; 3]
     } else {
@@ -160,6 +189,8 @@ pub fn decoder(octets: &[u8], nom: &str) -> std::result::Result<Tuile, TextureEr
         pixels,
         transparente,
         moyenne,
+        moyenne_lineaire,
+        couverture,
     })
 }
 

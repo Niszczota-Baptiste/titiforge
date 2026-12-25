@@ -229,6 +229,7 @@ impl ApplicationHandler for Coque {
                 }
                 g.etat.nuancier = tf_app::nuancier::Nuancier::new(self.ouvert.assets.noms());
                 g.etat.familles = self.ouvert.assets.familles();
+                g.etat.poser_couleurs(self.ouvert.assets.couleurs());
                 g.etat.dialogues_natifs = cfg!(windows);
                 g.etat.plans.racine = tf_app::bibliotheque::racine_par_defaut();
                 g.etat.relire_plans();
@@ -855,6 +856,7 @@ impl Coque {
             // Le pack a pu changer avec l'installation ; les récents restent.
             g.etat.nuancier.repartir(self.ouvert.assets.noms());
             g.etat.familles = self.ouvert.assets.familles();
+            g.etat.poser_couleurs(self.ouvert.assets.couleurs());
             let nom_du_jeu = niveau.as_ref().and_then(|n| n.nom.clone());
             g.etat.message = reprise.texte().unwrap_or_else(|| {
                 format!(

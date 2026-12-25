@@ -21,7 +21,7 @@ n'y valent rien, **les comptes si**.
 
 | | |
 |---|---:|
-| Tests | **1954**, zéro échec |
+| Tests | **1997**, zéro échec |
 | `cargo clippy --all-targets` | propre |
 | Crates finis | tf-nbt · tf-anvil · tf-world · tf-blocks · tf-ops · tf-formats · tf-mesh · tf-assets · tf-render |
 | Crates commencés | **tf-app** — la coque : fenêtre `winit`, interface `egui`, et le même rendu hors écran |
@@ -41,7 +41,7 @@ n'y valent rien, **les comptes si**.
 cargo test --workspace
 ```
 
-1954 tests, répartis par ce qu’ils PROUVENT :
+1997 tests, répartis par ce qu’ils PROUVENT :
 
 | Famille | Tests | Ce qu'elle tient |
 |---|---:|---|
@@ -90,6 +90,7 @@ cargo test --workspace
 | `tf-assets` pack/textures/rotation/jeu/codex_reel | 72 | parents, uv, atlas, `.jar`, détection d'installation ; et qu'étendre l'atlas par une texture plus GRANDE donne, couche par couche, les pixels d'un bâti direct — plafond compris ; sur le codex RÉEL, que l'eau et la lave n'ont aucun cube qui double leur surface et que leurs textures se trouvent sans repli — et qu'un `TF_PACK` relatif se lit depuis la racine du dépôt, au lieu de faire sauter le test en disant « non défini » ; et, compté sur le vrai pack, ce que le rendu ne pose pas encore — aucune portion de tuile sur un cube plein, 299 blocs à élément penché |
 | `tf-assets` uv | 7 | le SENS d'une texture, éprouvé par ce qu'il doit vouloir dire : les uv par défaut sont la projection de l'élément sur sa face ; sans `uvlock` la texture suit la géométrie, sommet par sommet, sur 400 éléments tirés au hasard dans toutes les rotations ; avec, elle reste alignée sur le monde ; une bûche couchée garde ses fibres le long de son axe ; et le catalogue donne à chaque face la rotation ET l'`uvlock` de SA variante |
 | `tf-assets` fluides | 4 | quel état porte un fluide — `level`, `waterlogged=true` sur n'importe quel bloc, `minefield:*` compris, et les cinq blocs pleins d'eau EN DUR — quand le pack n'en dit rien ; que l'eau reste de l'AIR pour les passes de blocs, qu'un escalier inondé est un modèle ET de l'eau, qu'une croix de varech n'arrête pas un fluide ; et que chaque face trouve sa couche, le voile se repliant sur le courant |
+| `tf-assets` couleur | 17 | la COULEUR d'un bloc : OKLab rejoint une voie INDÉPENDANTE (sRGB → XYZ, puis les M1 et M2 d'Ottosson, ancrée à sa table) partout à 2·10⁻³ près, et les primaires de CSS Color 4 à 2·10⁻⁵ ; le blanc et les gris sur l'axe neutre, l'aller-retour, l'écart est une distance, un octet sRGB fait l'aller-retour et la conversion SATURE (NaN et −∞ à 0, +∞ à 255) ; un damier vu de loin est un gris LINÉAIRE (l'octet 188, pas 127,5) et chaque pixel pèse son alpha ; chaque face pèse son AIRE (la bûche, la dalle), une frange teintée ne pèse que ce qu'elle COUVRE et la teinte ne touche que les faces qui la demandent ; ce qu'on voit au travers n'est pas opaque, une croix n'est pas un cube ; une face sans aire ne compte pas, ni une face qu'aucun f32 ne sait peser (aire indéfinie ou infinie), et un bloc sans face visible n'a pas de couleur ; la table se range par nom et garde la première couleur |
 | `tf-mesh` biomes | 7 | le biome traverse jusqu'au quad, et ne coupe QUE les teintés |
 | `tf-mesh` mailler/chantier | 50 | glouton contre naïf, case par case ; que mailler dans un EXTRAIT de la grille rend ce que rend la grille entière, biomes compris ; que des maillages TENUS par section valent la liste retriée, ordre et totaux compris ; qu'une case que la grille ne porte pas vaut de l'AIR même quand l'état n° 0 de la table est un bloc plein ; que remailler ce que le CONTENU d'une boîte touche — avant et après — rend le maillage complet, sur des cellules entières tirées au hasard ; et le remaillage PARTIEL : la marge d'une case, l'ordre qui reste trié, et une section vidée qui perd son maillage ; que la marge en CROIX suffit — remailler la croix après des éditions tirées aux arêtes et aux coins rend exactement le maillage complet ; et que le remaillage partiel en parallèle rend les mêmes lots dans le même ordre ; et avec de l'EAU, que remailler la croix ET les voisines qui portent une case de fluide À UN BLOC de l'édition rend le maillage complet — la croix seule, témoin, se trompe 14 fois sur 150 —, que ces voisines se jugent à la CASE et pas à la palette, et qu'une section NOYÉE rend le lot vide des trois passes sans les faire (compté : aucune lecture d'opacité), y compris quand une voisine éditée loin de leur frontière change sa palette |
 | `tf-mesh` fluides | 14 | la passe de FLUIDES contre une référence INDÉPENDANTE qui transcrit le code du jeu case par case, croisées sur soixante mondes (252 616 faces) ; et à la main : 227/255 au milieu d'un lac, 174 pour une source seule, un côté de colonne pleine fusionné, l'angle du courant, le voile contre le verre, un bloc inondé qui fusionne avec l'eau, la lave sans biome, la frontière de biome qui coupe l'eau et pas la lave, un dessus caché sous la pierre seulement à 255 |
@@ -111,7 +112,7 @@ cargo test --workspace
 | `tf-app` vide | 3 | un monde VIDE de l'ouverture à l'écran : une save sans une région s'ouvre, un « Remplir » y crée ses chunks par le fil moteur, le remaillage les MONTRE et l'annulation les retire de l'écran ; la même chose dans une cellule arrivée VIDE en volant ; au-delà du plafond de création, la réponse le dit en termes de monde vide ; et le découpage se pose sur le plan |
 | `tf-app` accueil | 8 | l'ACCUEIL sans fenêtre : les saves des installations se proposent et le travail pas encore écrit se SIGNALE ; ce qui n'est pas une save est refusé en le disant ; un `level.dat` glissé désigne son dossier ; un chemin collé avec ses guillemets se comprend ; les récents montent en tête, sans doublon, bornés, et un récent qui n'est plus une save ne se propose pas ; un monde s'ouvre là où l'on joue ; et les assets viennent de l'installation du monde — jamais d'un launcher sans version téléchargée ; et « Parcourir… » part des saves de la première installation qui en a, puis rend son chemin par le chemin d'un chemin TAPÉ — refusé comme lui, `level.dat` compris —, un import part comme un import tapé, un dossier d'export remplace le champ |
 | `tf-app` changer | 2 | changer de monde dans la même fenêtre donne EXACTEMENT la scène d'une ouverture directe, sans rien de l'ancien monde inscrit à la fenêtre de résidence ; la copie jetable de l'ancien part avec lui, celle d'une séance non |
-| `tf-app` interface | 33 | que CHAQUE genre de paramètre a son champ — le formulaire se génère, il ne s'écrit pas ; qu'une valeur du mauvais genre est refusée au lieu d'être convertie ; en pilotant egui sans fenêtre (focus, puis Entrée), que le champ de bloc COMPLÈTE ce qui n'est pas encore un bloc sans remplacer un identifiant exact par un voisin ; et que la fiche des composants se dessine, document lisible ou non, sans rien envoyer d'elle-même ; et que la section ÉCHANGES et la fiche « Coller » se dessinent, presse-papiers vide ou plein, fichier plus récent que le monde compris, sans rien envoyer d'elles-mêmes ; et, en lisant le TEXTE de l'image faite, que sur le plan de référence l'inspecteur dit la hauteur du plan, même vu d'en dessous, et ne propose pas de casser ; que les titres de section suivent l'ALLURE du thème — « Sélection » chez Apple, « SÉLECTION » sur le site, d'une même source en casse de phrase ; qu'un clic sur la rangée du titre DÉPLIE puis REPLIE sa section, sans rien envoyer au moteur ; et que la case active de la barre de blocs se lit à 4,5:1 sur chaque thème — mesuré sur la couleur que l'image DESSINE, pas sur une paire choisie d'avance ; et que la fiche du TYPE DE MUR dit où en est le type — pas encore posé, « Colombage · 2 murs », « Mettre à jour · 2 murs » quand un champ change, le mur sous le curseur, un document illisible — sans rien envoyer d'elle-même ; et que la BIBLIOTHÈQUE se dessine — vide, pleine, une recherche qui ne trouve rien, une liste tronquée, le rangement ouvert avec le chemin où le plan ira — sans rien envoyer ni ouvrir ; et que Ctrl+P fait DÉFILER l'inspecteur jusqu'à la bibliothèque, sur un écran de 700 points où son témoin — le même écran sans Ctrl+P — la laisse sous le pli ; et que la fiche du TEXTE dit ce qu'elle va poser — sa taille et ses blocs, épaisseur comprise, ou le caractère que la police n'a pas — et qu'on tape « fy » dans son champ sans changer d'outil ; et que la fiche du CHEMIN dit ce qu'elle va poser — ses nœuds et sa longueur, jusqu'au curseur compris — ou ce qui l'en empêche, et ne montre le mou et l'arche que pour la chaînette, la coupe que pour un rayon ; et que le RAIL d'outils tient dans sa hauteur — boutons et écarts rétrécissent ensemble, l'écart cède sous le plancher, et il ne défile que quand plus rien ne tient, balayé au point près — puis, en lisant les icônes de l'image faite, qu'aucune n'en recouvre une autre de 480 à 1 080 points de haut, dans les deux thèmes et les deux modes, et qu'aucune ne manque dès 600 ; et que la fiche de la SYMÉTRIE dit ce qu'elle répète — comment poser le nœud, puis le nœud en blocs, la rotation et « ×8 », de quoi le retirer — et que la barre d'état la rappelle d'un outil à l'autre, « pas cet outil » quand il ne se répète pas ; et, en lisant la SOURCE de la coque, qu'aucune phrase n'a de trou au milieu ; et les ONGLETS de vues : au coin haut-gauche de la vue, sous la barre de menus, sur une rangée et dans l'ordre, l'épinglée avec son épingle ; un clic MÈNE à la vue, image comprise ; le clic droit propose épingler, renommer, déplacer, retirer — et retire ; renommer au clavier : le champ prend le clavier tout seul, Entrée valide, Échap annule ; et le RAIL, regardé sur ce qu'il dessine : aucune icône n'en recouvre une autre, dans les deux thèmes et les deux modes ; dès 600 points de haut tout outil est atteignable — un groupe est déplié ou replié, jamais à moitié — et rien ne s'ajoute que la mesure ignore ; les groupes rendent le rail d'avant eux, chaque outil une fois et dans l'ordre ; le rail ne replie que ce qu'il faut — un groupe de moins et il défilerait ; un groupe replié montre son outil du moment, s'ouvre au clic droit, et se souvient de l'outil qu'on y a pris — au menu comme par sa lettre ; en élévation, la tête de chaque niveau se pose SUR sa ligne, au bout droit de la vue et jamais sous l'inspecteur — un clic y bâtit, la glisser déplace le niveau de ce que la souris a parcouru, mesuré depuis la PRESSION |
+| `tf-app` interface | 34 | que CHAQUE genre de paramètre a son champ — le formulaire se génère, il ne s'écrit pas ; qu'une valeur du mauvais genre est refusée au lieu d'être convertie ; en pilotant egui sans fenêtre (focus, puis Entrée), que le champ de bloc COMPLÈTE ce qui n'est pas encore un bloc sans remplacer un identifiant exact par un voisin ; et que la fiche des composants se dessine, document lisible ou non, sans rien envoyer d'elle-même ; et que la section ÉCHANGES et la fiche « Coller » se dessinent, presse-papiers vide ou plein, fichier plus récent que le monde compris, sans rien envoyer d'elles-mêmes ; et, en lisant le TEXTE de l'image faite, que sur le plan de référence l'inspecteur dit la hauteur du plan, même vu d'en dessous, et ne propose pas de casser ; que les titres de section suivent l'ALLURE du thème — « Sélection » chez Apple, « SÉLECTION » sur le site, d'une même source en casse de phrase ; qu'un clic sur la rangée du titre DÉPLIE puis REPLIE sa section, sans rien envoyer au moteur ; et que la case active de la barre de blocs se lit à 4,5:1 sur chaque thème — mesuré sur la couleur que l'image DESSINE, pas sur une paire choisie d'avance ; et que la fiche du TYPE DE MUR dit où en est le type — pas encore posé, « Colombage · 2 murs », « Mettre à jour · 2 murs » quand un champ change, le mur sous le curseur, un document illisible — sans rien envoyer d'elle-même ; et que la BIBLIOTHÈQUE se dessine — vide, pleine, une recherche qui ne trouve rien, une liste tronquée, le rangement ouvert avec le chemin où le plan ira — sans rien envoyer ni ouvrir ; et que Ctrl+P fait DÉFILER l'inspecteur jusqu'à la bibliothèque, sur un écran de 700 points où son témoin — le même écran sans Ctrl+P — la laisse sous le pli ; et que la fiche du TEXTE dit ce qu'elle va poser — sa taille et ses blocs, épaisseur comprise, ou le caractère que la police n'a pas — et qu'on tape « fy » dans son champ sans changer d'outil ; et que la fiche du CHEMIN dit ce qu'elle va poser — ses nœuds et sa longueur, jusqu'au curseur compris — ou ce qui l'en empêche, et ne montre le mou et l'arche que pour la chaînette, la coupe que pour un rayon ; et que le RAIL d'outils tient dans sa hauteur — boutons et écarts rétrécissent ensemble, l'écart cède sous le plancher, et il ne défile que quand plus rien ne tient, balayé au point près — puis, en lisant les icônes de l'image faite, qu'aucune n'en recouvre une autre de 480 à 1 080 points de haut, dans les deux thèmes et les deux modes, et qu'aucune ne manque dès 600 ; et que la fiche de la SYMÉTRIE dit ce qu'elle répète — comment poser le nœud, puis le nœud en blocs, la rotation et « ×8 », de quoi le retirer — et que la barre d'état la rappelle d'un outil à l'autre, « pas cet outil » quand il ne se répète pas ; et, en lisant la SOURCE de la coque, qu'aucune phrase n'a de trou au milieu ; et les ONGLETS de vues : au coin haut-gauche de la vue, sous la barre de menus, sur une rangée et dans l'ordre, l'épinglée avec son épingle ; un clic MÈNE à la vue, image comprise ; le clic droit propose épingler, renommer, déplacer, retirer — et retire ; renommer au clavier : le champ prend le clavier tout seul, Entrée valide, Échap annule ; et le RAIL, regardé sur ce qu'il dessine : aucune icône n'en recouvre une autre, dans les deux thèmes et les deux modes ; dès 600 points de haut tout outil est atteignable — un groupe est déplié ou replié, jamais à moitié — et rien ne s'ajoute que la mesure ignore ; les groupes rendent le rail d'avant eux, chaque outil une fois et dans l'ordre ; le rail ne replie que ce qu'il faut — un groupe de moins et il défilerait ; un groupe replié montre son outil du moment, s'ouvre au clic droit, et se souvient de l'outil qu'on y a pris — au menu comme par sa lettre ; en élévation, la tête de chaque niveau se pose SUR sa ligne, au bout droit de la vue et jamais sous l'inspecteur — un clic y bâtit, la glisser déplace le niveau de ce que la souris a parcouru, mesuré depuis la PRESSION |
 | `tf-app` habit | 10 | que chaque texte de chaque thème — Nuit (le site), Graphite (Apple) — tient 4,5:1 sur le fond qu'on VOIT : un panneau translucide devant une scène blanche ou noire, une carte, un élément choisi ; que le bouton principal se lit sur son accent plein ; que les couleurs de sens ne se confondent pas ; que les icônes passent devant le texte dans chaque famille ; que le style suit le thème sans toucher aux animations que l'hôte a réglées ; et qu'un contexte sans nos polices ne panique pas — elles s'y posent, et prennent la main à l'image suivante ; que GRAPHITE est le défaut et le premier du menu, jusque sur un contexte nu ; qu'un thème se nomme (« apple », « site » compris) et qu'un mot inconnu se refuse au lieu d'être deviné ; et que l'ALLURE tient ses règles — un contrôle jamais plus rond que ce qui le contient, un texte qui TIENT dans son contrôle, mesuré avec nos polices, et un style qui recopie l'allure |
 | `tf-app` glyphes | 1 | que chaque caractère non ASCII que la coque ÉCRIT — lu dans les sources, entre guillemets, hors terminal — existe dans la police d'egui : sans, il s'affiche en carré, sans erreur ni avertissement |
 | `tf-app` regles | 8 | qu'une rotation lancée DEPUIS LA COQUE tourne aussi les états — un pack écrit à la volée, des règles dérivées de lui, le fil moteur, la copie de travail relue ; que sans règles la case bouge, l'orientation non, et que la réponse le DIT ; qu'un bloc que le pack ne sait pas tourner se signale autrement ; qu'un `//set` n'attend pas une dérivation en cours quand une rotation, si ; et qu'une dérivation MORTE vaut « aucune règle » au lieu d'un moteur qui attend pour toujours — chaque scénario dans un fil témoin à attente bornée ; et que « Changer d'essence » ATTEND le pack comme une rotation, garde l'état et nomme le renommage dans sa réponse — sans pack, il refuse en disant quoi faire, quand « Remplacer en gardant l'état » passe |
@@ -126,6 +127,7 @@ cargo test --workspace
 | `tf-app` chemin | 31 | le CHEMIN : une droite passe case pour case par le segment discret ; une Catmull-Rom CENTRIPÈTE passe exactement par chaque nœud — croisée à la forme d'Hermite de Yuksel, écrite à part —, une Bézier par ses deux bouts seulement, et toutes ne dépendent pas du sens du tracé ; une chaînette pend de sa flèche ANALYTIQUE, se dresse en arche, refuse ce qui la mènerait hors des bornes ; chaque nœud atteint l'est EXACTEMENT et reste dans le trait ; une boucle se referme, et recliquer le premier nœud n'y change rien ; le trait est d'un tenant et mince ; le tube rond est la capsule, en entiers ; à plat, le stade sur le plat, UN bloc par colonne sur une pente douce et d'un tenant sur une raide ; le tube rangé par morceaux et par rangées est EXACTEMENT le tube jugé case par case — au grand rayon compris, sur deux segments trouvés par le calcul — et chaque case n'y passe qu'une fois par segment ; un segment nul est une boule ; les plafonds se disent avant d'allouer, et l'aperçu garde ses nœuds sous son propre plafond |
 | `tf-app` symetrie | 19 | la SYMÉTRIE dans la coque : le nœud sous la souris tombe SUR la face visée, à l'une de ses neuf positions — milieu, milieux d'arête, coins —, pour les six faces et des deux côtés de l'origine, rangé par quart de bloc, et s'écrit en blocs, demi-blocs compris ; le réglage ne donne de symétrie qu'avec un nœud allumé qui répète quelque chose, et une ERREUR quand il ne tient pas ; le nombre d'exemplaires est celui du groupe ; Ctrl+R saute le quart de tour là où il ne tiendrait pas, en le disant, Ctrl+M fait le tour des miroirs ; un réglage tapé se lit ou se refuse en nommant ce qui ne va pas ; Ctrl+E prend l'outil, le clic pose le nœud et l'allume, le droit le retire en gardant les miroirs, un nœud qui ne tiendrait pas n'est pas pris ; Ctrl+R et Ctrl+M règlent la symétrie EN MAIN et tournent la sélection sinon ; un geste d'outil part enveloppé, sa commande intacte, « Appliquer à la sélection » jamais ; CE QUE L'APERÇU PROMET, LE GESTE LE FAIT : chaque outil du rail fait son geste, symétrie allumée puis éteinte — un outil annoncé répété part enveloppé autour de la commande qu'il enverrait seul, un élément typé part nu, et un outil répété dont le test ne connaît pas le geste le fait rougir ; et un réglage cassé REFUSE le geste au lieu de le poser seul ; l'image du bloc visé est le contour de la case que le moteur écrira, croisé à `Symetrie::case` ; pas d'images pour ce qui ne se répète pas ; un aperçu trop lourd se réduit à sa boîte — le plafond compte les segments des IMAGES, à un segment près, avec un miroir comme avec trois images ; et la symétrie se dessine — nœud, plans, axe, cercle cranté, jaune allumée, grise éteinte |
 | `tf-app` vues | 25 | les VUES ENREGISTRÉES : la règle d'Axiom pas à pas — une vue retient où on la QUITTE, reprendre celle où l'on est ne retient rien, une épinglée ramène toujours à son épingle, même recliquée sur place ; une vue neuve prend le premier nom libre, à la casse près, jamais au-delà du plafond ; un nom se vérifie (blancs du bord, une ligne, 32 CARACTÈRES — 96 octets de hangeul passent —, pas de doublon à la casse près) ; retirer ne change jamais de vue sous la main, sauf l'active, qui passe à sa voisine de gauche (de droite pour la première), et la dernière reste ; déplacer pose à la place DITE pour chaque départ, arrivée et active, et l'active reste la même VUE ; le fichier rend les vues AU BIT PRÈS — −0, sous-normaux, `f32::MAX`, les deux bornes du plan de référence, des noms à espaces, accents et hangeul, des fins de ligne CRLF — et refuse chacune de trente et une fautes prises une à une sur un fichier par ailleurs valide ; coupé à n'importe quel octet, il ne se relit pas ; le fichier vit À CÔTÉ des séances, sous leur clé, et SURVIT à une séance qui s'efface en se fermant ; illisible il part de côté intact, inaccessible il reste où il est et rien ne s'écrit par-dessus ; dans l'état : Ctrl+T puis Ctrl+1 ramène l'IMAGE entière (vol, plan, référence, coupe), le niveau actif suit le plan, une vue absente le dit, chaque geste dit ce qu'il a fait et marque les vues à écrire — sauf un refus ou un retour sur place —, un autre monde repart de sa principale, rouvrir reprend la vue active, et en partant la vue active retient où l'on est ; et une vue retient une ÉLÉVATION (centre, zoom, regard) — fichier en version 2, la version 1 toujours lue, un regard ou un zoom hors bornes refusé, jamais plan ET élévation dans la même vue |
+| `tf-app` gamme | 25 | l'ASSISTANT DE DÉGRADÉ : chaque case libre prend le plus proche de sa cible — croisé à un classement par force brute —, et le milieu du noir et du blanc est le gris de clarté moitié (99, ni 128 ni 188) ; les filtres ne trient que ce qui est PROPOSÉ, une épinglée les passe et guide, une épinglée sans couleur ne guide rien ; hors des ancres la cible est la voisine ; « suivant » suit l'ordre des écarts et deux couleurs égales se départagent par le nom ; les bandes fusionnent les suites, la barre prend les deux bouts et répartit le reste ; une liste se répartit du premier au dernier, et redimensionner garde les épinglées à leur place relative sans rien perdre ni mélanger — sur CHAQUE rangée de 2 à 9 cases vers 2 à 12 ; une rangée se tape, bornes comprises ; dans l'état : la rangée ne se résout que si elle ou la table change (compté), le champ s'épingle en le quittant et reprend l'ancien s'il est refusé, une case libre tourne, s'épingle et se prend en main, et la rangée part au dégradé — qui la compile —, au bruit et dans la barre, ou repart des blocs d'un peintre en gardant ses cases et ses filtres |
 | `tf-ops` executer | 15 | la boucle complète depuis un NOM : chaque opération du catalogue s'exécute vraiment, la source reste intacte, annuler rend le monde d'avant OCTET pour octet — et un `//move` qui se chevauche s'annule dans le bon ORDRE ; et peindre ne touche que ce qui est BÂTI — une poche d'air reste de l'air, tout le reste prend le bloc, case par case contre la lecture d'avant ; et « ajouter » en est le contraire exact : les TROIS airs se remplissent, rien de bâti ne bouge, et le compte annoncé est le compte réel ; et que deux passes rendent UN compte rendu — comptes additionnés, une case approchée deux fois comptée une, l'extrait et le pas de la première, le bilan d'une passe tardive gardé |
 | `tf-ops` symetrie | 20 | la SYMÉTRIE : le groupe qu'engendrent les réglages se FERME — deux miroirs font le demi-tour, un miroir et le quart les huit — et chaque image est une bijection des cases, son inverse dans le groupe ; un nœud au milieu d'une arête refuse le quart de tour en le NOMMANT, au milieu d'un bloc et sur un coin non ; l'image d'une case par un miroir est la réflexion exacte autour de son plan, des deux côtés de l'origine et aux bords de `CENTRE_MAX` ; un COIN suit sa case ; une boîte a pour image la boîte de ses images, une forme libre l'ensemble de ses cases ; chaque genre de paramètre suit selon ce qu'il EST — un point comme une case, un vecteur par sa partie linéaire, une direction, une transformation conjuguée, un bloc par la règle du pack (un escalier tapé au clavier normalisé PUIS réfléchi), ce que la règle ne sait pas réécrire laissé tel quel et COMPTÉ, un bloc sans état sans rien demander à la règle ; les images aux mêmes paramètres font UNE passe sur l'union de leurs formes, bornes comprises ; et sur un vrai monde, une seule entrée de journal qu'un Ctrl+Z défait entière, la graine et le compte passés à chaque passe, le dégradé d'une image exactement le dégradé réfléchi — et une passe qui échoue à la seconde défait la première |
 | `tf-ops` catalogue | 25 | que la description et l'opération ne peuvent pas diverger : chaque descripteur se construit, construit CE qu'il nomme, et passe par un normaliseur idempotent que personne ne peut sauter ; et qu'un bloc TAPÉ — `stone`, `Minecraft:Stone`, `oak_stairs[half=top,facing=east]` — arrive au moteur sous la clé que le décodeur rend pour le même bloc, pour CHAQUE paramètre de bloc du catalogue et chaque entrée de mélange, qu'un bloc illisible est refusé en nommant l'opération et le paramètre, et qu'un mélange tapé ne se coupe pas entre crochets ; et que `MASQUES_EXACTS` dit exactement quels paramètres `construire` change en masque d'état exact — ni un de plus, ni un de moins —, avec une opération par nom qui prend les mêmes clés ; et qu'une transformation « aucune » n'est PROPOSÉE que là où elle se construit |
@@ -2490,9 +2492,9 @@ d'Axiom — l'opération « Dégradé » du catalogue, et l'outil **Dégradé**
   morts. Restent, sans test, des mutants presque équivalents : `<` contre
   `<=` au premier seuil, `g + 1` contre `g` — un écart d'une chance sur
   2³².
-- **Pas encore** : le *Gradient Helper* (une liste de blocs ordonnée par
-  couleur OKLab), et un aperçu des BLOCS eux-mêmes — la vue gradue, elle
-  ne peint pas.
+- **Pas encore** : un aperçu des BLOCS eux-mêmes — la vue gradue, elle ne
+  peint pas. Les blocs se choisissent par leur couleur avec l'assistant de
+  dégradé (plus bas).
 - **Les passages gardent les PARTS, à largeurs inégales aussi.** D'abord
   écrits d'un centre de bande à l'autre, ils faisaient de « 1 de mousse
   pour 9 de pierre » 30 % de mousse au lieu de 10 : le passage mordait
@@ -2768,6 +2770,116 @@ d'Axiom — des onglets au coin haut-gauche de la vue :
 - **Écarts assumés avec Axiom.** Les vues ne retiennent pas la vitesse de
   vol, ni la sélection ; 20 vues au plus (la rangée d'onglets ne tiendrait
   plus) ; Ctrl+1 … 9 n'atteint que les neuf premières.
+
+### L'assistant de dégradé : des blocs choisis par leur couleur
+
+```bash
+cargo test -p tf-assets --test couleur
+cargo test -p tf-app --test gamme
+cargo test -p tf-app --test interface -- l_assistant
+cargo run --release -p tf-app --example gamme -- ../titisite/public/codex "10 deepslate calcite"
+cargo run --release -p tf-app -- ../titisite/public/codex --capture gamme.png --taille 1400x900 --gamme "10 deepslate calcite" --degrade "0,-10,0 40,-10,0"
+```
+
+Le [*Gradient Helper*](https://axiomdocs.moulberry.com/builder/gradienthelper.html)
+d'Axiom : une RANGÉE de cases sous la fiche du Dégradé et du Bruit. On
+épingle deux blocs ou plus ; chaque case libre prend le bloc du pack dont la
+couleur est la plus proche de celle qui l'attend entre ses voisines
+épinglées.
+
+| Geste | Effet |
+|---|---|
+| « Choisir par la couleur… » (fiche du peintre) | déplie l'assistant et l'amène à l'écran |
+| clic sur une case | la choisit : son champ, ses boutons |
+| clic droit sur une case libre, ou ◀ ▶ | le bloc suivant, le précédent, en bouclant |
+| le champ de la case | un bloc tapé s'épingle en le quittant ; refusé, le champ reprend l'ancien et le message dit pourquoi |
+| « Épingler », « Bloc en main », « Libérer », « Prendre » | figer ce qu'une case montre, y mettre le bloc en main, la rendre libre, mettre son bloc en main |
+| « cases » | de 2 à 32 ; les épinglées gardent leur place RELATIVE |
+| « Vers le dégradé », « Vers le bruit » | une bande par suite de cases au même bloc, aussi large que la suite |
+| « Reprendre ses blocs » | la rangée repart des blocs du peintre, répartis du premier au dernier |
+| « Vers la barre » | neuf blocs au plus, répartis du premier au dernier ; le premier en main |
+
+- **La couleur d'un bloc se MESURE sur ce qu'on en voit**
+  (`tf-assets/src/couleur.rs`) : la moyenne de ses faces visibles, chacune
+  pesée par son AIRE — le côté d'une dalle pèse moitié — et par ce que sa
+  texture COUVRE — une frange d'herbe qui couvre un quart de la face pèse un
+  quart —, la teinte de biome sur les seules faces qui portent `tintindex`.
+  En LINÉAIRE : un damier noir et blanc vu de loin est un gris linéaire de
+  0,5, l'octet 188, pas la moyenne des octets (127,5). Une face sans aire ne
+  compte pas, même texturée ; un bloc sans face visible n'a pas de couleur
+  et n'est jamais proposé.
+- **Trois drapeaux par bloc, les filtres d'Axiom** : *cube* (un cuboïde
+  remplit la case — la règle même du catalogue), *opaque* (aucun trou au
+  cube plein, ou aucun trou du tout pour un modèle), *une seule texture*.
+  Par défaut cubes pleins ET opaques : 734 blocs sur 2 447 dans le pack du
+  serveur.
+- **La cible se mêle en OKLab**, l'espace d'Ottosson où un même écart se
+  VOIT pareil partout : entre deux épinglées, une case reçoit le mélange au
+  prorata de sa place. Le milieu du noir et du blanc y est le gris de
+  clarté moitié, l'octet 99 — ni 128 (le milieu des octets) ni 188 (le
+  milieu de la lumière). OKLab est croisé à une voie INDÉPENDANTE — la
+  matrice sRGB → XYZ, puis les M1 et M2 d'Ottosson, ancrée à sa table
+  d'exemples — partout à 2·10⁻³ près, et aux primaires de CSS Color 4 à
+  2·10⁻⁵ près.
+- **Le plus proche, puis le suivant** : les candidats se rangent par
+  (écart, nom), un ordre TOTAL, donc deux couleurs égales ne s'échangent pas
+  d'une image à l'autre. Le clic droit passe au rang suivant sans trier
+  toute la liste (`select_nth_unstable_by`).
+- **Une épinglée passe les filtres** — on l'a choisie — et guide quand
+  même ; une épinglée dont le pack ne dit pas la couleur s'épingle, et le
+  message dit qu'elle ne guidera rien.
+- **Redimensionner ne perd ni ne mélange rien** : vérifié sur chaque
+  rangée de 2 à 9 cases, chaque choix d'épinglées, vers 2 à 12 cases.
+- **Gardée tant que rien ne change** (`Etat::gamme_resolue`, compté par
+  `calculs_de_gamme`) : l'inspecteur la redessine à chaque image, elle ne
+  se résout que si la rangée ou la table change.
+- **Mesuré sur le pack du serveur** (`--example gamme`, médiane de 5) :
+  2 447 couleurs en **7,5 ms**, une fois à l'ouverture du pack — 850 cubes
+  pleins, 1 602 opaques, 1 855 d'une seule texture —, et une rangée de dix
+  cases en **0,05 ms**. De `deepslate` à `calcite`, les huit cases libres
+  prennent `storage_coal_ore`, `inlaid_stone_bricks_circle_empty`,
+  `gravel`, `patterned_marble_bricks_5`, `smooth_stone`, `paper_block_1`,
+  `diorite`, `white_marble_large_bricks` — chacun à moins de 0,013 de sa
+  cible.
+- **Une image d'egui peut se jouer DEUX fois, et la première passe est
+  jetée.** « Choisir par la couleur… » amène l'assistant à l'écran. Prise
+  une seule fois (`mem::take`), la demande l'envoyait 33 points AU-DESSUS
+  du bord du panneau : mesuré, 31 passes pour 30 images — une grille neuve
+  fait rejouer la première (`request_discard("new Grid")`), et dans la
+  passe jetée l'assistant était 42 points plus bas. Le drapeau était
+  consommé là, et la cible prise sur une mise en page que personne ne
+  voit. La demande tient maintenant jusqu'à ce que le titre soit À
+  L'ÉCRAN ; egui met la cible à jour sans relancer l'animation. La
+  bibliothèque (Ctrl+P) prend sa demande de la même façon et ne l'a jamais
+  montré : sous elle, il n'y a qu'une section repliée, et le défilement
+  bute au bas du panneau.
+- **Soixante-dix-sept mutations : soixante-seize tuées, la dernière
+  équivalente — sa ligne est partie.** Préparer la liste a fait RETIRER trois
+  lignes qui ne pouvaient pas se tromper : les serrages de la conversion en
+  octet sRGB (`as` sature déjà — le test fige maintenant ±∞), le « à ras du
+  bord » exigé du cuboïde qui remplit la case (il l'est par définition, sur
+  ses six faces) et la garde du clic droit sur une épinglée dans l'interface
+  (`Gamme::tourner` la refuse : c'est l'état qui décide). Puis trois ont
+  survécu :
+  - refuser 32 cases passait : le test refusait 1 et 40, et n'acceptait
+    jamais la borne. Il prend maintenant les deux bornes et refuse 33 ;
+  - « Reprendre ses blocs » qui remettrait les filtres par défaut passait :
+    le test partait des filtres par défaut ;
+  - tourner sans ramener le rang dans `0..n` passait, et avec raison :
+    `(r mod n + p) mod n` vaut `(r + p) mod n`. La ligne est partie.
+- **Clippy demandait `w <= 0.0` à la place de `!(w > 0.0)`, et ce n'est pas
+  la même chose.** NaN est faux dans les deux comparaisons : l'ancienne forme
+  écartait une face d'aire indéfinie SANS LE DIRE, la nouvelle l'aurait
+  comptée — et une seule face NaN fait de la moyenne un NaN, donc d'un bloc
+  une couleur qui ne se compare plus à rien. Le pack ne borne pas ses
+  coordonnées (`triplet` lit un f64 et le serre en f32, 1e39 devient
+  l'infini) : la garde dit maintenant `!w.is_finite()`, et un bloc
+  « démesuré » la tient, une face NaN et une face infinie. Trois mutations
+  de plus sur ces gardes, trois tuées.
+- **Écarts assumés avec Axiom.** Pas de filtre *Solid* : le pack ne dit pas
+  ce qui arrête un joueur. La teinte est celle des plaines, pas celle du
+  biome où l'on bâtit. La rangée ne se dessine pas en blocs dans la vue :
+  c'est le peintre qui pose.
 
 ---
 

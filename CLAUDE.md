@@ -209,7 +209,7 @@ contre 11 718 ms pour le moteur JS. Voir `docs/RESULTATS.md`.
 ## Commandes
 
 ```bash
-cargo test            # tous les crates (1954 tests aujourd’hui)
+cargo test            # tous les crates (1997 tests aujourd’hui)
 cargo clippy --all-targets
 cargo fmt
 
@@ -363,6 +363,11 @@ cargo run --release -p tf-app -- ../titisite/public/codex --capture degrade.png 
 # le peintre à BRUIT : genre, passage, échelle puis numéro de motif, chacun
 # facultatif (sans accent) ; la fiche montre la tranche que le moteur peindrait
 cargo run --release -p tf-app -- ../titisite/public/codex --capture bruit.png --bruit "cellules doux 12" --curseur 720,250
+# l'ASSISTANT DE DÉGRADÉ : le nombre de cases (facultatif) puis les blocs
+# épinglés ; il s'ouvre sous la fiche du peintre en main, le dégradé sinon
+cargo run --release -p tf-app -- ../titisite/public/codex --capture gamme.png --gamme "10 deepslate calcite" --degrade "0,-10,0 40,-10,0"
+# ce que la table des couleurs coûte sur le pack, et ce qu'une rangée choisit
+cargo run --release -p tf-app --example gamme -- ../titisite/public/codex "10 deepslate calcite"
 # la SYMÉTRIE : le nœud en blocs (demi-blocs compris), puis ses miroirs (x, z)
 # et sa rotation (2, 4) ; avec un autre outil, ses aperçus se dédoublent
 cargo run --release -p tf-app -- ../titisite/public/codex --capture sym.png --symetrie "0.5,-10,0.5 x z" --forme "sphere 9" --curseur 720,250
@@ -532,7 +537,9 @@ crates/
                couleurs de biome DÉRIVÉES du jeu ✅ · FLUIDES ✅ (lus dans
                l'ÉTAT : `level`, `waterlogged`, le varech — le pack n'en dit rien)
                · SENS des textures ✅ (`uv.rs` : la règle du jeu, `uvlock`
-               compris) · éléments penchés à venir
+               compris) · COULEUR des blocs ✅ (`couleur.rs` : la moyenne
+               LINÉAIRE de ce qu'on en voit — aire, couverture, teinte —,
+               comparée en OKLab) · éléments penchés à venir
   tf-mesh/     glouton ✅ · modèles ✅ · instances ✅ · teinte par BIOME ✅
                (gloutonne ET modèles) · FLUIDES ✅ (la passe du jeu, croisée à
                une référence indépendante ; le remaillage lit en DIAGONALE)
@@ -760,6 +767,15 @@ crates/
                  — une séance sans travail s'efface en se fermant —, relu au
                  bit près ; au moindre doute il part de côté, et un fichier
                  qu'on n'a pas pu LIRE ne s'écrase jamais
+               · ASSISTANT DE DÉGRADÉ ✅ (`gamme.rs`) : le *Gradient Helper*
+                 d'Axiom — une rangée de cases sous la fiche du Dégradé et du
+                 Bruit ; on ÉPINGLE des blocs, chaque case libre prend le
+                 bloc dont la couleur est la plus proche de celle qui
+                 l'attend, mêlée en OKLab entre ses voisines épinglées, et
+                 le clic droit donne le suivant. Filtres cube, opaque, une
+                 texture ; la rangée part au dégradé, au bruit ou dans la
+                 barre. Pur, testé sans écran ; résolue une fois tant que ni
+                 la rangée ni la table ne changent (`calculs_de_gamme`)
                · ÉCHAP N'EST JAMAIS « QUITTER » ✅ : il abandonne le geste en
                  cours ; sur rien, il DIT où l'on ferme (Fichier › Quitter,
                  Alt+F4). Aucune touche ne ferme la fenêtre
@@ -854,6 +870,8 @@ couvriront le même terrain.
 | Un fichier PAR MONDE qui doit survivre aux séances (vues, réglages d'un monde) | à côté des séances, sous la clé de `tf_world::session::dossier_de` (comme `vues::fichier_de`) — jamais DANS le dossier de séance, que `Seance::fermer` efface quand rien n'attend d'être écrit. Écrit d'un coup (un voisin, puis renommé) ; relu en `None` au moindre doute ; mis de côté s'il ne se relit pas ; jamais écrasé s'il n'a pas pu se LIRE (`vues::Lecture::laisse_ecrire`) |
 | Ce qu'une VUE enregistrée retient de plus | un champ de `vues::Cadrage`, rempli par `Etat::cadrage` et rendu par `prendre_cadrage` ; son encodage juste AVANT le nom, qui prend le reste de la ligne, avec une version d'en-tête de plus ; sa lecture dans `vue_de_ligne`, qui REFUSE ce qu'elle ne sait pas tenir. `le_fichier_rend_les_memes_vues_au_bit_pres` le tient |
 | Un REPÈRE par-dessus la vue (une étiquette, une ligne de niveau, une cote) | son relevé dans `Etat::relever_vise`, AVEC la caméra — comme `repere_metre` et `lignes_de_niveau` : l'interface ne sait pas fabriquer une caméra —, puis son dessin dans `interface::dessiner`, rogné à la vue libre (`ctx.available_rect()`). Ce qui répond à la main est une zone d'egui (`egui::Area`) : le clic ne part alors pas aux outils. Un glisser se mesure depuis la PRESSION (`press_origin`) |
+| Un FILTRE de l'assistant de dégradé (*Solid*, une famille de blocs…) | son drapeau dans `CouleurDeBloc` (`tf-assets/src/couleur.rs`), calculé dans `couleur_du_modele` depuis ce que le pack DIT — jamais une liste de noms —, son champ dans `Filtres` et son terme dans `Filtres::admet` (`tf-app/src/gamme.rs`), sa case dans `interface::assistant_de_degrade`. Un test qui croise le drapeau à ce qu'il veut dire (`tests/couleur.rs`), un qui le voit trier (`les_filtres_ne_trient_que_ce_qui_est_propose`) |
+| Ce que pèse la COULEUR d'un bloc (une face, une teinte, un autre espace de comparaison) | `couleur_du_modele` (`tf-assets/src/couleur.rs`) : en LINÉAIRE, chaque face pesée par son aire et ce que sa texture couvre — jamais une moyenne d'octets sRGB. Un espace de comparaison se croise à une voie INDÉPENDANTE (`la_voie_par_xyz_rend_la_table_d_ottosson`), jamais à ses propres constantes recopiées |
 | Un piège rencontré | ici, en disant ce qu'il a COÛTÉ et comment on l'a mesuré |
 
 ## Pièges déjà rencontrés
@@ -3402,3 +3420,22 @@ propres à ce dépôt.
   texte d'egui est celle de ses GLYPHES, et le jambage de « y » la tire vers
   le bas. Ce qui se pose se mesure à la boîte qui le porte
   (`AreaState::rect`) ; le texte n'y sert qu'à dire qu'il est DEDANS.
+- **Une image d'egui peut se jouer DEUX fois, et la première passe est
+  jetée.** Une grille neuve fait rejouer l'image (`request_discard("new
+  Grid")`) : mesuré, 31 passes pour 30 images. « Choisir par la couleur… »
+  prenait sa demande de défilement par `mem::take` — consommée dans la passe
+  JETÉE, sur une mise en page 42 points plus basse que celle qu'on voit, et
+  l'assistant finissait 33 points AU-DESSUS du bord du panneau. Le test de
+  l'interface l'a vu en listant la hauteur de chaque texte. Une demande qui
+  dépend de la mise en page TIENT jusqu'à ce que son effet se voie ; un
+  drapeau consommé dans le dessin peut l'être pour rien. La bibliothèque
+  (Ctrl+P) a la même écriture et ne le montre pas : sous elle, rien ne
+  laisse le défilement dépasser.
+- **Réécrire `!(x > 0.0)` en `x <= 0.0` change ce que fait NaN.** Clippy le
+  demande (`neg_cmp_op_on_partial_ord`), et NaN est faux dans les DEUX
+  comparaisons : la mesure de couleur écartait une face d'aire indéfinie
+  sans le dire, la forme « propre » l'aurait comptée, et une seule face NaN
+  fait de la moyenne un NaN — un bloc qui ne se compare plus à rien, donc
+  jamais proposé, sans un mot. Or le pack ne borne pas ses coordonnées : 1e39
+  se lit en f32 comme l'infini. La garde dit ce qu'elle veut
+  (`!w.is_finite()`), et un test lui donne une face NaN et une face infinie.

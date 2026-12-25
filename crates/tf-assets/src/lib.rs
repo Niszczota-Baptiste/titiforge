@@ -22,6 +22,7 @@ pub mod atlas;
 pub mod blockstates;
 pub mod catalogue;
 pub mod climat;
+pub mod couleur;
 pub mod fluides;
 pub mod jeu;
 pub mod modele;

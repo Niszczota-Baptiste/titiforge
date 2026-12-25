@@ -474,9 +474,17 @@ pub struct Assets {
     translucides: std::collections::BTreeSet<String>,
     climat: tf_assets::climat::Climat,
     teintes: tf_assets::Teintes,
+    /// La couleur de chaque bloc — l'assistant de dégradé la lit.
+    couleurs: std::sync::Arc<tf_assets::couleur::Couleurs>,
 }
 
 impl Assets {
+    /// **La couleur de chaque bloc du pack**, calculée au chargement depuis
+    /// l'atlas complet que les translucides lisent déjà : pas un PNG relu.
+    pub fn couleurs(&self) -> std::sync::Arc<tf_assets::couleur::Couleurs> {
+        self.couleurs.clone()
+    }
+
     /// **Les règles de rotation de ce pack, dérivées dans un fil à elles** —
     /// 629 ms sur le codex du serveur, qu'aucune image ne doit payer. Le
     /// moteur ne les attend que quand une opération tourne un extrait.
@@ -505,6 +513,8 @@ impl Assets {
                 disposition.chemins_texture(n)
             });
         let translucides = tf_assets::catalogue::blocs_translucides(&cat, &atlas_complet);
+        let teintes = tf_assets::Teintes::default();
+        let couleurs = tf_assets::couleur::couleurs_des_blocs(&cat, &atlas_complet, &teintes);
         let climat = tf_assets::climat::Climat::charger(&src);
         Ok(Assets {
             cat: std::sync::Arc::new(cat),
@@ -512,7 +522,8 @@ impl Assets {
             disposition,
             translucides,
             climat,
-            teintes: tf_assets::Teintes::default(),
+            teintes,
+            couleurs: std::sync::Arc::new(couleurs),
         })
     }
 }
