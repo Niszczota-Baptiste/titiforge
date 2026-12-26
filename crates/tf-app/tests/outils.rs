@@ -4451,3 +4451,351 @@ fn la_fuite_se_marque_en_rouge_avec_son_sens() {
         }
     }
 }
+
+// ── le tampon ───────────────────────────────────────────────────────────────
+
+/// Le tampon en main, la souris sur le DESSUS d'un bloc.
+fn tampon_en_main() -> Etat {
+    let mut e = etat();
+    e.agir(Action::Outil(Outil::Tampon));
+    assert_eq!((e.mode, e.outil), (Mode::Conception, Outil::Tampon));
+    viser_face(&mut e, [10, 64, 10], [10, 65, 10]);
+    e
+}
+
+fn presse(taille: [u32; 3], version: u64) -> tf_app::moteur::PressePapiers {
+    tf_app::moteur::PressePapiers {
+        taille: Some(taille),
+        source: "porte.schem".into(),
+        version,
+        ..Default::default()
+    }
+}
+
+fn plan_de_bibliotheque(relatif: &str) -> tf_app::bibliotheque::Plan {
+    tf_app::bibliotheque::Plan {
+        relatif: relatif.into(),
+        chemin: std::path::Path::new("/plans").join(relatif),
+        octets: 0,
+        modifie: std::time::SystemTime::UNIX_EPOCH,
+    }
+}
+
+/// **Ce que l'aperçu montre est ce que le clic envoie** — clic après clic,
+/// l'orientation tirée change, la boîte suit, et le fil recalculerait la
+/// même boîte sur la même taille. Chaque pose passe au tirage SUIVANT ; la
+/// souris qui bouge déplace la boîte sans rien retirer au sort.
+#[test]
+fn ce_que_l_apercu_du_tampon_montre_est_ce_que_le_clic_envoie() {
+    use tf_world::selection::Direction;
+    let mut e = tampon_en_main();
+    e.suivre_presse(presse([3, 2, 5], 1));
+    e.seed = 42;
+    e.reglage_tampon.tourner = true;
+    let mut vues = std::collections::HashSet::new();
+    for _ in 0..24 {
+        let apercu = e.pose_du_tampon().expect("de quoi poser");
+        assert_eq!(e.contour_d_arrivee(), Some(apercu.boite));
+        let tirage = e.reglage_tampon.tirage;
+        let Some(Commande::Tamponner {
+            plan,
+            pose,
+            face,
+            transfo,
+            avec_air,
+        }) = e.tamponner_ici()
+        else {
+            panic!("une pose du tampon")
+        };
+        assert_eq!(
+            (plan, pose, face),
+            (None, BlockPos::new(10, 65, 10), Direction::PlusY)
+        );
+        assert_eq!(transfo, apercu.transfo);
+        assert!(!avec_air, "l'air ne se pose pas sans qu'on le demande");
+        assert_eq!(
+            tf_app::tampon::boite(
+                pose,
+                face,
+                tf_app::tampon::taille_orientee([3, 2, 5], transfo)
+            ),
+            Some(apercu.boite),
+            "le fil pose où l'aperçu le montre"
+        );
+        assert_eq!(e.reglage_tampon.tirage, tirage + 1);
+        vues.insert(transfo);
+    }
+    assert_eq!(
+        vues.len(),
+        4,
+        "les quatre quarts de tour, et rien d'autre : {vues:?}"
+    );
+    e.reglage_tampon.avec_air = true;
+    assert!(
+        matches!(
+            e.tamponner_ici(),
+            Some(Commande::Tamponner { avec_air: true, .. })
+        ),
+        "« poser aussi l'air » part avec la pose"
+    );
+    let avant = e.pose_du_tampon().unwrap();
+    viser_face(&mut e, [30, 70, -4], [31, 70, -4]);
+    let apres = e.pose_du_tampon().unwrap();
+    assert_eq!((apres.transfo, apres.taille), (avant.transfo, avant.taille));
+    assert_eq!(apres.face, Direction::PlusX);
+    assert_ne!(apres.boite, avant.boite);
+}
+
+/// **Le clic droit tire autre chose, Ctrl + droit revient** — ce n'est qu'un
+/// numéro, et revenir redonne exactement ce qu'on avait vu, au bout des
+/// entiers compris.
+#[test]
+fn le_clic_droit_du_tampon_tire_autre_chose_et_ctrl_revient() {
+    let mut e = tampon_en_main();
+    e.suivre_presse(presse([3, 2, 5], 1));
+    e.reglage_tampon.tourner = true;
+    e.reglage_tampon.retourner = true;
+    let vu = e.pose_du_tampon().unwrap();
+    e.autre_tirage(false);
+    assert_eq!(e.reglage_tampon.tirage, 1);
+    let suivant = e.pose_du_tampon().unwrap();
+    assert_eq!(e.message, format!("tampon : {}", suivant.decrire()));
+    assert!(
+        e.message.starts_with("tampon : « porte.schem », "),
+        "{}",
+        e.message
+    );
+    e.autre_tirage(true);
+    assert_eq!(e.pose_du_tampon(), Ok(vu));
+    e.autre_tirage(true);
+    assert_eq!(e.reglage_tampon.tirage, u32::MAX, "pas de débordement");
+    assert!(e.tamponner_ici().is_some());
+    assert_eq!(e.reglage_tampon.tirage, 0);
+}
+
+/// **Sans hasard, le tampon pose dans l'orientation qu'on a choisie** —
+/// Ctrl+R la tourne comme celle d'un collage, et la boîte s'échange ; avec
+/// le hasard, l'orientation est tirée, et Ctrl+R DIT qu'il attendra.
+#[test]
+fn sans_hasard_le_tampon_prend_l_orientation_en_main() {
+    use tf_blocks::Transfo;
+    let mut e = tampon_en_main();
+    e.suivre_presse(presse([3, 2, 5], 1));
+    e.agir(Action::Tourner);
+    assert_eq!(e.orientation, Some(Transfo::Rot90));
+    assert_eq!(e.message, "orientation de la pose : quart de tour");
+    for t in 0..10 {
+        e.reglage_tampon.tirage = t;
+        let p = e.pose_du_tampon().unwrap();
+        assert_eq!(p.transfo, Some(Transfo::Rot90));
+        assert_eq!(p.boite.size(), (5, 2, 3));
+    }
+    e.reglage_tampon.retourner = true;
+    e.agir(Action::Tourner);
+    assert_eq!(e.orientation, Some(Transfo::Rot180));
+    assert!(e.message.contains("gardée pour plus tard"), "{}", e.message);
+    let tirees: std::collections::HashSet<_> = (0..60)
+        .map(|t| {
+            e.reglage_tampon.tirage = t;
+            e.pose_du_tampon().unwrap().transfo
+        })
+        .collect();
+    assert_eq!(
+        tirees,
+        [None, Some(Transfo::MiroirX), Some(Transfo::MiroirZ)]
+            .into_iter()
+            .collect(),
+        "retourner tire les miroirs, et ne tourne jamais"
+    );
+}
+
+/// **La pose se dit en mots** — le plan, l'orientation, la boîte
+/// d'ARRIVÉE : un quart de tour échange la largeur et la profondeur. La
+/// fiche et la barre d'état l'écrivent telle quelle.
+#[test]
+fn la_pose_du_tampon_se_dit_en_mots() {
+    use tf_blocks::Transfo::*;
+    let mut e = tampon_en_main();
+    e.suivre_presse(presse([3, 2, 5], 1));
+    for (transfo, phrase) in [
+        (None, "« porte.schem », telle quelle — 3 × 2 × 5"),
+        (Some(Rot90), "« porte.schem », quart de tour — 5 × 2 × 3"),
+        (Some(Rot180), "« porte.schem », demi-tour — 3 × 2 × 5"),
+        (
+            Some(Rot270),
+            "« porte.schem », trois quarts de tour — 5 × 2 × 3",
+        ),
+        (
+            Some(MiroirX),
+            "« porte.schem », miroir est-ouest — 3 × 2 × 5",
+        ),
+        (
+            Some(MiroirZ),
+            "« porte.schem », miroir nord-sud — 3 × 2 × 5",
+        ),
+    ] {
+        e.orientation = transfo;
+        assert_eq!(e.pose_du_tampon().unwrap().decrire(), phrase);
+    }
+}
+
+/// **Les plans de la bibliothèque passent au tampon par le fil** — en
+/// prendre un demande au fil la liste ENTIÈRE, et le tampon passe aux plans ;
+/// tant que le fil n'a pas lu un plan, son tirage attend et le dit ; un plan
+/// qui ne se lit pas le dit au tirage qui le désigne, sans rien envoyer.
+#[test]
+fn le_tampon_prend_ses_plans_dans_la_bibliotheque() {
+    let mut e = tampon_en_main();
+    let (chene, bouleau) = (
+        plan_de_bibliotheque("arbres/chene.schem"),
+        plan_de_bibliotheque("arbres/bouleau.litematic"),
+    );
+    e.ajouter_au_tampon(&chene);
+    assert_eq!(e.reglage_tampon.source, tf_app::tampon::Source::Plans);
+    assert_eq!(e.message, "« chene » dans le tampon");
+    assert!(matches!(
+        e.demande.take(),
+        Some(Commande::ChargerPlans { chemins }) if chemins == [chene.chemin.clone()]
+    ));
+    e.ajouter_au_tampon(&chene);
+    assert_eq!(e.message, "« chene » : déjà dans le tampon");
+    assert!(e.demande.is_none(), "rien de neuf à lire");
+    e.ajouter_au_tampon(&bouleau);
+    assert!(matches!(
+        e.demande.take(),
+        Some(Commande::ChargerPlans { chemins })
+            if chemins == [chene.chemin.clone(), bouleau.chemin.clone()]
+    ));
+    let attente = e.pose_du_tampon().unwrap_err();
+    assert!(attente.ends_with(" : en cours de lecture"), "{attente}");
+    assert!(e.tamponner_ici().is_none());
+    assert_eq!(e.message, attente);
+    assert_eq!(e.reglage_tampon.tirage, 0, "rien posé, rien tiré");
+
+    let illisible = "« bouleau.litematic » : illisible".to_string();
+    e.recevoir_plans(vec![
+        (chene.chemin.clone(), Ok([3, 7, 3])),
+        (bouleau.chemin.clone(), Err(illisible.clone())),
+    ]);
+    assert_eq!(e.message, illisible);
+    let (mut chenes, mut refus) = (0, 0);
+    for t in 0..40 {
+        e.reglage_tampon.tirage = t;
+        match e.pose_du_tampon() {
+            Ok(p) => {
+                assert_eq!((p.nom.as_str(), p.taille), ("chene", [3, 7, 3]));
+                assert_eq!(p.plan.as_ref(), Some(&chene.chemin));
+                let Some(Commande::Tamponner { plan, .. }) = e.tamponner_ici() else {
+                    panic!("une pose")
+                };
+                assert_eq!(plan, Some(chene.chemin.clone()));
+                chenes += 1;
+            }
+            Err(m) => {
+                assert_eq!(m, illisible);
+                refus += 1;
+            }
+        }
+    }
+    assert!(chenes > 5 && refus > 5, "{chenes} chênes, {refus} refus");
+    e.reglage_tampon.plans[1].poids = tf_app::tampon::POIDS_MAX;
+    e.reglage_tampon.plans[0].poids = 1;
+    let refus = (0..200)
+        .filter(|&t| {
+            e.reglage_tampon.tirage = t;
+            e.pose_du_tampon().is_err()
+        })
+        .count();
+    assert!(refus > 150, "neuf fois plus de bouleaux : {refus} sur 200");
+
+    e.retirer_du_tampon(2);
+    assert_eq!(e.reglage_tampon.plans.len(), 2, "hors de la liste : rien");
+    assert!(e.demande.is_none());
+    e.retirer_du_tampon(0);
+    assert_eq!(e.message, "« chene » retiré du tampon");
+    assert!(matches!(
+        e.demande.take(),
+        Some(Commande::ChargerPlans { chemins }) if chemins == [bouleau.chemin.clone()]
+    ));
+    e.retirer_du_tampon(0);
+    let vide = e.pose_du_tampon().unwrap_err();
+    assert!(vide.starts_with("aucun plan dans le tampon"), "{vide}");
+}
+
+/// **Le tampon dit pourquoi il ne pose rien** — un presse-papiers vide,
+/// rien sous le curseur, une boîte qui ne tiendrait pas — et sur le plan de
+/// référence, il pose DESSUS.
+#[test]
+fn le_tampon_dit_pourquoi_il_ne_pose_rien() {
+    use tf_world::selection::Direction;
+    let mut e = tampon_en_main();
+    let vide = e.pose_du_tampon().unwrap_err();
+    assert!(vide.starts_with("le presse-papiers est vide"), "{vide}");
+    assert!(e.tamponner_ici().is_none());
+    assert_eq!(e.message, vide);
+    e.suivre_presse(presse([3, 2, 5], 1));
+    e.vise.case = None;
+    e.vise.pose = None;
+    assert_eq!(e.pose_du_tampon(), Err("rien sous le curseur".into()));
+    e.vise.pose = Some(BlockPos::new(0, 0, 0));
+    e.vise.sur_le_plan = true;
+    assert_eq!(e.pose_du_tampon().unwrap().face, Direction::PlusY);
+    viser_face(&mut e, [0, i32::MAX - 1, 0], [0, i32::MAX, 0]);
+    assert_eq!(
+        e.pose_du_tampon(),
+        Err("« porte.schem » ne tient pas ici".into())
+    );
+}
+
+/// **Un presse-papiers neuf garde le tampon en main** — ce qu'on vient de
+/// copier ou d'importer, c'est pour le semer : le tampon le prend pour
+/// source. Tout autre outil passe au collage, comme avant.
+#[test]
+fn un_presse_papiers_neuf_garde_le_tampon_en_main() {
+    let mut e = tampon_en_main();
+    e.reglage_tampon.source = tf_app::tampon::Source::Plans;
+    e.suivre_presse(presse([3, 2, 5], 1));
+    assert_eq!(e.outil, Outil::Tampon);
+    assert_eq!(e.reglage_tampon.source, tf_app::tampon::Source::Presse);
+    e.agir(Action::Outil(Outil::Poser));
+    e.suivre_presse(presse([3, 2, 5], 2));
+    assert_eq!((e.mode, e.outil), (Mode::Conception, Outil::Coller));
+    // En Édition, le tampon resté choisi ne garde rien : le collage passe.
+    let mut e = tampon_en_main();
+    e.mode = Mode::Edition;
+    e.suivre_presse(presse([3, 2, 5], 1));
+    assert_eq!((e.mode, e.outil), (Mode::Conception, Outil::Coller));
+}
+
+/// **Le repère du tampon se dessine avec le tampon, et sur sa pose** — deux
+/// traits ambrés, le L de `tampon::repere` posé sur la boîte de l'aperçu ;
+/// rien avec un autre outil, rien quand il n'y a rien à poser.
+#[test]
+fn le_repere_du_tampon_se_dessine_sur_sa_pose() {
+    use tf_app::scene::{repere_du_tampon, COULEURS_D_AXE};
+    let mut e = tampon_en_main();
+    assert!(
+        repere_du_tampon(&e).sommets.is_empty(),
+        "presse-papiers vide"
+    );
+    e.suivre_presse(presse([3, 2, 5], 1));
+    e.reglage_tampon.tourner = true;
+    e.reglage_tampon.retourner = true;
+    // Les axes du PLAN, aux couleurs de SketchUp : x rouge, z bleu.
+    let couleur = |(r, g, b): (u8, u8, u8)| tf_render::rgba(r, g, b, 255);
+    let (rouge, bleu) = (couleur(COULEURS_D_AXE[0]), couleur(COULEURS_D_AXE[2]));
+    for t in 0..12 {
+        e.reglage_tampon.tirage = t;
+        let p = e.pose_du_tampon().unwrap();
+        let [coin, long, court] = tf_app::tampon::repere(p.boite, p.taille, p.transfo).unwrap();
+        let l = repere_du_tampon(&e);
+        assert_eq!(segments_de(&l), [(coin, long), (coin, court)], "tirage {t}");
+        let couleurs: Vec<u32> = l.sommets.iter().map(|s| s.couleur).collect();
+        assert_eq!(couleurs, [rouge, rouge, bleu, bleu], "tirage {t}");
+    }
+    e.agir(Action::Outil(Outil::Coller));
+    assert!(
+        repere_du_tampon(&e).sommets.is_empty(),
+        "pas le tampon en main"
+    );
+}

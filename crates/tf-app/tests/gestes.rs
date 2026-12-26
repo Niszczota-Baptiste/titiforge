@@ -1222,6 +1222,21 @@ fn le_pot_se_prend_a_ctrl_g() {
     );
 }
 
+/// **Le tampon se prend à Ctrl+U** — U seul reste le pinceau de sélection
+/// de l'Édition.
+#[test]
+fn le_tampon_se_prend_a_ctrl_u() {
+    assert_eq!(
+        action(Touche::Lettre('u'), true),
+        Some(Action::Outil(Outil::Tampon))
+    );
+    assert_eq!(
+        action(Touche::Lettre('u'), false),
+        Some(Action::Selection(tf_app::gestes::OutilSelection::Pinceau)),
+        "sans Ctrl, U reste le pinceau de sélection"
+    );
+}
+
 /// **La portée est un cube autour du départ, bornée au monde** : sa
 /// demi-arête est la portée, serrée de 1 à `PORTEE_POT_MAX` ; en hauteur,
 /// le monde la coupe ; un départ hors du monde n'a pas de boîte.

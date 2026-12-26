@@ -209,7 +209,7 @@ contre 11 718 ms pour le moteur JS. Voir `docs/RESULTATS.md`.
 ## Commandes
 
 ```bash
-cargo test            # tous les crates (2259 tests aujourd’hui)
+cargo test            # tous les crates (2284 tests aujourd’hui)
 cargo clippy --all-targets
 cargo fmt
 
@@ -402,6 +402,10 @@ cargo run --release -p tf-app -- ../titisite/public/codex --capture torsion.png 
 # marquer — sa case et son côté ; la portée se montre autour du curseur
 cargo run --release -p tf-app -- ../titisite/public/codex --capture pot.png --pot "bassin 6" --curseur 720,250
 cargo run --release -p tf-app -- ../titisite/public/codex --capture fuite.png --pot "volume 6 40,1,29 est" --curseur 720,250
+# le TAMPON : ses réglages (tourner, retourner, air, un numéro de tirage ;
+# sans accent), puis ses plans après des « ; » — sans plan, le presse-papiers
+cargo run --release -p tf-app -- ../titisite/public/codex --capture tampon.png --importer porte.litematic --tampon "tourner 3" --curseur 720,250
+cargo run --release -p tf-app -- ../titisite/public/codex --capture tampon.png --tampon "tourner retourner; plans\arbres\chene.schem; plans\arbres\bouleau.schem" --curseur 720,250
 # la SYMÉTRIE : le nœud en blocs (demi-blocs compris), puis ses miroirs (x, z)
 # et sa rotation (2, 4) ; avec un autre outil, ses aperçus se dédoublent
 cargo run --release -p tf-app -- ../titisite/public/codex --capture sym.png --symetrie "0.5,-10,0.5 x z" --forme "sphere 9" --curseur 720,250
@@ -958,6 +962,25 @@ crates/
                  MARQUE en rouge avec le sens de la sortie
                  (`scene::portee_et_fuite`), jusqu'à Échap, un autre
                  remplissage ou la prochaine écriture (`Etat::suivre_fuite`)
+               · TAMPON ✅ (`tampon.rs`, Ctrl+U) : le *Stamp* d'Axiom —
+                 gauche pose ce que l'aperçu montre CONTRE la face visée,
+                 centré sur elle (`tampon::boite`) ; droit tire autre
+                 chose, Ctrl + droit revient. La source : le presse-papiers,
+                 ou des plans de la bibliothèque, chacun son POIDS ;
+                 « tourner » et « retourner au hasard » tirent
+                 l'orientation, sans eux Ctrl+R et Ctrl+M la choisissent.
+                 Le tirage est un NUMÉRO, pas un état (`tampon::tirer`,
+                 haché sur la graine et ce numéro, sels FIGÉS) : la souris
+                 qui bouge n'y change rien, donc l'aperçu EST le clic, et
+                 chaque pose passe au suivant. Les plans se lisent dans le
+                 FIL (`Commande::ChargerPlans`, `Chantier::garder_plan`),
+                 gardés tant que leur taille et leur date ne changent pas ;
+                 une pose est UNE entrée de journal, qui porte le plan et
+                 l'orientation tirés — le journal ne retire rien au sort.
+                 Le repère en L de la vue (`scene::repere_du_tampon`) dit
+                 où tombe la case (0, 0) du plan et dans quel sens courent
+                 ses deux axes — rouge son x, bleu son z, comme les axes
+                 d'un composant SketchUp. Pas encore en symétrie
                · ÉCHAP N'EST JAMAIS « QUITTER » ✅ : il abandonne le geste en
                  cours ; sur rien, il DIT où l'on ferme (Fichier › Quitter,
                  Alt+F4). Aucune touche ne ferme la fenêtre
@@ -1053,6 +1076,7 @@ couvriront le même terrain.
 | Un paramètre de POSITION (un point du monde) | `Saisie::Point`, jamais `Saisie::Vecteur` : la symétrie réfléchit un point comme une CASE, un vecteur par sa seule partie linéaire. Confondus, le dégradé d'une image partirait de l'autre côté de l'origine du monde. Le champ de la fiche est le même, à deux boutons près : la case visée et le centre de la sélection (`Etat::points_proposes`), qu'un déplacement n'a pas |
 | Une opération qui TOURNE d'un angle libre (une spirale, un balayage le long d'un chemin) | `tf-ops/src/axe.rs` : l'angle en `Angle` (des degrés RATIONNELS) et sa `Rotation` — jamais un `f64::sin` dans le moteur, deux machines rendraient deux mondes ; `la_table_des_sinus_est_figee` tient la série au bit près. Les blocs se TIRENT (`Axe::rangee`), la boîte d'arrivée est la préimage exacte (`Axe::enveloppe`) et se vérifie avant de lire ; les coffres se POUSSENT (`placer_coffres`) — tirés, un sur six se perdrait à 45°. Son aperçu : un bras de `scene::apercu_autour_d_un_axe`, avec les coins du moteur (`Axe::coins`) |
 | Une ÉTENDUE de remplissage (une ressemblance, un bord) | `Etendue`, `Ressemblance` ou `Bord` (`tf-ops/src/remplissage.rs`) : la variante, son `nom` — le mot du catalogue, dont `ETENDUES`, `CRITERES_DE_REMPLISSAGE` et `BORDS` DÉRIVENT —, sa place dans `TOUTES` / `TOUS`, et son effet dans `region` (les pas, le plafond), en restant PUR. Puis son cas dans la diffusion LENTE de `tests/remplissage.rs` (`attendue`), qui la recalcule AUTREMENT : c'est leur croisement sur trois mille extraits qui tranche. Côté coque, la fiche du pot boucle sur `TOUTES` ; seule sa phrase s'écrit, dans `interface::aide_etendue`, que le compilateur exige |
+| Un réglage ou une source du TAMPON (un dossier entier, un décalage tiré) | `ReglageTampon` / `Source` (`tf-app/src/tampon.rs`, pur) et son champ dans `interface::fiche_tampon`. Ce qui change le TIRAGE passe par `tirer`, qui reste une fonction de (graine, numéro) — jamais un état qui avance, sinon l'aperçu et le clic se sépareraient — avec un SEL à lui, figé ; ce que le fil doit LIRE passe par `Commande::ChargerPlans` (`Chantier::garder_plan`), jamais par l'interface. `tests/tampon.rs` tient les parts du tirage, `ce_que_l_apercu_du_tampon_montre_est_ce_que_le_clic_envoie` (`tests/outils.rs`) le raccord |
 | Un geste qui doit se RÉPÉTER en symétrie | sa commande passe par `Etat::symetriser` là où l'état la CONSTRUIT — jamais dans un bouton —, son outil dans `Outil::repete_en_symetrie` (l'aperçu des images et la pastille le lisent), et si c'est une variante de `Commande` neuve, son bras dans `Chantier::symetrique` (`moteur.rs`) : sans lui, il part UNE fois. Ses images dans la vue : rien à écrire, `scene::images_de_symetrie` les tire de ses aperçus |
 | Un GÉNÉRATEUR de symétrie (un miroir diagonal, haut-bas) | `Image` et `Symetrie::nouvelle` (`tf-ops/src/symetrie.rs`) — le groupe se ferme tout seul ; un miroir haut-bas demande d'abord une règle d'état qui sache renverser (`half=top`), sinon il poserait des escaliers à l'envers. Côté coque : un champ de `ReglageSymetrie` et sa case dans `interface::fiche_symetrie` |
 | Un fichier PAR MONDE qui doit survivre aux séances (vues, notes, réglages d'un monde) | `fichier_de_monde.rs`, et rien d'autre : `chemin` le range à côté des séances, sous la clé de `tf_world::session::dossier_de` — jamais DANS le dossier de séance, que `Seance::fermer` efface quand rien n'attend d'être écrit —, `ecrire` l'écrit d'un coup (un voisin, puis renommé), `lire` le relit par SON décodeur, qui rend `None` au moindre doute, et met de côté ce qui ne se relit pas ; un fichier qu'on n'a pas pu LIRE ne s'écrase jamais (`Lecture::laisse_ecrire`). Le module n'a que le décodeur à fournir : `vues.rs` et `notes.rs` en sont deux exemples |
@@ -3721,3 +3745,25 @@ propres à ce dépôt.
   d'utile — et un test encadre l'écart au sinus de la bibliothèque par les
   deux premiers termes omis : un coefficient faux, un terme perdu ou de trop
   en sortent.
+- **Un repère dont les deux bras se ressemblent ne distingue pas une rotation
+  d'un miroir.** Le L du tampon montrait la case (0, 0) du plan, puis le bout
+  de sa première rangée et celui de sa première colonne, à longueurs égales.
+  Sur un plan carré de 2 × 2, le quart de tour et le miroir est-ouest
+  envoient le coin au même endroit et ÉCHANGENT ses deux bras : deux poses
+  différentes, le même dessin. `le_repere_distingue_ce_qui_bouge_les_cases`
+  croise toutes les paires d'orientations — mêmes cases d'arrivée si et
+  seulement si même repère —, et il est tombé dès sa première exécution. Le
+  bras court ne fait plus qu'un demi-pas. Puis la première CAPTURE ne
+  montrait pas le repère du tout : dans l'ambre du contour qu'il orne, vu de
+  biais, il se confondait avec les arêtes du dessus — une vingtaine de
+  tests verts, et rien à l'écran. Il porte maintenant les couleurs d'axe de
+  SketchUp, rouge le x du plan et bleu son z, comme SketchUp dessine les
+  axes d'un composant ; le test exige les couleurs, segment par segment.
+- **« Rien n'a changé » a deux causes, et le message n'en connaissait
+  qu'une.** Un collage qui n'écrivait rien disait « aucun terrain généré sous
+  l'extrait ? » — vrai quand l'extrait tombe hors de la carte, faux quand le
+  monde porte DÉJÀ ce qu'on pose. Avec un collage à la main, le second cas
+  était rare ; avec le tampon, cliquer deux fois au même endroit est un geste
+  normal, et le message accusait le terrain. Trouvé par un test qui tamponnait
+  un plan identique à sa destination. Le compte rendu sait trancher
+  (`RapportRegion::chunks_absents`) : il suffisait de le lire.

@@ -1389,6 +1389,7 @@ pub fn icone_outil(o: Outil) -> &'static str {
         Outil::Toit => icone::HOUSE_SIMPLE,
         Outil::Composant => icone::PUZZLE_PIECE,
         Outil::Coller => icone::CLIPBOARD_TEXT,
+        Outil::Tampon => icone::STAMP,
         Outil::Metre => icone::RULER,
         Outil::Note => icone::NOTE_PENCIL,
         Outil::Symetrie => icone::FLIP_HORIZONTAL,
@@ -4554,6 +4555,10 @@ fn fiche_outil(ui: &mut Ui, e: &mut Etat) {
     match e.outil {
         Outil::Composant => composants(ui, e),
         Outil::Coller => coller(ui, e),
+        Outil::Tampon => {
+            fiche_tampon(ui, e);
+            return;
+        }
         Outil::Peindre => {
             reglage_pinceau(ui, e);
             ui.label(
@@ -6353,6 +6358,189 @@ fn echanges(ui: &mut Ui, e: &mut Etat) {
     );
     if let Some(c) = choisi {
         e.demande = Some(e.demande_importer(&c));
+    }
+}
+
+/// Combien de plans de la bibliothèque la fiche du tampon propose à la fois :
+/// la recherche fait le reste.
+const PROPOSES_AU_TAMPON: usize = 8;
+
+/// **La fiche du TAMPON** : d'où vient ce qu'il pose — le presse-papiers ou
+/// des plans pesés —, ce qu'il tire au hasard, et le PROCHAIN tirage, que
+/// l'aperçu montre dans la vue. La fiche ne décide rien : ajouter, retirer
+/// et tirer passent par l'état.
+fn fiche_tampon(ui: &mut Ui, e: &mut Etat) {
+    use crate::tampon::{Source, POIDS_MAX};
+    let p = pal(ui);
+    ui.horizontal_wrapped(|ui| {
+        let r = &mut e.reglage_tampon;
+        ui.selectable_value(&mut r.source, Source::Presse, "Presse-papiers");
+        ui.selectable_value(&mut r.source, Source::Plans, "Plans de la bibliothèque")
+            .on_hover_text("Un plan tiré à chaque clic, selon son poids.");
+    });
+    match e.reglage_tampon.source {
+        Source::Presse => match e.presse.taille {
+            Some([x, y, z]) => {
+                ui.label(format!("« {} » — {x} × {y} × {z}", e.presse.source));
+            }
+            None => {
+                ui.label(
+                    RichText::new(
+                        "vide — copier la sélection (Ctrl+C), importer un fichier, ou \
+                         prendre des plans de la bibliothèque",
+                    )
+                    .small()
+                    .color(p.texte_3),
+                );
+            }
+        },
+        Source::Plans => {
+            let mut retirer = None;
+            for (i, plan) in e.reglage_tampon.plans.iter_mut().enumerate() {
+                ui.horizontal(|ui| {
+                    if ui
+                        .small_button(icone::X)
+                        .on_hover_text("Retirer du tampon")
+                        .clicked()
+                    {
+                        retirer = Some(i);
+                    }
+                    ui.add(
+                        egui::DragValue::new(&mut plan.poids)
+                            .range(1..=POIDS_MAX)
+                            .prefix("× "),
+                    )
+                    .on_hover_text("Son poids : combien de fois il compte dans le tirage.");
+                    ui.label(&plan.nom);
+                    match e.plans_lus.get(&plan.chemin) {
+                        Some(Ok([x, y, z])) => {
+                            ui.label(
+                                RichText::new(format!("{x} × {y} × {z}"))
+                                    .small()
+                                    .color(p.texte_3),
+                            );
+                        }
+                        Some(Err(m)) => {
+                            ui.label(RichText::new(icone::WARNING).color(p.erreur))
+                                .on_hover_text(m);
+                        }
+                        None => {
+                            ui.label(RichText::new("…").color(p.texte_3))
+                                .on_hover_text("en cours de lecture");
+                        }
+                    }
+                });
+            }
+            if let Some(i) = retirer {
+                e.retirer_du_tampon(i);
+            }
+            plans_a_prendre(ui, e, &p);
+        }
+    }
+    ui.add_space(4.0);
+    {
+        let r = &mut e.reglage_tampon;
+        ui.checkbox(&mut r.tourner, "tourner au hasard")
+            .on_hover_text("Chaque pose d'un quart de tour tiré au sort.");
+        ui.checkbox(&mut r.retourner, "retourner au hasard")
+            .on_hover_text("Chaque pose telle quelle ou dans l'un des deux miroirs.");
+    }
+    if !e.reglage_tampon.tourner && !e.reglage_tampon.retourner {
+        use crate::etat::{nom_orientation, ORIENTATIONS};
+        ui.horizontal_wrapped(|ui| {
+            for t in ORIENTATIONS {
+                ui.selectable_value(&mut e.orientation, t, nom_orientation(t));
+            }
+        });
+    }
+    ui.checkbox(&mut e.reglage_tampon.avec_air, "poser aussi l'air")
+        .on_hover_text(
+            "Non par défaut : on sème des arbres sur un terrain, sans creuser une boîte \
+             autour de chacun.",
+        );
+    ui.add_space(4.0);
+    etiquette(ui, &p, "Prochain");
+    match e.pose_du_tampon() {
+        Ok(pose) => {
+            ui.label(RichText::new(pose.decrire()).color(p.ok));
+        }
+        Err(m) => {
+            ui.label(RichText::new(m).small().color(p.texte_3));
+        }
+    }
+    ui.horizontal(|ui| {
+        if ui
+            .button(format!("{}  Précédent", icone::CARET_LEFT))
+            .on_hover_text("Le tirage d'avant (Ctrl + clic droit)")
+            .clicked()
+        {
+            e.autre_tirage(true);
+        }
+        if ui
+            .button(format!("Suivant  {}", icone::CARET_RIGHT))
+            .on_hover_text("Un autre tirage (clic droit)")
+            .clicked()
+        {
+            e.autre_tirage(false);
+        }
+    });
+    ui.label(
+        RichText::new(
+            "le plan se pose CONTRE la face visée, centré sur elle — sur un sol, son \
+             pied sur la case ; le contour ambre montre où, le repère sur son dessus \
+             comment il est tourné. Chaque pose est UNE action : un Ctrl+Z la défait.",
+        )
+        .small()
+        .color(p.texte_3),
+    );
+}
+
+/// Les plans de la bibliothèque qu'on peut prendre dans le tampon : ceux que
+/// la recherche trouve et qui n'y sont pas déjà.
+fn plans_a_prendre(ui: &mut Ui, e: &mut Etat, p: &Palette) {
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(icone::MAGNIFYING_GLASS).color(p.texte_3));
+        ui.add(
+            egui::TextEdit::singleline(&mut e.recherche_du_tampon)
+                .desired_width(f32::INFINITY)
+                .hint_text("chercher un plan à prendre"),
+        );
+    });
+    let mut prendre = None;
+    {
+        let dedans = &e.reglage_tampon.plans;
+        let trouves: Vec<&crate::bibliotheque::Plan> =
+            crate::bibliotheque::chercher(&e.plans.rayonnage.plans, &e.recherche_du_tampon)
+                .into_iter()
+                .filter(|pl| !dedans.iter().any(|d| d.chemin == pl.chemin))
+                .take(PROPOSES_AU_TAMPON)
+                .collect();
+        if trouves.is_empty() {
+            ui.label(
+                RichText::new(if e.plans.rayonnage.plans.is_empty() {
+                    "la bibliothèque est vide — Ctrl+P y range le presse-papiers"
+                } else {
+                    "aucun autre plan ne correspond"
+                })
+                .small()
+                .color(p.texte_3),
+            );
+        }
+        for pl in trouves {
+            ui.horizontal(|ui| {
+                if ui
+                    .small_button(icone::PLUS)
+                    .on_hover_text("Prendre dans le tampon")
+                    .clicked()
+                {
+                    prendre = Some(pl.clone());
+                }
+                ui.label(RichText::new(&pl.relatif).small());
+            });
+        }
+    }
+    if let Some(pl) = prendre {
+        e.ajouter_au_tampon(&pl);
     }
 }
 

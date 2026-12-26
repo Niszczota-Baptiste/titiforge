@@ -151,6 +151,12 @@ fn lancer() {
     // puis une FUITE à marquer : sa case et le côté par où elle sort. Chacun
     // facultatif, dans n'importe quel ordre ; un côté suit toujours sa case.
     let mut pot: Option<PotTape> = None;
+    // Le TAMPON : `--tampon "tourner retourner 3; plans/arbre.schem;
+    // plans/rocher.schem"` — avant le premier « ; », ce qu'il tire au hasard
+    // (`tourner`, `retourner`), `air`, et le numéro du tirage ; après, un plan
+    // par morceau, chemins à espaces compris. Sans plan, il pose le
+    // presse-papiers (`--importer`).
+    let mut tampon: Option<TamponTape> = None;
     // L'ASSISTANT DE DÉGRADÉ : `--gamme "12 deepslate calcite"` — un nombre
     // de cases facultatif, puis les blocs à épingler, répartis du premier au
     // dernier. Sans peintre en main, le dégradé est pris : l'assistant ne se
@@ -351,6 +357,43 @@ fn lancer() {
                     }
                 }
                 pot = Some(t);
+            }
+            "--tampon" => {
+                let texte = args.next().unwrap_or_default();
+                let mut morceaux = texte.split(';');
+                let mut t = TamponTape::default();
+                for mot in morceaux.next().unwrap_or_default().split_whitespace() {
+                    match sans_accent(mot).as_str() {
+                        "tourner" => t.tourner = true,
+                        "retourner" => t.retourner = true,
+                        "air" => t.avec_air = true,
+                        autre => match autre.parse::<u32>() {
+                            Ok(n) => t.tirage = n,
+                            Err(_) => eprintln!(
+                                "--tampon : « {mot} » n'est ni « tourner », ni « retourner », \
+                                 ni « air », ni un numéro de tirage"
+                            ),
+                        },
+                    }
+                }
+                t.plans = morceaux
+                    .map(str::trim)
+                    .filter(|c| !c.is_empty())
+                    .map(|c| {
+                        let chemin = std::path::PathBuf::from(c);
+                        let taille = std::fs::read(&chemin)
+                            .map_err(|e| e.to_string())
+                            .and_then(|o| {
+                                tf_formats::lire(&o, &mut tf_anvil::Interner::new())
+                                    .map(|lu| lu.presse.taille)
+                                    .map_err(|e| e.to_string())
+                            })
+                            .map_err(|e| format!("« {c} » : {e}"));
+                        println!("tampon : {c} · {taille:?}");
+                        (chemin, taille)
+                    })
+                    .collect();
+                tampon = Some(t);
             }
             "--pente" => {
                 let texte = args.next().unwrap_or_default();
@@ -557,7 +600,8 @@ fn lancer() {
              \x20                 [--degrade \"[forme] [passage] x,y,z x,y,z\"]\n\
              \x20                 [--bruit \"[genre] [passage] [echelle] [motif]\"]\n\
              \x20                 [--pente \"[forme] [sens] x,y,z x,y,z\"]\n\
-             \x20                 [--pot \"[etendue] [portee] [x,y,z cote]\"]\n\n\
+             \x20                 [--pot \"[etendue] [portee] [x,y,z cote]\"]\n\
+             \x20                 [--tampon \"[tourner] [retourner] [air] [n°]; [plan]; …\"]\n\n\
              <assets> : un codex extrait, un pack, ou une INSTALLATION de launcher.\n\
              Le genre se reconnaît au CONTENU — demander de le choisir serait\n\
              demander de connaître nos formats.",
@@ -695,6 +739,7 @@ fn lancer() {
                     degrade,
                     pente,
                     pot,
+                    tampon,
                     bruit,
                     gamme,
                 },
@@ -797,6 +842,8 @@ struct AMontrer {
     pente: Option<PenteTape>,
     /// Le pot de peinture en main, et la fuite qu'il montre.
     pot: Option<PotTape>,
+    /// Le tampon en main, ainsi réglé.
+    tampon: Option<TamponTape>,
     /// Le peintre à bruit en main, ainsi réglé.
     bruit: Option<BruitTape>,
     /// La rangée de l'assistant de dégradé.
@@ -828,6 +875,17 @@ struct PotTape {
     etendue: Option<tf_ops::remplissage::Etendue>,
     portee: Option<u32>,
     fuite: Option<tf_ops::remplissage::Sortie>,
+}
+
+/// Un tampon tel qu'on le TAPE après `--tampon` : ses réglages, et ses plans
+/// déjà lus — leur taille, ou ce qui l'empêche, que la fiche montrera.
+#[derive(Default)]
+struct TamponTape {
+    tourner: bool,
+    retourner: bool,
+    avec_air: bool,
+    tirage: u32,
+    plans: Vec<tf_app::moteur::PlanLu>,
 }
 
 /// Une case tapée d'un seul mot, « x,y,z ». `None` pour tout autre mot.
@@ -996,6 +1054,7 @@ fn capturer(
         degrade,
         pente,
         pot,
+        tampon,
         bruit,
         gamme,
         couleurs,
@@ -1251,6 +1310,30 @@ fn capturer(
     }
     if let Some(p) = presse {
         etat.suivre_presse(p);
+    }
+    // Après le presse-papiers : le tampon en main le prend pour source, et ses
+    // plans tapés doivent avoir le dernier mot.
+    if let Some(t) = tampon {
+        etat.mode = tf_render::controles::Mode::Conception;
+        etat.outil = tf_app::etat::Outil::Tampon;
+        let r = &mut etat.reglage_tampon;
+        r.tourner = t.tourner;
+        r.retourner = t.retourner;
+        r.avec_air = t.avec_air;
+        r.tirage = t.tirage;
+        for (chemin, _) in &t.plans {
+            let nom = chemin
+                .file_stem()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            if let Err(m) = r.ajouter(chemin.clone(), nom) {
+                eprintln!("--tampon : {} : {m}", chemin.display());
+            }
+        }
+        if !t.plans.is_empty() {
+            r.source = tf_app::tampon::Source::Plans;
+        }
+        etat.recevoir_plans(t.plans);
     }
     etat.plans.montrer = plans;
     if let Some(r) = projet {

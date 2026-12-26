@@ -705,6 +705,11 @@ pub enum Outil {
     Composant,
     /// Coller le PRESSE-PAPIERS — un fichier importé, ou la sélection copiée.
     Coller,
+    /// Le *Stamp* d'Axiom : poser d'un clic le presse-papiers, ou un plan
+    /// tiré parmi plusieurs, CONTRE la face visée et centré sur elle, tourné
+    /// et retourné au hasard — l'outil reste en main, on sème
+    /// (`crate::tampon`).
+    Tampon,
     /// Le pinceau d'Axiom : change la MATIÈRE de ce qui est bâti sous lui,
     /// jamais sa forme — l'air reste de l'air.
     Peindre,
@@ -769,7 +774,7 @@ pub enum Outil {
 }
 
 impl Outil {
-    pub const TOUS: [Outil; 24] = [
+    pub const TOUS: [Outil; 25] = [
         Outil::Tirer,
         Outil::Deplacer,
         Outil::Extruder,
@@ -791,6 +796,7 @@ impl Outil {
         Outil::Toit,
         Outil::Composant,
         Outil::Coller,
+        Outil::Tampon,
         Outil::Metre,
         Outil::Note,
         Outil::Symetrie,
@@ -833,6 +839,7 @@ impl Outil {
             Outil::Casser => "Casser",
             Outil::Composant => "Composant",
             Outil::Coller => "Coller",
+            Outil::Tampon => "Tampon",
             Outil::Peindre => "Peindre",
             Outil::Degrade => "Dégradé",
             Outil::Bruit => "Bruit",
@@ -873,6 +880,10 @@ impl Outil {
             }
             Outil::Coller => {
                 "gauche : coller le presse-papiers · droit : le tourner d'un quart de tour"
+            }
+            Outil::Tampon => {
+                "gauche : poser ce que montre l'aperçu, contre la face visée · droit : un autre \
+                 tirage · Ctrl + droit : le tirage d'avant"
             }
             Outil::Peindre => {
                 "gauche : peindre ce qui est bâti du bloc en main · droit : l'effacer"
@@ -1012,7 +1023,7 @@ impl GroupeOutils {
             GroupeOutils::Terrain => &[Outil::Sculpter, Outil::Relief, Outil::Pente],
             GroupeOutils::Generer => &[Outil::Forme, Outil::Texte, Outil::Chemin],
             GroupeOutils::Construire => &[Outil::Mur, Outil::Dalle, Outil::Ouverture, Outil::Toit],
-            GroupeOutils::Placer => &[Outil::Composant, Outil::Coller],
+            GroupeOutils::Placer => &[Outil::Composant, Outil::Coller, Outil::Tampon],
             GroupeOutils::Annoter => &[Outil::Metre, Outil::Note],
             GroupeOutils::Symetrie => &[Outil::Symetrie],
         }
@@ -1728,6 +1739,38 @@ pub const ORIENTATIONS: [Option<tf_blocks::Transfo>; 6] = [
     Some(tf_blocks::Transfo::MiroirZ),
 ];
 
+/// **Ce que le prochain clic du tampon poserait** (`Etat::pose_du_tampon`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PoseDuTampon {
+    /// Le plan tiré ; `None` pour le presse-papiers.
+    pub plan: Option<std::path::PathBuf>,
+    pub nom: String,
+    /// Sa taille RANGÉE, avant l'orientation.
+    pub taille: [u32; 3],
+    pub transfo: Option<tf_blocks::Transfo>,
+    /// La case de pose et la face visée : ce que le fil reçoit, qui y
+    /// recalcule la boîte sur ce qu'il pose vraiment.
+    pub pose: BlockPos,
+    pub face: Direction,
+    /// Où il irait : l'aperçu.
+    pub boite: tf_world::coords::BBox,
+}
+
+impl PoseDuTampon {
+    /// Ce que la fiche et la barre en disent.
+    pub fn decrire(&self) -> String {
+        let b = self.boite;
+        format!(
+            "« {} », {} — {} × {} × {}",
+            self.nom,
+            nom_orientation(self.transfo),
+            b.max.x - b.min.x + 1,
+            b.max.y - b.min.y + 1,
+            b.max.z - b.min.z + 1
+        )
+    }
+}
+
 /// Ce qu'une orientation veut dire, en mots.
 pub const fn nom_orientation(t: Option<tf_blocks::Transfo>) -> &'static str {
     use tf_blocks::Transfo::*;
@@ -2078,6 +2121,14 @@ pub struct Etat {
     /// c'est elle qu'on va boucher. Oubliée dès que le monde change, qu'un
     /// autre remplissage part, ou à Échap.
     pub fuite: Option<tf_ops::remplissage::Sortie>,
+    /// Les réglages du tampon : sa source, ses plans et leurs poids, ce qu'il
+    /// tire au hasard, le numéro du tirage.
+    pub reglage_tampon: crate::tampon::ReglageTampon,
+    /// **Ce que le fil a lu des plans du tampon** : la taille de chacun, ou
+    /// pourquoi il ne se lit pas. L'aperçu en a besoin AVANT le clic.
+    pub plans_lus: std::collections::HashMap<std::path::PathBuf, Result<[u32; 3], String>>,
+    /// Ce que la fiche du tampon cherche dans la bibliothèque.
+    pub recherche_du_tampon: String,
     /// Les réglages de l'outil Texte : le texte, sa police, sa hauteur.
     pub reglage_texte: crate::texte::ReglageTexte,
     /// Le raster de ce texte, refait seulement quand ce qui DESSINE change.
@@ -2790,6 +2841,9 @@ impl Etat {
             reglage_forme: gestes::ReglageForme::default(),
             reglage_remplissage: gestes::ReglageRemplissage::default(),
             fuite: None,
+            reglage_tampon: crate::tampon::ReglageTampon::default(),
+            plans_lus: std::collections::HashMap::new(),
+            recherche_du_tampon: String::new(),
             reglage_texte: crate::texte::ReglageTexte::default(),
             memo_texte: Default::default(),
             reglage_chemin: crate::chemin::ReglageChemin::default(),
@@ -3376,7 +3430,8 @@ impl Etat {
     /// l'outil Coller, l'instance de l'outil Composant. Ailleurs, Ctrl+R et
     /// Ctrl+M tournent la sélection.
     pub fn pose_en_main(&self) -> bool {
-        self.mode == Mode::Conception && matches!(self.outil, Outil::Coller | Outil::Composant)
+        self.mode == Mode::Conception
+            && matches!(self.outil, Outil::Coller | Outil::Composant | Outil::Tampon)
     }
 
     /// **Ctrl+M sur ce qu'on a en main** : la pose se retourne le long du
@@ -3390,10 +3445,23 @@ impl Etat {
         } else {
             Some(m)
         };
+        self.dire_l_orientation_de_la_pose();
+    }
+
+    /// Ce que Ctrl+R et Ctrl+M disent de la pose — et, le tampon en main qui
+    /// tire la sienne, que ce choix attendra qu'il ne tire plus : sinon la
+    /// touche semblerait ne rien faire.
+    fn dire_l_orientation_de_la_pose(&mut self) {
         self.message = format!(
             "orientation de la pose : {}",
             nom_orientation(self.orientation)
         );
+        if self.outil == Outil::Tampon && self.reglage_tampon.orientations().is_some() {
+            self.message.push_str(
+                " — gardée pour plus tard : le tampon tire la sienne tant que « tourner » ou \
+                 « retourner au hasard » est coché",
+            );
+        }
     }
 
     /// **Colle le presse-papiers** — son coin de plus petites coordonnées sur
@@ -3420,8 +3488,14 @@ impl Etat {
             return;
         }
         if p.taille.is_some() {
-            self.mode = Mode::Conception;
-            self.outil = Outil::Coller;
+            if self.mode == Mode::Conception && self.outil == Outil::Tampon {
+                // Le tampon garde la main : ce qu'on vient de copier ou
+                // d'importer, c'est pour le semer.
+                self.reglage_tampon.source = crate::tampon::Source::Presse;
+            } else {
+                self.mode = Mode::Conception;
+                self.outil = Outil::Coller;
+            }
         }
         self.presse = p;
     }
@@ -3441,6 +3515,9 @@ impl Etat {
     /// dans l'orientation choisie. C'est l'aperçu.
     pub fn contour_d_arrivee(&self) -> Option<tf_world::coords::BBox> {
         let taille = match self.outil {
+            // Le tampon se pose CONTRE la face, centré : sa boîte est la
+            // sienne, celle que le clic enverra.
+            Outil::Tampon => return self.pose_du_tampon().ok().map(|p| p.boite),
             Outil::Coller => self.presse.taille?,
             Outil::Composant => {
                 self.composants
@@ -3466,6 +3543,155 @@ impl Etat {
                 c.z + sz as i32 - 1,
             ),
         ))
+    }
+
+    // ── le tampon ───────────────────────────────────────────────────────────
+
+    /// La face contre laquelle le tampon pose : celle qu'on vise, ou le
+    /// DESSUS du plan de référence quand aucun bloc n'arrête le rayon.
+    fn face_du_tampon(&self) -> Direction {
+        self.sortie_visee().unwrap_or(Direction::PlusY)
+    }
+
+    /// **Ce que le prochain clic du tampon poserait**, ou la phrase qui dit
+    /// pourquoi rien. L'aperçu, la fiche et le clic lisent TOUS celle-ci :
+    /// ce que la vue montre est ce que le clic envoie.
+    pub fn pose_du_tampon(&self) -> Result<PoseDuTampon, String> {
+        let r = &self.reglage_tampon;
+        let Some(tirage) = crate::tampon::tirer(self.seed, r, self.orientation) else {
+            return Err(
+                "aucun plan dans le tampon — en prendre dans la bibliothèque, dans \
+                        la fiche du tampon"
+                    .into(),
+            );
+        };
+        let (plan, nom, taille) = match tirage.plan {
+            None => match self.presse.taille {
+                Some(t) => (None, self.presse.source.clone(), t),
+                None => {
+                    return Err(
+                        "le presse-papiers est vide — copier la sélection, importer un \
+                                fichier, ou prendre des plans de la bibliothèque"
+                            .into(),
+                    )
+                }
+            },
+            Some(i) => {
+                let p = &r.plans[i];
+                match self.plans_lus.get(&p.chemin) {
+                    Some(Ok(t)) => (Some(p.chemin.clone()), p.nom.clone(), *t),
+                    Some(Err(e)) => return Err(e.clone()),
+                    None => return Err(format!("« {} » : en cours de lecture", p.nom)),
+                }
+            }
+        };
+        let Some(pose) = self.point_de_pose() else {
+            return Err("rien sous le curseur".into());
+        };
+        let face = self.face_du_tampon();
+        let orientee = crate::tampon::taille_orientee(taille, tirage.transfo);
+        let Some(boite) = crate::tampon::boite(pose, face, orientee) else {
+            return Err(format!("« {nom} » ne tient pas ici"));
+        };
+        Ok(PoseDuTampon {
+            plan,
+            nom,
+            taille,
+            transfo: tirage.transfo,
+            pose,
+            face,
+            boite,
+        })
+    }
+
+    /// **Le clic gauche du tampon** : pose ce que l'aperçu montre, et passe au
+    /// tirage SUIVANT — l'outil reste en main, et l'aperçu montre déjà ce qui
+    /// viendra.
+    pub fn tamponner_ici(&mut self) -> Option<Commande> {
+        match self.pose_du_tampon() {
+            Ok(p) => {
+                self.reglage_tampon.tirage = self.reglage_tampon.tirage.wrapping_add(1);
+                Some(Commande::Tamponner {
+                    plan: p.plan,
+                    pose: p.pose,
+                    face: p.face,
+                    transfo: p.transfo,
+                    avec_air: self.reglage_tampon.avec_air,
+                })
+            }
+            Err(m) => {
+                self.message = m;
+                None
+            }
+        }
+    }
+
+    /// **Le clic droit du tampon** : un autre tirage, sans rien poser — ou,
+    /// avec Ctrl, celui d'avant. Ce n'est qu'un numéro : revenir en arrière
+    /// redonne exactement ce qu'on avait vu.
+    pub fn autre_tirage(&mut self, en_arriere: bool) {
+        let r = &mut self.reglage_tampon;
+        r.tirage = if en_arriere {
+            r.tirage.wrapping_sub(1)
+        } else {
+            r.tirage.wrapping_add(1)
+        };
+        self.message = match self.pose_du_tampon() {
+            Ok(p) => format!("tampon : {}", p.decrire()),
+            Err(m) => m,
+        };
+    }
+
+    /// **Prend un plan de la bibliothèque dans le tampon**, qui passe aux
+    /// plans : on vient d'en prendre un pour le semer. Le fil le lit — son
+    /// aperçu a besoin de sa taille.
+    pub fn ajouter_au_tampon(&mut self, plan: &crate::bibliotheque::Plan) {
+        match self
+            .reglage_tampon
+            .ajouter(plan.chemin.clone(), plan.nom().to_string())
+        {
+            Ok(()) => {
+                self.reglage_tampon.source = crate::tampon::Source::Plans;
+                self.message = format!("« {} » dans le tampon", plan.nom());
+                self.demande = Some(self.demande_plans_du_tampon());
+            }
+            Err(m) => self.message = format!("« {} » : {m}", plan.nom()),
+        }
+    }
+
+    /// Retire le plan de ce rang du tampon.
+    pub fn retirer_du_tampon(&mut self, i: usize) {
+        if i < self.reglage_tampon.plans.len() {
+            let p = self.reglage_tampon.plans.remove(i);
+            self.message = format!("« {} » retiré du tampon", p.nom);
+            self.demande = Some(self.demande_plans_du_tampon());
+        }
+    }
+
+    /// La liste ENTIÈRE des plans du tampon, pour le fil : il oublie ce qui
+    /// n'y est plus.
+    fn demande_plans_du_tampon(&self) -> Commande {
+        Commande::ChargerPlans {
+            chemins: self
+                .reglage_tampon
+                .plans
+                .iter()
+                .map(|p| p.chemin.clone())
+                .collect(),
+        }
+    }
+
+    /// **Le fil a lu les plans du tampon.** Leurs tailles servent à l'aperçu ;
+    /// un plan qui ne se lit pas le DIT.
+    pub fn recevoir_plans(&mut self, plans: Vec<crate::moteur::PlanLu>) {
+        let mauvais: Vec<String> = plans
+            .iter()
+            .filter_map(|(_, t)| t.as_ref().err().cloned())
+            .collect();
+        if !mauvais.is_empty() {
+            self.message = mauvais.join(" · ");
+        }
+        self.plans_lus = plans.into_iter().collect();
     }
 
     /// **Le fil a publié le document des composants.** Une définition choisie
@@ -3530,10 +3756,7 @@ impl Etat {
             Some(Rot180) => Some(Rot270),
             _ => None,
         };
-        self.message = format!(
-            "orientation de la pose : {}",
-            nom_orientation(self.orientation)
-        );
+        self.dire_l_orientation_de_la_pose();
     }
 
     /// La définition de l'instance visée prend ce que CETTE instance porte.

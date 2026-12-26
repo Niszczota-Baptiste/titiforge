@@ -464,6 +464,15 @@ impl ApplicationHandler for Coque {
                                 (Outil::Coller, MouseButton::Left) => {
                                     g.etat.demande = g.etat.coller_ici();
                                 }
+                                // Le tampon pose ce que l'aperçu montre et
+                                // reste en main ; le droit tire autre chose
+                                // — Ctrl : revient au tirage d'avant.
+                                (Outil::Tampon, MouseButton::Left) => {
+                                    g.etat.demande = g.etat.tamponner_ici();
+                                }
+                                (Outil::Tampon, MouseButton::Right) => {
+                                    g.etat.autre_tirage(g.ctrl);
+                                }
                                 // Peindre ce qui est bâti ; le droit peint de
                                 // l'AIR, c'est-à-dire efface — le masque de
                                 // l'opération laisse l'air où il est.
@@ -1149,6 +1158,11 @@ fn ramasser(m: &mut Option<Moteur>, e: &mut Etat) -> Vec<tf_world::BBox> {
         } = r
         {
             e.recevoir_selection(cases, combinaison, &texte);
+            continue;
+        }
+        // Les plans du tampon, lus : leurs tailles servent à l'aperçu.
+        if let tf_app::moteur::Reponse::Plans(plans) = r {
+            e.recevoir_plans(plans);
             continue;
         }
         // Une fuite se MONTRE ; une écriture efface la marque d'avant.

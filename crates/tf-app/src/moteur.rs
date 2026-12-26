@@ -307,6 +307,27 @@ pub enum Commande {
         transfo: Option<Transfo>,
         avec_air: bool,
     },
+    /// **Lit les plans du TAMPON et les garde** : il tire parmi eux à chaque
+    /// clic, et son aperçu a besoin de leur taille AVANT le clic. La liste
+    /// est celle du tampon entier : ce qui n'y est plus est oublié. La
+    /// réponse est [`Reponse::Plans`], qui ne touche ni au monde ni au
+    /// presse-papiers.
+    ChargerPlans {
+        chemins: Vec<PathBuf>,
+    },
+    /// **Le tampon** : pose le presse-papiers (`plan` à `None`) ou un plan
+    /// gardé, CONTRE la face visée et centré sur elle
+    /// ([`crate::tampon::boite`]), dans l'orientation tirée. La boîte se
+    /// calcule ICI, sur la taille de ce qu'on pose vraiment : un plan changé
+    /// sur le disque depuis l'aperçu se pose quand même centré. Une entrée
+    /// de journal.
+    Tamponner {
+        plan: Option<PathBuf>,
+        pose: BlockPos,
+        face: tf_world::selection::Direction,
+        transfo: Option<Transfo>,
+        avec_air: bool,
+    },
     /// **La baguette magique** : ce qui est RELIÉ à `depart`, lu sur la copie
     /// de travail. Ni le monde ni le journal ne sont touchés : la réponse est
     /// une sélection ([`Reponse::Selection`]), que la coque combine à la
@@ -358,6 +379,8 @@ impl Commande {
             Commande::Pivoter { transfo, .. } => libelle_pivot(*transfo).to_lowercase(),
             Commande::Dupliquer { .. } => "dupliquer".into(),
             Commande::Coller { .. } => "coller".into(),
+            Commande::ChargerPlans { .. } => "lire les plans du tampon".into(),
+            Commande::Tamponner { .. } => "tamponner".into(),
             Commande::Baguette { .. } => "baguette magique".into(),
             Commande::Remonter { .. } => "remonter l'historique".into(),
             Commande::Arreter => "arrêter".into(),
@@ -376,6 +399,7 @@ impl Commande {
                     | Commande::Importer { .. }
                     | Commande::RangerPlan { .. }
                     | Commande::Copier { .. }
+                    | Commande::ChargerPlans { .. }
                     | Commande::Baguette { .. }
                     | Commande::Arreter
             ),
@@ -400,6 +424,33 @@ pub fn libelle_pivot(t: Transfo) -> String {
 
 /// Le nom d'une duplication dans l'historique.
 pub const LIBELLE_DUPLIQUER: &str = "Dupliquer la sélection";
+
+/// Le verbe du tampon dans l'historique : « Tamponner « chêne » ».
+pub const VERBE_TAMPON: &str = "Tamponner";
+
+/// Un plan du tampon que le fil garde : son empreinte sur le disque quand on
+/// l'a lu — taille et date —, et ce que la lecture a donné.
+struct PlanGarde {
+    empreinte: Option<(u64, Option<std::time::SystemTime>)>,
+    lu: Result<std::sync::Arc<Extrait>, String>,
+}
+
+/// Ce qu'on pose : le presse-papiers, ou un plan du tampon.
+enum Quelle {
+    Presse,
+    Plan(PathBuf),
+}
+
+/// Où on le pose : son coin de plus petites coordonnées sur une case (Coller),
+/// ou CONTRE une face et centré sur elle (le tampon).
+#[derive(Clone, Copy)]
+enum Placement {
+    Coin(BlockPos),
+    Contre {
+        pose: BlockPos,
+        face: tf_world::selection::Direction,
+    },
+}
 
 /// **Le presse-papiers du fil** : l'extrait, sa provenance, et — s'il vient
 /// d'une FORME — les cases qui n'en sont pas.
@@ -647,8 +698,15 @@ pub enum Reponse {
         case: BlockPos,
         sortie: tf_world::selection::Direction,
     },
+    /// **Les plans du tampon, lus par le fil**, dans l'ordre demandé : la
+    /// taille de chacun, ou la phrase qui dit pourquoi il ne se lit pas.
+    Plans(Vec<PlanLu>),
     Echec(String),
 }
+
+/// Un plan du tampon tel que le fil l'a lu : son chemin, et sa taille — ou
+/// ce qui l'empêche.
+pub type PlanLu = (PathBuf, Result<[u32; 3], String>);
 
 impl Reponse {
     /// Les bornes de ce qui a bougé, quand il y en a. Ce que le remaillage
@@ -687,11 +745,26 @@ impl Reponse {
             Reponse::Note(s) | Reponse::Echec(s) => s.clone(),
             Reponse::Selection { texte, .. } => format!("baguette : {texte}"),
             Reponse::Fuite { texte, .. } => texte.clone(),
+            Reponse::Plans(plans) => {
+                let mauvais: Vec<&str> = plans
+                    .iter()
+                    .filter_map(|(_, t)| t.as_ref().err().map(String::as_str))
+                    .collect();
+                if mauvais.is_empty() {
+                    format!("tampon : {} plan(s) prêt(s)", plans.len())
+                } else {
+                    mauvais.join(" · ")
+                }
+            }
         }
     }
 
     pub fn echoue(&self) -> bool {
-        matches!(self, Reponse::Echec(_) | Reponse::Fuite { .. })
+        match self {
+            Reponse::Echec(_) | Reponse::Fuite { .. } => true,
+            Reponse::Plans(plans) => plans.iter().any(|(_, t)| t.is_err()),
+            _ => false,
+        }
     }
 }
 
@@ -805,6 +878,7 @@ impl Moteur {
                     elements_vus,
                     presse: None,
                     presse_publiee: presse_du_fil,
+                    plans_du_tampon: std::collections::HashMap::new(),
                     historique: historique_du_fil,
                     historique_vu: None,
                 };
@@ -1000,6 +1074,9 @@ struct Chantier<S: RegionSource, O: RegionStore> {
     /// états dans l'interner de CE fil, et sa provenance.
     presse: Option<Extrait>,
     presse_publiee: std::sync::Arc<std::sync::Mutex<PressePapiers>>,
+    /// Les plans du TAMPON, lus dans l'interner de ce fil — ceux de la
+    /// dernière liste demandée (`Commande::ChargerPlans`), et aucun autre.
+    plans_du_tampon: std::collections::HashMap<PathBuf, PlanGarde>,
     historique: std::sync::Arc<std::sync::Mutex<Historique>>,
     /// `(entrées, curseur, dernier identifiant)` à la dernière publication :
     /// on ne republie que ce qui a bougé.
@@ -1265,6 +1342,14 @@ impl<S: RegionSource, O: RegionStore> Chantier<S, O> {
             Commande::Pivoter { transfo, .. } => libelle_pivot(*transfo),
             Commande::Dupliquer { .. } => LIBELLE_DUPLIQUER.into(),
             Commande::Coller { .. } => self.label_coller(),
+            Commande::ChargerPlans { .. } => "Lire les plans du tampon".into(),
+            Commande::Tamponner { plan, .. } => match plan {
+                Some(c) => format!("{VERBE_TAMPON} « {} »", nom_de(c)),
+                None => match &self.presse {
+                    Some(x) => format!("{VERBE_TAMPON} « {} »", x.source),
+                    None => VERBE_TAMPON.into(),
+                },
+            },
             Commande::Baguette { .. } => "Baguette magique".into(),
             Commande::Remonter { .. } => "Remonter l'historique".into(),
             Commande::Arreter => "Arrêter".into(),
@@ -1422,7 +1507,18 @@ impl<S: RegionSource, O: RegionStore> Chantier<S, O> {
                 coin,
                 transfo,
                 avec_air,
-            } => self.coller(coin, transfo, avec_air),
+            } => self.poser_extrait(Quelle::Presse, Placement::Coin(coin), transfo, avec_air),
+            Commande::ChargerPlans { chemins } => self.charger_plans(chemins),
+            Commande::Tamponner {
+                plan,
+                pose,
+                face,
+                transfo,
+                avec_air,
+            } => {
+                let quelle = plan.map_or(Quelle::Presse, Quelle::Plan);
+                self.poser_extrait(quelle, Placement::Contre { pose, face }, transfo, avec_air)
+            }
             Commande::Baguette {
                 depart,
                 reglage,
@@ -1601,25 +1697,29 @@ impl<S: RegionSource, O: RegionStore> Chantier<S, O> {
         Reponse::Note(s)
     }
 
-    /// Voir `Commande::Importer`.
-    fn importer(&mut self, chemin: &Path) -> Reponse {
+    /// **Lit un fichier d'échange** dans l'interner de ce fil : un fichier
+    /// qu'on importe, ou un plan du tampon. L'erreur nomme le fichier.
+    fn lire_echange(&mut self, chemin: &Path) -> Result<tf_formats::Lu, String> {
         let nom = nom_de(chemin);
         // Un fichier plus gros que ce que la lecture accepte décompressé ne
         // se lit pas — on ne le charge pas en mémoire pour le découvrir.
         match std::fs::metadata(chemin) {
             Ok(m) if m.len() > tf_formats::MAX_OCTETS_NBT => {
-                return Reponse::Echec(format!("« {nom} » : {} Mo, trop gros", m.len() >> 20));
+                return Err(format!("« {nom} » : {} Mo, trop gros", m.len() >> 20));
             }
             Ok(_) => {}
-            Err(e) => return Reponse::Echec(format!("« {nom} » : {e}")),
+            Err(e) => return Err(format!("« {nom} » : {e}")),
         }
-        let octets = match std::fs::read(chemin) {
-            Ok(o) => o,
-            Err(e) => return Reponse::Echec(format!("« {nom} » : {e}")),
-        };
-        let lu = match tf_formats::lire(&octets, &mut self.interner) {
+        let octets = std::fs::read(chemin).map_err(|e| format!("« {nom} » : {e}"))?;
+        tf_formats::lire(&octets, &mut self.interner).map_err(|e| format!("« {nom} » : {e}"))
+    }
+
+    /// Voir `Commande::Importer`.
+    fn importer(&mut self, chemin: &Path) -> Reponse {
+        let nom = nom_de(chemin);
+        let lu = match self.lire_echange(chemin) {
             Ok(lu) => lu,
-            Err(e) => return Reponse::Echec(format!("« {nom} » : {e}")),
+            Err(e) => return Reponse::Echec(e),
         };
         let mut s = format!(
             "« {nom} » dans le presse-papiers : {} · {}",
@@ -1759,19 +1859,106 @@ impl<S: RegionSource, O: RegionStore> Chantier<S, O> {
         }
     }
 
-    /// Voir `Commande::Coller`.
-    fn coller(&mut self, coin: BlockPos, transfo: Option<Transfo>, avec_air: bool) -> Reponse {
-        let label = self.label_coller();
+    /// **Un plan du tampon, à jour** : lu s'il ne l'est pas, relu si le
+    /// fichier a changé depuis — sa taille ou sa date —, ou si la dernière
+    /// lecture a échoué : un fichier qu'un autre programme tenait ouvert se
+    /// lit à la seconde tentative, sans avoir changé. Ce qui est rendu se
+    /// partage avec le cache : le collage le lit pendant qu'il écrit le
+    /// monde et l'interner.
+    fn garder_plan(&mut self, chemin: &Path) -> Result<std::sync::Arc<Extrait>, String> {
+        let empreinte = std::fs::metadata(chemin)
+            .ok()
+            .map(|m| (m.len(), m.modified().ok()));
+        if let Some(g) = self.plans_du_tampon.get(chemin) {
+            // Garder ce qu'on a lu ne sert qu'à ne pas relire : ce test est
+            // une économie, la relecture rendrait la même chose.
+            if g.lu.is_ok() && g.empreinte == empreinte {
+                return g.lu.clone();
+            }
+        }
+        let lu = self.lire_echange(chemin).map(|lu| {
+            std::sync::Arc::new(Extrait {
+                presse: lu.presse,
+                source: nom_de(chemin),
+                hors_forme: None,
+            })
+        });
+        self.plans_du_tampon.insert(
+            chemin.to_path_buf(),
+            PlanGarde {
+                empreinte,
+                lu: lu.clone(),
+            },
+        );
+        lu
+    }
+
+    /// Voir `Commande::ChargerPlans`.
+    fn charger_plans(&mut self, chemins: Vec<PathBuf>) -> Reponse {
+        // Ce que le tampon ne tient plus ne reste pas en mémoire : une
+        // économie, encore — un plan oublié qu'on reprendrait serait relu.
+        self.plans_du_tampon.retain(|c, _| chemins.contains(c));
+        Reponse::Plans(
+            chemins
+                .into_iter()
+                .map(|c| {
+                    let taille = self.garder_plan(&c).map(|x| x.presse.taille);
+                    (c, taille)
+                })
+                .collect(),
+        )
+    }
+
+    /// **Pose un extrait** — le presse-papiers, ou un plan du tampon — à
+    /// son coin (Coller), ou contre une face et centré sur elle (le tampon).
+    /// Un seul corps pour les deux : ce que le collage sait faire (une forme
+    /// libre, l'air, les orientations, les coffres, ce qu'il faut dire), le
+    /// tampon le sait aussi.
+    fn poser_extrait(
+        &mut self,
+        quelle: Quelle,
+        ou: Placement,
+        transfo: Option<Transfo>,
+        avec_air: bool,
+    ) -> Reponse {
         let regles = self.regles.lock().map(|r| r.clone()).unwrap_or_default();
         let demandee = std::cell::Cell::new(false);
         let regle = |cle: &str, t: Transfo| {
             demandee.set(true);
             regles.table().and_then(|table| table.transformer(cle, t))
         };
-        let Some(x) = &self.presse else {
-            return Reponse::Echec(
-                "le presse-papiers est vide — importer un fichier ou copier la sélection".into(),
-            );
+        let plan;
+        let x: &Extrait =
+            match &quelle {
+                Quelle::Presse => match &self.presse {
+                    Some(x) => x,
+                    None => return Reponse::Echec(
+                        "le presse-papiers est vide — importer un fichier ou copier la sélection"
+                            .into(),
+                    ),
+                },
+                Quelle::Plan(c) => match self.garder_plan(c) {
+                    Ok(x) => {
+                        plan = x;
+                        &plan
+                    }
+                    Err(e) => return Reponse::Echec(e),
+                },
+            };
+        let verbe = match ou {
+            Placement::Coin(_) => "Coller",
+            Placement::Contre { .. } => VERBE_TAMPON,
+        };
+        let label = format!("{verbe} « {} »", x.source);
+        let coin = match ou {
+            Placement::Coin(c) => c,
+            Placement::Contre { pose, face } => {
+                let taille = crate::tampon::taille_orientee(x.presse.taille, transfo);
+                match crate::tampon::boite(pose, face, taille) {
+                    Some(b) => b.min,
+                    None => return Reponse::Echec(format!("{label} : ne tient pas ici")),
+                }
+            }
         };
         let air = self.interner.intern("minecraft:air");
         // **Une forme collée AVEC l'air n'écrit que l'air de la forme.**
@@ -1843,13 +2030,22 @@ impl<S: RegionSource, O: RegionStore> Chantier<S, O> {
         let Some(records) = rap.journaliser(
             &mut self.journal,
             &label,
-            "coller",
+            match ou {
+                Placement::Coin(_) => "coller",
+                Placement::Contre { .. } => "tampon",
+            },
             Vec::new(),
             horodatage(),
         ) else {
-            // Un collage sur du terrain jamais généré n'écrit rien : il
-            // n'ENGENDRE pas de chunk. Le dire, sinon c'est un bouton mort.
-            return Reponse::Rien(format!("{label} (aucun terrain généré sous l'extrait ?)"));
+            // Rien d'écrit : le terrain n'a jamais été généré — un collage
+            // n'ENGENDRE pas de chunk —, ou le monde portait déjà ce qu'on
+            // pose, un tampon cliqué deux fois au même endroit. Dire lequel,
+            // sinon c'est un bouton mort.
+            return Reponse::Rien(if rap.chunks_absents > 0 {
+                format!("{label} (aucun terrain généré sous l'extrait)")
+            } else {
+                format!("{label} : le monde porte déjà ce qu'il pose")
+            });
         };
         let mut s = match rap.blocs {
             Some(b) => format!("{b} blocs"),

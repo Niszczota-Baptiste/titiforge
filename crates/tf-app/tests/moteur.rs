@@ -3036,3 +3036,443 @@ fn une_fuite_appliquee_garde_la_phrase_du_moteur() {
         "{texte}"
     );
 }
+
+// ── le tampon ───────────────────────────────────────────────────────────────
+
+/// Range `sel` dans un plan, par le fil — tel que la bibliothèque en garde.
+fn plan_de(m: &mut Moteur, sel: BBox, chemin: &std::path::Path, format: tf_formats::Format) {
+    let r = faire(
+        m,
+        Commande::Exporter {
+            sel,
+            forme: Forme::Boite,
+            format,
+            chemin: chemin.to_path_buf(),
+            meta: meta(),
+        },
+    );
+    assert!(matches!(r, Reponse::Note(_)), "{r:?}");
+    assert!(chemin.exists(), "{r:?}");
+}
+
+/// **Le fil lit les plans du tampon et dit ceux qui ne se lisent pas** : la
+/// taille de chacun, dans l'ordre demandé, au format reconnu par son
+/// CONTENU ; un fichier qui n'est pas un plan et un fichier absent sont
+/// nommés. Le monde, le journal et la séance n'en savent rien.
+#[test]
+fn le_tampon_lit_ses_plans_et_nomme_ceux_qui_ne_se_lisent_pas() {
+    let (mut m, t, _) = en_seance();
+    let d = dossier_neuf("tampon-lire");
+    let (arbre, rocher) = (d.join("arbre.schem"), d.join("rocher.litematic"));
+    plan_de(
+        &mut m,
+        BBox::new(BlockPos::new(0, -48, 0), BlockPos::new(4, -46, 2)),
+        &arbre,
+        tf_formats::Format::SpongeV3,
+    );
+    plan_de(
+        &mut m,
+        BBox::new(BlockPos::new(0, -48, 0), BlockPos::new(1, -47, 1)),
+        &rocher,
+        tf_formats::Format::Litematic,
+    );
+    let faux = d.join("faux.schem");
+    std::fs::write(&faux, b"pas un plan").unwrap();
+    let absent = d.join("absent.schem");
+
+    let r = faire(
+        &mut m,
+        Commande::ChargerPlans {
+            chemins: vec![arbre.clone(), rocher.clone(), faux.clone(), absent.clone()],
+        },
+    );
+    let Reponse::Plans(lus) = &r else {
+        panic!("{r:?}")
+    };
+    assert_eq!(
+        lus[..2],
+        [(arbre.clone(), Ok([5, 3, 3])), (rocher, Ok([2, 2, 2]))]
+    );
+    assert_eq!(lus[2].0, faux);
+    assert_eq!(lus[3].0, absent);
+    let mauvais: Vec<&String> = lus[2..]
+        .iter()
+        .map(|(_, t)| t.as_ref().unwrap_err())
+        .collect();
+    assert!(
+        mauvais[0].starts_with("« faux.schem » : "),
+        "{}",
+        mauvais[0]
+    );
+    assert!(
+        mauvais[1].starts_with("« absent.schem » : "),
+        "{}",
+        mauvais[1]
+    );
+    assert!(r.echoue());
+    assert_eq!(r.texte(), format!("{} · {}", mauvais[0], mauvais[1]));
+
+    let r = faire(
+        &mut m,
+        Commande::ChargerPlans {
+            chemins: vec![arbre.clone()],
+        },
+    );
+    assert_eq!(r, Reponse::Plans(vec![(arbre, Ok([5, 3, 3]))]));
+    assert!(!r.echoue());
+    assert_eq!(r.texte(), "tampon : 1 plan(s) prêt(s)");
+    assert!(m.historique().entrees.is_empty(), "lire n'écrit rien");
+    m.arreter();
+    assert!(
+        !t.lignes().iter().any(|l| l.starts_with("commencer")),
+        "{:?}",
+        t.lignes()
+    );
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// **Un plan tamponné se pose CONTRE la face visée, centré sur elle** — la
+/// boîte de `tampon::boite`, calculée par le fil sur ce qu'il pose — porte
+/// ce que le plan porte, s'inscrit à l'historique sous son nom, et un seul
+/// Ctrl+Z rend ce qu'il y avait.
+#[test]
+fn un_plan_tamponne_se_pose_contre_la_face_et_s_annule_d_un_coup() {
+    use tf_world::selection::Direction;
+    let (mut m, t, st) = en_seance();
+    let d = dossier_neuf("tampon-poser");
+    let arbre = d.join("arbre.schem");
+    let source = BBox::new(BlockPos::new(0, -48, 0), BlockPos::new(4, -46, 2));
+    plan_de(&mut m, source, &arbre, tf_formats::Format::SpongeV3);
+    let pose = BlockPos::new(100, -50, 100);
+    for (face, transfo) in [
+        (Direction::PlusY, None),
+        (Direction::MoinsX, Some(tf_blocks::Transfo::Rot90)),
+    ] {
+        let taille = tf_app::tampon::taille_orientee([5, 3, 3], transfo);
+        let arrivee = tf_app::tampon::boite(pose, face, taille).unwrap();
+        let mut i = tf_anvil::Interner::new();
+        let avant = contenu(&st, arrivee, &mut i);
+        // Le plan n'a pas été demandé : le fil le lit à la pose.
+        let r = faire(
+            &mut m,
+            Commande::Tamponner {
+                plan: Some(arbre.clone()),
+                pose,
+                face,
+                transfo,
+                avec_air: true,
+            },
+        );
+        let Reponse::Fait {
+            op, bornes, zones, ..
+        } = &r
+        else {
+            panic!("{r:?}")
+        };
+        assert_eq!(op, "Tamponner « arbre.schem »");
+        let b = bornes.expect("des bornes");
+        assert!(
+            arrivee.contains(b.min) && arrivee.contains(b.max),
+            "{b:?} hors de {arrivee:?}"
+        );
+        assert!(!zones.is_empty(), "de quoi remailler");
+        let attendu =
+            tf_ops::edition::copier(st.as_ref(), &SURFACE, Folder::Region, &source, &mut i)
+                .unwrap();
+        let attendu = match transfo {
+            Some(t) => attendu.transformer(t, &mut i, &|_, _| None).presse.blocs,
+            None => attendu.blocs,
+        };
+        assert_eq!(
+            contenu(&st, arrivee, &mut i),
+            attendu,
+            "{face:?} : ce que le plan porte"
+        );
+        let h = m.historique();
+        assert_eq!(h.entrees.last().unwrap().label, "Tamponner « arbre.schem »");
+        let r = faire(&mut m, Commande::Annuler);
+        assert!(matches!(r, Reponse::Defait { .. }), "{r:?}");
+        assert_eq!(contenu(&st, arrivee, &mut i), avant, "{face:?} : un Ctrl+Z");
+    }
+    m.arreter();
+    assert!(
+        t.lignes()
+            .contains(&"commencer Tamponner « arbre.schem »".to_string()),
+        "{:?}",
+        t.lignes()
+    );
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// **Le repère de l'aperçu dit où les cases ARRIVENT** — croisé à ce que le
+/// fil pose, orientation par orientation : trois blocs marquent le coin
+/// nord-ouest, le bout nord-est et la deuxième rangée du presse-papiers, et
+/// chacun doit tomber sous le point du repère qui le désigne. La séance
+/// note chaque pose sous le nom de ce qu'elle tamponne.
+#[test]
+fn le_repere_du_tampon_tombe_sur_ce_que_le_fil_pose() {
+    use tf_world::selection::Direction;
+    let (mut m, t, st) = en_seance();
+    let source = BBox::new(BlockPos::new(0, -48, 0), BlockPos::new(3, -48, 2));
+    let mut params = Params::new();
+    params.poser("bloc", Valeur::texte("minecraft:stone"));
+    let r = faire(
+        &mut m,
+        Commande::Appliquer {
+            op: "poser",
+            params,
+            sel: source,
+            forme: Forme::Boite,
+            compter: false,
+            seed: 0,
+        },
+    );
+    assert!(matches!(r, Reponse::Fait { .. }), "{r:?}");
+    for (p, bloc) in [
+        (BlockPos::new(0, -48, 0), "minecraft:gold_block"),
+        (BlockPos::new(3, -48, 0), "minecraft:diamond_block"),
+        (BlockPos::new(0, -48, 1), "minecraft:emerald_block"),
+    ] {
+        let r = faire(&mut m, une_case(p, bloc));
+        assert!(matches!(r, Reponse::Fait { .. }), "{r:?}");
+    }
+    let r = faire(
+        &mut m,
+        Commande::Copier {
+            sel: source,
+            forme: Forme::Boite,
+        },
+    );
+    assert!(matches!(r, Reponse::Note(_)), "{r:?}");
+    for (k, transfo) in tf_app::etat::ORIENTATIONS.into_iter().enumerate() {
+        let pose = BlockPos::new(40 + 10 * k as i32, -48, 40);
+        let r = faire(
+            &mut m,
+            Commande::Tamponner {
+                plan: None,
+                pose,
+                face: Direction::PlusY,
+                transfo,
+                avec_air: true,
+            },
+        );
+        assert!(matches!(r, Reponse::Fait { .. }), "{r:?}");
+        let b = tf_app::tampon::boite(
+            pose,
+            Direction::PlusY,
+            tf_app::tampon::taille_orientee([4, 1, 3], transfo),
+        )
+        .unwrap();
+        let [coin, long, court] = tf_app::tampon::repere(b, [4, 1, 3], transfo).unwrap();
+        let sous = |q: [f32; 3]| BlockPos::new(q[0].floor() as i32, b.max.y, q[2].floor() as i32);
+        let rangee = [
+            coin[0] + 2.0 * (court[0] - coin[0]),
+            0.0,
+            coin[2] + 2.0 * (court[2] - coin[2]),
+        ];
+        assert_eq!(
+            etat_en(&st, sous(coin)),
+            "minecraft:gold_block",
+            "{transfo:?}"
+        );
+        assert_eq!(
+            etat_en(&st, sous(long)),
+            "minecraft:diamond_block",
+            "{transfo:?}"
+        );
+        assert_eq!(
+            etat_en(&st, sous(rangee)),
+            "minecraft:emerald_block",
+            "{transfo:?}"
+        );
+    }
+    m.arreter();
+    let poses = t
+        .lignes()
+        .iter()
+        .filter(|l| l.as_str() == "commencer Tamponner « la sélection »")
+        .count();
+    assert_eq!(poses, tf_app::etat::ORIENTATIONS.len(), "{:?}", t.lignes());
+}
+
+/// **Un plan changé sur le disque se relit** — un autre outil l'a réécrit,
+/// le tampon pose le nouveau ; un plan qui ne se lisait pas se relit quand
+/// il revient, et même quand il revient À L'IDENTIQUE de taille et de date :
+/// c'est la lecture qui avait échoué, pas le fichier qui avait changé.
+#[test]
+fn un_plan_change_sur_le_disque_se_relit() {
+    use tf_world::selection::Direction;
+    let (mut m, st) = moteur_et_copie();
+    let d = dossier_neuf("tampon-relire");
+    std::fs::create_dir_all(&d).unwrap();
+    let plan = d.join("plan.schem");
+    let grand = BBox::new(BlockPos::new(0, -48, 0), BlockPos::new(2, -46, 2));
+    let petit = BBox::new(BlockPos::new(8, -48, 8), BlockPos::new(9, -47, 9));
+    // Le petit plan porte de l'or : posé sous terre, il change quelque chose.
+    let mut params = Params::new();
+    params.poser("bloc", Valeur::texte("minecraft:gold_block"));
+    let r = faire(
+        &mut m,
+        Commande::Appliquer {
+            op: "poser",
+            params,
+            sel: petit,
+            forme: Forme::Boite,
+            compter: false,
+            seed: 0,
+        },
+    );
+    assert!(matches!(r, Reponse::Fait { .. }), "{r:?}");
+    plan_de(&mut m, grand, &plan, tf_formats::Format::SpongeV3);
+    let charger = |m: &mut Moteur| {
+        faire(
+            m,
+            Commande::ChargerPlans {
+                chemins: vec![plan.clone()],
+            },
+        )
+    };
+    assert_eq!(
+        charger(&mut m),
+        Reponse::Plans(vec![(plan.clone(), Ok([3, 3, 3]))])
+    );
+
+    // Un autre outil le remplace — en lui laissant la DATE d'avant, comme
+    // une copie qui garde les dates (une archive extraite, `cp -p`) : la
+    // taille suffit à voir qu'il a changé.
+    let date_d_avant = std::fs::metadata(&plan).unwrap().modified().unwrap();
+    let autre = d.join("autre.schem");
+    plan_de(&mut m, petit, &autre, tf_formats::Format::SpongeV3);
+    assert_ne!(
+        std::fs::metadata(&autre).unwrap().len(),
+        std::fs::metadata(&plan).unwrap().len(),
+        "la fixture doit changer de taille"
+    );
+    std::fs::rename(&autre, &plan).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&plan)
+        .unwrap()
+        .set_modified(date_d_avant)
+        .unwrap();
+    let pose = BlockPos::new(60, -50, 60);
+    let r = faire(
+        &mut m,
+        Commande::Tamponner {
+            plan: Some(plan.clone()),
+            pose,
+            face: Direction::PlusY,
+            transfo: None,
+            avec_air: true,
+        },
+    );
+    assert!(matches!(r, Reponse::Fait { .. }), "{r:?}");
+    let mut i = tf_anvil::Interner::new();
+    // Deux de large : la case de trop du côté bas.
+    let arrivee = BBox::new(BlockPos::new(59, -50, 59), BlockPos::new(60, -49, 60));
+    assert_eq!(
+        contenu(&st, arrivee, &mut i),
+        contenu(&st, petit, &mut i),
+        "le nouveau"
+    );
+    assert_eq!(
+        charger(&mut m),
+        Reponse::Plans(vec![(plan.clone(), Ok([2, 2, 2]))])
+    );
+
+    // Illisible — une autre date, la même taille —, puis réparé sans
+    // changer ni de taille ni de date.
+    let bon = std::fs::read(&plan).unwrap();
+    let date = std::fs::metadata(&plan).unwrap().modified().unwrap()
+        + std::time::Duration::from_secs(3_600);
+    let remettre = |octets: &[u8]| {
+        std::fs::write(&plan, octets).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&plan)
+            .unwrap()
+            .set_modified(date)
+            .unwrap();
+    };
+    remettre(&vec![0u8; bon.len()]);
+    let r = charger(&mut m);
+    let Reponse::Plans(lus) = &r else {
+        panic!("{r:?}")
+    };
+    assert!(lus[0].1.is_err(), "{r:?}");
+    remettre(&bon);
+    assert_eq!(
+        charger(&mut m),
+        Reponse::Plans(vec![(plan.clone(), Ok([2, 2, 2]))])
+    );
+
+    // Retiré du disque : la pose le dit, le monde n'a pas bougé.
+    std::fs::remove_file(&plan).unwrap();
+    let avant = m.historique().entrees.len();
+    let r = faire(
+        &mut m,
+        Commande::Tamponner {
+            plan: Some(plan.clone()),
+            pose,
+            face: Direction::PlusY,
+            transfo: None,
+            avec_air: true,
+        },
+    );
+    let Reponse::Echec(e) = &r else {
+        panic!("{r:?}")
+    };
+    assert!(e.starts_with("« plan.schem » : "), "{e}");
+    assert_eq!(m.historique().entrees.len(), avant);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// **Ce que le tampon ne peut pas poser revient en échec, et n'écrit rien** :
+/// un presse-papiers vide, une boîte qui sortirait des entiers. Et quand il
+/// ne change rien, il dit POURQUOI : le monde portait déjà ce qu'il pose, ou
+/// le terrain n'a jamais été généré.
+#[test]
+fn ce_que_le_tampon_ne_peut_pas_poser_revient_en_echec() {
+    use tf_world::selection::Direction;
+    let (mut m, _) = moteur_et_copie();
+    let tamponner = |pose: BlockPos| Commande::Tamponner {
+        plan: None,
+        pose,
+        face: Direction::PlusY,
+        transfo: None,
+        avec_air: false,
+    };
+    let r = faire(&mut m, tamponner(BlockPos::new(0, -48, 0)));
+    assert_eq!(
+        r,
+        Reponse::Echec(
+            "le presse-papiers est vide — importer un fichier ou copier la sélection".into()
+        )
+    );
+    let r = faire(
+        &mut m,
+        Commande::Copier {
+            sel: BBox::new(BlockPos::new(0, -48, 0), BlockPos::new(2, -46, 2)),
+            forme: Forme::Boite,
+        },
+    );
+    assert!(matches!(r, Reponse::Note(_)), "{r:?}");
+    let r = faire(&mut m, tamponner(BlockPos::new(0, i32::MAX - 1, 0)));
+    assert_eq!(
+        r,
+        Reponse::Echec("Tamponner « la sélection » : ne tient pas ici".into())
+    );
+    // Sur lui-même : la boîte de la pose est celle d'où il vient.
+    let r = faire(&mut m, tamponner(BlockPos::new(1, -48, 1)));
+    assert_eq!(
+        r.texte(),
+        "Tamponner « la sélection » : le monde porte déjà ce qu'il pose — rien n'a changé"
+    );
+    // Loin de la seule région du monde.
+    let r = faire(&mut m, tamponner(BlockPos::new(5_000, -48, 5_000)));
+    assert_eq!(
+        r.texte(),
+        "Tamponner « la sélection » (aucun terrain généré sous l'extrait) — rien n'a changé"
+    );
+    assert!(m.historique().entrees.is_empty());
+}

@@ -2317,6 +2317,29 @@ pub fn contour_d_arrivee(b: Option<tf_world::coords::BBox>) -> Lignes {
     l
 }
 
+/// **Le repère du TAMPON** : le « L » posé sur le dessus de sa boîte
+/// (`tampon::repere`) — les axes PROPRES du plan, comme SketchUp dessine
+/// ceux d'un composant : le bras long en rouge, le x du plan, le court en
+/// bleu, son z (`COULEURS_D_AXE`). Un arbre carré a la même boîte dans ses
+/// quatre quarts de tour : sans lui, l'aperçu ne dirait pas COMMENT le plan
+/// arrive, seulement où. Il était d'abord dans l'ambre du contour, et la
+/// première capture ne le montrait pas : vu de biais, il se confondait avec
+/// les arêtes du dessus.
+pub fn repere_du_tampon(e: &crate::etat::Etat) -> Lignes {
+    let mut l = Lignes::new();
+    if e.outil != crate::etat::Outil::Tampon {
+        return l;
+    }
+    if let Ok(p) = e.pose_du_tampon() {
+        if let Some([coin, long, court]) = crate::tampon::repere(p.boite, p.taille, p.transfo) {
+            let couleur = |(r, g, b): (u8, u8, u8)| tf_render::rgba(r, g, b, 255);
+            l.segment(coin, long, couleur(COULEURS_D_AXE[0]));
+            l.segment(coin, court, couleur(COULEURS_D_AXE[2]));
+        }
+    }
+    l
+}
+
 /// **Le bloc sous le curseur**, en blanc — le blanc de ce que le curseur
 /// désigne, comme l'instance visée.
 ///
@@ -2454,6 +2477,7 @@ pub fn calque(e: &crate::etat::Etat, camera: &tf_render::Camera, m: &Monde) -> C
     );
     poser("élément choisi", contour_de_l_element_choisi(e));
     poser("arrivée", contour_d_arrivee(e.contour_d_arrivee()));
+    poser("repère du tampon", repere_du_tampon(e));
     let geste = geste_en_cours(e);
     let forme = filaire_de_la_forme(e);
     let texte = apercu_du_texte(e);

@@ -3039,3 +3039,102 @@ fn un_bouton_de_position_eteint_dit_pourquoi() {
     assert!(v.iter().any(|t| t.starts_with("Au bloc près")), "{v:?}");
     assert!(!dit(&v, "Aucune sélection."), "{v:?}");
 }
+
+/// **La fiche du tampon dit ce qu'il posera au prochain clic** — sa source,
+/// le presse-papiers et sa taille ou ses plans et les leurs, ce qu'il tire
+/// au hasard, et le PROCHAIN tirage, mot pour mot celui que l'état décrit.
+/// Sans hasard, les six orientations se choisissent à la main ; avec, elles
+/// se taisent. La bibliothèque propose ce que la recherche trouve et que le
+/// tampon n'a pas déjà.
+#[test]
+fn la_fiche_du_tampon_dit_ce_qu_il_posera() {
+    use tf_app::etat::{nom_orientation, Outil, ORIENTATIONS};
+    let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
+    e.mode = tf_render::controles::Mode::Conception;
+    e.choisir_outil(Outil::Tampon);
+    e.vise.case = Some(BlockPos::new(10, 64, 10));
+    e.vise.pose = Some(BlockPos::new(10, 65, 10));
+    e.vise.sur_le_plan = false;
+    let t = texte_affiche(&mut e);
+    for x in [
+        "Presse-papiers",
+        "Plans de la bibliothèque",
+        "tourner au hasard",
+        "retourner au hasard",
+        "poser aussi l'air",
+        "Prochain",
+        "Précédent",
+        "Suivant",
+        "vide — copier la sélection (Ctrl+C)",
+    ] {
+        assert!(t.contains(x), "« {x} » absent :\n{t}");
+    }
+    let refus = e.pose_du_tampon().unwrap_err();
+    assert!(
+        t.contains(&refus),
+        "le refus de l'état, mot pour mot :\n{t}"
+    );
+    for o in ORIENTATIONS {
+        assert!(t.contains(nom_orientation(o)), "{o:?} :\n{t}");
+    }
+
+    e.suivre_presse(tf_app::moteur::PressePapiers {
+        taille: Some([3, 2, 5]),
+        source: "porte.schem".into(),
+        version: 1,
+        ..Default::default()
+    });
+    assert_eq!(e.outil, Outil::Tampon, "le tampon garde la main");
+    let t = texte_affiche(&mut e);
+    assert!(t.contains("« porte.schem » — 3 × 2 × 5"), "{t}");
+    let prochain = e.pose_du_tampon().unwrap().decrire();
+    assert!(t.contains(&prochain), "« {prochain} » :\n{t}");
+
+    e.reglage_tampon.tourner = true;
+    let t = texte_affiche(&mut e);
+    assert!(
+        !t.contains("miroir est-ouest") && !t.contains("miroir nord-sud"),
+        "tourner ne retourne pas, et les boutons se taisent :\n{t}"
+    );
+
+    let plan = |relatif: &str| tf_app::bibliotheque::Plan {
+        relatif: relatif.into(),
+        chemin: std::path::Path::new("/plans").join(relatif),
+        octets: 0,
+        modifie: std::time::SystemTime::UNIX_EPOCH,
+    };
+    let (chene, bouleau, sapin) = (
+        plan("arbres/chene.schem"),
+        plan("arbres/bouleau.litematic"),
+        plan("arbres/sapin.schem"),
+    );
+    let t = {
+        e.reglage_tampon.source = tf_app::tampon::Source::Plans;
+        texte_affiche(&mut e)
+    };
+    assert!(
+        t.contains("la bibliothèque est vide — Ctrl+P y range le presse-papiers"),
+        "{t}"
+    );
+    e.plans.rayonnage.plans = vec![chene.clone(), bouleau.clone(), sapin.clone()];
+    e.ajouter_au_tampon(&chene);
+    e.recevoir_plans(vec![(chene.chemin.clone(), Ok([3, 7, 3]))]);
+    let t = texte_affiche(&mut e);
+    assert!(t.contains("chene\n") && t.contains("3 × 7 × 3"), "{t}");
+    assert!(t.contains("arbres/bouleau.litematic"), "{t}");
+    assert!(
+        !t.contains("arbres/chene.schem"),
+        "déjà dans le tampon, pas proposé :\n{t}"
+    );
+    e.recherche_du_tampon = "Bouleau".into();
+    let t = texte_affiche(&mut e);
+    assert!(t.contains("arbres/bouleau.litematic"), "{t}");
+    assert!(!t.contains("arbres/sapin.schem"), "{t}");
+    e.recherche_du_tampon = "chene".into();
+    let t = texte_affiche(&mut e);
+    assert!(t.contains("aucun autre plan ne correspond"), "{t}");
+    assert!(
+        e.demande.is_some(),
+        "prendre un plan demande sa lecture au fil"
+    );
+}

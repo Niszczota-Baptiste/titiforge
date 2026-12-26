@@ -54,6 +54,7 @@ pub mod pilote;
 pub mod plantage;
 pub mod regles;
 pub mod scene;
+pub mod tampon;
 pub mod texte;
 pub mod vues;
 
