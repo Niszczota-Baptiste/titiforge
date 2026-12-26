@@ -364,6 +364,12 @@ const RELIEF: Cout = Cout {
     colonne: true,
     pack: false,
 };
+/// Les sens d'une rotation vus du dessus, tirés des `nom` d'`axe.rs` — la
+/// même table, que `construire` relit par `depuis_nom`.
+pub const SENS_DE_ROTATION: [&str; 2] = [
+    crate::axe::SensDeRotation::TOUS[0].nom(),
+    crate::axe::SensDeRotation::TOUS[1].nom(),
+];
 /// Ce qui est au-delà du départ et de l'arrivée : le premier et le dernier
 /// bloc, ou RIEN (le *clamp to edge* d'Axiom).
 pub const BOUTS: [&str; 2] = ["prolonger", "rien"];
@@ -748,6 +754,107 @@ pub const OPS: &[Descripteur] = &[
             },
         ],
         cout: PAS_DE_FORME,
+    },
+    Descripteur {
+        id: "reseau",
+        // Pas une commande de WorldEdit : le nom qu'on tape en venant de la
+        // CAO (le réseau polaire) ou d'Axiom (*Modify*).
+        we: &["//array"],
+        label: "Copies en réseau",
+        resume: "Répète le contenu de la sélection autour d'un AXE vertical : N \
+                 exemplaires, l'original compris, à égale distance. Un tour complet les \
+                 espace de 360/N ; moins d'un tour pose le dernier au bout de l'angle. \
+                 Chaque case prend le bloc le plus proche de son image, les états \
+                 tournent du quart de tour le plus proche ; les coffres suivent, pas les \
+                 entités. Une seule entrée de journal.",
+        params: &[
+            Param {
+                nom: "axe",
+                label: "Axe (x, y, z) — seule sa colonne compte",
+                saisie: Saisie::Point,
+                defaut: Some(Defaut::Vecteur([0, 0, 0])),
+            },
+            Param {
+                nom: "nombre",
+                label: "Exemplaires, l'original compris",
+                saisie: Saisie::Entier { min: 2, max: 360 },
+                defaut: Some(Defaut::Entier(4)),
+            },
+            Param {
+                nom: "angle",
+                label: "Angle couvert (°)",
+                saisie: Saisie::Entier { min: 1, max: 360 },
+                defaut: Some(Defaut::Entier(360)),
+            },
+            Param {
+                nom: "sens",
+                label: "Sens, vu du dessus",
+                saisie: Saisie::Choix(&SENS_DE_ROTATION),
+                defaut: Some(Defaut::Texte(SENS_DE_ROTATION[0])),
+            },
+        ],
+        // Une forme libre ne copie que ce qu'elle contient.
+        cout: AVEC_FORME,
+    },
+    Descripteur {
+        id: "revolution",
+        we: &["//revolve", "//lathe"],
+        label: "Révolution",
+        resume: "Fait tourner le PROFIL qu'est la sélection — une tranche dessinée de \
+                 côté — autour d'un AXE vertical : chaque colonne prend le bloc du profil \
+                 à SA distance de l'axe, à la même hauteur. Un vase, un dôme, une tour \
+                 ronde en un geste. Moins d'un tour part du côté du profil ; les états \
+                 tournent avec la colonne, les coffres du profil se répètent.",
+        params: &[
+            Param {
+                nom: "axe",
+                label: "Axe (x, y, z) — seule sa colonne compte",
+                saisie: Saisie::Point,
+                defaut: Some(Defaut::Vecteur([0, 0, 0])),
+            },
+            Param {
+                nom: "angle",
+                label: "Angle balayé (°)",
+                saisie: Saisie::Entier { min: 1, max: 360 },
+                defaut: Some(Defaut::Entier(360)),
+            },
+            Param {
+                nom: "sens",
+                label: "Sens, vu du dessus",
+                saisie: Saisie::Choix(&SENS_DE_ROTATION),
+                defaut: Some(Defaut::Texte(SENS_DE_ROTATION[0])),
+            },
+        ],
+        cout: AVEC_FORME,
+    },
+    Descripteur {
+        id: "torsion",
+        we: &["//twist"],
+        label: "Torsion",
+        resume: "Tord la sélection autour de son axe vertical : la couche du BAS reste, \
+                 celle du HAUT tourne de l'angle, chacune entre les deux d'autant plus \
+                 qu'elle est haute. Chaque case prend le bloc le plus proche de son image, \
+                 les états tournent du quart de tour le plus proche ; les coffres suivent \
+                 sans se dédoubler. Une seule entrée de journal.",
+        params: &[
+            Param {
+                nom: "angle",
+                label: "Angle du haut (°)",
+                saisie: Saisie::Entier {
+                    min: 1,
+                    max: crate::axe::TORSION_MAX,
+                },
+                defaut: Some(Defaut::Entier(90)),
+            },
+            Param {
+                nom: "sens",
+                label: "Sens, vu du dessus",
+                saisie: Saisie::Choix(&SENS_DE_ROTATION),
+                defaut: Some(Defaut::Texte(SENS_DE_ROTATION[0])),
+            },
+        ],
+        // Tordre un lasso ne tord que lui.
+        cout: AVEC_FORME,
     },
     Descripteur {
         id: "extruder",
@@ -1527,6 +1634,23 @@ pub enum Composee {
     Pivoter {
         transfo: Transfo,
     },
+    /// `nombre` exemplaires autour de la colonne `axe` (`axe.rs`). L'angle
+    /// est SIGNÉ : positif dans le sens de `Rot90`, l'est vers le sud.
+    Reseau {
+        axe: [i32; 3],
+        nombre: u32,
+        angle: i32,
+    },
+    /// Le profil tourné autour de la colonne `axe`, sur `angle` degrés signés.
+    Revolution {
+        axe: [i32; 3],
+        angle: i32,
+    },
+    /// Chaque couche tournée autour du centre, de zéro en bas à `angle` en
+    /// haut — signé.
+    Torsion {
+        angle: i32,
+    },
     /// Le terrain monte, s'aplanit ou se met en pente (`terrassement.rs`).
     /// L'identifiant se DÉDUIT de la cible : une seule variante pour trois
     /// opérations, qui partagent tout le reste.
@@ -1557,6 +1681,9 @@ impl Travail {
                 Composee::Essence { .. } => "essence",
                 Composee::Extruder { .. } => "extruder",
                 Composee::Pivoter { .. } => "pivoter",
+                Composee::Reseau { .. } => "reseau",
+                Composee::Revolution { .. } => "revolution",
+                Composee::Torsion { .. } => "torsion",
                 Composee::Relief(t) => match t.cible {
                     crate::terrassement::Cible::Decalage(_) => "elever",
                     crate::terrassement::Cible::Niveau(_) => "aplanir",
@@ -1790,6 +1917,24 @@ pub fn construire(
                 _ => DIRECTIONS[0],
             },
         }),
+        "reseau" | "revolution" | "torsion" => {
+            // Le sens a été serré par le normaliseur : il porte un des deux mots.
+            let signe = crate::axe::SensDeRotation::depuis_nom(p.texte("sens"))
+                .map_or(1, crate::axe::SensDeRotation::signe);
+            let angle = signe * p.entier("angle") as i32;
+            Travail::Composee(match d.id {
+                "reseau" => Composee::Reseau {
+                    axe: p.vecteur("axe"),
+                    nombre: p.entier("nombre") as u32,
+                    angle,
+                },
+                "revolution" => Composee::Revolution {
+                    axe: p.vecteur("axe"),
+                    angle,
+                },
+                _ => Composee::Torsion { angle },
+            })
+        }
         "naturaliser" => Travail::Composee(Composee::Naturaliser {
             surface: p.texte("surface").to_string(),
             sous_sol: p.texte("sous-sol").to_string(),

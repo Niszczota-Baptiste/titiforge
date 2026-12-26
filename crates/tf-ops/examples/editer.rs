@@ -102,6 +102,12 @@ fn usage() -> ! {
  Paramètres des opérations, dans l'ordre où le descripteur les déclare. Les
  valeurs par défaut viennent du catalogue, pas d'ici :
 {}
+ Autour d'un AXE vertical (seule sa colonne compte) :
+  --reseau <x,y,z> <n>       n exemplaires, l'original compris ; --entier
+                             angle=90 pour moins d'un tour
+  --revolution <x,y,z> <a>   la sélection est le PROFIL, balayé sur a degrés
+  --torsion <a>              le haut tourne de a degrés, le bas reste
+  Le sens, vu du dessus : --choix sens=antihoraire (défaut : horaire)
  Gestes de SÉLECTION, appliqués dans l'ordre tapé, AVANT l'opération :
   --pousser <dir> <n>        //expand : pousse UNE face de n blocs. n négatif la
                              ramène (//contract), sans jamais traverser la face
@@ -308,17 +314,7 @@ fn lire_args() -> Args {
                 args.op = Some("degrade");
                 args.params.poser("blocs", Valeur::Melange(entrees));
                 for nom in ["depuis", "vers"] {
-                    let p: Vec<i32> = a
-                        .next()
-                        .unwrap_or_else(|| usage())
-                        .split(sep)
-                        .filter(|s| !s.is_empty())
-                        .map(|s| s.trim().parse().unwrap_or_else(|_| usage()))
-                        .collect();
-                    if p.len() != 3 {
-                        usage();
-                    }
-                    args.params.poser(nom, Valeur::Vecteur([p[0], p[1], p[2]]));
+                    args.params.poser(nom, trois(a.next()));
                 }
             }
             // `--bruit "4:stone,1:andesite"` : les blocs, du creux à la crête.
@@ -352,34 +348,12 @@ fn lire_args() -> Args {
                 None => usage(),
             },
             "--copier-vers" => {
-                let v: Vec<i32> = a
-                    .next()
-                    .unwrap_or_else(|| usage())
-                    .split(sep)
-                    .filter(|s| !s.is_empty())
-                    .map(|s| s.trim().parse().unwrap_or_else(|_| usage()))
-                    .collect();
-                if v.len() != 3 {
-                    usage();
-                }
                 args.op = Some("copier-vers");
-                args.params
-                    .poser("decalage", Valeur::Vecteur([v[0], v[1], v[2]]));
+                args.params.poser("decalage", trois(a.next()));
             }
             "--deplacer" => {
-                let v: Vec<i32> = a
-                    .next()
-                    .unwrap_or_else(|| usage())
-                    .split(sep)
-                    .filter(|s| !s.is_empty())
-                    .map(|s| s.trim().parse().unwrap_or_else(|_| usage()))
-                    .collect();
-                if v.len() != 3 {
-                    usage();
-                }
                 args.op = Some("deplacer");
-                args.params
-                    .poser("decalage", Valeur::Vecteur([v[0], v[1], v[2]]));
+                args.params.poser("decalage", trois(a.next()));
             }
             "--empiler" => {
                 let fois = a
@@ -435,18 +409,28 @@ fn lire_args() -> Args {
             "--pente" => {
                 args.op = Some("pente");
                 for nom in ["depuis", "vers"] {
-                    let p: Vec<i32> = a
-                        .next()
-                        .unwrap_or_else(|| usage())
-                        .split(sep)
-                        .filter(|s| !s.is_empty())
-                        .map(|s| s.trim().parse().unwrap_or_else(|_| usage()))
-                        .collect();
-                    if p.len() != 3 {
-                        usage();
-                    }
-                    args.params.poser(nom, Valeur::Vecteur([p[0], p[1], p[2]]));
+                    args.params.poser(nom, trois(a.next()));
                 }
+            }
+            // Autour d'un AXE vertical — seule sa colonne compte : le point,
+            // puis ce qui décrit l'opération ; l'angle d'un réseau et le sens
+            // par `--entier angle=…` et `--choix sens=antihoraire`.
+            "--reseau" => {
+                args.op = Some("reseau");
+                args.params.poser("axe", trois(a.next()));
+                args.params
+                    .poser("nombre", Valeur::Entier(nombre(a.next()) as i64));
+            }
+            "--revolution" => {
+                args.op = Some("revolution");
+                args.params.poser("axe", trois(a.next()));
+                args.params
+                    .poser("angle", Valeur::Entier(nombre(a.next()) as i64));
+            }
+            "--torsion" => {
+                args.op = Some("torsion");
+                args.params
+                    .poser("angle", Valeur::Entier(nombre(a.next()) as i64));
             }
             // Le repère Minecraft en toutes lettres, comme `--empiler` :
             // +X = Est, +Z = Sud, +Y = Haut.
@@ -570,6 +554,21 @@ fn lire_args() -> Args {
         }
     }
     args
+}
+
+/// Trois nombres — un point ou un décalage, `x,y,z` —, ou l'usage. La
+/// virgule ET l'espace : voir [`sep`].
+fn trois(v: Option<String>) -> Valeur {
+    let p: Vec<i32> = v
+        .unwrap_or_else(|| usage())
+        .split(sep)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.trim().parse().unwrap_or_else(|_| usage()))
+        .collect();
+    match p[..] {
+        [x, y, z] => Valeur::Vecteur([x, y, z]),
+        _ => usage(),
+    }
 }
 
 /// Un texte obligatoire, ou l'usage.

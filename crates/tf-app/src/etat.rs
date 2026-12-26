@@ -1263,8 +1263,6 @@ impl ReglagePente {
     }
 }
 
-/// Un paramètre entier d'une fiche — zéro s'il manque. Les champs gardent
-/// les valeurs dans les bornes du descripteur, qui tiennent dans un `i32`.
 /// Ce que l'aperçu de la pente trace — relevé par [`Etat::apercu_pente`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ApercuPente {
@@ -1275,6 +1273,20 @@ pub struct ApercuPente {
     pub posee: bool,
     /// Un cône autour du départ : l'arrivée donne son rayon et sa hauteur.
     pub cone: bool,
+}
+
+/// **Les points qu'un champ de POSITION propose d'un clic** (`Saisie::Point`)
+/// — relevés par [`Etat::points_proposes`] : l'interface les recopie, elle
+/// ne les calcule pas.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PointsProposes {
+    /// La case visée. La visée se fige quand la souris passe sur
+    /// l'inspecteur : c'est celle qu'on désignait juste avant d'y venir.
+    pub case_visee: Option<[i32; 3]>,
+    /// Le centre de la sélection, AU BLOC PRÈS : une largeur paire tombe
+    /// entre deux cases, et l'on prend celle de l'ouest (du bas, du nord) —
+    /// la division plancher du dépôt.
+    pub centre: Option<[i32; 3]>,
 }
 
 // ── le bruit ────────────────────────────────────────────────────────────────
@@ -5516,6 +5528,48 @@ impl Etat {
             posee,
             cone: self.pente.cone(),
         })
+    }
+
+    // ── les champs de position, et les opérations autour d'un axe ─────────
+
+    /// Ce que les boutons d'un champ de position y mettraient.
+    pub fn points_proposes(&self) -> PointsProposes {
+        let milieu = |a: i32, b: i32| (i64::from(a) + i64::from(b)).div_euclid(2) as i32;
+        PointsProposes {
+            case_visee: self.vise.case.map(|c| [c.x, c.y, c.z]),
+            centre: self.selection.boite().map(|b| {
+                [
+                    milieu(b.min.x, b.max.x),
+                    milieu(b.min.y, b.max.y),
+                    milieu(b.min.z, b.max.z),
+                ]
+            }),
+        }
+    }
+
+    /// **L'opération autour d'un axe que l'atelier appliquerait** — réseau,
+    /// révolution ou torsion —, et la sélection qu'elle prendrait : ce que
+    /// la vue en montre. Lue par le CATALOGUE, comme le moteur la lira — un
+    /// sens tapé de travers ou un nombre hors des bornes compris : l'aperçu
+    /// ne peut pas montrer une autre opération que celle qui partirait.
+    ///
+    /// Le tri se fait sur le NOM, avant de construire : la vue redemande
+    /// l'aperçu à chaque image, et construire un bruit mesure sa répartition
+    /// sur trente-deux mille points.
+    pub fn apercu_axe(&self) -> Option<(catalogue::Composee, BBox)> {
+        if !matches!(self.atelier.op(), "reseau" | "revolution" | "torsion") {
+            return None;
+        }
+        let sel = self.selection.boite()?;
+        let t = catalogue::construire(
+            self.atelier.op(),
+            &self.atelier.params,
+            &mut tf_anvil::Interner::new(),
+        );
+        match t {
+            Ok(catalogue::Travail::Composee(c)) => Some((c, sel)),
+            _ => None,
+        }
     }
 
     // ── le dégradé ──────────────────────────────────────────────────────────

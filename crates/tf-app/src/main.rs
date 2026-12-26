@@ -1004,14 +1004,34 @@ fn capturer(
         if etat.atelier.choisir(&op) {
             for (k, v) in &params {
                 use tf_ops::catalogue::Saisie;
+                use tf_ops::catalogue::Valeur;
                 match etat.atelier.descripteur().param(k).map(|p| p.saisie) {
                     Some(Saisie::Bloc | Saisie::Biome | Saisie::Choix(_)) => {
-                        etat.atelier
-                            .params
-                            .poser(k, tf_ops::catalogue::Valeur::texte(v));
+                        etat.atelier.params.poser(k, Valeur::texte(v));
+                    }
+                    // Serré aux bornes du descripteur, comme le champ le
+                    // serrerait.
+                    Some(Saisie::Entier { min, max }) => match v.parse::<i64>() {
+                        Ok(n) => {
+                            etat.atelier.params.poser(k, Valeur::Entier(n.clamp(min, max)));
+                        }
+                        Err(_) => eprintln!("--param {k} : un nombre entier"),
+                    },
+                    // « x,y,z » : la virgule OU l'espace, comme `--mesure`.
+                    Some(Saisie::Point | Saisie::Vecteur) => {
+                        let n: Vec<i32> = v
+                            .split(|c: char| c == ',' || c.is_whitespace())
+                            .filter_map(|s| s.trim().parse().ok())
+                            .collect();
+                        match n[..] {
+                            [x, y, z] => {
+                                etat.atelier.params.poser(k, Valeur::Vecteur([x, y, z]));
+                            }
+                            _ => eprintln!("--param {k} : trois nombres, x,y,z"),
+                        }
                     }
                     _ => eprintln!(
-                        "--param {k} : seuls les paramètres de bloc, de biome ou de choix se tapent ici"
+                        "--param {k} : seuls les blocs, biomes, choix, nombres et points se tapent ici"
                     ),
                 }
             }

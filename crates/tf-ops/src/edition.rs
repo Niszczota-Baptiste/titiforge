@@ -298,6 +298,13 @@ pub enum Erreur {
         operation: &'static str,
         pourquoi: &'static str,
     },
+    /// L'opération ne PEUT pas s'appliquer à cette sélection — une torsion
+    /// d'une seule couche. Refusé avant de lire quoi que ce soit, en disant
+    /// pourquoi et quoi faire à la place.
+    Refus {
+        operation: &'static str,
+        pourquoi: &'static str,
+    },
     /// L'arrivée sortirait des coordonnées qu'un bloc peut avoir (±2³¹).
     /// Bien au-delà de la bordure du jeu (±30 millions), donc jamais sur une
     /// vraie sélection — mais un nombre qui vient de la souris ne se suppose
@@ -404,6 +411,10 @@ impl std::fmt::Display for Erreur {
                 f,
                 "l'arrivée sortirait des coordonnées du monde. Rien n'a été écrit"
             ),
+            Erreur::Refus {
+                operation,
+                pourquoi,
+            } => write!(f, "« {operation} » : {pourquoi}. Rien n'a été écrit"),
             Erreur::SansPack {
                 operation,
                 pourquoi,

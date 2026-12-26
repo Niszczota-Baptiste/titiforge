@@ -21,7 +21,7 @@ n'y valent rien, **les comptes si**.
 
 | | |
 |---|---:|
-| Tests | **2148**, zéro échec |
+| Tests | **2225**, zéro échec |
 | `cargo clippy --all-targets` | propre |
 | Crates finis | tf-nbt · tf-anvil · tf-world · tf-blocks · tf-ops · tf-formats · tf-mesh · tf-assets · tf-render |
 | Crates commencés | **tf-app** — la coque : fenêtre `winit`, interface `egui`, et le même rendu hors écran |
@@ -41,7 +41,7 @@ n'y valent rien, **les comptes si**.
 cargo test --workspace
 ```
 
-2148 tests, répartis par ce qu’ils PROUVENT :
+2225 tests, répartis par ce qu’ils PROUVENT :
 
 | Famille | Tests | Ce qu'elle tient |
 |---|---:|---|
@@ -113,7 +113,7 @@ cargo test --workspace
 | `tf-app` vide | 3 | un monde VIDE de l'ouverture à l'écran : une save sans une région s'ouvre, un « Remplir » y crée ses chunks par le fil moteur, le remaillage les MONTRE et l'annulation les retire de l'écran ; la même chose dans une cellule arrivée VIDE en volant ; au-delà du plafond de création, la réponse le dit en termes de monde vide ; et le découpage se pose sur le plan |
 | `tf-app` accueil | 8 | l'ACCUEIL sans fenêtre : les saves des installations se proposent et le travail pas encore écrit se SIGNALE ; ce qui n'est pas une save est refusé en le disant ; un `level.dat` glissé désigne son dossier ; un chemin collé avec ses guillemets se comprend ; les récents montent en tête, sans doublon, bornés, et un récent qui n'est plus une save ne se propose pas ; un monde s'ouvre là où l'on joue ; et les assets viennent de l'installation du monde — jamais d'un launcher sans version téléchargée ; et « Parcourir… » part des saves de la première installation qui en a, puis rend son chemin par le chemin d'un chemin TAPÉ — refusé comme lui, `level.dat` compris —, un import part comme un import tapé, un dossier d'export remplace le champ |
 | `tf-app` changer | 2 | changer de monde dans la même fenêtre donne EXACTEMENT la scène d'une ouverture directe, sans rien de l'ancien monde inscrit à la fenêtre de résidence ; la copie jetable de l'ancien part avec lui, celle d'une séance non |
-| `tf-app` interface | 44 | que CHAQUE genre de paramètre a son champ — le formulaire se génère, il ne s'écrit pas ; qu'une valeur du mauvais genre est refusée au lieu d'être convertie ; en pilotant egui sans fenêtre (focus, puis Entrée), que le champ de bloc COMPLÈTE ce qui n'est pas encore un bloc sans remplacer un identifiant exact par un voisin ; et que la fiche des composants se dessine, document lisible ou non, sans rien envoyer d'elle-même ; et que la section ÉCHANGES et la fiche « Coller » se dessinent, presse-papiers vide ou plein, fichier plus récent que le monde compris, sans rien envoyer d'elles-mêmes ; et, en lisant le TEXTE de l'image faite, que sur le plan de référence l'inspecteur dit la hauteur du plan, même vu d'en dessous, et ne propose pas de casser ; que les titres de section suivent l'ALLURE du thème — « Sélection » chez Apple, « SÉLECTION » sur le site, d'une même source en casse de phrase ; qu'un clic sur la rangée du titre DÉPLIE puis REPLIE sa section, sans rien envoyer au moteur ; et que la case active de la barre de blocs se lit à 4,5:1 sur chaque thème — mesuré sur la couleur que l'image DESSINE, pas sur une paire choisie d'avance ; et que la fiche du TYPE DE MUR dit où en est le type — pas encore posé, « Colombage · 2 murs », « Mettre à jour · 2 murs » quand un champ change, le mur sous le curseur, un document illisible — sans rien envoyer d'elle-même ; et que la BIBLIOTHÈQUE se dessine — vide, pleine, une recherche qui ne trouve rien, une liste tronquée, le rangement ouvert avec le chemin où le plan ira — sans rien envoyer ni ouvrir ; et que Ctrl+P fait DÉFILER l'inspecteur jusqu'à la bibliothèque, sur un écran de 700 points où son témoin — le même écran sans Ctrl+P — la laisse sous le pli ; et que la fiche du TEXTE dit ce qu'elle va poser — sa taille et ses blocs, épaisseur comprise, ou le caractère que la police n'a pas — et qu'on tape « fy » dans son champ sans changer d'outil ; et que la fiche du CHEMIN dit ce qu'elle va poser — ses nœuds et sa longueur, jusqu'au curseur compris — ou ce qui l'en empêche, et ne montre le mou et l'arche que pour la chaînette, la coupe que pour un rayon ; et que le RAIL d'outils tient dans sa hauteur — boutons et écarts rétrécissent ensemble, l'écart cède sous le plancher, et il ne défile que quand plus rien ne tient, balayé au point près — puis, en lisant les icônes de l'image faite, qu'aucune n'en recouvre une autre de 480 à 1 080 points de haut, dans les deux thèmes et les deux modes, et qu'aucune ne manque dès 600 ; et que la fiche de la SYMÉTRIE dit ce qu'elle répète — comment poser le nœud, puis le nœud en blocs, la rotation et « ×8 », de quoi le retirer — et que la barre d'état la rappelle d'un outil à l'autre, « pas cet outil » quand il ne se répète pas ; et, en lisant la SOURCE de la coque, qu'aucune phrase n'a de trou au milieu ; et les ONGLETS de vues : au coin haut-gauche de la vue, sous la barre de menus, sur une rangée et dans l'ordre, l'épinglée avec son épingle ; un clic MÈNE à la vue, image comprise ; le clic droit propose épingler, renommer, déplacer, retirer — et retire ; renommer au clavier : le champ prend le clavier tout seul, Entrée valide, Échap annule ; et le RAIL, regardé sur ce qu'il dessine : aucune icône n'en recouvre une autre, dans les deux thèmes et les deux modes ; dès 600 points de haut tout outil est atteignable — un groupe est déplié ou replié, jamais à moitié — et rien ne s'ajoute que la mesure ignore ; les groupes rendent le rail d'avant eux, chaque outil une fois et dans l'ordre ; le rail ne replie que ce qu'il faut — un groupe de moins et il défilerait ; un groupe replié montre son outil du moment, s'ouvre au clic droit, et se souvient de l'outil qu'on y a pris — au menu comme par sa lettre ; en élévation, la tête de chaque niveau se pose SUR sa ligne, au bout droit de la vue et jamais sous l'inspecteur — un clic y bâtit, la glisser déplace le niveau de ce que la souris a parcouru, mesuré depuis la PRESSION ; et les NOTES : chaque étiquette CENTRÉE sur sa pointe plus son décalage, la pointe là où la caméra la met, son texte dedans ; glisser la déplace de ce que la souris a parcouru, sans la choisir ; un clic la choisit, outil Note en main ; le clic droit propose de modifier ou de retirer — et retire, le choix restant sur la même note ; la fiche dit ce qu'un clic posera, refuse une tabulation AVANT le clic, et montre la note choisie et son lieu sans rien poser ni écrire ; une note CACHÉE pâlit et sa flèche passe en tirets, sans liseré — mesuré contre un témoin, la même image sans rien devant ; une note dont la pointe, dans l'image, tombe sous l'INSPECTEUR n'a ni étiquette ni zone qui réponde à la main ; et le NAVIGATEUR DE PROJET : replié d'abord, *Affichage › Navigateur de projet* le déplie et fait défiler l'inspecteur jusqu'à ce que ses lignes soient à l'écran ; demandé au LANCEMENT (`--projet`), animations du thème actives sur un écran court, dans quatre inspecteurs dont celui du Mètre, qu'egui REJOUE (le test exige une passe jetée), le titre finit EN HAUT de la vue — rien ne s'y peint au-dessus de lui —, sa première rubrique sous lui, et la demande retombe ; ses rubriques disent leur compte, un clic sur un niveau ouvre son plan sans rien envoyer au moteur, la recherche filtre et dit quand rien ne répond ; et la FICHE de l'élément choisi, dans les deux modes : ce qu'il est, sa taille et ses ouvertures, son type « le sien » ou « au lieu de », ses champs, « modifié » puis le refus du moteur, le pan et les deux sens d'une porte — pas d'une fenêtre —, sans rien envoyer d'elle-même ; et que choisir un élément l'amène OUVERTE à l'écran, même repliée d'un clic, même l'inspecteur défilé jusqu'au navigateur ; et que la fiche du RELIEF se dessine depuis les descripteurs des DEUX opérations, l'atténuation une seule fois, et dit ce que fait chaque bouton ; et que celle de la PENTE dit ce qu'elle va faire — comment poser le départ, puis la hauteur et la longueur de la rampe (ou le rayon du cône), l'arrivée tenue —, ou le refus du moteur MOT POUR MOT, sans rien envoyer d'elle-même |
+| `tf-app` interface | 47 | que CHAQUE genre de paramètre a son champ — le formulaire se génère, il ne s'écrit pas ; qu'une valeur du mauvais genre est refusée au lieu d'être convertie ; en pilotant egui sans fenêtre (focus, puis Entrée), que le champ de bloc COMPLÈTE ce qui n'est pas encore un bloc sans remplacer un identifiant exact par un voisin ; et que la fiche des composants se dessine, document lisible ou non, sans rien envoyer d'elle-même ; et que la section ÉCHANGES et la fiche « Coller » se dessinent, presse-papiers vide ou plein, fichier plus récent que le monde compris, sans rien envoyer d'elles-mêmes ; et, en lisant le TEXTE de l'image faite, que sur le plan de référence l'inspecteur dit la hauteur du plan, même vu d'en dessous, et ne propose pas de casser ; que les titres de section suivent l'ALLURE du thème — « Sélection » chez Apple, « SÉLECTION » sur le site, d'une même source en casse de phrase ; qu'un clic sur la rangée du titre DÉPLIE puis REPLIE sa section, sans rien envoyer au moteur ; et que la case active de la barre de blocs se lit à 4,5:1 sur chaque thème — mesuré sur la couleur que l'image DESSINE, pas sur une paire choisie d'avance ; et que la fiche du TYPE DE MUR dit où en est le type — pas encore posé, « Colombage · 2 murs », « Mettre à jour · 2 murs » quand un champ change, le mur sous le curseur, un document illisible — sans rien envoyer d'elle-même ; et que la BIBLIOTHÈQUE se dessine — vide, pleine, une recherche qui ne trouve rien, une liste tronquée, le rangement ouvert avec le chemin où le plan ira — sans rien envoyer ni ouvrir ; et que Ctrl+P fait DÉFILER l'inspecteur jusqu'à la bibliothèque, sur un écran de 700 points où son témoin — le même écran sans Ctrl+P — la laisse sous le pli ; et que la fiche du TEXTE dit ce qu'elle va poser — sa taille et ses blocs, épaisseur comprise, ou le caractère que la police n'a pas — et qu'on tape « fy » dans son champ sans changer d'outil ; et que la fiche du CHEMIN dit ce qu'elle va poser — ses nœuds et sa longueur, jusqu'au curseur compris — ou ce qui l'en empêche, et ne montre le mou et l'arche que pour la chaînette, la coupe que pour un rayon ; et que le RAIL d'outils tient dans sa hauteur — boutons et écarts rétrécissent ensemble, l'écart cède sous le plancher, et il ne défile que quand plus rien ne tient, balayé au point près — puis, en lisant les icônes de l'image faite, qu'aucune n'en recouvre une autre de 480 à 1 080 points de haut, dans les deux thèmes et les deux modes, et qu'aucune ne manque dès 600 ; et que la fiche de la SYMÉTRIE dit ce qu'elle répète — comment poser le nœud, puis le nœud en blocs, la rotation et « ×8 », de quoi le retirer — et que la barre d'état la rappelle d'un outil à l'autre, « pas cet outil » quand il ne se répète pas ; et, en lisant la SOURCE de la coque, qu'aucune phrase n'a de trou au milieu ; et les ONGLETS de vues : au coin haut-gauche de la vue, sous la barre de menus, sur une rangée et dans l'ordre, l'épinglée avec son épingle ; un clic MÈNE à la vue, image comprise ; le clic droit propose épingler, renommer, déplacer, retirer — et retire ; renommer au clavier : le champ prend le clavier tout seul, Entrée valide, Échap annule ; et le RAIL, regardé sur ce qu'il dessine : aucune icône n'en recouvre une autre, dans les deux thèmes et les deux modes ; dès 600 points de haut tout outil est atteignable — un groupe est déplié ou replié, jamais à moitié — et rien ne s'ajoute que la mesure ignore ; les groupes rendent le rail d'avant eux, chaque outil une fois et dans l'ordre ; le rail ne replie que ce qu'il faut — un groupe de moins et il défilerait ; un groupe replié montre son outil du moment, s'ouvre au clic droit, et se souvient de l'outil qu'on y a pris — au menu comme par sa lettre ; en élévation, la tête de chaque niveau se pose SUR sa ligne, au bout droit de la vue et jamais sous l'inspecteur — un clic y bâtit, la glisser déplace le niveau de ce que la souris a parcouru, mesuré depuis la PRESSION ; et les NOTES : chaque étiquette CENTRÉE sur sa pointe plus son décalage, la pointe là où la caméra la met, son texte dedans ; glisser la déplace de ce que la souris a parcouru, sans la choisir ; un clic la choisit, outil Note en main ; le clic droit propose de modifier ou de retirer — et retire, le choix restant sur la même note ; la fiche dit ce qu'un clic posera, refuse une tabulation AVANT le clic, et montre la note choisie et son lieu sans rien poser ni écrire ; une note CACHÉE pâlit et sa flèche passe en tirets, sans liseré — mesuré contre un témoin, la même image sans rien devant ; une note dont la pointe, dans l'image, tombe sous l'INSPECTEUR n'a ni étiquette ni zone qui réponde à la main ; et le NAVIGATEUR DE PROJET : replié d'abord, *Affichage › Navigateur de projet* le déplie et fait défiler l'inspecteur jusqu'à ce que ses lignes soient à l'écran ; demandé au LANCEMENT (`--projet`), animations du thème actives sur un écran court, dans quatre inspecteurs dont celui du Mètre, qu'egui REJOUE (le test exige une passe jetée), le titre finit EN HAUT de la vue — rien ne s'y peint au-dessus de lui —, sa première rubrique sous lui, et la demande retombe ; ses rubriques disent leur compte, un clic sur un niveau ouvre son plan sans rien envoyer au moteur, la recherche filtre et dit quand rien ne répond ; et la FICHE de l'élément choisi, dans les deux modes : ce qu'il est, sa taille et ses ouvertures, son type « le sien » ou « au lieu de », ses champs, « modifié » puis le refus du moteur, le pan et les deux sens d'une porte — pas d'une fenêtre —, sans rien envoyer d'elle-même ; et que choisir un élément l'amène OUVERTE à l'écran, même repliée d'un clic, même l'inspecteur défilé jusqu'au navigateur ; et que la fiche du RELIEF se dessine depuis les descripteurs des DEUX opérations, l'atténuation une seule fois, et dit ce que fait chaque bouton ; et que celle de la PENTE dit ce qu'elle va faire — comment poser le départ, puis la hauteur et la longueur de la rampe (ou le rayon du cône), l'arrivée tenue —, ou le refus du moteur MOT POUR MOT, sans rien envoyer d'elle-même |
 | `tf-app` habit | 10 | que chaque texte de chaque thème — Nuit (le site), Graphite (Apple) — tient 4,5:1 sur le fond qu'on VOIT : un panneau translucide devant une scène blanche ou noire, une carte, un élément choisi ; que le bouton principal se lit sur son accent plein ; que les couleurs de sens ne se confondent pas ; que les icônes passent devant le texte dans chaque famille ; que le style suit le thème sans toucher aux animations que l'hôte a réglées ; et qu'un contexte sans nos polices ne panique pas — elles s'y posent, et prennent la main à l'image suivante ; que GRAPHITE est le défaut et le premier du menu, jusque sur un contexte nu ; qu'un thème se nomme (« apple », « site » compris) et qu'un mot inconnu se refuse au lieu d'être deviné ; et que l'ALLURE tient ses règles — un contrôle jamais plus rond que ce qui le contient, un texte qui TIENT dans son contrôle, mesuré avec nos polices, et un style qui recopie l'allure |
 | `tf-app` glyphes | 1 | que chaque caractère non ASCII que la coque ÉCRIT — lu dans les sources, entre guillemets, hors terminal — existe dans la police d'egui : sans, il s'affiche en carré, sans erreur ni avertissement |
 | `tf-app` regles | 8 | qu'une rotation lancée DEPUIS LA COQUE tourne aussi les états — un pack écrit à la volée, des règles dérivées de lui, le fil moteur, la copie de travail relue ; que sans règles la case bouge, l'orientation non, et que la réponse le DIT ; qu'un bloc que le pack ne sait pas tourner se signale autrement ; qu'un `//set` n'attend pas une dérivation en cours quand une rotation, si ; et qu'une dérivation MORTE vaut « aucune règle » au lieu d'un moteur qui attend pour toujours — chaque scénario dans un fil témoin à attente bornée ; et que « Changer d'essence » ATTEND le pack comme une rotation, garde l'état et nomme le renommage dans sa réponse — sans pack, il refuse en disant quoi faire, quand « Remplacer en gardant l'état » passe |
@@ -132,8 +132,10 @@ cargo test --workspace
 | `tf-app` notes | 26 | les NOTES : la pointe est au milieu de la face, la face vient de la case d'avant ; un texte se vérifie — une ligne, sans tabulation, 80 CARACTÈRES et non 80 octets, rogné, U+0085 ôté en bord et refusé au milieu —, un décalage se borne, l'arrondi au plus proche ; poser, retirer, changer, déplacer, 200 notes au plus ; le fichier rend les mêmes notes au bit près, CRLF compris, et au moindre doute ne se relit pas — vingt-trois fautes, une à une, et un fichier coupé à chaque longueur ; il vit à côté des séances, sous leur clé, et survit à une séance effacée ; dans l'état : la note se pose sur la face visée et sa flèche retombe sous la souris, rien ne se pose sur rien ni sur le plan de référence, le clic droit retire celles de la case visée, choisir puis changer le texte — un clic sur une étiquette ramène en Conception même quand la Note y était restée l'outil —, retirer garde le choix sur la même note, glisser, rouvrir un monde reprend ses notes sans rien laisser à écrire — ni par-dessus un fichier qu'on n'a pas pu lire — et un autre repart sans ; le relevé met chaque pointe où la caméra la met — croisé à `projeter` —, la coupe ôte ce qu'elle ôte sur la POINTE ; une note derrière un bloc est CACHÉE — croisé à un témoin qui échantillonne le segment de l'œil à la pointe au cent-millième —, la coupe la découvre si elle ôte le bloc, pas s'il est tranché, et au-delà de la portée on ne l'affirme pas ; en plan, un toit cache sur toute la profondeur du plan et le niveau le coupe ; le relevé ne lit que la ligne de vue de chaque note, COMPTÉ : rien hors de l'image, rien au-delà du premier bloc, rien quand elles sont cachées |
 | `tf-app` navigateur | 23 | le NAVIGATEUR DE PROJET : l'arbre dit ce que le monde porte — niveaux, vues, un rameau par catégorie de types avec les éléments de la dimension vue, composants et leurs instances, notes — et rien d'autre : une rubrique vide disparaît, un élément d'une autre dimension n'y est pas ; la ligne courante est celle qui est EN SERVICE (le niveau du plan allumé, la vue active, le type en main, le composant, la note choisie) ; la recherche lit chaque mot, sans casse ni accent, dans la ligne ET ce qui l'englobe ; un clic mène où il dit — un niveau ouvre son plan comme F5, une vue y ramène comme son onglet, un type ou un composant passe en main avec son outil — et ce qui n'existe plus ne bouge rien et le dit ; un élément MONTRÉ est entier dans l'image, en vol sous quatre caps, en plan sous deux caps et deux proportions — au niveau dont la coupe le laisse voir et qui le PORTE, sinon un plan posé à sa base, la fenêtre haute entre deux étages comprise —, en vol coupé par la même règle, en élévation devant la coupe et rien devant lui ; une note se montre de son côté — sur chacune des six faces, l'œil au-delà de son plan et sa pointe au centre —, une instance de la dimension vue ; ce qui se montre est AU CENTRE et tient les quatre cinquièmes de l'image (`1 / MARGE`), en plan comme en élévation, la largeur ET la hauteur ayant serré ; une image sans proportions (NaN, infini, zéro, négatif) cadre comme un carré, caméra finie ; un quart de tour entamé ne s'achève pas sur la vue montrée ; le plan ne descend à un niveau que si la boîte atteint sa DALLE, un niveau tapé sous le fond du monde porte le plan au fond et s'y reconnaît ; une rubrique de types porte le nom de sa catégorie ; et le cadrage lit les proportions de la DERNIÈRE image |
 | `tf-app` relief | 17 | le RELIEF dans la coque : chaque bouton part par son geste — gauche élève, droit abaisse de la hauteur de la fiche, Ctrl + gauche aplanit à la hauteur PRESSÉE, que la fiche retient —, une hauteur nulle ne commence rien, et le plan de référence ni le ciel ne commencent un trait, en le disant ; la fiche part des défauts des DEUX opérations, et ses nombres se lisent comme le moteur les lira — serrés aux bornes, un `i64` démesuré compris ; « Élever, Abaisser, Aplanir la sélection », comme « Appliquer à la sélection » de la pente, prennent la sélection et sa forme ; la PENTE pose le départ puis met en pente depuis l'arrivée, ses points FIGÉS à la pression ; l'arrivée tenue ne bouge plus ; droit et Échap oublient ; une pente impossible se refuse AVANT le trait, avec les mots du moteur ; l'aperçu suit le curseur, pâle, puis se fige, et montre pendant un trait les points du trait ; la brosse se montre là où le trait commencerait ; et la couleur du trait est celle du pinceau de sculpture qui fait la même chose |
+| `tf-app` axe | 8 | AUTOUR D'UN AXE dans la coque : l'aperçu ne paraît qu'avec son opération ET une sélection, lu par le catalogue ; chaque copie du réseau a sa boîte — exactement ses douze arêtes, tournées comme `Rot90` —, et moins d'un tour finit au bout de l'angle ; la révolution balaie le rayon de la case la plus proche et de la plus loin, d'où qu'on regarde le profil, part de sa direction, tourne dans le sens horaire, et pose ses bouts en bas ET en haut ; un arc ne fait jamais plus de quatre degrés par trait, sans un trait nul ni doublé ; la torsion montre sa couche du haut et l'hélice de chaque coin |
 | `tf-ops` executer | 15 | la boucle complète depuis un NOM : chaque opération du catalogue s'exécute vraiment, la source reste intacte, annuler rend le monde d'avant OCTET pour octet — et un `//move` qui se chevauche s'annule dans le bon ORDRE ; et peindre ne touche que ce qui est BÂTI — une poche d'air reste de l'air, tout le reste prend le bloc, case par case contre la lecture d'avant ; et « ajouter » en est le contraire exact : les TROIS airs se remplissent, rien de bâti ne bouge, et le compte annoncé est le compte réel ; et que deux passes rendent UN compte rendu — comptes additionnés, une case approchée deux fois comptée une, l'extrait et le pas de la première, le bilan d'une passe tardive gardé |
 | `tf-ops` symetrie | 20 | la SYMÉTRIE : le groupe qu'engendrent les réglages se FERME — deux miroirs font le demi-tour, un miroir et le quart les huit — et chaque image est une bijection des cases, son inverse dans le groupe ; un nœud au milieu d'une arête refuse le quart de tour en le NOMMANT, au milieu d'un bloc et sur un coin non ; l'image d'une case par un miroir est la réflexion exacte autour de son plan, des deux côtés de l'origine et aux bords de `CENTRE_MAX` ; un COIN suit sa case ; une boîte a pour image la boîte de ses images, une forme libre l'ensemble de ses cases ; chaque genre de paramètre suit selon ce qu'il EST — un point comme une case, un vecteur par sa partie linéaire, une direction, une transformation conjuguée, un bloc par la règle du pack (un escalier tapé au clavier normalisé PUIS réfléchi), ce que la règle ne sait pas réécrire laissé tel quel et COMPTÉ, un bloc sans état sans rien demander à la règle ; les images aux mêmes paramètres font UNE passe sur l'union de leurs formes, bornes comprises ; et sur un vrai monde, une seule entrée de journal qu'un Ctrl+Z défait entière, la graine et le compte passés à chaque passe, le dégradé d'une image exactement le dégradé réfléchi — et une passe qui échoue à la seconde défait la première |
+| `tf-ops` axe | 60 + 6 unitaires | le *Modify* d'Axiom : une trigonométrie FIGÉE au bit près, croisée à la bibliothèque à une unité près ; la rangée tirée pas à pas croisée au calcul direct ; la préimage EXACTE croisée sur 2 400 tirages, l'axe jusqu'à un milliard de blocs ; à 45° rien d'inventé ; les coffres poussés — aucun perdu, aucun doublé, un coffre sur de l'air jamais semé ; chaque refus AVANT la première lecture, et une passe qui échoue défait les autres sans laisser une écriture ; réseau, révolution et torsion annulés puis refaits sur un monde |
 | `tf-ops` catalogue | 25 | que la description et l'opération ne peuvent pas diverger : chaque descripteur se construit, construit CE qu'il nomme, et passe par un normaliseur idempotent que personne ne peut sauter ; et qu'un bloc TAPÉ — `stone`, `Minecraft:Stone`, `oak_stairs[half=top,facing=east]` — arrive au moteur sous la clé que le décodeur rend pour le même bloc, pour CHAQUE paramètre de bloc du catalogue et chaque entrée de mélange, qu'un bloc illisible est refusé en nommant l'opération et le paramètre, et qu'un mélange tapé ne se coupe pas entre crochets ; et que `MASQUES_EXACTS` dit exactement quels paramètres `construire` change en masque d'état exact — ni un de plus, ni un de moins —, avec une opération par nom qui prend les mêmes clés ; et qu'une transformation « aucune » n'est PROPOSÉE que là où elle se construit |
 | `tf-world` demande | 25 | ce que la caméra demande et dans quel ORDRE : un disque et pas un carré, devant avant le dos, l'appartenance décidée sur la GRILLE et l'urgence sur la position réelle — et qu'un regard vertical classe à la distance plutôt qu'en `NaN` ; plus le groupement en LECTURES de région, qui partitionne la demande sans jamais réordonner ce que la caméra a classé |
 | `tf-app` rechargement | 12 | qu'éditer une cellule STREAMÉE ne la retire pas de la scène ni n'y fait naître ce qui n'est pas chargé ; qu'un état jamais vu au bord d'une cellule qui arrive cache bien la face de sa voisine ; qu'AUCUNE édition ni AUCUNE arrivée ne recharge la zone : un bloc jamais vu étend l'atlas au lieu de tout rebâtir, les couches déjà montées ne bougent pas, chaque nom désigne SA couche, une texture plus grande AGRANDIT l'atlas sur place — y compris quand elle arrive en volant, où elle rechargeait en boucle ; et qu'un rechargement demandé PENDANT le streaming ne laisse pas de cellule fantôme inscrite à la fenêtre de résidence. ; et que l'arène des FLUIDES remplacée dessine ce qu'une rebâtie dessine — creuser au coin d'une section change la surface de sa DIAGONALE, que la croix ne remaille pas —, chaque face avec la texture de SON fluide, l'eau teinte de l'eau. Tourne sans pack : le codex est écrit à la volée, l'eau et la lave SANS élément, comme le jeu les livre |
@@ -3274,6 +3276,153 @@ côté de Sculpter :
   en ligne — ses pages répondent « Page not found » : les gestes suivent
   ce qu'on connaissait de l'outil, ses réglages exacts n'ont pas été
   comparés.
+
+### Autour d'un axe : réseau, révolution, torsion
+
+```bash
+cargo test -p tf-ops --lib axe
+cargo test -p tf-ops --test axe
+cargo test -p tf-app --test axe
+cargo test -p tf-app --test interface -- un_champ_de_position un_bouton_de_position le_champ_de_bloc_d_une_fiche
+cargo run --release -p tf-ops --example editer -- D:\monde-essai --sel "40,-60,8,55,-40,11" --reseau "48,0,32" 6
+cargo run --release -p tf-ops --example editer -- D:\monde-essai --sel "20,-60,30,22,-30,30" --revolution "16,0,30" 360
+cargo run --release -p tf-ops --example editer -- D:\monde-essai --sel "10,-60,10,18,-20,14" --torsion 90 --choix sens=antihoraire
+cargo run --release -p tf-app -- ../titisite/public/codex --capture reseau.png --operation reseau --param axe=4,0,32 --param nombre=6
+cargo run --release -p tf-app -- ../titisite/public/codex --capture torsion.png --operation torsion --param angle=120
+```
+
+Le *Modify* d'Axiom en trois opérations du catalogue, qu'on trouve aussi
+dans la palette à « //array », « //revolve » (ou « //lathe ») et
+« //twist ». Toutes trois tournent autour d'un axe VERTICAL, dont seule la
+colonne compte :
+
+| Opération, réglage | Effet |
+|---|---|
+| Réseau, axe | la colonne autour de laquelle les copies tournent |
+| Réseau, nombre | 2 à 360 exemplaires, l'original compris |
+| Réseau, angle | 360 : un tour, les copies espacées de 360/N ; moins : la dernière AU BOUT de l'angle, donc espacées de angle/(N − 1) — la règle des réseaux polaires de la CAO |
+| Révolution, axe et angle | la sélection est un PROFIL : chaque colonne du secteur balayé prend le bloc du profil qui est à SA distance de l'axe, à sa hauteur |
+| Torsion, angle | jusqu'à 720°, autour du centre de la sélection : la couche du bas reste, celle du haut tourne de l'angle, chacune entre les deux au prorata de sa hauteur |
+| sens | horaire (vu d'en haut, le sens de `Rot90`) ou antihoraire |
+| avec l'air | l'air de la sélection écrase ce qui est à l'arrivée ; sans, il est sauté |
+
+- **Un angle libre, et le même monde sur toutes les machines.** Rien ne
+  garantit `f64::sin` au bit près d'une bibliothèque à l'autre : deux
+  machines poseraient le même réseau sur deux jeux de cases, et un journal
+  rejoué ailleurs ne referait pas ce qu'il croit refaire. L'angle est un
+  rationnel de degrés réduit AVANT tout flottant — un quart de tour reste
+  exact —, ramené à [0, 45°], où sinus et cosinus sont une série de Taylor
+  (jusqu'à x¹³ et x¹²) passée en virgule fixe sur 2³⁰. La table a son
+  empreinte figée, et elle est croisée à la bibliothèque à une unité près.
+  Un terme de la série qui ne changeait aucun arrondi est parti :
+  l'empreinte n'a pas bougé.
+- **Les blocs se TIRENT** : chaque case d'arrivée prend la case de départ
+  qui contient l'image réciproque de son centre — deux additions par
+  colonne le long d'une rangée (`Axe::rangee`), croisées au calcul direct.
+  Aucun trou, aucune case écrite deux fois ; un bloc peut se répéter ou
+  manquer, comme dans toute rotation sur une grille, mais rien n'est
+  inventé. Les états tournent du quart LE PLUS PROCHE de l'angle ; à 45°
+  pile, l'égalité va au quart suivant dans le sens horaire, d'un côté
+  comme de l'autre.
+- **Les coffres se POUSSENT**, parce qu'un coffre tiré se PERD : sa case
+  peut n'être l'antécédent d'aucune case d'arrivée, et il partirait avec
+  son contenu. Mesuré en flottants sur un carré de 160 × 160 : **17 %** des
+  coffres perdus à 45°, 13 % à 30°, 2,5 % à 10°. Chacun va donc où arrive
+  le centre de SA case ; si un autre y est déjà, à la plus proche case
+  libre, anneau par anneau, et son bloc le suit. Un coffre posé sur de
+  l'air n'a pas de bloc qui le porte : il est sauté et pas compté — même
+  avec l'air, et surtout dans une révolution, qui le sèmerait sur chaque
+  colonne de son rayon.
+- **La boîte d'arrivée est la préimage EXACTE**, en rationnels sur 128
+  bits. Ce fut d'abord une marge d'un bloc de chaque côté, qui faisait
+  décoder et réécrire des chunks pour rien. Elle contient toute colonne que
+  la rangée fait venir de la sélection, et aucune autre : croisé sur 2 400
+  tirages, l'axe jusqu'à un milliard de blocs de la sélection. Les BORNES
+  rendues sont celles de ce qui est vraiment posé : une colonne vide de la
+  sélection n'y compte pas, et une copie qui ne reçoit rien n'arrête pas
+  les suivantes.
+- **Tout ce qui peut échouer se juge AVANT de lire** : des coordonnées
+  hors des entiers du jeu, le plafond d'octets de chaque boîte d'arrivée —
+  une révolution autour d'un axe lointain balaierait un disque immense :
+  elle se refuse d'entrée, au lieu de travailler des minutes pour rien —,
+  le terrain jamais généré où une torsion poserait. Puis UNE entrée de
+  journal ; une copie qui échoue défait celles d'avant, une torsion dont la
+  pose refuse rend le build tel qu'il était.
+- **La révolution lit son profil comme sa SILHOUETTE** : à distance et
+  hauteur égales, une case bâtie l'emporte sur l'air, la première bâtie
+  dans l'ordre YZX sur les suivantes. Moins d'un tour part de la direction
+  du profil — son centre vu de l'axe ; un profil centré sur l'axe part de
+  l'est. Seules les colonnes du SECTEUR sont visitées : un quart de tour
+  autour d'un axe lointain ne paie pas le disque entier, et un secteur
+  plus étroit que l'écart entre deux colonnes ne pose rien.
+- **La torsion fait comme la rotation sur place** : lire, tourner en
+  mémoire, vérifier que tout peut ARRIVER, effacer la forme, reposer —
+  chaque couche sa rotation exacte, chaque coffre une seule fois. Une
+  seule couche n'a pas d'« entre » : elle se refuse, en disant d'agrandir
+  la sélection vers le haut ou de « Tourner sur place ».
+- **Dans la coque** : un champ de POSITION se remplit d'un clic — la case
+  visée, figée quand la souris vient sur l'inspecteur, ou le centre de la
+  sélection ; sans visée ni sélection, le bouton s'éteint et dit pourquoi
+  au survol. La vue montre ce que l'opération ferait : l'axe, la boîte de
+  chaque copie, les arcs que balaie le profil, la couche du haut tordue et
+  l'hélice de ses coins. Les coins sont ceux du MOTEUR (`Axe::coins`) : un
+  quart de tour y tombe juste sur les cases, et une torsion que le moteur
+  refuserait ne se montre pas.
+- **Mutations : 93 sur le moteur, 82 tuées d'emblée.** Huit survivantes
+  ont dit le test qui manquait : une copie qui ne reçoit RIEN — son
+  image tombe entre les cases — ne doit ni arrêter le réseau ni le
+  refuser ; une colonne vide ne compte pas dans les bornes ; avec l'air,
+  l'air de la sélection écrase son arrivée ; un secteur plus étroit
+  qu'une colonne, une torsion d'air, et le plafond de la torsion, que rien
+  ne tenait. Une neuvième a trouvé une FAUTE : la règle de la silhouette
+  départageait deux cases d'air, ce qui ne se voyait qu'à un coffre posé
+  sur de l'air — qu'une révolution avec l'air semait alors sur chaque
+  colonne de son rayon. La règle tient maintenant en « l'air ne garde
+  jamais sa place », et un coffre sur de l'air ne suit plus. Une dixième
+  est équivalente : à un demi-tour PILE, les deux lectures du secteur sont
+  le même demi-plan, ce que le code dit maintenant. La onzième était mal
+  formée — elle gardait le `?` qui faisait tout le travail ; réécrite,
+  elle est tuée, et le test interdit désormais TOUTE écriture, parce
+  qu'un effacement défait ne se distingue pas d'un effacement jamais
+  fait. Deux mutants faisaient tourner les tests sans fin — tués, mais
+  sans dire où : le plafond de `Bornes::boite` se vérifie maintenant
+  SEUL, et sa mutation tombe en une seconde. La reprise : 16 sur 16, dont
+  six mutants neufs contre la version simplifiée.
+- **Mutations de la coque : 62, une survivante, équivalente.** Le premier
+  passage en a laissé trois sur 52, chacune sur un dessin qui SEMBLAIT
+  vérifié : le rayon intérieur pris au premier coin du profil plutôt qu'à
+  sa case la plus proche — le seul profil à l'ouest de l'axe vérifiait
+  que chaque arc tombait sur UN des deux rayons, pas qu'il y avait les
+  deux ; x et z échangés dans l'arc — invisible sur un quart de l'est au
+  sud, qui est sa propre image dans la diagonale ; les deux bouts posés
+  en bas — on en comptait deux, pas un en bas et un en haut. Ces tests
+  ont trouvé un défaut : un profil d'UNE colonne traçait chaque arc deux
+  fois, et ses bouts en traits de longueur nulle. Les rayons se
+  dédoublent maintenant, le rayon nul — l'axe, déjà tracé — s'écarte :
+  dix mutants de plus, tous tués. Enfin `Aide::de`, publique et appelée
+  par personne, est partie : les douze aides des fiches se bâtissent par
+  une seule macro (`aide!`), qui n'emprunte que les champs qu'elle lit.
+  Sa mutation du bloc visé a survécu — aucun test ne regardait le bloc
+  visé arriver jusqu'à une fiche ; il est écrit. La survivante : les
+  points de la fiche d'un TYPE, où aucun champ de position ne se dessine
+  — le code le dit.
+- **Ce que coûte une opération**, sur le monde de `semer` — du terrain
+  PLEIN —, `editer` en version optimisée, médiane de trois : un réseau de
+  huit exemplaires d'un bloc de 48 × 32 × 48 (516 000 cases posées, 112
+  chunks), **47 ms**, 57 ms quand les copies tombent à 45° ; la révolution
+  d'un profil de 128 × 32 en un disque de 1,6 million de cases (224
+  chunks), **58 ms**, et 19 ms pour son quart ; la torsion d'un quart de
+  tour d'un bloc de 128 × 64 × 128 — un million de cases lues, effacées et
+  reposées —, **75 ms**. Les exemples du `CLAUDE.md` restent sous
+  20 ms. Sous le dixième de seconde, une fois par clic : rien à optimiser
+  tant qu'un usage ne le réclame pas.
+- **Pas encore** : un axe horizontal (une arche par révolution autour de
+  X), un réseau le long d'un chemin, une spirale (une torsion qui monte),
+  un aperçu du RÉSULTAT en blocs — la vue montre les boîtes et les arcs,
+  pas les cases.
+- **L'écart avec Axiom n'est pas mesuré.** Sa documentation ne se lit plus
+  en ligne ; ces trois opérations suivent ce qu'on connaissait de l'outil,
+  pas ses réglages exacts.
 
 ---
 

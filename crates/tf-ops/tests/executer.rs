@@ -41,6 +41,14 @@ fn sel() -> BBox {
     BBox::new(BlockPos::new(0, -48, 0), BlockPos::new(31, -33, 31))
 }
 
+/// La même, au MILIEU de la région, alignée elle aussi. Une opération qui
+/// tourne d'un angle libre (la torsion) déborde des coins de sa sélection :
+/// collée au coin du monde, son débord tombe sur du terrain jamais généré,
+/// et elle a raison de refuser.
+fn sel_au_milieu() -> BBox {
+    BBox::new(BlockPos::new(96, -48, 96), BlockPos::new(127, -33, 127))
+}
+
 /// Le contenu d'une région, section par section — la vérité qu'on compare.
 /// Pas un résumé, pas un compte : les octets inflatés.
 fn contenu(bytes: &[u8]) -> Vec<(u16, Vec<u8>)> {
@@ -116,7 +124,7 @@ fn chaque_operation_du_catalogue_s_execute() {
             &st,
             &SURFACE,
             DOSSIER,
-            &sel(),
+            &sel_au_milieu(),
             &mut interner,
             &opts,
         );

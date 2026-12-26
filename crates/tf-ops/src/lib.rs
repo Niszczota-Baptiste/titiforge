@@ -13,6 +13,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod axe;
 pub mod baguette;
 pub mod biome;
 pub mod bruit;

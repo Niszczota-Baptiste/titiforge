@@ -18,7 +18,7 @@ use tf_render::controles::Mode;
 use tf_world::selection::DIRECTIONS;
 
 use crate::etat::{
-    Etat, EtatDeLElement, EtatDuType, GroupeOutils, Note, Outil, TypeEnMain, PLAN_Y,
+    Etat, EtatDeLElement, EtatDuType, GroupeOutils, Note, Outil, PointsProposes, TypeEnMain, PLAN_Y,
 };
 use crate::gestes::{self, Action, OutilSelection};
 use crate::habit::{self, Allure, Palette, Sections, Theme, Titres};
@@ -34,16 +34,26 @@ use tf_ops::elements::{self, Categorie, Gabarit, Implantation};
 pub struct Aide<'a> {
     pub nuancier: &'a Nuancier,
     pub vise: Option<&'a str>,
+    /// Ce que les boutons d'un champ de POSITION proposent.
+    pub points: PointsProposes,
 }
 
-impl<'a> Aide<'a> {
-    /// Celle de l'état : ce que la coque a nourri.
-    pub fn de(e: &'a Etat) -> Aide<'a> {
+/// **L'aide qu'un champ reçoit de l'état**, écrite une fois. Une macro et
+/// pas une méthode : elle n'emprunte que les CHAMPS qu'elle lit, et la fiche
+/// garde le reste de l'état à elle — la valeur qu'elle règle, souvent. La
+/// seconde forme prend des points déjà relevés, pour une fiche qui tient
+/// déjà une part de l'état en écriture quand elle bâtit son aide.
+macro_rules! aide {
+    ($e:ident) => {
+        aide!($e, $e.points_proposes())
+    };
+    ($e:ident, $points:expr) => {
         Aide {
-            nuancier: &e.nuancier,
-            vise: e.bloc_vise.as_deref(),
+            nuancier: &$e.nuancier,
+            vise: $e.bloc_vise.as_deref(),
+            points: $points,
         }
-    }
+    };
 }
 
 /// Les couleurs du QUADRILLAGE, partagées avec ce qui le dessine en 3D —
@@ -2020,10 +2030,7 @@ fn fiche_degrade(ui: &mut Ui, e: &mut Etat) {
                 continue;
             };
             ui.label(decl.label);
-            let aide = Aide {
-                nuancier: &e.nuancier,
-                vise: e.bloc_vise.as_deref(),
-            };
+            let aide = aide!(e);
             if champ(ui, decl, &mut v, aide) {
                 e.degrade.params.poser(decl.nom, v);
             }
@@ -2311,10 +2318,7 @@ fn assistant_de_degrade(ui: &mut Ui, e: &mut Etat) {
                 ui.label(RichText::new(etat).small().color(p.texte_2));
             });
             let id = egui::Id::new("gamme-bloc");
-            let aide = Aide {
-                nuancier: &e.nuancier,
-                vise: e.bloc_vise.as_deref(),
-            };
+            let aide = aide!(e);
             let largeur = ui.available_width();
             champ_de_bloc(ui, id, &mut e.saisie_de_gamme, aide, largeur);
             if !ui.memory(|m| m.has_focus(id)) {
@@ -2515,10 +2519,7 @@ fn fiche_bruit(ui: &mut Ui, e: &mut Etat) {
                 continue;
             };
             ui.label(decl.label);
-            let aide = Aide {
-                nuancier: &e.nuancier,
-                vise: e.bloc_vise.as_deref(),
-            };
+            let aide = aide!(e);
             if champ(ui, decl, &mut v, aide) {
                 e.bruit.params.poser(decl.nom, v);
             }
@@ -2710,10 +2711,7 @@ fn fiche_sculpture(ui: &mut Ui, e: &mut Etat) {
                 continue;
             };
             ui.label(decl.label);
-            let aide = Aide {
-                nuancier: &e.nuancier,
-                vise: e.bloc_vise.as_deref(),
-            };
+            let aide = aide!(e);
             if champ(ui, decl, &mut v, aide) {
                 e.lissage.poser(decl.nom, v);
             }
@@ -2741,10 +2739,7 @@ fn champs_de(
             continue;
         };
         ui.label(decl.label);
-        let aide = Aide {
-            nuancier: &e.nuancier,
-            vise: e.bloc_vise.as_deref(),
-        };
+        let aide = aide!(e);
         if champ(ui, decl, &mut v, aide) {
             quel(e).poser(decl.nom, v);
         }
@@ -4924,36 +4919,17 @@ fn type_d_element(ui: &mut Ui, e: &mut Etat, c: Categorie) {
 
     // ── ses propriétés
     let largeur = ui.available_width();
-    let (t, aide) = match c {
-        Categorie::Mur => (
-            &mut e.type_mur,
-            Aide {
-                nuancier: &e.nuancier,
-                vise: e.bloc_vise.as_deref(),
-            },
-        ),
-        Categorie::Dalle => (
-            &mut e.type_dalle,
-            Aide {
-                nuancier: &e.nuancier,
-                vise: e.bloc_vise.as_deref(),
-            },
-        ),
-        Categorie::Ouverture => (
-            &mut e.type_ouverture,
-            Aide {
-                nuancier: &e.nuancier,
-                vise: e.bloc_vise.as_deref(),
-            },
-        ),
-        Categorie::Toit => (
-            &mut e.type_toit,
-            Aide {
-                nuancier: &e.nuancier,
-                vise: e.bloc_vise.as_deref(),
-            },
-        ),
+    // Les points se relèvent AVANT que la fiche tienne son type en écriture :
+    // les relever emprunte tout l'état. Aucun champ de position ne s'y
+    // dessine aujourd'hui ; le jour où il y en aura un, il proposera juste.
+    let points = e.points_proposes();
+    let t = match c {
+        Categorie::Mur => &mut e.type_mur,
+        Categorie::Dalle => &mut e.type_dalle,
+        Categorie::Ouverture => &mut e.type_ouverture,
+        Categorie::Toit => &mut e.type_toit,
     };
+    let aide = aide!(e, points);
     let familles = &e.familles;
     ui.horizontal(|ui| {
         ui.label("nom");
@@ -6349,10 +6325,7 @@ fn bloc_en_main(ui: &mut Ui, e: &mut Etat) {
             e.armer_pipette(!e.pipette_armee);
         }
     });
-    let aide = Aide {
-        nuancier: &e.nuancier,
-        vise: e.bloc_vise.as_deref(),
-    };
+    let aide = aide!(e);
     champ_de_bloc(
         ui,
         egui::Id::new(ID_BLOC_EN_MAIN),
@@ -6412,10 +6385,7 @@ fn operations(ui: &mut Ui, e: &mut Etat) {
         ui.horizontal(|ui| {
             ui.label(p.label);
         });
-        let aide = Aide {
-            nuancier: &e.nuancier,
-            vise: e.bloc_vise.as_deref(),
-        };
+        let aide = aide!(e);
         if champ(ui, p, &mut v, aide) {
             e.atelier.params.poser(p.nom, v);
         } else {
@@ -6629,6 +6599,41 @@ pub fn champ(ui: &mut Ui, p: &Param, v: &mut Valeur, aide: Aide) -> bool {
                     ui.add(egui::DragValue::new(&mut d[k]).speed(1.0));
                 }
             });
+            // Un POINT se désigne dans le monde ; un vecteur est un
+            // déplacement, et la case visée n'y voudrait rien dire.
+            if p.saisie == Saisie::Point {
+                let PointsProposes { case_visee, centre } = aide.points;
+                ui.horizontal_wrapped(|ui| {
+                    let b = egui::Button::new(format!("{}  Case visée", icone::CROSSHAIR_SIMPLE));
+                    if ui
+                        .add_enabled(case_visee.is_some(), b.small())
+                        .on_hover_text("La case que la souris désignait avant de venir ici.")
+                        .on_disabled_hover_text("Viser un bloc dans la vue d'abord.")
+                        .clicked()
+                    {
+                        if let Some(c) = case_visee {
+                            *d = c;
+                        }
+                    }
+                    let b = egui::Button::new(format!(
+                        "{}  Centre de la sélection",
+                        icone::BOUNDING_BOX
+                    ));
+                    if ui
+                        .add_enabled(centre.is_some(), b.small())
+                        .on_hover_text(
+                            "Au bloc près : une largeur paire tombe entre deux cases, et \
+                             l'on prend celle de l'ouest (du nord, du bas).",
+                        )
+                        .on_disabled_hover_text("Aucune sélection.")
+                        .clicked()
+                    {
+                        if let Some(c) = centre {
+                            *d = c;
+                        }
+                    }
+                });
+            }
             true
         }
         (Saisie::Direction, Valeur::Direction(d)) => {

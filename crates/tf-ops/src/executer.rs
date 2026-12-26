@@ -379,6 +379,54 @@ pub fn executer<S: RegionSource, O: RegionStore>(
             cr.approches = r.approches;
             cr.rapport = r.rapport;
         }
+        Composee::Reseau { axe, nombre, angle } => {
+            cr.sans_regle = opts.regle.is_none();
+            let t = crate::axe::reseau(
+                staging,
+                dim,
+                folder,
+                sel,
+                &opts.forme,
+                *axe,
+                *nombre,
+                *angle,
+                pas([0; 3], opts, air),
+                interner,
+                &|cle, t| opts.regle.and_then(|f| f(cle, t)),
+            )?;
+            rendre_tour(&mut cr, t);
+        }
+        Composee::Revolution { axe, angle } => {
+            cr.sans_regle = opts.regle.is_none();
+            let t = crate::axe::revolution(
+                staging,
+                dim,
+                folder,
+                sel,
+                &opts.forme,
+                *axe,
+                *angle,
+                pas([0; 3], opts, air),
+                interner,
+                &|cle, t| opts.regle.and_then(|f| f(cle, t)),
+            )?;
+            rendre_tour(&mut cr, t);
+        }
+        Composee::Torsion { angle } => {
+            cr.sans_regle = opts.regle.is_none();
+            let t = crate::axe::torsion(
+                staging,
+                dim,
+                folder,
+                sel,
+                &opts.forme,
+                *angle,
+                pas([0; 3], opts, air),
+                interner,
+                &|cle, t| opts.regle.and_then(|f| f(cle, t)),
+            )?;
+            rendre_tour(&mut cr, t);
+        }
         Composee::RemplacerEtat { regle } => {
             cr.bilan = Some(renommer(
                 staging, dim, folder, sel, regle, opts, interner, &mut cr,
@@ -470,6 +518,14 @@ fn renommer<S: RegionSource, O: RegionStore>(
     };
     cr.rapport = appliquer(staging, dim, folder, &portee, &op, interner)?;
     Ok(op.bilan())
+}
+
+/// Ce qu'une opération autour d'un axe rend, versé au compte rendu.
+fn rendre_tour(cr: &mut CompteRendu, t: crate::axe::Tour) {
+    cr.extrait = Some(t.taille);
+    cr.entites_copiees = t.entites;
+    cr.intacts = t.intacts;
+    cr.rapport = t.rapport;
 }
 
 fn pas(d: [i32; 3], opts: &Options, air: StateId) -> Pas {

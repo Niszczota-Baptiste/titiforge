@@ -209,7 +209,7 @@ contre 11 718 ms pour le moteur JS. Voir `docs/RESULTATS.md`.
 ## Commandes
 
 ```bash
-cargo test            # tous les crates (2148 tests aujourd’hui)
+cargo test            # tous les crates (2225 tests aujourd’hui)
 cargo clippy --all-targets
 cargo fmt
 
@@ -311,6 +311,13 @@ cargo run --release -p tf-ops --example couts_bruit
 cargo run --release -p tf-ops --example editer -- D:\monde-essai --sel "0,-64,0,63,40,63" --elever 6 --sphere 20 --choix profil=rond
 cargo run --release -p tf-ops --example editer -- D:\monde-essai --sel "0,-64,0,63,40,63" --aplanir -20 --choix sens=araser
 cargo run --release -p tf-ops --example editer -- D:\monde-essai --sel "0,-64,0,63,40,63" --pente "0,-30,0" "63,0,0" --choix forme=cone
+# AUTOUR D'UN AXE vertical, dont seule la colonne compte : un RÉSEAU de n
+# exemplaires (l'original compris ; --entier angle=90 pour moins d'un tour),
+# la RÉVOLUTION du profil qu'est la sélection, une TORSION — le sens par
+# --choix sens=antihoraire
+cargo run --release -p tf-ops --example editer -- D:\monde-essai --sel "40,-60,8,55,-40,11" --reseau "48,0,32" 6
+cargo run --release -p tf-ops --example editer -- D:\monde-essai --sel "20,-60,30,22,-30,30" --revolution "16,0,30" 360
+cargo run --release -p tf-ops --example editer -- D:\monde-essai --sel "10,-60,10,18,-20,14" --torsion 90 --choix sens=antihoraire
 # //hollow : TOPOLOGIQUE. Ce qu'aucun chemin de vide ne relie au dehors s'en va.
 # C'est la seule opération qui matérialise toute la sélection — elle l'annonce.
 cargo run --release -p tf-ops --example editer -- D:\monde-essai --sel "0,-40,0,20,-20,20" --creuser
@@ -381,6 +388,10 @@ cargo run --release -p tf-app --example gamme -- ../titisite/public/codex "10 de
 # et l'arrivée, qui est TENUE ; le RELIEF n'a que son outil
 cargo run --release -p tf-app -- ../titisite/public/codex --capture pente.png --pente "cone remblayer 0,-10,0 40,-10,0" --curseur 720,250
 cargo run --release -p tf-app -- ../titisite/public/codex --capture relief.png --outil relief --curseur 720,250
+# RÉSEAU, RÉVOLUTION, TORSION : la fiche, ses champs tapés — `--param` prend
+# aussi les nombres et les points, « x,y,z » — et l'aperçu dans la vue
+cargo run --release -p tf-app -- ../titisite/public/codex --capture reseau.png --operation reseau --param axe=4,0,32 --param nombre=6
+cargo run --release -p tf-app -- ../titisite/public/codex --capture torsion.png --operation torsion --param angle=120
 # la SYMÉTRIE : le nœud en blocs (demi-blocs compris), puis ses miroirs (x, z)
 # et sa rotation (2, 4) ; avec un autre outil, ses aperçus se dédoublent
 cargo run --release -p tf-app -- ../titisite/public/codex --capture sym.png --symetrie "0.5,-10,0.5 x z" --forme "sphere 9" --curseur 720,250
@@ -575,6 +586,26 @@ crates/
                dune reste en sable. Niveler, remblayer ou araser ; une
                colonne dont le sol dépasse la sélection n'est pas à nous.
                La rampe est exacte en entiers
+               RÉSEAU, RÉVOLUTION, TORSION ✅ (`axe.rs`, le *Modify*
+               d'Axiom) : des copies autour d'un AXE vertical, l'original
+               compris ; un PROFIL balayé autour de l'axe, chaque colonne
+               prenant le bloc du profil à SA distance ; des couches
+               tordues, le bas immobile. Un angle LIBRE, donc une
+               trigonométrie qu'aucune bibliothèque ne fournit pareille
+               partout : l'angle est un rationnel de degrés réduit AVANT
+               tout flottant, sinus et cosinus une série de Taylor sur
+               [0, 45°] passée en virgule fixe (2³⁰), empreinte FIGÉE.
+               Chaque case d'arrivée TIRE la case de départ qui contient
+               l'image réciproque de son centre (`Axe::rangee` : deux
+               additions par colonne), les états tournent du quart LE
+               PLUS PROCHE ; la boîte d'arrivée est la préimage EXACTE de
+               la sélection (rationnels sur 128 bits), jamais une marge.
+               Les coffres, eux, se POUSSENT : chacun va où arrive le
+               centre de sa case, la plus proche case libre s'il y a
+               collision, anneau par anneau ; un coffre posé sur l'air
+               n'a pas de bloc qui le porte, il est sauté et pas compté.
+               Tout ce qui peut arriver se vérifie AVANT de lire, puis UNE
+               entrée de journal ; une passe qui échoue défait les autres
   tf-formats/  .schem (Sponge v1–v3) ✅ · .litematic (v4–v7) ✅ · .nbt de
                structure ✅ — entre un fichier et le presse-papiers ; le
                .schematic d'avant 1.13 est refusé et NOMMÉ
@@ -879,6 +910,17 @@ crates/
                  joint le DESSUS des deux cases — la hauteur que la pente y
                  donne —, pâle tant qu'il suit le curseur ; un trait en
                  travers à chaque bout d'une rampe, le cercle d'un cône
+               · AUTOUR D'UN AXE ✅ : un champ de POSITION se remplit d'un
+                 clic — la case visée, figée quand la souris vient sur
+                 l'inspecteur, ou le centre de la sélection au bloc près
+                 (`Etat::points_proposes`) — et la vue montre ce que réseau,
+                 révolution ou torsion feraient (`scene::apercu_autour_d_un_axe`) :
+                 l'axe, la boîte de chaque copie, les arcs que balaie le
+                 profil, la couche du haut tordue et l'hélice de ses coins.
+                 Lu par le CATALOGUE (`Etat::apercu_axe`), dessiné avec les
+                 coins du MOTEUR (`Axe::coins`) : un quart de tour y tombe
+                 juste sur les cases, et une torsion que le moteur refuserait
+                 ne se montre pas
                · ÉCHAP N'EST JAMAIS « QUITTER » ✅ : il abandonne le geste en
                  cours ; sur rien, il DIT où l'on ferme (Fichier › Quitter,
                  Alt+F4). Aucune touche ne ferme la fenêtre
@@ -971,7 +1013,8 @@ couvriront le même terrain.
 | Un GENRE de bruit (simplex, *metaballs*…) | `GenreBruit` (`tf-ops/src/bruit.rs`) : sa variante, son `nom` — le mot du catalogue, dont `GENRES_DE_BRUIT` DÉRIVE —, sa place dans `TOUS`, `premier_bloc` (ce que tient son premier bloc, que la fiche affiche), `a_des_germes` si le désordre le concerne, et son champ dans `ChampCompile::valeur`, en f64, avec son propre sel FIGÉ. Puis ses deux empreintes dans `les_bruits_sont_figes`. Ses parts, sa graine, son motif et ses plafonds sont déjà tenus : `tests/bruit.rs` boucle sur `TOUS`. La coque n'a rien à écrire : la fiche dessine le `Choix` depuis le descripteur |
 | Un RÉGLAGE du champ de bruit | son champ dans `Champ` (`bruit.rs`) — avec un défaut qui ne change RIEN, sinon chaque bruit déjà journalisé changerait au rejeu —, sa borne dans `verifier` (qui nomme le champ), son effet dans `ChampCompile`, son `Param` dans le descripteur « bruit » et sa lecture dans `lire_bruit` (`catalogue.rs`). La fiche le dessine seule ; s'il ne veut rien dire pour certains genres, sa règle de MUET dans `interface::fiche_bruit` |
 | Une capacité de la BIBLIOTHÈQUE de plans (vignettes, étiquettes, auteurs) | `tf-app/src/bibliotheque.rs` (pur, testé sur un dossier temporaire dans `tests/bibliotheque.rs`) et la section `interface::plans`. Le DOSSIER est la vérité : jamais d'index à côté des fichiers — il se désaccorderait au premier plan copié à la main. Ce qui doit voyager AVEC un plan va dans le fichier (`tf_formats::Meta`), ce qui se recalcule (une vignette) va dans un cache qu'on peut effacer sans rien perdre |
-| Un paramètre de POSITION (un point du monde) | `Saisie::Point`, jamais `Saisie::Vecteur` : la symétrie réfléchit un point comme une CASE, un vecteur par sa seule partie linéaire. Confondus, le dégradé d'une image partirait de l'autre côté de l'origine du monde. Le champ de la fiche est le même |
+| Un paramètre de POSITION (un point du monde) | `Saisie::Point`, jamais `Saisie::Vecteur` : la symétrie réfléchit un point comme une CASE, un vecteur par sa seule partie linéaire. Confondus, le dégradé d'une image partirait de l'autre côté de l'origine du monde. Le champ de la fiche est le même, à deux boutons près : la case visée et le centre de la sélection (`Etat::points_proposes`), qu'un déplacement n'a pas |
+| Une opération qui TOURNE d'un angle libre (une spirale, un balayage le long d'un chemin) | `tf-ops/src/axe.rs` : l'angle en `Angle` (des degrés RATIONNELS) et sa `Rotation` — jamais un `f64::sin` dans le moteur, deux machines rendraient deux mondes ; `la_table_des_sinus_est_figee` tient la série au bit près. Les blocs se TIRENT (`Axe::rangee`), la boîte d'arrivée est la préimage exacte (`Axe::enveloppe`) et se vérifie avant de lire ; les coffres se POUSSENT (`placer_coffres`) — tirés, un sur six se perdrait à 45°. Son aperçu : un bras de `scene::apercu_autour_d_un_axe`, avec les coins du moteur (`Axe::coins`) |
 | Un geste qui doit se RÉPÉTER en symétrie | sa commande passe par `Etat::symetriser` là où l'état la CONSTRUIT — jamais dans un bouton —, son outil dans `Outil::repete_en_symetrie` (l'aperçu des images et la pastille le lisent), et si c'est une variante de `Commande` neuve, son bras dans `Chantier::symetrique` (`moteur.rs`) : sans lui, il part UNE fois. Ses images dans la vue : rien à écrire, `scene::images_de_symetrie` les tire de ses aperçus |
 | Un GÉNÉRATEUR de symétrie (un miroir diagonal, haut-bas) | `Image` et `Symetrie::nouvelle` (`tf-ops/src/symetrie.rs`) — le groupe se ferme tout seul ; un miroir haut-bas demande d'abord une règle d'état qui sache renverser (`half=top`), sinon il poserait des escaliers à l'envers. Côté coque : un champ de `ReglageSymetrie` et sa case dans `interface::fiche_symetrie` |
 | Un fichier PAR MONDE qui doit survivre aux séances (vues, notes, réglages d'un monde) | `fichier_de_monde.rs`, et rien d'autre : `chemin` le range à côté des séances, sous la clé de `tf_world::session::dossier_de` — jamais DANS le dossier de séance, que `Seance::fermer` efface quand rien n'attend d'être écrit —, `ecrire` l'écrit d'un coup (un voisin, puis renommé), `lire` le relit par SON décodeur, qui rend `None` au moindre doute, et met de côté ce qui ne se relit pas ; un fichier qu'on n'a pas pu LIRE ne s'écrase jamais (`Lecture::laisse_ecrire`). Le module n'a que le décodeur à fournir : `vues.rs` et `notes.rs` en sont deux exemples |
@@ -3591,3 +3634,36 @@ propres à ce dépôt.
   fonction pure du document (`verifier_modification`), que les deux
   appellent ; ce qui demande le monde (le terrain) ou un rendu entier reste
   au moteur, et le test l'ÉCRIT au lieu de le laisser découvrir.
+- **Tirer les cases est juste pour les blocs et perd les coffres.** Une
+  rotation libre se rééchantillonne en TIRANT : chaque case d'arrivée prend
+  la case de départ qui contient l'image réciproque de son centre — aucune
+  case d'arrivée n'est oubliée, donc aucun trou. Mais une case de départ
+  peut n'être tirée par personne : mesuré à part, en flottants, sur 160 ×
+  160 cases, **17 % à 45°, 13 % à 30°, 2,5 % à 10°**. Un bloc perdu laisse
+  la place à son voisin et ne se voit pas ; un coffre perdu emporte son
+  contenu, et dans une torsion, qui efface avant de reposer, sans un mot.
+  Tiré deux fois, il le DÉDOUBLE. Les coffres se POUSSENT donc, eux seuls :
+  là où arrive le centre de leur case, une fois, la plus proche case libre
+  s'il y a collision. Les deux règles cohabitent dans la même opération
+  parce qu'elles ne protègent pas la même chose.
+- **Une marge de ±1 colonne autour de l'image des coins ne tient que près
+  du monde.** La boîte d'arrivée se prenait sur l'image DIRECTE des coins
+  de la sélection, élargie d'une colonne. Mais cosinus et sinus sont
+  arrondis, `c² + s²` n'est pas `UN²`, et l'aller-retour du tirage
+  s'écarte de l'axe d'un milliardième de la distance : un dixième de bloc à
+  la bordure du monde, quatre colonnes au bout des entiers — là, des cases
+  tirées tombaient HORS de la boîte vérifiée. Une marge qui tient « en
+  pratique » est un pari sur l'endroit où l'utilisateur construit. La boîte
+  est maintenant la préimage EXACTE par la réciproque du tirage, en
+  rationnels sur 128 bits (`Axe::enveloppe`), et un test la croise case par
+  case à ce que la rangée tire vraiment.
+- **Un terme de série qu'aucun arrondi ne voit est un terme qu'on peut
+  écrire faux.** La série du sinus allait plus loin que x¹³. À 45°, le
+  premier terme omis vaut 2·10⁻¹⁴, moins d'un millième d'unité de la
+  virgule fixe : la mutation de ses coefficients survivait à tout, et pour
+  cause, elle ne changeait rien. Tronquée là où le dernier terme compte
+  encore, la table rend la MÊME empreinte au bit près
+  (`la_table_des_sinus_est_figee`) — c'est la preuve qu'on n'a rien retiré
+  d'utile — et un test encadre l'écart au sinus de la bibliothèque par les
+  deux premiers termes omis : un coefficient faux, un terme perdu ou de trop
+  en sortent.

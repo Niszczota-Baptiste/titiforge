@@ -2430,6 +2430,7 @@ pub fn calque(e: &crate::etat::Etat, camera: &tf_render::Camera, m: &Monde) -> C
     poser("chemin", chemin);
     poser("dégradé", degrade);
     poser("pente", pente);
+    poser("autour d'un axe", apercu_autour_d_un_axe(e));
     poser("mètre", trait_du_metre(e.metre.as_ref()));
     poser("bloc visé", vise);
     poser("symétrie", symetrie_dans_la_vue(e));
@@ -2953,6 +2954,155 @@ pub fn apercu_du_degrade(e: &crate::etat::Etat) -> Lignes {
                 l.segment(point(k), point(k + 1), pale);
             }
         }
+    }
+    l
+}
+
+/// **L'aperçu d'une opération autour d'un axe** — réseau, révolution, torsion
+/// ([`Etat::apercu_axe`](crate::etat::Etat::apercu_axe)) : l'AXE, une colonne
+/// blanche sur la hauteur de la sélection, puis, en ambre — la couleur de
+/// « où il irait » —, ce que l'opération en ferait. Un réseau : la boîte de
+/// chaque copie, tournée. Une révolution : les arcs que balaient le bord le
+/// plus proche et le plus loin de la sélection, et ses deux bouts. Une
+/// torsion : la couche du haut tournée, et l'hélice que suit chaque coin.
+///
+/// Les coins tournés sont ceux du MOTEUR (`Axe::coins`, sa rotation en
+/// virgule fixe), jamais une seconde trigonométrie : un quart de tour y tombe
+/// exactement sur les cases. Seuls les arcs d'une révolution sont tracés en
+/// flottant — ils passent par le centre des cases que le moteur remplit, au
+/// rayon arrondi qu'il leur donne.
+pub fn apercu_autour_d_un_axe(e: &crate::etat::Etat) -> Lignes {
+    use tf_ops::axe::{angles_de_torsion, angles_du_reseau, rayon_arrondi, Angle, Axe, UN};
+    use tf_ops::catalogue::Composee;
+    let mut l = Lignes::new();
+    let Some((op, sel)) = e.apercu_axe() else {
+        return l;
+    };
+    let blanc = tf_render::rgba(245, 245, 245, 230);
+    let ambre = tf_render::rgba(255, 196, 92, 220);
+    let (y0, y1) = (sel.min.y as f32, sel.max.y as f32 + 1.0);
+    // Des demi-blocs ×UN aux blocs.
+    let bloc = |v: i128| (v as f64 / (2.0 * UN as f64)) as f32;
+    let colonne = |l: &mut Lignes, a: Axe| {
+        let (x, z) = (a.x2 as f32 / 2.0, a.z2 as f32 / 2.0);
+        l.segment([x, y0, z], [x, y1, z], blanc);
+    };
+    let boite = |l: &mut Lignes, c: [(i128, i128); 4], bas: f32, haut: f32| {
+        let p = c.map(|(x, z)| (bloc(x), bloc(z)));
+        for k in 0..4 {
+            let (a, b) = (p[k], p[(k + 1) % 4]);
+            l.segment([a.0, bas, a.1], [b.0, bas, b.1], ambre);
+            l.segment([a.0, haut, a.1], [b.0, haut, b.1], ambre);
+            l.segment([a.0, bas, a.1], [a.0, haut, a.1], ambre);
+        }
+    };
+    let coins = |a: Axe, r| a.coins(r, sel.min.x, sel.max.x, sel.min.z, sel.max.z);
+    match op {
+        Composee::Reseau { axe, nombre, angle } => {
+            let a = Axe::colonne(axe[0], axe[2]);
+            colonne(&mut l, a);
+            for r in angles_du_reseau(nombre, angle)
+                .into_iter()
+                .map(Angle::rotation)
+            {
+                boite(&mut l, coins(a, r), y0, y1);
+            }
+        }
+        Composee::Torsion { angle } => {
+            let a = Axe::centre(&sel);
+            let (_, hauteur, _) = sel.size();
+            let couches: Vec<[(i128, i128); 4]> = angles_de_torsion(hauteur, angle)
+                .into_iter()
+                .map(|t| coins(a, t.rotation()))
+                .collect();
+            // Une seule couche n'a pas d'« entre » : le moteur refuserait, et
+            // l'aperçu ne montre pas une torsion qui ne partira pas.
+            if couches.is_empty() {
+                return l;
+            }
+            colonne(&mut l, a);
+            // Chaque coin, du milieu d'une couche au milieu de la suivante.
+            for k in 0..4 {
+                for (j, w) in couches.windows(2).enumerate() {
+                    let (p, q) = (w[0][k], w[1][k]);
+                    let y = y0 + j as f32 + 0.5;
+                    l.segment(
+                        [bloc(p.0), y, bloc(p.1)],
+                        [bloc(q.0), y + 1.0, bloc(q.1)],
+                        ambre,
+                    );
+                }
+            }
+            let haut = couches[couches.len() - 1];
+            boite(&mut l, haut, y1 - 1.0, y1);
+        }
+        Composee::Revolution { axe, angle } => {
+            let a = Axe::colonne(axe[0], axe[2]);
+            colonne(&mut l, a);
+            // Les rayons que le moteur remplit : celui de la case la plus
+            // proche de l'axe, et de la plus loin — arrondis comme lui.
+            let pres = |b0: i32, b1: i32, o: i32| i64::from(o.clamp(b0, b1)) - i64::from(o);
+            let loin = |b0: i32, b1: i32, o: i32| {
+                (i64::from(b0) - i64::from(o))
+                    .abs()
+                    .max((i64::from(b1) - i64::from(o)).abs())
+            };
+            let dedans = rayon_arrondi(
+                pres(sel.min.x, sel.max.x, axe[0]),
+                pres(sel.min.z, sel.max.z, axe[2]),
+            ) as f64;
+            let dehors = rayon_arrondi(
+                loin(sel.min.x, sel.max.x, axe[0]),
+                loin(sel.min.z, sel.max.z, axe[2]),
+            ) as f64;
+            // D'où part le balayage : du centre de la sélection vu de l'axe,
+            // de l'est s'il est SUR l'axe — la règle du moteur.
+            let u = (
+                f64::from(sel.min.x) + f64::from(sel.max.x) - 2.0 * f64::from(axe[0]),
+                f64::from(sel.min.z) + f64::from(sel.max.z) - 2.0 * f64::from(axe[2]),
+            );
+            // Un profil centré sur l'axe part de l'est, comme dans le moteur :
+            // `atan2(+0, +0)` vaut +0, et une différence d'entiers égaux
+            // donne +0, jamais −0.
+            let depart = u.1.atan2(u.0);
+            let balaye = f64::from(angle).to_radians();
+            let (cx, cz) = (f64::from(axe[0]) + 0.5, f64::from(axe[2]) + 0.5);
+            let point = |r: f64, t: f64, y: f32| {
+                let phi = depart + t * balaye;
+                [(cx + r * phi.cos()) as f32, y, (cz + r * phi.sin()) as f32]
+            };
+            // Jamais plus de quatre degrés par trait : l'arc reste rond quel
+            // que soit l'angle, et un degré balayé en fait un.
+            let pas = angle.unsigned_abs().div_ceil(4) as usize;
+            // Les rayons DISTINCTS et non nuls : une colonne de profil n'en a
+            // qu'un, et le rayon nul est l'axe, déjà tracé.
+            let mut rayons = vec![dedans, dehors];
+            rayons.dedup();
+            rayons.retain(|&r| r > 0.0);
+            for &r in &rayons {
+                for y in [y0, y1] {
+                    for k in 0..pas {
+                        let (t0, t1) = (k as f64 / pas as f64, (k + 1) as f64 / pas as f64);
+                        l.segment(point(r, t0, y), point(r, t1, y), ambre);
+                    }
+                }
+            }
+            // Ses deux bouts, quand il ne fait pas le tour : le contour du
+            // profil, là où le balayage commence et finit.
+            if angle.unsigned_abs() < 360 {
+                for t in [0.0, 1.0] {
+                    if dedans != dehors {
+                        for y in [y0, y1] {
+                            l.segment(point(dedans, t, y), point(dehors, t, y), ambre);
+                        }
+                    }
+                    for &r in &rayons {
+                        l.segment(point(r, t, y0), point(r, t, y1), ambre);
+                    }
+                }
+            }
+        }
+        _ => {}
     }
     l
 }

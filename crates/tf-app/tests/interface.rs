@@ -69,6 +69,7 @@ fn chaque_saisie_a_son_champ() {
         let aide = Aide {
             nuancier: &n,
             vise: None,
+            points: Default::default(),
         };
         dessiner(|ui| dessine = champ(ui, &p, &mut v, aide));
         assert!(dessine, "la saisie {s:?} n'a pas de champ");
@@ -89,6 +90,7 @@ fn chaque_parametre_du_catalogue_se_dessine() {
             let aide = Aide {
                 nuancier: &n,
                 vise: None,
+                points: Default::default(),
             };
             dessiner(|ui| dessine = champ(ui, p, &mut v, aide));
             assert!(dessine, "« {} » / {} ne se dessine pas", d.id, p.nom);
@@ -114,6 +116,7 @@ fn une_valeur_du_mauvais_genre_ne_se_dessine_pas() {
     let aide = Aide {
         nuancier: &n,
         vise: None,
+        points: Default::default(),
     };
     dessiner(|ui| dessine = champ(ui, &p, &mut v, aide));
     assert!(!dessine);
@@ -275,7 +278,11 @@ fn taper_entree(texte: &str, n: &Nuancier, vise: Option<&str>) -> String {
     let ctx = egui::Context::default();
     let id = egui::Id::new("essai-bloc");
     let mut s = texte.to_string();
-    let aide = Aide { nuancier: n, vise };
+    let aide = Aide {
+        nuancier: n,
+        vise,
+        points: Default::default(),
+    };
     let image = |entree: egui::RawInput, s: &mut String| {
         let _ = ctx.run(entree, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
@@ -2833,4 +2840,122 @@ fn choisir_un_element_amene_sa_fiche_ouverte_a_l_ecran() {
         "et elle est rouverte"
     );
     assert!(e.demande.is_none(), "rien n'est parti au moteur");
+}
+
+/// **Un champ de POSITION se remplit d'un clic** : « Case visée » y met la
+/// case que la souris désignait avant de venir sur l'inspecteur, « Centre de
+/// la sélection » son centre au bloc près. Sans visée ni sélection, ils sont
+/// éteints, et un clic ne change rien. Un VECTEUR n'en a pas : c'est un
+/// déplacement, et la case visée n'y voudrait rien dire.
+#[test]
+fn un_champ_de_position_se_remplit_d_un_clic() {
+    let ctx = egui::Context::default();
+    ctx.style_mut(|s| s.animation_time = 0.0);
+    let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
+    assert!(e.atelier.choisir("reseau"));
+    let axe = |e: &Etat| e.atelier.params.get("axe").cloned();
+    e.vise.case = Some(BlockPos::new(7, -3, 12));
+    e.selection.poser_coin1(BlockPos::new(0, 4, -5));
+    e.selection.poser_coin2(BlockPos::new(9, 4, -2));
+    let cliquer = |e: &mut Etat, texte: &str| {
+        let v = textes_places(&ctx, e, egui::RawInput::default());
+        let r = place(&v, texte).unwrap_or_else(|| panic!("« {texte} » est dessiné"));
+        cliquer_en(&ctx, e, r.center(), egui::PointerButton::Primary);
+    };
+
+    cliquer(&mut e, "Case visée");
+    assert_eq!(axe(&e), Some(Valeur::Vecteur([7, -3, 12])));
+    cliquer(&mut e, "Centre de la sélection");
+    // Une largeur paire tombe entre deux cases : celle de l'ouest, du nord —
+    // la division PLANCHER, qui fait de −3,5 un −4 et jamais un −3.
+    assert_eq!(axe(&e), Some(Valeur::Vecteur([4, 4, -4])));
+
+    e.vise.case = None;
+    e.selection.vider();
+    cliquer(&mut e, "Case visée");
+    cliquer(&mut e, "Centre de la sélection");
+    assert_eq!(axe(&e), Some(Valeur::Vecteur([4, 4, -4])), "éteints");
+
+    assert!(e.atelier.choisir("deplacer"));
+    e.vise.case = Some(BlockPos::new(7, -3, 12));
+    let v = textes_places(&ctx, &mut e, egui::RawInput::default());
+    assert!(place(&v, "Case visée").is_none(), "un vecteur n'en a pas");
+}
+
+/// **Le champ de bloc d'une fiche propose d'abord le bloc VISÉ** — celui
+/// que la coque a relevé sous la souris : c'est l'aide de l'état qui le lui
+/// donne, et une aide bâtie à côté de l'état ne le saurait pas.
+#[test]
+fn le_champ_de_bloc_d_une_fiche_propose_le_bloc_vise() {
+    let ctx = egui::Context::default();
+    ctx.style_mut(|s| s.animation_time = 0.0);
+    let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
+    assert!(e.atelier.choisir("poser"));
+    e.atelier.params.poser("bloc", Valeur::Texte(String::new()));
+    e.bloc_vise = Some("minecraft:gold_block".to_string());
+    let v = textes_places(&ctx, &mut e, egui::RawInput::default());
+    let champ = place(&v, "oak_stairs[facing=east]…").expect("le champ vide et son indice");
+    let v = cliquer_en(&ctx, &mut e, champ.center(), egui::PointerButton::Primary);
+    let textes: Vec<&str> = v.iter().map(|(t, _)| t.as_str()).collect();
+    let i = textes
+        .iter()
+        .position(|t| *t == "visé")
+        .unwrap_or_else(|| panic!("une proposition « visé » : {textes:?}"));
+    assert!(textes[i - 1].ends_with("gold_block"), "{textes:?}");
+}
+
+/// **Un bouton de position éteint dit pourquoi**, survolé : « Case visée »
+/// sans case visée dit de viser d'abord, « Centre de la sélection » sans
+/// sélection qu'il n'y en a pas. Allumés, ils disent ce qu'ils prennent.
+#[test]
+fn un_bouton_de_position_eteint_dit_pourquoi() {
+    let ctx = egui::Context::default();
+    ctx.style_mut(|s| s.animation_time = 0.0);
+    let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
+    assert!(e.atelier.choisir("reseau"));
+    // Le thème pose son style aux deux premières images — puis quand nos
+    // polices arrivent ; la bulle sans délai ne se règle qu'ensuite.
+    for _ in 0..2 {
+        textes_places(&ctx, &mut e, egui::RawInput::default());
+    }
+    ctx.style_mut(|s| {
+        s.interaction.tooltip_delay = 0.0;
+        s.interaction.show_tooltips_only_when_still = false;
+    });
+    let survoler = |e: &mut Etat, bouton: &str| -> Vec<String> {
+        let v = textes_places(&ctx, e, egui::RawInput::default());
+        let r = place(&v, bouton).unwrap_or_else(|| panic!("« {bouton} » est dessiné"));
+        let entree = egui::RawInput {
+            events: vec![egui::Event::PointerMoved(r.center())],
+            ..Default::default()
+        };
+        textes_places(&ctx, e, entree);
+        let v = textes_places(&ctx, e, egui::RawInput::default());
+        // Le pointeur s'en va : la bulle suivante ne doit rien à celle-ci.
+        let loin = egui::RawInput {
+            events: vec![egui::Event::PointerGone],
+            ..Default::default()
+        };
+        textes_places(&ctx, e, loin);
+        v.into_iter().map(|(t, _)| t).collect()
+    };
+    let dit = |v: &[String], phrase: &str| v.iter().any(|t| t == phrase);
+
+    let v = survoler(&mut e, "Case visée");
+    assert!(dit(&v, "Viser un bloc dans la vue d'abord."), "{v:?}");
+    let v = survoler(&mut e, "Centre de la sélection");
+    assert!(dit(&v, "Aucune sélection."), "{v:?}");
+
+    e.vise.case = Some(BlockPos::new(7, -3, 12));
+    e.selection.poser_coin1(BlockPos::new(0, 4, -5));
+    e.selection.poser_coin2(BlockPos::new(9, 4, -2));
+    let v = survoler(&mut e, "Case visée");
+    assert!(
+        dit(&v, "La case que la souris désignait avant de venir ici."),
+        "{v:?}"
+    );
+    assert!(!dit(&v, "Viser un bloc dans la vue d'abord."), "{v:?}");
+    let v = survoler(&mut e, "Centre de la sélection");
+    assert!(v.iter().any(|t| t.starts_with("Au bloc près")), "{v:?}");
+    assert!(!dit(&v, "Aucune sélection."), "{v:?}");
 }
