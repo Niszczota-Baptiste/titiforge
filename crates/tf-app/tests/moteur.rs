@@ -1142,6 +1142,166 @@ fn un_trait_de_sculpture_se_journalise_sous_son_geste() {
     );
 }
 
+/// **Un trait de relief passe par le fil sous le nom de son GESTE** — de
+/// l'ÉTAT au monde. Élever monte chaque surface que le trait touche de la
+/// hauteur de la fiche, sa PEAU avec elle (les deux blocs du dessus vont en
+/// haut) ; abaisser la redescend d'autant ; aplanir amène ce que le trait
+/// touche à la hauteur PRESSÉE — en passant sur la bosse, la souris sur
+/// elle —, et rend alors le terrain d'avant la bosse, bloc pour bloc. Rien
+/// hors du trait ne bouge, et un Ctrl+Z défait le trait entier.
+#[test]
+fn un_trait_de_relief_se_journalise_sous_son_geste() {
+    use std::collections::BTreeSet;
+    use tf_app::etat::{Etat, Outil};
+    let (mut m, _, st) = en_seance();
+    let mut i = tf_anvil::Interner::new();
+    let air = i.intern("minecraft:air");
+    // Un sol plat en y = −51 : tout ce qui est au-dessus part.
+    let mut vide = Params::new();
+    vide.poser("bloc", Valeur::texte("minecraft:air"));
+    let r = faire(
+        &mut m,
+        Commande::Appliquer {
+            op: "poser",
+            params: vide,
+            sel: BBox::new(BlockPos::new(0, -50, 0), BlockPos::new(15, -30, 15)),
+            forme: Forme::Boite,
+            compter: false,
+            seed: 0,
+        },
+    );
+    assert!(!r.echoue(), "{}", r.texte());
+    let zone = BBox::new(BlockPos::new(0, -60, 0), BlockPos::new(15, -30, 15));
+    let k = |x: i32, y: i32, z: i32| ((y + 60) * 256 + z * 16 + x) as usize;
+    let hauteur = |b: &[tf_anvil::StateId], x: i32, z: i32| -> i32 {
+        (-60..=-30)
+            .rev()
+            .find(|&y| b[k(x, y, z)] != air)
+            .expect("un sol")
+    };
+    let sol = contenu(&st, zone, &mut i);
+    for z in 0..16 {
+        for x in 0..16 {
+            assert_eq!(hauteur(&sol, x, z), -51);
+        }
+    }
+
+    let mut e = Etat::cadre([0.0; 3], [64.0; 3], 1.0);
+    e.mode = tf_render::controles::Mode::Conception;
+    e.choisir_outil(Outil::Relief);
+    e.pinceau.rayon = 2;
+    e.relief.params.poser("hauteur", Valeur::Entier(4));
+    // Sans atténuation : chaque colonne du trait bouge de toute la hauteur.
+    e.relief.params.poser("attenuation", Valeur::Entier(0));
+    // Un trait, de la souris au relâchement : sa commande, et les colonnes
+    // qu'il touche.
+    let tracer = |e: &mut Etat, ctrl: bool, droit: bool, points: &[[i32; 3]]| {
+        for (n, &[x, y, z]) in points.iter().enumerate() {
+            e.vise.case = Some(BlockPos::new(x, y, z));
+            e.vise.pose = Some(BlockPos::new(x, y + 1, z));
+            e.vise.sur_le_plan = false;
+            if n == 0 {
+                assert!(e.commencer_relief(ctrl, droit), "{}", e.message);
+            } else {
+                e.prolonger_trait();
+            }
+        }
+        let pied: BTreeSet<(i32, i32)> = e
+            .trait_en_cours
+            .as_ref()
+            .unwrap()
+            .trait_
+            .cases()
+            .cases()
+            .map(|c| (c.x, c.z))
+            .collect();
+        (e.finir_trait(droit).expect("le trait part"), pied)
+    };
+    let libelle = |r: &Reponse| match r {
+        Reponse::Fait { op, .. } => op.clone(),
+        autre => panic!("{autre:?}"),
+    };
+
+    // Élever.
+    let (c, pied) = tracer(&mut e, false, false, &[[8, -51, 8]]);
+    assert!(pied.contains(&(8, 8)) && pied.contains(&(10, 8)));
+    assert!(!pied.contains(&(11, 8)), "le rayon du pinceau");
+    assert_eq!(libelle(&faire(&mut m, c)), "Relief · élever");
+    let haut = contenu(&st, zone, &mut i);
+    for z in 0..16 {
+        for x in 0..16 {
+            if !pied.contains(&(x, z)) {
+                for y in -60..=-30 {
+                    assert_eq!(haut[k(x, y, z)], sol[k(x, y, z)], "({x}, {y}, {z})");
+                }
+                continue;
+            }
+            assert_eq!(hauteur(&haut, x, z), -47, "({x}, {z}) monte de 4");
+            assert_eq!(
+                [haut[k(x, -47, z)], haut[k(x, -48, z)]],
+                [sol[k(x, -51, z)], sol[k(x, -52, z)]],
+                "({x}, {z}) : la peau va en haut"
+            );
+            for y in -60..=-53 {
+                assert_eq!(haut[k(x, y, z)], sol[k(x, y, z)], "({x}, {y}, {z}) dessous");
+            }
+        }
+    }
+    faire(&mut m, Commande::Annuler);
+    assert_eq!(contenu(&st, zone, &mut i), sol, "un Ctrl+Z défait le trait");
+
+    // Abaisser.
+    let (c, pied) = tracer(&mut e, false, true, &[[8, -51, 8]]);
+    assert_eq!(libelle(&faire(&mut m, c)), "Relief · abaisser");
+    let bas = contenu(&st, zone, &mut i);
+    for z in 0..16 {
+        for x in 0..16 {
+            if !pied.contains(&(x, z)) {
+                assert_eq!(hauteur(&bas, x, z), -51, "({x}, {z}) hors du trait");
+                continue;
+            }
+            assert_eq!(hauteur(&bas, x, z), -55, "({x}, {z}) descend de 4");
+            assert_eq!(
+                [bas[k(x, -55, z)], bas[k(x, -56, z)]],
+                [sol[k(x, -51, z)], sol[k(x, -52, z)]],
+                "({x}, {z}) : la peau descend avec"
+            );
+            for y in -60..=-57 {
+                assert_eq!(bas[k(x, y, z)], sol[k(x, y, z)], "({x}, {y}, {z}) dessous");
+            }
+        }
+    }
+    faire(&mut m, Commande::Annuler);
+    assert_eq!(contenu(&st, zone, &mut i), sol);
+
+    // Une bosse, puis aplanir à la hauteur pressée — à côté d'elle —, le
+    // trait passant dessus.
+    let (c, bosse) = tracer(&mut e, false, false, &[[8, -51, 8]]);
+    faire(&mut m, c);
+    let (c, pied) = tracer(
+        &mut e,
+        true,
+        false,
+        &[[2, -51, 8], [8, -47, 8], [14, -51, 8]],
+    );
+    assert!(bosse.is_subset(&pied), "le trait passe sur toute la bosse");
+    assert_eq!(e.relief.niveau(), -51, "la hauteur pressée");
+    assert_eq!(libelle(&faire(&mut m, c)), "Relief · aplanir");
+    assert_eq!(
+        contenu(&st, zone, &mut i),
+        sol,
+        "la bosse aplanie rend le terrain d'avant, peau comprise"
+    );
+    let h = m.historique();
+    let labels: Vec<_> = h.entrees.iter().map(|e| e.label.as_str()).collect();
+    let creuser_le_ciel = tf_ops::catalogue::descripteur("poser").unwrap().label;
+    assert_eq!(
+        labels,
+        [creuser_le_ciel, "Relief · élever", "Relief · aplanir"],
+        "les traits annulés sont partis avec leur branche"
+    );
+}
+
 /// **Une forme posée au clic passe par le fil sous le nom de son GESTE** —
 /// de l'ÉTAT au monde, sans recomposer la commande à la main : elle écrit
 /// ses cases et rien d'autre de sa boîte, creuser les vide, et un Ctrl+Z

@@ -142,6 +142,10 @@ fn lancer() {
     // passage, l'échelle puis le numéro de motif, chacun facultatif et dans
     // n'importe quel ordre, sans accent ; le premier nombre est l'échelle.
     let mut bruit: Option<BruitTape> = None;
+    // L'outil PENTE et ses deux points : `--pente "cone 0,64,0 30,70,0"` —
+    // forme et sens facultatifs, sans accent, puis le départ et l'arrivée,
+    // qui est TENUE.
+    let mut pente: Option<PenteTape> = None;
     // L'ASSISTANT DE DÉGRADÉ : `--gamme "12 deepslate calcite"` — un nombre
     // de cases facultatif, puis les blocs à épingler, répartis du premier au
     // dernier. Sans peintre en main, le dégradé est pris : l'assistant ne se
@@ -306,6 +310,42 @@ fn lancer() {
                         degrade = Some(d);
                     }
                     _ => eprintln!("--degrade attend deux cases : [forme] [passage] x,y,z x,y,z"),
+                }
+            }
+            "--pente" => {
+                let texte = args.next().unwrap_or_default();
+                let mut d = PenteTape::default();
+                let mut v: Vec<i32> = Vec::new();
+                for mot in texte
+                    .split(|c: char| c == ',' || c.is_whitespace())
+                    .filter(|m| !m.is_empty())
+                {
+                    if let Ok(n) = mot.parse::<i32>() {
+                        v.push(n);
+                    } else if let Ok(f) =
+                        tf_ops::catalogue::choix(&tf_ops::catalogue::FORMES_DE_PENTE, mot)
+                    {
+                        d.forme = Some(f);
+                    } else if let Ok(s) =
+                        tf_ops::catalogue::choix(&tf_ops::catalogue::SENS_DU_RELIEF, mot)
+                    {
+                        d.sens = Some(s);
+                    } else {
+                        eprintln!(
+                            "--pente : « {mot} » n'est ni une forme (plan, cone), ni un sens \
+                             (niveler, remblayer, araser), ni une coordonnée"
+                        );
+                    }
+                }
+                match v[..] {
+                    [ax, ay, az, bx, by, bz] => {
+                        d.points = [
+                            tf_world::coords::BlockPos::new(ax, ay, az),
+                            tf_world::coords::BlockPos::new(bx, by, bz),
+                        ];
+                        pente = Some(d);
+                    }
+                    _ => eprintln!("--pente attend deux cases : [forme] [sens] x,y,z x,y,z"),
                 }
             }
             "--gamme" => {
@@ -475,7 +515,8 @@ fn lancer() {
              \x20                 [--choisir \"<n°> [type=<n°>] [base=<y>] [x=<dx>] [z=<dz>] [case=<n>]\"]\n\
              \x20                 [--ranger <nom>] [--texte <texte>] [--chemin \"[courbe] x,y,z x,y,z …\"]\n\
              \x20                 [--degrade \"[forme] [passage] x,y,z x,y,z\"]\n\
-             \x20                 [--bruit \"[genre] [passage] [echelle] [motif]\"]\n\n\
+             \x20                 [--bruit \"[genre] [passage] [echelle] [motif]\"]\n\
+             \x20                 [--pente \"[forme] [sens] x,y,z x,y,z\"]\n\n\
              <assets> : un codex extrait, un pack, ou une INSTALLATION de launcher.\n\
              Le genre se reconnaît au CONTENU — demander de le choisir serait\n\
              demander de connaître nos formats.",
@@ -611,6 +652,7 @@ fn lancer() {
                     texte,
                     chemin,
                     degrade,
+                    pente,
                     bruit,
                     gamme,
                 },
@@ -710,6 +752,7 @@ struct AMontrer {
     )>,
     /// Le peintre en dégradé en main, sur ces deux points.
     degrade: Option<DegradeTape>,
+    pente: Option<PenteTape>,
     /// Le peintre à bruit en main, ainsi réglé.
     bruit: Option<BruitTape>,
     /// La rangée de l'assistant de dégradé.
@@ -722,6 +765,15 @@ struct AMontrer {
 struct DegradeTape {
     forme: Option<&'static str>,
     passage: Option<&'static str>,
+    points: [tf_world::coords::BlockPos; 2],
+}
+
+/// Une pente telle qu'on la TAPE après `--pente` : les mots sont déjà ceux
+/// du catalogue (`catalogue::choix`), accents compris.
+#[derive(Default)]
+struct PenteTape {
+    forme: Option<&'static str>,
+    sens: Option<&'static str>,
     points: [tf_world::coords::BlockPos; 2],
 }
 
@@ -877,6 +929,7 @@ fn capturer(
         texte,
         chemin,
         degrade,
+        pente,
         bruit,
         gamme,
         couleurs,
@@ -1029,6 +1082,21 @@ fn capturer(
         etat.degrade.depart = Some(a);
         etat.degrade.arrivee = Some(b);
         etat.degrade.tenue = true;
+    }
+    if let Some(d) = pente {
+        use tf_ops::catalogue::Valeur;
+        etat.mode = tf_render::controles::Mode::Conception;
+        etat.outil = tf_app::etat::Outil::Pente;
+        if let Some(f) = d.forme {
+            etat.pente.params.poser("forme", Valeur::texte(f));
+        }
+        if let Some(s) = d.sens {
+            etat.pente.params.poser("sens", Valeur::texte(s));
+        }
+        let [a, b] = d.points;
+        etat.pente.depart = Some(a);
+        etat.pente.arrivee = Some(b);
+        etat.pente.tenue = true;
     }
     if let Some(b) = bruit {
         use tf_ops::catalogue::Valeur;

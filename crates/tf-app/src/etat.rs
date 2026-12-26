@@ -19,8 +19,8 @@ use tf_world::coords::{BBox, BlockPos, Height};
 
 use crate::gamme::{self, Filtres, Gamme};
 use crate::gestes::{
-    self, Action, Barre, But, Clic, Combinaison, ModeDeTrace, Niveaux, OutilSelection, Pinceau,
-    Polyligne, Sculpture, Touche, TraitEnCours,
+    self, Action, Barre, But, Clic, Combinaison, GesteRelief, ModeDeTrace, Niveaux, OutilSelection,
+    Pinceau, Polyligne, Sculpture, Touche, TraitEnCours,
 };
 use crate::moteur::{ActionElement, Commande};
 use tf_assets::couleur::Couleurs;
@@ -719,6 +719,13 @@ pub enum Outil {
     /// Les pinceaux de sculpture d'Axiom : changent la FORME de ce qui est
     /// bâti — ajouter, creuser, lisser. Un trait est une opération.
     Sculpter,
+    /// L'*Elevation* d'Axiom : monte, descend ou aplanit le TERRAIN sous le
+    /// pinceau — chaque surface avec sa peau, d'autant moins qu'elle est
+    /// près du bord du trait.
+    Relief,
+    /// Le *Slope* d'Axiom : deux points, et le terrain sous le pinceau posé
+    /// sur la rampe qui les joint — ou sur le cône autour du départ.
+    Pente,
     /// Le *Shape* d'Axiom : une sphère, un dôme, un cylindre, un cône, une
     /// pyramide, un cube ou un tore, posé d'un clic SUR la face visée — ou
     /// creusé dans la matière.
@@ -756,7 +763,7 @@ pub enum Outil {
 }
 
 impl Outil {
-    pub const TOUS: [Outil; 21] = [
+    pub const TOUS: [Outil; 23] = [
         Outil::Tirer,
         Outil::Deplacer,
         Outil::Extruder,
@@ -766,6 +773,8 @@ impl Outil {
         Outil::Degrade,
         Outil::Bruit,
         Outil::Sculpter,
+        Outil::Relief,
+        Outil::Pente,
         Outil::Forme,
         Outil::Texte,
         Outil::Chemin,
@@ -799,6 +808,8 @@ impl Outil {
                 | Outil::Degrade
                 | Outil::Bruit
                 | Outil::Sculpter
+                | Outil::Relief
+                | Outil::Pente
                 | Outil::Forme
                 | Outil::Texte
                 | Outil::Chemin
@@ -818,6 +829,8 @@ impl Outil {
             Outil::Degrade => "Dégradé",
             Outil::Bruit => "Bruit",
             Outil::Sculpter => "Sculpter",
+            Outil::Relief => "Relief",
+            Outil::Pente => "Pente",
             Outil::Forme => "Forme",
             Outil::Texte => "Texte",
             Outil::Chemin => "Chemin",
@@ -862,6 +875,14 @@ impl Outil {
             Outil::Bruit => "gauche : peindre le bruit sur ce qui est bâti · droit : un autre motif",
             Outil::Sculpter => {
                 "gauche : ajouter le bloc en main · droit : creuser · Ctrl + gauche : lisser"
+            }
+            Outil::Relief => {
+                "gauche : élever le terrain · droit : l'abaisser · Ctrl + gauche : l'aplanir \
+                 à la hauteur pressée"
+            }
+            Outil::Pente => {
+                "gauche : le départ, puis la pente depuis l'arrivée · droit : oublier les deux \
+                 points · Ctrl + gauche : déplacer le départ · Ctrl + droit : tenir l'arrivée"
             }
             Outil::Forme => {
                 "gauche : poser la forme du bloc en main sur la face visée · droit : la creuser \
@@ -922,7 +943,9 @@ pub enum GroupeOutils {
     Blocs,
     /// Les trois peintres.
     Peinture,
-    Sculpter,
+    /// Ce qui change la FORME du terrain : sculpter, élever, mettre en
+    /// pente.
+    Terrain,
     /// Ce qui pose une forme calculée : forme, texte, chemin.
     Generer,
     /// Les outils de Revit, qui tracent sur le niveau.
@@ -939,7 +962,7 @@ impl GroupeOutils {
         GroupeOutils::Faconner,
         GroupeOutils::Blocs,
         GroupeOutils::Peinture,
-        GroupeOutils::Sculpter,
+        GroupeOutils::Terrain,
         GroupeOutils::Generer,
         GroupeOutils::Construire,
         GroupeOutils::Placer,
@@ -952,10 +975,11 @@ impl GroupeOutils {
     /// n'annote pas à chaque geste —, en dernier les gestes de SketchUp,
     /// qu'on enchaîne sans cesse. Un groupe d'un seul outil n'a rien à
     /// replier et n'y est pas (un test l'exige).
-    pub const REPLI: [GroupeOutils; 7] = [
+    pub const REPLI: [GroupeOutils; 8] = [
         GroupeOutils::Blocs,
         GroupeOutils::Annoter,
         GroupeOutils::Peinture,
+        GroupeOutils::Terrain,
         GroupeOutils::Generer,
         GroupeOutils::Placer,
         GroupeOutils::Construire,
@@ -967,7 +991,7 @@ impl GroupeOutils {
             GroupeOutils::Faconner => &[Outil::Tirer, Outil::Deplacer, Outil::Extruder],
             GroupeOutils::Blocs => &[Outil::Poser, Outil::Casser],
             GroupeOutils::Peinture => &[Outil::Peindre, Outil::Degrade, Outil::Bruit],
-            GroupeOutils::Sculpter => &[Outil::Sculpter],
+            GroupeOutils::Terrain => &[Outil::Sculpter, Outil::Relief, Outil::Pente],
             GroupeOutils::Generer => &[Outil::Forme, Outil::Texte, Outil::Chemin],
             GroupeOutils::Construire => &[Outil::Mur, Outil::Dalle, Outil::Ouverture, Outil::Toit],
             GroupeOutils::Placer => &[Outil::Composant, Outil::Coller],
@@ -981,7 +1005,7 @@ impl GroupeOutils {
             GroupeOutils::Faconner => "Façonner",
             GroupeOutils::Blocs => "Blocs",
             GroupeOutils::Peinture => "Peinture",
-            GroupeOutils::Sculpter => "Sculpter",
+            GroupeOutils::Terrain => "Terrain",
             GroupeOutils::Generer => "Générer",
             GroupeOutils::Construire => "Construire",
             GroupeOutils::Placer => "Placer",
@@ -1089,6 +1113,168 @@ pub struct ApercuDegrade {
     /// Où commence chaque bande, de 0 à 1 — vide quand le dégradé ne tient
     /// pas (deux fois la même case, un axe trop long, aucun bloc).
     pub debuts: Vec<f32>,
+}
+
+// ── le relief et la pente ───────────────────────────────────────────────────
+
+/// **L'outil Relief** — l'*Elevation* d'Axiom : UNE fiche pour les deux
+/// opérations du catalogue qu'il pilote, « elever » (gauche monte, droit
+/// descend) et « aplanir » (Ctrl + gauche, à la hauteur pressée).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReglageRelief {
+    /// Hauteur, atténuation, profil — ceux d'« elever » —, niveau et sens —
+    /// ceux d'« aplanir ». Les DÉFAUTS des descripteurs, et l'atténuation
+    /// d'« elever » quand les deux en ont une : elle fond un coup de
+    /// pinceau en bosse plutôt qu'en marche.
+    pub params: Params,
+}
+
+impl Default for ReglageRelief {
+    fn default() -> Self {
+        let mut params = catalogue::descripteur("aplanir")
+            .expect("aplanir est au catalogue")
+            .defauts();
+        for (nom, v) in catalogue::descripteur("elever")
+            .expect("elever est au catalogue")
+            .defauts()
+            .iter()
+        {
+            params.poser(nom, v.clone());
+        }
+        ReglageRelief { params }
+    }
+}
+
+impl ReglageRelief {
+    /// La hauteur d'un trait, LUE COMME LE MOTEUR LA LIRA (`entier_lu`).
+    pub fn hauteur(&self) -> i32 {
+        self.entier_lu("elever", "hauteur")
+    }
+
+    /// Le niveau d'« Aplanir la sélection », lu de même.
+    pub fn niveau(&self) -> i32 {
+        self.entier_lu("aplanir", "niveau")
+    }
+
+    /// Un entier de la fiche passé par le NORMALISEUR de `op` : serré sur
+    /// ses bornes, son défaut s'il manque. Le champ respecte déjà les
+    /// bornes, mais une valeur posée d'ailleurs ne doit ni déborder une
+    /// addition de hauteurs (`GesteRelief::boite`) ni annoncer un geste que
+    /// le moteur ramènerait à un autre. D'un autre genre, elle vaut 0 : rien
+    /// ne bouge, et le geste le dit.
+    fn entier_lu(&self, op: &str, nom: &str) -> i32 {
+        let mut p = Params::new();
+        if let Some(v) = self.params.get(nom) {
+            p.poser(nom, v.clone());
+        }
+        let lu = catalogue::descripteur(op).and_then(|d| catalogue::normaliser(d, &p).ok());
+        match lu.as_ref().and_then(|q| q.get(nom)) {
+            // Dans les bornes du descripteur, qui tiennent dans un `i32` —
+            // un test l'exige.
+            Some(Valeur::Entier(n)) => *n as i32,
+            _ => 0,
+        }
+    }
+
+    /// Les paramètres de `op` — ceux que SON descripteur déclare, pris dans
+    /// la fiche —, et `nom` réglé à `v`.
+    fn params_de(&self, op: &str, nom: &str, v: i32) -> Params {
+        let mut p = Params::new();
+        for decl in catalogue::descripteur(op).map_or(&[][..], |d| d.params) {
+            if let Some(x) = self.params.get(decl.nom) {
+                p.poser(decl.nom, x.clone());
+            }
+        }
+        p.poser(nom, Valeur::Entier(i64::from(v)));
+        p
+    }
+
+    /// Les paramètres d'« elever » de `hauteur` blocs.
+    pub fn params_elever(&self, hauteur: i32) -> Params {
+        self.params_de("elever", "hauteur", hauteur)
+    }
+
+    /// Les paramètres d'« aplanir » au `niveau`.
+    pub fn params_aplanir(&self, niveau: i32) -> Params {
+        self.params_de("aplanir", "niveau", niveau)
+    }
+}
+
+/// **L'outil Pente** — le *Slope* d'Axiom : les paramètres de l'opération
+/// « pente » du catalogue, et ses deux points posés au clic, comme ceux du
+/// dégradé.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReglagePente {
+    /// Forme, sens, atténuation, profil : les DÉFAUTS du descripteur.
+    /// `depuis` et `vers` y sont aussi, mais ce sont les points ci-dessous
+    /// qui partent.
+    pub params: Params,
+    /// Le départ : la pente y donne au terrain la hauteur de cette case.
+    pub depart: Option<BlockPos>,
+    /// L'arrivée, de même. Sans tenue, chaque trait la pose là où il
+    /// commence ; elle reste ensuite pour « Appliquer à la sélection ».
+    pub arrivee: Option<BlockPos>,
+    /// Posée exprès (Ctrl + droit) : les traits ne la déplacent plus.
+    pub tenue: bool,
+}
+
+impl Default for ReglagePente {
+    fn default() -> Self {
+        ReglagePente {
+            params: catalogue::descripteur("pente")
+                .expect("la pente est au catalogue")
+                .defauts(),
+            depart: None,
+            arrivee: None,
+            tenue: false,
+        }
+    }
+}
+
+impl ReglagePente {
+    /// Les paramètres de l'opération entre ces deux points.
+    pub fn params_entre(&self, depuis: BlockPos, vers: BlockPos) -> Params {
+        let mut p = self.params.clone();
+        p.poser("depuis", Valeur::Vecteur([depuis.x, depuis.y, depuis.z]));
+        p.poser("vers", Valeur::Vecteur([vers.x, vers.y, vers.z]));
+        p
+    }
+
+    /// **La pente entre ces deux points peut-elle partir ?** Le refus est
+    /// celui du MOTEUR, avec ses mots — `construire`, la lecture même de
+    /// l'opération : la fiche ne peut pas refuser autre chose que lui.
+    pub fn verifier(&self, depuis: BlockPos, vers: BlockPos) -> Result<(), String> {
+        catalogue::construire(
+            "pente",
+            &self.params_entre(depuis, vers),
+            &mut tf_anvil::Interner::new(),
+        )
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+    }
+
+    /// Un cône autour du départ, plutôt qu'une rampe.
+    pub fn cone(&self) -> bool {
+        matches!(
+            self.params.get("forme"),
+            Some(Valeur::Texte(f))
+                if tf_ops::FormePente::depuis_nom(f) == Some(tf_ops::FormePente::Cone)
+        )
+    }
+}
+
+/// Un paramètre entier d'une fiche — zéro s'il manque. Les champs gardent
+/// les valeurs dans les bornes du descripteur, qui tiennent dans un `i32`.
+/// Ce que l'aperçu de la pente trace — relevé par [`Etat::apercu_pente`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ApercuPente {
+    pub depart: BlockPos,
+    pub arrivee: BlockPos,
+    /// L'arrivée est POSÉE — tenue, ou celle du trait en cours. Sinon elle
+    /// suit le curseur, et le trait est plus pâle.
+    pub posee: bool,
+    /// Un cône autour du départ : l'arrivée donne son rayon et sa hauteur.
+    pub cone: bool,
 }
 
 // ── le bruit ────────────────────────────────────────────────────────────────
@@ -1880,6 +2066,10 @@ pub struct Etat {
     pub degrade: ReglageDegrade,
     /// Le peintre à BRUIT : les paramètres de l'opération « bruit ».
     pub bruit: ReglageBruit,
+    /// L'outil RELIEF : les paramètres d'« elever » et d'« aplanir ».
+    pub relief: ReglageRelief,
+    /// L'outil PENTE : les paramètres de « pente », et ses deux points.
+    pub pente: ReglagePente,
     /// L'ASSISTANT DE DÉGRADÉ (`gamme.rs`) : la rangée et ses filtres. Elle
     /// survit aux changements d'outil, comme la symétrie.
     pub gamme: Gamme,
@@ -2573,6 +2763,8 @@ impl Etat {
                 .defauts(),
             degrade: ReglageDegrade::default(),
             bruit: ReglageBruit::default(),
+            relief: ReglageRelief::default(),
+            pente: ReglagePente::default(),
             // Les deux bouts du dégradé de départ, et ce qu'il y a entre.
             gamme: Gamme::repartie(
                 &[
@@ -4329,6 +4521,14 @@ impl Etat {
             self.oublier_degrade();
             return true;
         }
+        // Ceux de la pente, de même.
+        if self.mode == Mode::Conception
+            && self.outil == Outil::Pente
+            && (self.pente.depart.is_some() || self.pente.arrivee.is_some())
+        {
+            self.oublier_pente();
+            return true;
+        }
         if !self.polyligne.points.is_empty() || !self.saisie.vide() {
             self.polyligne = Polyligne::default();
             self.saisie = gestes::Saisie::default();
@@ -4931,6 +5131,14 @@ impl Etat {
                     } => {
                         self.message = format!("rien à {} : c'est le plan de référence", g.nom());
                     }
+                    But::Relief(GesteRelief::Pente { .. }) => {
+                        self.message =
+                            "la pente travaille le terrain — rien sous le curseur".into();
+                    }
+                    But::Relief(_) => {
+                        self.message =
+                            "le relief travaille le terrain — rien sous le curseur".into();
+                    }
                     But::Selection(_) | But::Sculpture { .. } => {}
                 }
             }
@@ -5047,6 +5255,22 @@ impl Etat {
                     seed: self.seed,
                 })
             }
+            // Le relief LIT plus haut et plus bas que ses cases : la boîte
+            // est celle que ses hauteurs demandent, la forme reste le trait.
+            But::Relief(geste) => {
+                let sel = geste.boite(cases.bornes()?, self.hauteur_du_monde());
+                Some(Commande::Geste {
+                    libelle: geste.libelle().into(),
+                    op: geste.op(),
+                    params: self.params_du_relief(geste),
+                    trace: crate::moteur::Trace::Donnee {
+                        sel,
+                        forme: Forme::cases(cases),
+                    },
+                    compter: self.compter,
+                    seed: self.seed,
+                })
+            }
         };
         // Une sélection a déjà rendu `None` : seuls les traits qui ÉCRIVENT
         // se répètent.
@@ -5072,6 +5296,7 @@ impl Etat {
             But::Peinture { .. }
             | But::Degrade { .. }
             | But::Bruit { .. }
+            | But::Relief(_)
             | But::Sculpture { .. } => self.vise.case.filter(|_| !self.vise.sur_le_plan),
         }
     }
@@ -5089,6 +5314,208 @@ impl Etat {
         };
         let bloc = self.bloc_tirage.clone();
         self.commencer_trait(But::Sculpture { geste, bloc }, droit)
+    }
+
+    // ── le relief ───────────────────────────────────────────────────────────
+
+    /// **Commence un trait de RELIEF** : gauche ÉLÈVE le terrain de la
+    /// hauteur de la fiche, droit l'ABAISSE d'autant, Ctrl + gauche
+    /// l'APLANIT à la hauteur de la case pressée — figée à la pression, et
+    /// gardée dans la fiche pour « Aplanir la sélection ». Ctrl et non Maj :
+    /// Maj fait descendre le vol.
+    ///
+    /// Une hauteur nulle ne commence rien : un trait qui ne bouge rien se
+    /// lit « l'outil ne marche pas ».
+    pub fn commencer_relief(&mut self, ctrl: bool, droit: bool) -> bool {
+        let geste = if ctrl && !droit {
+            // La hauteur PRESSÉE. Sur le plan de référence, `commencer_trait`
+            // refuse — et dit pourquoi ; dans le ciel, il n'y a rien à dire.
+            let Some(c) = self.vise.case else {
+                return false;
+            };
+            GesteRelief::Aplanir(c.y)
+        } else {
+            let h = self.relief.hauteur();
+            if h == 0 {
+                self.message =
+                    "relief : une hauteur de 0 ne bouge rien — la régler dans la fiche".into();
+                return false;
+            }
+            GesteRelief::Elever(if droit { -h } else { h })
+        };
+        if !self.commencer_trait(But::Relief(geste), droit) {
+            return false;
+        }
+        if let GesteRelief::Aplanir(y) = geste {
+            self.relief
+                .params
+                .poser("niveau", Valeur::Entier(i64::from(y)));
+            self.message = format!("aplanir à y = {y}");
+        }
+        true
+    }
+
+    /// Les paramètres d'un geste de relief : la fiche de SON outil, et ses
+    /// hauteurs à lui.
+    fn params_du_relief(&self, geste: GesteRelief) -> Params {
+        match geste {
+            GesteRelief::Elever(d) => self.relief.params_elever(d),
+            GesteRelief::Aplanir(y) => self.relief.params_aplanir(y),
+            GesteRelief::Pente { depuis, vers } => self.pente.params_entre(depuis, vers),
+        }
+    }
+
+    /// **« Élever, abaisser, aplanir la sélection »** : le geste du relief
+    /// sur TOUTE la sélection, sa forme comprise, sans pinceau. C'est la
+    /// sélection qui borne ce qui se lit : une surface au-dessus d'elle ne
+    /// bouge pas, et rien ne monte plus haut qu'elle. `Elever` prend la
+    /// hauteur qu'on lui passe — la fiche, ou son opposée.
+    pub fn demande_relief(&mut self, geste: GesteRelief) -> Option<Commande> {
+        if geste == GesteRelief::Elever(0) {
+            self.message =
+                "relief : une hauteur de 0 ne bouge rien — la régler dans la fiche".into();
+            return None;
+        }
+        let Some(sel) = self.selection.boite() else {
+            self.message = format!("{} : aucune sélection", geste.libelle_selection());
+            return None;
+        };
+        // Le catalogue dit si l'opération prend une forme : c'est lui qu'on
+        // lit, pas une constante recopiée ici.
+        let accepte = catalogue::descripteur(geste.op()).is_some_and(|d| d.cout.forme);
+        Some(Commande::Geste {
+            libelle: geste.libelle_selection().into(),
+            op: geste.op(),
+            params: self.params_du_relief(geste),
+            trace: crate::moteur::Trace::Donnee {
+                sel,
+                forme: self.forme_de_la_selection(&sel, accepte),
+            },
+            compter: self.compter,
+            seed: self.seed,
+        })
+    }
+
+    // ── la pente ────────────────────────────────────────────────────────────
+
+    /// **Un clic de l'outil Pente** — les gestes du dégradé, sur le
+    /// terrain : gauche pose le DÉPART s'il manque ; sinon il pose
+    /// l'ARRIVÉE là où il presse — sauf si elle est tenue — et commence un
+    /// trait qui met en pente ce qu'il touche. Ctrl + gauche (re)pose le
+    /// départ, Ctrl + droit pose l'arrivée et la TIENT, droit seul oublie
+    /// les deux.
+    ///
+    /// Les points sont des cases de SURFACE : la pente donne au terrain la
+    /// hauteur de chacune, là où elle est.
+    ///
+    /// Rend vrai quand un trait a commencé.
+    pub fn cliquer_pente(&mut self, ctrl: bool, droit: bool) -> bool {
+        if !ctrl && droit {
+            self.oublier_pente();
+            return false;
+        }
+        if ctrl {
+            let Some(c) = self.vise.case else {
+                self.message = "pente : rien sous le curseur".into();
+                return false;
+            };
+            if droit {
+                self.pente.arrivee = Some(c);
+                self.pente.tenue = true;
+                self.message = format!(
+                    "arrivée tenue en {} — les traits ne la déplacent plus (droit : l'oublier)",
+                    texte_de_case(c)
+                );
+            } else {
+                self.pente.depart = Some(c);
+                self.message = format!("départ en {}", texte_de_case(c));
+            }
+            return false;
+        }
+        let Some(depuis) = self.pente.depart else {
+            let Some(c) = self.vise.case else {
+                self.message = "pente : rien sous le curseur".into();
+                return false;
+            };
+            self.pente.depart = Some(c);
+            self.message = format!(
+                "départ en {} — gauche : mettre en pente, l'arrivée se pose là où le trait \
+                 commence",
+                texte_de_case(c)
+            );
+            return false;
+        };
+        // L'arrivée est là où le trait commence : sur le terrain, comme le
+        // trait lui-même.
+        let vers = if self.pente.tenue {
+            self.pente.arrivee
+        } else {
+            self.vise.case.filter(|_| !self.vise.sur_le_plan)
+        };
+        let Some(vers) = vers else {
+            self.message = "la pente travaille le terrain — rien sous le curseur".into();
+            return false;
+        };
+        // Ce que le moteur refuserait se refuse ICI, avec ses mots : un trait
+        // qui part pour rien n'est pas un trait.
+        if let Err(m) = self.pente.verifier(depuis, vers) {
+            self.message = m;
+            return false;
+        }
+        // Tenue, `vers` EST l'arrivée : la reposer ne la déplace pas.
+        self.pente.arrivee = Some(vers);
+        self.commencer_trait(But::Relief(GesteRelief::Pente { depuis, vers }), false)
+    }
+
+    /// Oublie les deux points de la pente — et la tenue de l'arrivée.
+    pub fn oublier_pente(&mut self) {
+        let avait = self.pente.depart.is_some() || self.pente.arrivee.is_some();
+        self.pente.depart = None;
+        self.pente.arrivee = None;
+        self.pente.tenue = false;
+        if avait {
+            self.message = "points de la pente oubliés".into();
+        }
+    }
+
+    /// **« Appliquer à la sélection »** : la pente réglée sur TOUTE la
+    /// sélection, sa forme comprise, sans pinceau. Il faut les deux points.
+    pub fn demande_pente(&mut self) -> Option<Commande> {
+        let (Some(depuis), Some(vers)) = (self.pente.depart, self.pente.arrivee) else {
+            self.message =
+                "pente : poser le départ (gauche) et l'arrivée (Ctrl + droit) d'abord".into();
+            return None;
+        };
+        if let Err(m) = self.pente.verifier(depuis, vers) {
+            self.message = m;
+            return None;
+        }
+        self.demande_relief(GesteRelief::Pente { depuis, vers })
+    }
+
+    /// **Ce que l'aperçu de la pente trace** : du départ à l'arrivée — au
+    /// curseur tant qu'aucun trait ne l'a posée et qu'elle n'est pas tenue.
+    /// `None` hors de l'outil ou sans départ.
+    pub fn apercu_pente(&self) -> Option<ApercuPente> {
+        if self.mode != Mode::Conception || self.outil != Outil::Pente {
+            return None;
+        }
+        let (depart, arrivee, posee) = match self.trait_en_cours.as_ref().map(|t| &t.but) {
+            Some(But::Relief(GesteRelief::Pente { depuis, vers })) => (*depuis, *vers, true),
+            _ => {
+                let depart = self.pente.depart?;
+                match (self.pente.tenue, self.pente.arrivee) {
+                    (true, Some(a)) => (depart, a, true),
+                    _ => (depart, self.vise.case.unwrap_or(depart), false),
+                }
+            }
+        };
+        Some(ApercuPente {
+            depart,
+            arrivee,
+            posee,
+            cone: self.pente.cone(),
+        })
     }
 
     // ── le dégradé ──────────────────────────────────────────────────────────

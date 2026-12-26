@@ -1125,3 +1125,82 @@ fn des_niveaux_se_tapent() {
         assert!(erreur.contains(dit), "{t:?} : {erreur}");
     }
 }
+
+// ── la boîte d'un trait de relief ───────────────────────────────────────────
+
+/// **La boîte qu'un trait de relief fait lire couvre ce que chaque surface
+/// doit atteindre, et rien de plus.** Une surface peut être à n'importe
+/// quelle hauteur des cases du trait ; de là elle va à sa cible — monter de
+/// `d`, le niveau, un point de la rampe entre ses deux bouts — et emporte sa
+/// PEAU, les deux blocs sous le plus bas des deux. La boîte est l'union de
+/// tout ça sur toutes les hauteurs de départ, serrée au monde : plus petite,
+/// une surface sortirait de ce que le moteur lit ; plus grande, un trait
+/// ramasserait un toit de feuilles au-dessus de lui. Ses colonnes sont
+/// celles du trait.
+#[test]
+fn la_boite_du_relief_couvre_ce_que_la_surface_atteint() {
+    use tf_app::gestes::GesteRelief::{self, Aplanir, Elever, Pente};
+    use tf_world::coords::Height;
+    let monde = Height::MODERNE;
+    let pente = |a: i32, b: i32| Pente {
+        depuis: BlockPos::new(-40, a, 7),
+        vers: BlockPos::new(30, b, -2),
+    };
+    let gestes: [GesteRelief; 10] = [
+        Elever(5),
+        Elever(-7),
+        Elever(400),
+        Elever(-400),
+        Aplanir(-30),
+        Aplanir(300),
+        Aplanir(12),
+        pente(0, 40),
+        pente(40, 0),
+        pente(-70, 330),
+    ];
+    for geste in gestes {
+        for (b, h) in [(10, 14), (-64, -60), (315, 319), (-64, 319), (3, 3)] {
+            let cases = BBox::new(BlockPos::new(3, b, -2), BlockPos::new(9, h, 4));
+            let boite = geste.boite(cases, monde);
+            assert_eq!(
+                (boite.min.x, boite.min.z, boite.max.x, boite.max.z),
+                (3, -2, 9, 4),
+                "{geste:?} : les colonnes du trait"
+            );
+            let cibles = |s: i32| match geste {
+                Elever(d) => (s + d, s + d),
+                Aplanir(y) => (y, y),
+                Pente { depuis, vers } => (depuis.y.min(vers.y), depuis.y.max(vers.y)),
+            };
+            let serrer = |y: i32| y.clamp(monde.min_y, monde.max_y);
+            let (mut bas, mut haut) = (i32::MAX, i32::MIN);
+            for s in b..=h {
+                let (t0, t1) = cibles(s);
+                bas = bas.min(serrer(s.min(t0) - 2));
+                haut = haut.max(serrer(s.max(t1)));
+            }
+            assert_eq!(
+                (boite.min.y, boite.max.y),
+                (bas, haut),
+                "{geste:?} sur des cases de {b} à {h}"
+            );
+        }
+    }
+}
+
+/// **Descendre, c'est une hauteur NÉGATIVE** — le mot du descripteur
+/// (« négatif : descendre ») ; zéro n'en est pas une. Le journal et le
+/// bouton de la sélection le disent pareil.
+#[test]
+fn abaisser_c_est_une_hauteur_negative() {
+    use tf_app::gestes::GesteRelief::Elever;
+    for (d, du_trait, de_la_selection) in [
+        (-2, "Relief · abaisser", "Abaisser la sélection"),
+        (-1, "Relief · abaisser", "Abaisser la sélection"),
+        (0, "Relief · élever", "Élever la sélection"),
+        (1, "Relief · élever", "Élever la sélection"),
+    ] {
+        assert_eq!(Elever(d).libelle(), du_trait, "{d}");
+        assert_eq!(Elever(d).libelle_selection(), de_la_selection, "{d}");
+    }
+}

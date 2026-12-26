@@ -340,6 +340,30 @@ pub const PASSAGES: [&str; 3] = [
     crate::degrade::Passage::TOUS[1].nom(),
     crate::degrade::Passage::TOUS[2].nom(),
 ];
+/// Les mots des profils de relief, des sens et des formes de pente, tirés
+/// des `nom` de `terrassement.rs` — la même règle que les formes de dégradé.
+pub const PROFILS: [&str; 3] = [
+    crate::terrassement::Profil::TOUS[0].nom(),
+    crate::terrassement::Profil::TOUS[1].nom(),
+    crate::terrassement::Profil::TOUS[2].nom(),
+];
+pub const SENS_DU_RELIEF: [&str; 3] = [
+    crate::terrassement::Sens::TOUS[0].nom(),
+    crate::terrassement::Sens::TOUS[1].nom(),
+    crate::terrassement::Sens::TOUS[2].nom(),
+];
+pub const FORMES_DE_PENTE: [&str; 2] = [
+    crate::terrassement::FormePente::TOUTES[0].nom(),
+    crate::terrassement::FormePente::TOUTES[1].nom(),
+];
+/// Le coût des outils de relief : une forme (le pinceau) qui ne dit que
+/// QUELLES colonnes bougent, une lecture par colonne — comme `//smooth`.
+const RELIEF: Cout = Cout {
+    forme: true,
+    materialise: false,
+    colonne: true,
+    pack: false,
+};
 /// Ce qui est au-delà du départ et de l'arrivée : le premier et le dernier
 /// bloc, ou RIEN (le *clamp to edge* d'Axiom).
 pub const BOUTS: [&str; 2] = ["prolonger", "rien"];
@@ -845,6 +869,124 @@ pub const OPS: &[Descripteur] = &[
             colonne: true,
             pack: false,
         },
+    },
+    Descripteur {
+        id: "elever",
+        // WorldEdit n'en a pas : le nom qu'on TAPERAIT — l'outil Elevation
+        // d'Axiom s'y retrouve.
+        we: &["//elevation", "//raise"],
+        label: "Élever",
+        resume: "Monte le terrain de la forme, ou le descend en négatif — l'outil Elevation \
+                 d'Axiom. Chaque colonne bouge d'autant plus qu'elle est loin du BORD de la \
+                 forme : l'atténuation dit sur quelle part, le profil comment. La surface \
+                 monte avec sa peau : l'herbe reste dessus, la fleur aussi.",
+        params: &[
+            Param {
+                nom: "hauteur",
+                label: "Hauteur (en blocs ; négatif : descendre)",
+                saisie: Saisie::Entier {
+                    min: -128,
+                    max: 128,
+                },
+                defaut: Some(Defaut::Entier(4)),
+            },
+            Param {
+                nom: "attenuation",
+                label: "Atténuation (%)",
+                saisie: Saisie::Entier { min: 0, max: 100 },
+                defaut: Some(Defaut::Entier(100)),
+            },
+            Param {
+                nom: "profil",
+                label: "Profil",
+                saisie: Saisie::Choix(&PROFILS),
+                defaut: Some(Defaut::Texte(PROFILS[1])),
+            },
+        ],
+        cout: RELIEF,
+    },
+    Descripteur {
+        id: "aplanir",
+        we: &["//flatten"],
+        label: "Aplanir",
+        resume: "Amène le terrain de la forme à une hauteur — l'outil Flatten d'Axiom. \
+                 Niveler monte ce qui est dessous et coupe ce qui dépasse ; remblayer ne \
+                 fait que combler, araser que couper. L'atténuation fond le plat dans ce \
+                 qui l'entoure.",
+        params: &[
+            Param {
+                nom: "niveau",
+                label: "Hauteur du sol",
+                saisie: Saisie::Entier { min: -64, max: 319 },
+                defaut: Some(Defaut::Entier(64)),
+            },
+            Param {
+                nom: "sens",
+                label: "Sens",
+                saisie: Saisie::Choix(&SENS_DU_RELIEF),
+                defaut: Some(Defaut::Texte(SENS_DU_RELIEF[0])),
+            },
+            Param {
+                nom: "attenuation",
+                label: "Atténuation (%)",
+                saisie: Saisie::Entier { min: 0, max: 100 },
+                defaut: Some(Defaut::Entier(25)),
+            },
+            Param {
+                nom: "profil",
+                label: "Profil",
+                saisie: Saisie::Choix(&PROFILS),
+                defaut: Some(Defaut::Texte(PROFILS[1])),
+            },
+        ],
+        cout: RELIEF,
+    },
+    Descripteur {
+        id: "pente",
+        we: &["//slope"],
+        label: "Mettre en pente",
+        resume: "Pose le terrain de la forme sur la rampe qui joint deux points — l'outil \
+                 Slope d'Axiom —, ou sur le cône qui tourne autour du départ : un pic, un \
+                 cratère. Niveler, remblayer ou araser, comme pour aplanir.",
+        params: &[
+            Param {
+                nom: "depuis",
+                label: "Départ (x, y, z)",
+                saisie: Saisie::Point,
+                defaut: Some(Defaut::Vecteur([0, 0, 0])),
+            },
+            Param {
+                nom: "vers",
+                label: "Arrivée (x, y, z)",
+                saisie: Saisie::Point,
+                defaut: Some(Defaut::Vecteur([16, 8, 0])),
+            },
+            Param {
+                nom: "forme",
+                label: "Forme",
+                saisie: Saisie::Choix(&FORMES_DE_PENTE),
+                defaut: Some(Defaut::Texte(FORMES_DE_PENTE[0])),
+            },
+            Param {
+                nom: "sens",
+                label: "Sens",
+                saisie: Saisie::Choix(&SENS_DU_RELIEF),
+                defaut: Some(Defaut::Texte(SENS_DU_RELIEF[0])),
+            },
+            Param {
+                nom: "attenuation",
+                label: "Atténuation (%)",
+                saisie: Saisie::Entier { min: 0, max: 100 },
+                defaut: Some(Defaut::Entier(25)),
+            },
+            Param {
+                nom: "profil",
+                label: "Profil",
+                saisie: Saisie::Choix(&PROFILS),
+                defaut: Some(Defaut::Texte(PROFILS[1])),
+            },
+        ],
+        cout: RELIEF,
     },
     Descripteur {
         id: "creuser",
@@ -1385,6 +1527,10 @@ pub enum Composee {
     Pivoter {
         transfo: Transfo,
     },
+    /// Le terrain monte, s'aplanit ou se met en pente (`terrassement.rs`).
+    /// L'identifiant se DÉDUIT de la cible : une seule variante pour trois
+    /// opérations, qui partagent tout le reste.
+    Relief(crate::terrassement::Terrassement),
 }
 
 impl Travail {
@@ -1411,6 +1557,11 @@ impl Travail {
                 Composee::Essence { .. } => "essence",
                 Composee::Extruder { .. } => "extruder",
                 Composee::Pivoter { .. } => "pivoter",
+                Composee::Relief(t) => match t.cible {
+                    crate::terrassement::Cible::Decalage(_) => "elever",
+                    crate::terrassement::Cible::Niveau(_) => "aplanir",
+                    crate::terrassement::Cible::Pente { .. } => "pente",
+                },
             },
         }
     }
@@ -1655,6 +1806,39 @@ pub fn construire(
         "creuser" => Travail::Composee(Composee::Creuser {
             epaisseur: p.entier("epaisseur").max(0) as u32,
         }),
+        "elever" | "aplanir" | "pente" => {
+            use crate::terrassement::{Cible, FormePente, Profil, Sens, Terrassement};
+            // Les mots ont été serrés par le normaliseur : un mot inconnu
+            // n'arrive pas jusqu'ici, et les entiers sont dans leurs bornes.
+            let sens = Sens::depuis_nom(p.texte("sens")).unwrap_or(Sens::Niveler);
+            let cible = match d.id {
+                "elever" => Cible::Decalage(p.entier("hauteur") as i32),
+                "aplanir" => Cible::Niveau(p.entier("niveau") as i32),
+                _ => {
+                    let (depuis, vers) = (p.vecteur("depuis"), p.vecteur("vers"));
+                    if depuis[0] == vers[0] && depuis[2] == vers[2] {
+                        return Err(Erreur::BlocInvalide {
+                            op: d.id.into(),
+                            nom: "vers".into(),
+                            raison: "l'arrivée est sur la colonne du départ : la pente \
+                                     n'aurait pas de direction — écartez-les en x ou en z"
+                                .into(),
+                        });
+                    }
+                    Cible::Pente {
+                        depuis,
+                        vers,
+                        forme: FormePente::depuis_nom(p.texte("forme")).unwrap_or(FormePente::Plan),
+                    }
+                }
+            };
+            Travail::Composee(Composee::Relief(Terrassement {
+                cible,
+                sens,
+                attenuation: p.entier("attenuation") as u32,
+                profil: Profil::depuis_nom(p.texte("profil")).unwrap_or(Profil::Doux),
+            }))
+        }
         "remplacer-etat" => {
             let (de, filtre) = tf_anvil::split_key(p.texte("de"));
             let (vers, imposees) = tf_anvil::split_key(p.texte("vers"));

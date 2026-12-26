@@ -126,11 +126,17 @@ pub enum Trace {
         /// La hauteur du monde : ce qui en sort n'est pas posé.
         monde: Height,
     },
+    /// Rien à juger : la boîte et la forme sont DONNÉES — un trait de
+    /// relief, rangé par le pinceau lui-même, et la boîte que l'opération
+    /// doit LIRE, plus haute que ses cases (`GesteRelief::boite`) ; ou la
+    /// sélection.
+    Donnee { sel: BBox, forme: Forme },
 }
 
 impl Trace {
-    /// Les cases du geste et leurs bornes EXACTES — ce que l'opération
-    /// reçoit : elle ne paie que la forme, jamais sa boîte.
+    /// Les cases du geste et la boîte que l'opération reçoit : leurs bornes
+    /// EXACTES — elle ne paie que la forme, jamais sa boîte —, sauf la
+    /// boîte d'un relief, qu'il doit lire plus haut et plus bas.
     pub fn cases(&self) -> Result<(BBox, Forme), String> {
         match self {
             Trace::Forme {
@@ -160,6 +166,7 @@ impl Trace {
                 let (bornes, cases) = crate::chemin::cases(noeuds, reglage, *monde)?;
                 Ok((bornes, Forme::Cases(std::sync::Arc::new(cases))))
             }
+            Trace::Donnee { sel, forme } => Ok((*sel, forme.clone())),
         }
     }
 }

@@ -941,6 +941,90 @@ fn la_fiche_du_chemin_dit_ce_qu_elle_va_poser() {
     assert!(e.demande.is_none(), "dessiner n'envoie rien");
 }
 
+/// **La fiche du Relief se dessine depuis les DESCRIPTEURS** : la hauteur,
+/// l'atténuation et le profil d'« elever », puis le niveau et le sens
+/// d'« aplanir » — l'atténuation une seule fois, elle est partagée —, et
+/// les trois gestes sur la sélection, éteints sans elle. Dessiner n'envoie
+/// rien.
+#[test]
+fn la_fiche_du_relief_se_dessine_depuis_les_descripteurs() {
+    use tf_app::etat::Outil;
+    use tf_world::coords::BlockPos;
+    let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
+    e.mode = tf_render::controles::Mode::Conception;
+    e.choisir_outil(Outil::Relief);
+    let t = texte_affiche(&mut e);
+    for a in [
+        "Hauteur (en blocs ; négatif : descendre)",
+        "Profil",
+        "Hauteur du sol",
+        "Sens",
+        "Élever",
+        "Abaisser",
+        "Aplanir",
+        "ÉLÈVE le terrain",
+    ] {
+        assert!(t.contains(a), "« {a} » absent :\n{t}");
+    }
+    assert_eq!(
+        t.matches("Atténuation (%)").count(),
+        1,
+        "l'atténuation est partagée :\n{t}"
+    );
+    e.selection.poser_coin1(BlockPos::new(0, 0, 0));
+    e.selection.poser_coin2(BlockPos::new(4, 4, 4));
+    texte_affiche(&mut e);
+    assert!(e.demande.is_none(), "dessiner n'envoie rien");
+}
+
+/// **La fiche de la Pente dit ce qu'elle va faire AVANT le trait** — sans
+/// départ, comment le poser ; avec les deux points, la hauteur gravie et la
+/// longueur de la rampe (le rayon d'un cône) ; sur la colonne du départ, le
+/// refus du MOTEUR, avec ses mots. Les points ne s'y règlent pas en champs :
+/// ce sont les clics qui les posent.
+#[test]
+fn la_fiche_de_la_pente_dit_ce_qu_elle_va_faire() {
+    use tf_app::etat::Outil;
+    use tf_ops::catalogue::Valeur;
+    use tf_world::coords::BlockPos;
+    let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
+    e.mode = tf_render::controles::Mode::Conception;
+    e.choisir_outil(Outil::Pente);
+    let t = texte_affiche(&mut e);
+    assert!(t.contains("gauche : poser le départ"), "{t}");
+    for a in ["Forme", "Sens", "Atténuation (%)", "Profil"] {
+        assert!(t.contains(a), "« {a} » absent :\n{t}");
+    }
+    for a in ["Départ (x, y, z)", "Arrivée (x, y, z)"] {
+        assert!(
+            !t.contains(a),
+            "« {a} » : les points se posent au clic :\n{t}"
+        );
+    }
+
+    e.pente.depart = Some(BlockPos::new(0, 64, 0));
+    e.pente.arrivee = Some(BlockPos::new(30, 70, 40));
+    e.pente.tenue = true;
+    let t = texte_affiche(&mut e);
+    assert!(t.contains("+6 bloc(s) de haut · ≈ 50 blocs de long"), "{t}");
+    assert!(t.contains("(tenue)"), "{t}");
+    e.pente.params.poser("forme", Valeur::texte("cône"));
+    let t = texte_affiche(&mut e);
+    assert!(t.contains("≈ 50 blocs de rayon"), "{t}");
+
+    e.pente.arrivee = Some(BlockPos::new(0, 70, 0));
+    let refus = e
+        .pente
+        .verifier(BlockPos::new(0, 64, 0), BlockPos::new(0, 70, 0))
+        .unwrap_err();
+    let t = texte_affiche(&mut e);
+    assert!(
+        t.contains(&refus),
+        "le refus du moteur, mot pour mot :\n{t}"
+    );
+    assert!(e.demande.is_none(), "dessiner n'envoie rien");
+}
+
 /// **Ctrl+P amène la bibliothèque sous les yeux.** Sous l'historique et la
 /// fiche d'une opération, elle est sous le pli de l'écran, et un champ qui
 /// prend la main sans se montrer reçoit un nom tapé à l'aveugle. Le TÉMOIN —

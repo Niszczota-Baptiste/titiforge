@@ -19,7 +19,7 @@ use std::sync::Arc;
 
 use tf_ops::ensemble::{Arete, Ensemble, PLAFOND_OCTETS};
 use tf_ops::trace::{Pointe, Trait, RAYON_MAX};
-use tf_world::coords::BBox;
+use tf_world::coords::{BBox, BlockPos};
 
 // ── la combinaison des sélections ───────────────────────────────────────────
 
@@ -193,6 +193,88 @@ pub enum But {
     /// la pression — comme les points du dégradé : un clic droit pendant
     /// le trait ne change pas le motif qu'il peint.
     Bruit { params: tf_ops::catalogue::Params },
+    /// Il remodèle le TERRAIN sous lui — monter, descendre, aplanir, mettre
+    /// en pente —, ses hauteurs FIGÉES à la pression.
+    Relief(GesteRelief),
+}
+
+/// **Ce qu'un trait de RELIEF fait du terrain sous lui** — l'*Elevation* et
+/// le *Slope* d'Axiom, chacun sur une opération du catalogue qui accepte une
+/// FORME : le trait ne bouge que les colonnes qu'il touche, et chacune
+/// d'autant moins qu'elle est près du BORD du trait (l'atténuation).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GesteRelief {
+    /// Monte chaque surface de tant de blocs — la descend, en négatif.
+    Elever(i32),
+    /// Amène chaque surface à cette hauteur : celle qu'on a PRESSÉE.
+    Aplanir(i32),
+    /// Pose chaque surface sur la rampe d'un point à l'autre (ou le cône
+    /// autour du départ).
+    Pente { depuis: BlockPos, vers: BlockPos },
+}
+
+impl GesteRelief {
+    /// L'opération du catalogue qui le fait.
+    pub const fn op(self) -> &'static str {
+        match self {
+            GesteRelief::Elever(_) => "elever",
+            GesteRelief::Aplanir(_) => "aplanir",
+            GesteRelief::Pente { .. } => "pente",
+        }
+    }
+
+    /// Ce que l'historique dit d'un TRAIT : ce que l'utilisateur a fait —
+    /// descendre est un « elever » négatif, mais personne ne l'appelle ainsi.
+    pub fn libelle(self) -> &'static str {
+        match self {
+            GesteRelief::Elever(d) if d < 0 => "Relief · abaisser",
+            GesteRelief::Elever(_) => "Relief · élever",
+            GesteRelief::Aplanir(_) => "Relief · aplanir",
+            GesteRelief::Pente { .. } => "Pente",
+        }
+    }
+
+    /// Ce que l'historique dit du même geste sur la SÉLECTION entière.
+    pub fn libelle_selection(self) -> &'static str {
+        match self {
+            GesteRelief::Elever(d) if d < 0 => "Abaisser la sélection",
+            GesteRelief::Elever(_) => "Élever la sélection",
+            GesteRelief::Aplanir(_) => "Aplanir la sélection",
+            GesteRelief::Pente { .. } => "Mettre la sélection en pente",
+        }
+    }
+
+    /// **La boîte qu'un trait de relief fait LIRE**, depuis les bornes de
+    /// ses cases. Ses colonnes, et en hauteur ses cases élargies de ce que
+    /// la surface doit pouvoir atteindre — monter de `d`, descendre au
+    /// niveau, suivre la rampe d'un bout à l'autre — et de la PEAU qu'elle
+    /// emporte : les deux blocs sous la plus basse.
+    ///
+    /// La surface d'une colonne est relevée DANS la boîte (`executer`) : un
+    /// trait ne bouge que les surfaces qu'il touche, pas un toit de feuilles
+    /// au-dessus ni une grotte en dessous. Bornée au monde.
+    pub fn boite(self, cases: BBox, monde: tf_world::coords::Height) -> BBox {
+        let (bas, haut) = (cases.min.y, cases.max.y);
+        let (bas, haut) = match self {
+            GesteRelief::Elever(d) => (bas + d.min(0), haut + d.max(0)),
+            GesteRelief::Aplanir(y) => (bas.min(y), haut.max(y)),
+            GesteRelief::Pente { depuis, vers } => (
+                bas.min(depuis.y).min(vers.y),
+                haut.max(depuis.y).max(vers.y),
+            ),
+        };
+        let serrer = |y: i32| y.clamp(monde.min_y, monde.max_y);
+        BBox::new(
+            BlockPos {
+                y: serrer(bas - 2),
+                ..cases.min
+            },
+            BlockPos {
+                y: serrer(haut),
+                ..cases.max
+            },
+        )
+    }
 }
 
 /// **Ce qu'un trait de sculpture fait de la matière sous lui** — les
@@ -1369,7 +1451,7 @@ const fn r(touche: Touche, ctrl: bool, action: Action, texte: &'static str) -> R
 /// les deux claviers à la fois — un test le vérifie. Les lettres d'outils
 /// suivent SketchUp quand elles le peuvent (P pousser-tirer, E effacer,
 /// G composant, R rectangle), et le reste s'en déduit du nom.
-pub const RACCOURCIS: [Raccourci; 61] = [
+pub const RACCOURCIS: [Raccourci; 63] = [
     r(
         Touche::Lettre('f'),
         true,
@@ -1519,6 +1601,22 @@ pub const RACCOURCIS: [Raccourci; 61] = [
         false,
         Action::Outil(crate::etat::Outil::Sculpter),
         "Conception · sculpter : ajouter, creuser, lisser",
+    ),
+    // Le relief est une SCULPTURE du terrain : la lettre du pinceau de
+    // sculpture, avec Ctrl.
+    r(
+        Touche::Lettre('k'),
+        true,
+        Action::Outil(crate::etat::Outil::Relief),
+        "Conception · relief : élever, abaisser, aplanir le terrain",
+    ),
+    // Ctrl+H : H comme « hauteur » — une rampe ne fait que ça, d'un point
+    // à l'autre. H seul reste la porte.
+    r(
+        Touche::Lettre('h'),
+        true,
+        Action::Outil(crate::etat::Outil::Pente),
+        "Conception · pente : le terrain sur la rampe entre deux points",
     ),
     r(
         Touche::Lettre('f'),

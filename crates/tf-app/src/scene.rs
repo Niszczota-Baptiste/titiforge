@@ -2416,15 +2416,20 @@ pub fn calque(e: &crate::etat::Etat, camera: &tf_render::Camera, m: &Monde) -> C
     let texte = apercu_du_texte(e);
     let chemin = apercu_du_chemin(e);
     let degrade = apercu_du_degrade(e);
+    let pente = apercu_de_la_pente(e);
     let vise = contour_vise(e.vise.case);
     // Les images se calculent sur les aperçus MÊMES, pas sur une seconde
     // description du geste : elles ne peuvent pas montrer autre chose.
-    let images = images_de_symetrie(e, &[&geste, &forme, &texte, &chemin, &degrade, &vise]);
+    let images = images_de_symetrie(
+        e,
+        &[&geste, &forme, &texte, &chemin, &degrade, &pente, &vise],
+    );
     poser("geste", geste);
     poser("forme", forme);
     poser("texte", texte);
     poser("chemin", chemin);
     poser("dégradé", degrade);
+    poser("pente", pente);
     poser("mètre", trait_du_metre(e.metre.as_ref()));
     poser("bloc visé", vise);
     poser("symétrie", symetrie_dans_la_vue(e));
@@ -2952,6 +2957,66 @@ pub fn apercu_du_degrade(e: &crate::etat::Etat) -> Lignes {
     l
 }
 
+/// **L'aperçu de la pente** : le départ et l'arrivée encadrés, le trait qui
+/// les joint — au curseur tant que l'arrivée n'est pas posée, et alors plus
+/// pâle. En rampe, un trait EN TRAVERS à chaque bout : la pente est
+/// constante le long de ces lignes, et plate au-delà. En cône, le cercle où
+/// la pente s'arrête, à la hauteur de l'arrivée, autour du départ.
+pub fn apercu_de_la_pente(e: &crate::etat::Etat) -> Lignes {
+    let mut l = Lignes::new();
+    let Some(a) = e.apercu_pente() else {
+        return l;
+    };
+    let opaque = if a.posee { 255 } else { 170 };
+    let blanc = tf_render::rgba(245, 245, 245, opaque);
+    let bleu = tf_render::rgba(130, 190, 255, opaque);
+    let (min, max) = BBox::single(a.depart).coins();
+    l.contour(min, max, blanc);
+    let (dx, dz) = (
+        (a.arrivee.x - a.depart.x) as f32,
+        (a.arrivee.z - a.depart.z) as f32,
+    );
+    let horizontale = (dx * dx + dz * dz).sqrt();
+    if horizontale == 0.0 {
+        // Même colonne : pas de direction, rien d'autre à montrer — le
+        // moteur refuserait.
+        return l;
+    }
+    let (min, max) = BBox::single(a.arrivee).coins();
+    l.contour(min, max, blanc);
+    // Le DESSUS de chaque case : c'est la hauteur de surface que la pente
+    // y donne.
+    let dessus = |p: BlockPos| [p.x as f32 + 0.5, p.y as f32 + 1.0, p.z as f32 + 0.5];
+    let (p0, p1) = (dessus(a.depart), dessus(a.arrivee));
+    l.segment(p0, p1, blanc);
+    if a.cone {
+        const PAS: usize = 64;
+        let point = |k: usize| {
+            let t = k as f32 / PAS as f32 * std::f32::consts::TAU;
+            [
+                p0[0] + horizontale * t.cos(),
+                p1[1],
+                p0[2] + horizontale * t.sin(),
+            ]
+        };
+        for k in 0..PAS {
+            l.segment(point(k), point(k + 1), bleu);
+        }
+    } else {
+        // En travers : perpendiculaire au trait, dans le plan horizontal.
+        let (ux, uz) = (-dz / horizontale, dx / horizontale);
+        let demi = (horizontale / 4.0).clamp(1.5, 8.0);
+        for p in [p0, p1] {
+            l.segment(
+                [p[0] - ux * demi, p[1], p[2] - uz * demi],
+                [p[0] + ux * demi, p[1], p[2] + uz * demi],
+                bleu,
+            );
+        }
+    }
+    l
+}
+
 fn croix(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     [
         a[1] * b[2] - a[2] * b[1],
@@ -3050,7 +3115,7 @@ pub fn aretes_decalees(aretes: &[tf_ops::ensemble::Arete], d: [i32; 3], couleur:
 /// sélection, rouge ce qui en sort, ambre ce qui sera ÉCRIT dans le monde —
 /// l'ambre du contour d'arrivée.
 pub fn geste_en_cours(e: &crate::etat::Etat) -> Lignes {
-    use crate::gestes::{But, Combinaison, OutilSelection, Sculpture};
+    use crate::gestes::{But, Combinaison, GesteRelief, OutilSelection, Sculpture};
     use tf_render::controles::Mode;
     let ambre = tf_render::rgba(255, 196, 64, 255);
     let rouge = tf_render::rgba(255, 120, 120, 255);
@@ -3078,6 +3143,13 @@ pub fn geste_en_cours(e: &crate::etat::Etat) -> Lignes {
                 geste: Sculpture::Lisser,
                 ..
             } => tf_render::rgba(130, 190, 255, 255),
+            // Le relief : monter apporte de la matière, descendre en retire ;
+            // aplanir et mettre en pente font les deux, comme lisser.
+            But::Relief(GesteRelief::Elever(d)) if *d < 0 => rouge,
+            But::Relief(GesteRelief::Elever(_)) => ambre,
+            But::Relief(GesteRelief::Aplanir(_) | GesteRelief::Pente { .. }) => {
+                tf_render::rgba(130, 190, 255, 255)
+            }
         };
         match &t.apercu {
             Some((_, Some(aretes))) => l = aretes_en_lignes(aretes, couleur),
@@ -3101,6 +3173,8 @@ pub fn geste_en_cours(e: &crate::etat::Etat) -> Lignes {
                 | crate::etat::Outil::Degrade
                 | crate::etat::Outil::Bruit
                 | crate::etat::Outil::Sculpter
+                | crate::etat::Outil::Relief
+                | crate::etat::Outil::Pente
         ),
     };
     if brosse {

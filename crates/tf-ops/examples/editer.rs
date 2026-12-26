@@ -413,6 +413,41 @@ fn lire_args() -> Args {
                 args.params
                     .poser("passes", Valeur::Entier(nombre(a.next()) as i64));
             }
+            // Le RELIEF : `--elever <n>` (négatif : descendre), `--aplanir
+            // <hauteur>`, `--pente "x,y,z" "x,y,z"`. L'atténuation par
+            // `--entier attenuation=…`, le reste par `--choix profil=rond`,
+            // `sens=remblayer`, `forme=cone` — les mots tapés sans accent.
+            "--elever" | "--aplanir" => {
+                let (op, nom) = if o == "--elever" {
+                    ("elever", "hauteur")
+                } else {
+                    ("aplanir", "niveau")
+                };
+                let n: i64 = a
+                    .next()
+                    .unwrap_or_else(|| usage())
+                    .trim()
+                    .parse()
+                    .unwrap_or_else(|_| usage());
+                args.op = Some(op);
+                args.params.poser(nom, Valeur::Entier(n));
+            }
+            "--pente" => {
+                args.op = Some("pente");
+                for nom in ["depuis", "vers"] {
+                    let p: Vec<i32> = a
+                        .next()
+                        .unwrap_or_else(|| usage())
+                        .split(sep)
+                        .filter(|s| !s.is_empty())
+                        .map(|s| s.trim().parse().unwrap_or_else(|_| usage()))
+                        .collect();
+                    if p.len() != 3 {
+                        usage();
+                    }
+                    args.params.poser(nom, Valeur::Vecteur([p[0], p[1], p[2]]));
+                }
+            }
             // Le repère Minecraft en toutes lettres, comme `--empiler` :
             // +X = Est, +Z = Sud, +Y = Haut.
             "--pousser" => {

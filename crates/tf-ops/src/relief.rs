@@ -177,9 +177,11 @@ pub fn relever<S: RegionSource, O: RegionStore>(
 ) -> Result<Carte, Erreur> {
     let (sx, _, sz) = boite.size();
     let mut carte = Carte::vide(boite.min.x, boite.min.z, sx, sz);
-    // On réutilise `copier` : c'est la seule opération qui lit sans écrire, et
-    // elle sait déjà traverser régions, chunks et sections.
-    let extrait = crate::edition::copier(staging, dim, folder, boite, interner)?;
+    // On réutilise la lecture de `copier` : c'est la seule qui lit sans
+    // écrire, et elle sait déjà traverser régions, chunks et sections. Ses
+    // BLOCS seulement : les entités d'un `//copy` n'ont rien à dire d'une
+    // hauteur, et les lire coûterait un fichier de plus par région.
+    let extrait = crate::edition::copier_blocs(staging, dim, folder, boite, interner)?;
     let [ex, ey, ez] = extrait.taille;
     for z in 0..ez {
         for x in 0..ex {

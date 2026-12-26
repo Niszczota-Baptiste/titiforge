@@ -492,6 +492,18 @@ impl ApplicationHandler for Coque {
                                     let droit = b == MouseButton::Right;
                                     g.etat.commencer_sculpture(g.ctrl, droit);
                                 }
+                                // Le relief : gauche élève, droit abaisse,
+                                // Ctrl + gauche aplanit à la hauteur pressée.
+                                (Outil::Relief, MouseButton::Left | MouseButton::Right) => {
+                                    let droit = b == MouseButton::Right;
+                                    g.etat.commencer_relief(g.ctrl, droit);
+                                }
+                                // La pente : les gestes du dégradé — l'ÉTAT
+                                // décide entre départ, arrivée et trait.
+                                (Outil::Pente, MouseButton::Left | MouseButton::Right) => {
+                                    let droit = b == MouseButton::Right;
+                                    g.etat.cliquer_pente(g.ctrl, droit);
+                                }
                                 // Ctrl + gauche CHOISIT l'élément visé, avec
                                 // chacun des outils qui en posent : sa fiche
                                 // s'ouvre dans l'inspecteur — la palette

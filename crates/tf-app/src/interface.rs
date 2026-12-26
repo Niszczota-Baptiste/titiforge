@@ -1365,6 +1365,8 @@ pub fn icone_outil(o: Outil) -> &'static str {
         Outil::Degrade => icone::GRADIENT,
         Outil::Bruit => icone::WAVES,
         Outil::Sculpter => icone::MOUNTAINS,
+        Outil::Relief => icone::ARROWS_VERTICAL,
+        Outil::Pente => icone::ANGLE,
         Outil::Forme => icone::SHAPES,
         Outil::Texte => icone::TEXT_T,
         Outil::Chemin => icone::PATH,
@@ -2717,6 +2719,232 @@ fn fiche_sculpture(ui: &mut Ui, e: &mut Etat) {
             }
         }
     }
+}
+
+/// Les champs d'une opération du catalogue que la fiche d'un outil règle —
+/// dessinés depuis le DESCRIPTEUR, bornes comprises —, sauf ceux de `sauf`,
+/// que les gestes posent eux-mêmes. Un paramètre absent de `params` est un
+/// paramètre que l'opération a gagné depuis : la fiche le montrera dès la
+/// prochaine séance.
+fn champs_de(
+    ui: &mut Ui,
+    e: &mut Etat,
+    op: &str,
+    sauf: &[&str],
+    quel: fn(&mut Etat) -> &mut catalogue::Params,
+) {
+    let Some(d) = tf_ops::catalogue::descripteur(op) else {
+        return;
+    };
+    for decl in d.params.iter().filter(|d| !sauf.contains(&d.nom)) {
+        let Some(mut v) = quel(e).get(decl.nom).cloned() else {
+            continue;
+        };
+        ui.label(decl.label);
+        let aide = Aide {
+            nuancier: &e.nuancier,
+            vise: e.bloc_vise.as_deref(),
+        };
+        if champ(ui, decl, &mut v, aide) {
+            quel(e).poser(decl.nom, v);
+        }
+    }
+}
+
+/// Ce que font les boutons d'un outil, une ligne par geste.
+fn gestes_de_l_outil(ui: &mut Ui, p: &Palette, lignes: &[(&str, &str)]) {
+    for (geste, quoi) in lignes {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(*geste).strong());
+            ui.label(RichText::new(*quoi).small().color(p.texte_2));
+        });
+    }
+}
+
+/// **La fiche du Relief** — l'*Elevation* d'Axiom : le pinceau, la hauteur
+/// d'un trait, l'atténuation et son profil, puis le niveau et le sens
+/// d'« Aplanir », et les mêmes gestes sur la sélection entière.
+fn fiche_relief(ui: &mut Ui, e: &mut Etat) {
+    let p = pal(ui);
+    reglage_pinceau(ui, e);
+    champs_de(ui, e, "elever", &[], |e| &mut e.relief.params);
+    gestes_de_l_outil(
+        ui,
+        &p,
+        &[
+            ("gauche", "ÉLÈVE le terrain de la hauteur"),
+            ("droit", "l'ABAISSE d'autant"),
+            (
+                "Ctrl + gauche",
+                "l'APLANIT à la hauteur de la case pressée — gardée ci-dessous",
+            ),
+        ],
+    );
+    ui.label(
+        RichText::new(
+            "Chaque surface bouge avec sa peau — l'herbe reste dessus, la fleur aussi —, d'autant \
+             moins qu'elle est près du BORD du trait : l'atténuation dit sur quelle part. Un trait \
+             est UNE opération : un seul Ctrl+Z le défait.",
+        )
+        .small()
+        .color(p.texte_3),
+    );
+    ui.add_space(4.0);
+    etiquette(ui, &p, "Aplanir");
+    champs_de(ui, e, "aplanir", &["attenuation", "profil"], |e| {
+        &mut e.relief.params
+    });
+    let actif = e.editable && !e.occupe && e.selection.boite().is_some();
+    let h = e.relief.hauteur();
+    let mut demande = None;
+    ui.horizontal_wrapped(|ui| {
+        let boutons = [
+            (
+                icone::ARROW_FAT_UP,
+                "Élever",
+                gestes::GesteRelief::Elever(h),
+            ),
+            (
+                icone::ARROW_FAT_DOWN,
+                "Abaisser",
+                gestes::GesteRelief::Elever(-h),
+            ),
+            (
+                icone::EQUALS,
+                "Aplanir",
+                gestes::GesteRelief::Aplanir(e.relief.niveau()),
+            ),
+        ];
+        for (icone, quoi, geste) in boutons {
+            if ui
+                .add_enabled(actif, egui::Button::new(format!("{icone}  {quoi}")))
+                .on_hover_text(format!(
+                    "{} — sa forme comprise, d'un seul coup. La sélection borne ce qui se lit : \
+                     une surface au-dessus d'elle ne bouge pas.",
+                    geste.libelle_selection()
+                ))
+                .clicked()
+            {
+                demande = Some(geste);
+            }
+        }
+    });
+    if let Some(geste) = demande {
+        if let Some(d) = e.demande_relief(geste) {
+            e.demande = Some(d);
+        }
+    }
+}
+
+/// **La fiche de la Pente** — le *Slope* d'Axiom : le pinceau, la forme
+/// (rampe ou cône), le sens, l'atténuation, puis les deux points et
+/// « Appliquer à la sélection ».
+fn fiche_pente(ui: &mut Ui, e: &mut Etat) {
+    let p = pal(ui);
+    reglage_pinceau(ui, e);
+    champs_de(ui, e, "pente", &["depuis", "vers"], |e| &mut e.pente.params);
+    ui.add_space(4.0);
+    etiquette(ui, &p, "Points");
+    let case = |c: Option<tf_world::coords::BlockPos>| {
+        c.map_or_else(|| "—".to_string(), |c| format!("{}, {}, {}", c.x, c.y, c.z))
+    };
+    let tenue = if e.pente.tenue { "  (tenue)" } else { "" };
+    ui.label(format!("départ   {}", case(e.pente.depart)));
+    ui.label(format!("arrivée  {}{tenue}", case(e.pente.arrivee)));
+    match (e.pente.depart, e.pente.arrivee) {
+        (None, _) => {
+            ui.label(
+                RichText::new("gauche : poser le départ, sur la surface qu'il garde")
+                    .small()
+                    .color(p.texte_3),
+            );
+        }
+        (Some(_), None) => {
+            ui.label(
+                RichText::new(
+                    "gauche : mettre en pente — l'arrivée se pose là où le trait commence ; \
+                     Ctrl + droit la pose et la tient",
+                )
+                .small()
+                .color(p.texte_3),
+            );
+        }
+        (Some(a), Some(b)) => match e.pente.verifier(a, b) {
+            Ok(()) => {
+                let (dx, dz) = ((b.x - a.x) as f64, (b.z - a.z) as f64);
+                let longueur = (dx * dx + dz * dz).sqrt();
+                let quoi = if e.pente.cone() {
+                    "de rayon"
+                } else {
+                    "de long"
+                };
+                ui.label(
+                    RichText::new(format!(
+                        "{:+} bloc(s) de haut · ≈ {longueur:.0} blocs {quoi}",
+                        b.y - a.y
+                    ))
+                    .color(p.ok),
+                );
+            }
+            Err(m) => {
+                ui.label(RichText::new(m).color(p.attention));
+            }
+        },
+    }
+    let actif = e.editable && !e.occupe;
+    let complet = e.pente.depart.is_some() && e.pente.arrivee.is_some();
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .add_enabled(
+                actif && complet && e.selection.boite().is_some(),
+                bouton_principal(&p, &format!("{}  Appliquer à la sélection", icone::ANGLE)),
+            )
+            .on_hover_text(
+                "La pente sur TOUTE la sélection, sa forme comprise, d'un seul coup. La \
+                 sélection borne ce qui se lit : une surface au-dessus d'elle ne bouge pas.",
+            )
+            .clicked()
+        {
+            if let Some(d) = e.demande_pente() {
+                e.demande = Some(d);
+            }
+        }
+        if ui
+            .add_enabled(
+                e.pente.depart.is_some() || e.pente.arrivee.is_some(),
+                egui::Button::new("Oublier les points"),
+            )
+            .on_hover_text("Comme un clic droit, ou Échap.")
+            .clicked()
+        {
+            e.oublier_pente();
+        }
+    });
+    gestes_de_l_outil(
+        ui,
+        &p,
+        &[
+            (
+                "gauche",
+                "le départ s'il manque, puis la pente depuis l'arrivée",
+            ),
+            ("droit", "oublie les deux points"),
+            ("Ctrl + gauche", "déplace le départ"),
+            (
+                "Ctrl + droit",
+                "pose l'arrivée et la TIENT : les traits ne la bougent plus",
+            ),
+        ],
+    );
+    ui.label(
+        RichText::new(
+            "Chaque point garde la hauteur de sa case ; entre deux, le terrain suit la rampe, \
+             constante en travers. En cône, le départ est le sommet (ou le fond) et l'arrivée \
+             donne le rayon. Un trait est UNE opération : un seul Ctrl+Z le défait.",
+        )
+        .small()
+        .color(p.texte_3),
+    );
 }
 
 /// L'icône d'une forme de l'outil Forme.
@@ -4249,6 +4477,14 @@ fn fiche_outil(ui: &mut Ui, e: &mut Etat) {
         }
         Outil::Sculpter => {
             fiche_sculpture(ui, e);
+            return;
+        }
+        Outil::Relief => {
+            fiche_relief(ui, e);
+            return;
+        }
+        Outil::Pente => {
+            fiche_pente(ui, e);
             return;
         }
         Outil::Forme => {

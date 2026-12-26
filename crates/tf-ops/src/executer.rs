@@ -32,8 +32,9 @@ use crate::masque::Masque;
 use crate::naturaliser::Naturaliser;
 use crate::plan::Plan;
 use crate::presse::Collage;
-use crate::relief::{relever, Lissage};
+use crate::relief::{relever, Lissage, SANS_SOL};
 use crate::renommer::{Bilan, Noms, RegleDeNom, Renommer};
+use crate::terrassement::{boite_d_ecriture, emprise, Remodelage};
 use crate::PoserBiome;
 use tf_anvil::{Interner, StateId};
 use tf_blocks::Transfo;
@@ -288,6 +289,41 @@ pub fn executer<S: RegionSource, O: RegionStore>(
                 forme: &opts.forme,
             };
             cr.rapport = appliquer(staging, dim, folder, sel, &op, interner)?;
+        }
+        Composee::Relief(t) => {
+            // Les TROIS airs ne sont pas du sol : `cave_air` sous la surface
+            // d'un monde ancien n'est pas une surface.
+            let airs = crate::catalogue::AIRS.map(|a| interner.intern(a));
+            let solide = Masque::Non(Box::new(Masque::parmi(airs.to_vec())));
+            // La lecture monte d'UNE case au-dessus de la sélection : une
+            // colonne dont le premier bloc plein est plus haut — sous un
+            // surplomb, un arbre — n'est pas à nous, et on ne la creuse pas
+            // par en dessous.
+            let lecture = BBox::new(
+                sel.min,
+                BlockPos {
+                    y: sel.max.y + 1,
+                    ..sel.max
+                },
+            );
+            let mut lue = relever(staging, dim, folder, &lecture, &solide, interner)?;
+            for h in lue.h.iter_mut().filter(|h| **h > sel.max.y) {
+                *h = SANS_SOL;
+            }
+            cr.colonnes_relevees = lue.h.len();
+            let dedans = emprise(&opts.forme, sel).dedans;
+            let visee = t.visee(&lue, &dedans, (sel.min.y, sel.max.y));
+            // Rien ne change : rien à décoder, rien à écrire.
+            if let Some(boite) = boite_d_ecriture(&lue, &visee, sel) {
+                let op = Remodelage {
+                    lue: &lue,
+                    visee: &visee,
+                    airs,
+                    vide: air,
+                    compter: opts.compter,
+                };
+                cr.rapport = appliquer(staging, dim, folder, &boite, &op, interner)?;
+            }
         }
 
         // ── celles qui passent par un extrait

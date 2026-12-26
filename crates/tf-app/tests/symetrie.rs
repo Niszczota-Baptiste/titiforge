@@ -445,6 +445,15 @@ fn geste(o: Outil, active: bool) -> Option<Option<Commande>> {
             assert!(e.commencer_sculpture(false, false), "{}", e.message);
             e.finir_trait(false)
         }
+        Outil::Relief => {
+            assert!(e.commencer_relief(false, false), "{}", e.message);
+            e.finir_trait(false)
+        }
+        Outil::Pente => {
+            e.pente.depart = Some(p(0, 0, 0));
+            assert!(e.cliquer_pente(false, false), "{}", e.message);
+            e.finir_trait(false)
+        }
         Outil::Forme => e.poser_forme(false),
         Outil::Texte => {
             e.reglage_texte.texte = "H".into();
