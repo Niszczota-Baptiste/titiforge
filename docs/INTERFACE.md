@@ -169,8 +169,20 @@ TYPÉS, posés sur des NIVEAUX. Dans l'ordre :
    un type ou un composant passe en main avec son outil, un élément, une
    instance ou une note se MONTRE — cadré entier dans l'image, en vol, en
    plan (au niveau qui le porte, sinon un plan posé à sa base) ou en
-   élévation (une note de face, de son côté). Reste : les propriétés
-   d'INSTANCE.
+   élévation (une note de face, de son côté). ✅ Les propriétés
+   d'INSTANCE : Ctrl + gauche sur un élément typé (ou un clic dans le
+   navigateur, ou « Choisir » sous le curseur) le CHOISIT, et sa fiche
+   « Élément » s'ouvre sous « Sous le curseur » — dans les deux modes. Son
+   type (dans sa catégorie : un mur ne devient pas une dalle), sa base ou
+   son dessus, « Sur le niveau », un déplacement en x et z ; pour une
+   ouverture, sa case le long du pan — bornée par ce que la pose accepte —
+   et, pour une porte, ses deux sens ; pour un toit orienté, son sens. Les
+   champs ne partent qu'à « Appliquer », comme ceux d'un type ; la vue
+   montre l'élément en bleu et, en ambre, où il irait. Ce que le moteur
+   refuserait se dit AVANT d'envoyer, par SA règle
+   (`Document::verifier_modification`) : un test croise la fiche et le
+   moteur à travers le fil. Un mur déplacé emporte ses portes et fenêtres
+   dans la même entrée de journal, et garde son rang dans le composite.
 6. **Ouvertures** — ✅ portes, fenêtres et passages posés DANS un mur typé,
    qui le percent : l'outil « Porte ou fenêtre » (H) vise un mur, CENTRE la
    baie sur le curseur entre les jambages, et le clic droit tourne la porte

@@ -15,9 +15,9 @@ use tf_anvil::Interner;
 use tf_bench::{region, region_en, Terrain};
 use tf_ops::edition::{appliquer, copier, rejouer, Sens};
 use tf_ops::elements::{
-    bornes, contient, creer_type, faire, modeles, modifier_type, rendre, supprimer, supprimer_type,
-    tracer, Action, Categorie, Choix, Document, Element, ErreurElement, Gabarit, GabaritDalle,
-    GabaritMur, Implantation, TypeElement, ENTRAXE_MAX, HAUTEUR_MAX, POINTS_MAX,
+    bornes, contient, creer_type, faire, modeles, modifier, modifier_type, rendre, supprimer,
+    supprimer_type, tracer, Action, Categorie, Choix, Document, Element, ErreurElement, Gabarit,
+    GabaritDalle, GabaritMur, Implantation, TypeElement, ENTRAXE_MAX, HAUTEUR_MAX, POINTS_MAX,
 };
 use tf_ops::plan::Plan;
 use tf_ops::trace;
@@ -1149,6 +1149,364 @@ fn un_dessus_qui_raccourcit_rend_le_dessous() {
         "A, en dessous, revient"
     );
     assert_eq!(etat(&st, p(5, 65, 3)), "minecraft:air");
+}
+
+// ── modifier un élément ─────────────────────────────────────────────────────
+
+/// Le premier mur de « Pierre » tracé par [`trois_murs`] : de (0, 0) à
+/// (4, 0), une case d'épaisseur, trois de haut depuis 64.
+fn premier_mur(st: &St, pierre: u64) -> u64 {
+    doc(st).elements_de(pierre).next().unwrap().id
+}
+
+/// **Changer le type d'UN mur ne redessine que lui** : l'autre mur du même
+/// type ne bouge pas — toute la différence avec modifier le type.
+#[test]
+fn changer_le_type_d_un_mur_ne_redessine_que_lui() {
+    let st = vide();
+    let mut j = Journal::new();
+    let mut i = Interner::new();
+    let (pierre, brique) = trois_murs(&st, &mut j, &mut i);
+    let m = premier_mur(&st, pierre);
+    let avant = j.entrees().len();
+    let a = fait(&st, &mut j, |d| {
+        modifier(
+            &st,
+            d,
+            m,
+            brique,
+            implantation_mur(&[[0, 0], [4, 0]], false, 64),
+            &mut i,
+        )
+    });
+    assert_eq!(j.entrees().len(), avant + 1, "UNE entrée");
+    assert_eq!((a.element, a.type_id, a.redessines), (Some(m), brique, 1));
+    assert_eq!(a.cases, 5 * 3, "cinq colonnes de trois : tout le mur");
+    for y in 64..=66 {
+        assert_eq!(etat(&st, p(2, y, 0)), "minecraft:bricks", "y {y}");
+        assert_eq!(etat(&st, p(2, y, 10)), "minecraft:stone", "l'autre reste");
+    }
+    assert_eq!(doc(&st).element(m).unwrap().type_id, brique);
+    assert_eq!(doc(&st).elements_de(pierre).count(), 1);
+
+    annuler(&st, &mut j);
+    assert_eq!(etat(&st, p(2, 65, 0)), "minecraft:stone");
+    assert_eq!(doc(&st).element(m).unwrap().type_id, pierre);
+}
+
+/// **Remonter un mur n'écrit que ce qui change** : de 64..=66 à 66..=68, les
+/// deux rangées quittées rendent l'air, les deux gagnées prennent la pierre,
+/// et la rangée 66, de la pierre avant comme après, ne s'écrit pas.
+#[test]
+fn remonter_un_mur_n_ecrit_que_ce_qui_change() {
+    let st = vide();
+    let mut j = Journal::new();
+    let mut i = Interner::new();
+    let (pierre, _) = trois_murs(&st, &mut j, &mut i);
+    let m = premier_mur(&st, pierre);
+    let a = fait(&st, &mut j, |d| {
+        modifier(
+            &st,
+            d,
+            m,
+            pierre,
+            implantation_mur(&[[0, 0], [4, 0]], false, 66),
+            &mut i,
+        )
+    });
+    assert_eq!(a.cases, 5 * 4, "deux rangées quittées, deux gagnées");
+    let attendu = |y: i32| match y {
+        66..=68 => "minecraft:stone",
+        _ => "minecraft:air",
+    };
+    for x in 0..=4 {
+        for y in 63..=69 {
+            assert_eq!(etat(&st, p(x, y, 0)), attendu(y), "x {x} y {y}");
+        }
+    }
+    annuler(&st, &mut j);
+    assert_eq!(etat(&st, p(2, 64, 0)), "minecraft:stone");
+    assert_eq!(etat(&st, p(2, 67, 0)), "minecraft:air");
+    refaire(&st, &mut j);
+    assert_eq!(etat(&st, p(2, 64, 0)), "minecraft:air");
+    assert_eq!(etat(&st, p(2, 68, 0)), "minecraft:stone");
+}
+
+/// **Déplacé, un élément garde son RANG dans le composite.** A, posé avant
+/// B, glisse sous le coin de B sans le lui prendre ; B, déplacé sur A, le
+/// recouvre — et le coin qu'il quitte rend A.
+#[test]
+fn deplace_un_element_garde_son_rang_dans_le_composite() {
+    let st = vide();
+    let mut j = Journal::new();
+    let mut i = Interner::new();
+    let (ta, tb, a, b) = coin(&st, &mut j, &mut i);
+    fait(&st, &mut j, |d| {
+        modifier(
+            &st,
+            d,
+            a,
+            ta,
+            implantation_mur(&[[2, 0], [7, 0]], false, 64),
+            &mut i,
+        )
+    });
+    assert_eq!(
+        etat(&st, p(5, 64, 0)),
+        "minecraft:bricks",
+        "le coin reste à B"
+    );
+    assert_eq!(etat(&st, p(7, 64, 0)), "minecraft:stone");
+    assert_eq!(etat(&st, p(6, 65, 0)), "minecraft:stone");
+    assert_eq!(etat(&st, p(0, 64, 0)), "minecraft:air", "A a quitté (0, 0)");
+    assert_eq!(etat(&st, p(1, 65, 0)), "minecraft:air");
+    fait(&st, &mut j, |d| {
+        modifier(
+            &st,
+            d,
+            b,
+            tb,
+            implantation_mur(&[[2, 0], [2, 5]], false, 64),
+            &mut i,
+        )
+    });
+    assert_eq!(etat(&st, p(2, 64, 0)), "minecraft:bricks", "B recouvre A");
+    assert_eq!(etat(&st, p(5, 64, 0)), "minecraft:stone", "le coin rend A");
+    assert_eq!(etat(&st, p(5, 64, 3)), "minecraft:air", "le reste, l'air");
+    assert_eq!(etat(&st, p(2, 65, 4)), "minecraft:bricks");
+}
+
+/// Une dalle change de type et de hauteur : son DESSUS suit `haut`, et
+/// l'épaisseur du nouveau type descend de là.
+#[test]
+fn une_dalle_change_de_type_et_de_hauteur() {
+    let st = vide();
+    let mut j = Journal::new();
+    let mut i = Interner::new();
+    let sol = fait(&st, &mut j, |d| {
+        creer_type(d, "Sol", &dalle("stone", None, 2))
+    })
+    .type_id;
+    let bois = fait(&st, &mut j, |d| {
+        creer_type(d, "Bois", &dalle("oak_planks", None, 1))
+    })
+    .type_id;
+    let carre = vec![[0, 0], [3, 0], [3, 3], [0, 3]];
+    let e = fait(&st, &mut j, |d| {
+        tracer(
+            &st,
+            &SURFACE,
+            d,
+            Choix::Existant(sol),
+            Implantation::Dalle {
+                points: carre.clone(),
+                haut: 63,
+            },
+            MONDE,
+            &mut i,
+        )
+    })
+    .element
+    .unwrap();
+    let a = fait(&st, &mut j, |d| {
+        modifier(
+            &st,
+            d,
+            e,
+            bois,
+            Implantation::Dalle {
+                points: carre.clone(),
+                haut: 70,
+            },
+            &mut i,
+        )
+    });
+    assert_eq!(a.cases, 16 * 3, "deux couches quittées, une gagnée");
+    for (x, z) in [(0, 0), (3, 3), (1, 2)] {
+        assert_eq!(etat(&st, p(x, 70, z)), "minecraft:oak_planks");
+        for y in [62, 63, 69, 71] {
+            assert_eq!(etat(&st, p(x, y, z)), "minecraft:air", "{x} {y} {z}");
+        }
+    }
+    assert_eq!(etat(&st, p(4, 70, 0)), "minecraft:air");
+}
+
+/// **Une modification refuse ce qu'une pose refuserait**, sans rien écrire :
+/// un type d'une autre catégorie, une implantation d'une autre catégorie,
+/// un tracé sans point ou démesuré, un élément qui sortirait du monde, un
+/// numéro qui n'existe pas.
+#[test]
+fn modifier_refuse_ce_qu_une_pose_refuse_sans_rien_ecrire() {
+    let st = vide();
+    let mut j = Journal::new();
+    let mut i = Interner::new();
+    let (pierre, _) = trois_murs(&st, &mut j, &mut i);
+    let sol = fait(&st, &mut j, |d| {
+        creer_type(d, "Sol", &dalle("stone", None, 1))
+    })
+    .type_id;
+    let m = premier_mur(&st, pierre);
+    let (entrees, avant) = (j.entrees().len(), doc(&st));
+    let ici = implantation_mur(&[[0, 0], [4, 0]], false, 64);
+    let dalle_ici = Implantation::Dalle {
+        points: vec![[0, 0], [4, 0]],
+        haut: 64,
+    };
+    let cas = [
+        (m, sol, ici.clone()),
+        (m, pierre, dalle_ici),
+        (m, pierre, implantation_mur(&[], false, 64)),
+        (
+            m,
+            pierre,
+            implantation_mur(&vec![[0, 0]; POINTS_MAX + 1], false, 64),
+        ),
+        (m, pierre, implantation_mur(&[[0, 0], [4, 0]], false, 400)),
+        (99, pierre, ici.clone()),
+        (m, 99, ici),
+    ];
+    let mut erreurs = Vec::new();
+    for (el, t, imp) in cas {
+        let r = faire(&st, &mut j, "essai", 0, |d| {
+            modifier(&st, d, el, t, imp, &mut i)
+        });
+        erreurs.push(r.unwrap_err());
+    }
+    let categorie = ErreurElement::Categorie {
+        type_: Categorie::Dalle,
+        element: Categorie::Mur,
+    };
+    assert_eq!(erreurs[0].to_string(), categorie.to_string());
+    assert_eq!(erreurs[1].to_string(), categorie.to_string());
+    assert!(
+        matches!(erreurs[2], ErreurElement::Implantation(_)),
+        "{}",
+        erreurs[2]
+    );
+    assert!(
+        matches!(erreurs[3], ErreurElement::Implantation(_)),
+        "{}",
+        erreurs[3]
+    );
+    assert!(matches!(erreurs[4], ErreurElement::Vide), "{}", erreurs[4]);
+    assert!(
+        matches!(erreurs[5], ErreurElement::ElementInconnu(99)),
+        "{}",
+        erreurs[5]
+    );
+    assert!(
+        matches!(erreurs[6], ErreurElement::TypeInconnu(99)),
+        "{}",
+        erreurs[6]
+    );
+    assert_eq!(j.entrees().len(), entrees);
+    assert_eq!(doc(&st), avant);
+    assert_eq!(etat(&st, p(2, 65, 0)), "minecraft:stone");
+}
+
+/// Rien ne change : aucune entrée — un Ctrl+Z qui ne défait rien serait un
+/// Ctrl+Z pour rien.
+#[test]
+fn un_element_inchange_ne_laisse_aucune_entree() {
+    let st = vide();
+    let mut j = Journal::new();
+    let mut i = Interner::new();
+    let (pierre, _) = trois_murs(&st, &mut j, &mut i);
+    let m = premier_mur(&st, pierre);
+    let (a, records) = faire(&st, &mut j, "essai", 0, |d| {
+        modifier(
+            &st,
+            d,
+            m,
+            pierre,
+            implantation_mur(&[[0, 0], [4, 0]], false, 64),
+            &mut i,
+        )
+    })
+    .unwrap();
+    assert!(records.is_none());
+    assert_eq!(a.cases, 0);
+    assert!(a.rapport.patches.is_empty());
+}
+
+/// Sur un monde qui n'est PAS vide, déplacer un mur vers du terrain jamais
+/// généré se refuse AVANT d'écrire : la place qu'il quitte n'est pas vidée,
+/// et le document ne bouge pas.
+#[test]
+fn deplacer_un_mur_hors_du_terrain_se_refuse_sans_rien_ecrire() {
+    let src = MemorySource::new();
+    src.put_region(
+        SURFACE,
+        Folder::Region,
+        RegionPos { x: 0, z: 0 },
+        region(&Terrain::petite()),
+    );
+    let st: St = Staging::new(src, MemorySource::new());
+    let mut j = Journal::new();
+    let mut i = Interner::new();
+    let a = fait(&st, &mut j, |d| {
+        tracer(
+            &st,
+            &SURFACE,
+            d,
+            Choix::Nouveau {
+                nom: "Colombage".into(),
+                gabarit: mur("a:r", Some("a:c"), 4, 1, 4),
+            },
+            implantation_mur(&[[240, 0], [250, 0]], false, 64),
+            MONDE,
+            &mut i,
+        )
+    });
+    let (m, t) = (a.element.unwrap(), a.type_id);
+    let (entrees, avant) = (j.entrees().len(), doc(&st));
+    let r = faire(&st, &mut j, "essai", 0, |d| {
+        modifier(
+            &st,
+            d,
+            m,
+            t,
+            implantation_mur(&[[260, 0], [280, 0]], false, 64),
+            &mut i,
+        )
+    });
+    assert!(
+        matches!(r, Err(ErreurElement::HorsTerrain { absents: 2, .. })),
+        "{r:?}"
+    );
+    assert_eq!(j.entrees().len(), entrees);
+    assert_eq!(doc(&st), avant);
+    assert_eq!(etat(&st, p(240, 64, 0)), "a:c", "le mur est resté");
+}
+
+/// **Les paramètres de la modification disent l'élément tel qu'il DEVIENT** :
+/// relus, ils redessinent exactement ce que le monde a reçu.
+#[test]
+fn les_params_d_une_modification_disent_l_element_tel_qu_il_devient() {
+    let st = vide();
+    let mut j = Journal::new();
+    let mut i = Interner::new();
+    let (pierre, brique) = trois_murs(&st, &mut j, &mut i);
+    let m = premier_mur(&st, pierre);
+    let imp = implantation_mur(&[[0, 3], [4, 3]], false, 70);
+    let a = fait(&st, &mut j, |d| {
+        modifier(&st, d, m, brique, imp.clone(), &mut i)
+    });
+    let Genre::Operation { params, op, .. } = &j.entrees().last().unwrap().genre else {
+        panic!()
+    };
+    assert_eq!((op.as_str(), params), ("element", &a.params));
+    let x = Document::decoder(params).unwrap();
+    assert_eq!((x.types.len(), x.elements.len()), (1, 1));
+    let e = x.element(m).unwrap();
+    assert_eq!((e.type_id, &e.implantation), (brique, &imp));
+    let r = x.rendu(e).unwrap();
+    assert_eq!(r.cases(), 5 * 3);
+    for (bloc, cases) in &r.couches {
+        for c in cases.cases() {
+            assert_eq!(&etat(&st, c), bloc, "{c:?}");
+        }
+    }
 }
 
 // ── les dimensions ──────────────────────────────────────────────────────────

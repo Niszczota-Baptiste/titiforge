@@ -14,9 +14,9 @@
 use tf_anvil::Interner;
 use tf_ops::edition::{copier, rejouer, Sens};
 use tf_ops::elements::{
-    baie, creer_type, faire, jambage, modifier_type, placer_ouverture, supprimer, tracer, Action,
-    Categorie, Choix, Document, Element, ErreurElement, Gabarit, GabaritDalle, GabaritMur,
-    GabaritOuverture, GenreOuverture, Implantation, TypeElement,
+    baie, creer_type, debuts_possibles, faire, jambage, modifier, modifier_type, placer_ouverture,
+    supprimer, tracer, Action, Categorie, Choix, Document, Element, ErreurElement, Gabarit,
+    GabaritDalle, GabaritMur, GabaritOuverture, GenreOuverture, Implantation, TypeElement,
 };
 use tf_world::coords::{BBox, BlockPos, Height};
 use tf_world::journal::{Genre, Journal};
@@ -971,6 +971,412 @@ fn les_params_de_la_pose_suffisent_a_la_redessiner() {
     assert_eq!((x.types.len(), x.elements.len()), (2, 2));
     let r = x.rendu(x.element(o).unwrap()).unwrap();
     assert_eq!(r.cases(), 3 * 2 * 3);
+    for (bloc, cases) in &r.couches {
+        for c in cases.cases() {
+            assert_eq!(&etat(&st, c), bloc, "{c:?}");
+        }
+    }
+}
+
+// ── modifier un élément ─────────────────────────────────────────────────────
+
+/// L'implantation d'une ouverture dans le mur `hote`, pan 0.
+fn dans(hote: u64, debut: u32, retourne: bool) -> Implantation {
+    Implantation::Ouverture {
+        hote,
+        segment: 0,
+        debut,
+        retourne,
+        miroir: false,
+    }
+}
+
+/// **Une ouverture suit son mur déplacé** — sa place se compte depuis le
+/// tracé du mur —, dans la même entrée de journal ; et UN Ctrl+Z rend le
+/// mur ET la porte à leur place d'avant.
+#[test]
+fn une_ouverture_suit_son_mur_deplace() {
+    let st = vide();
+    let mut j = Journal::new();
+    let mut i = Interner::new();
+    let (m, o) = mur_et_ouverture(
+        &st,
+        &mut j,
+        &mut i,
+        mur(PIERRE, 1, 4),
+        &[[0, 0], [8, 0]],
+        porte(1),
+        (0, 3),
+    );
+    let t = doc(&st).element(m).unwrap().type_id;
+    let avant = j.entrees().len();
+    let a = fait(&st, &mut j, |d| {
+        modifier(
+            &st,
+            d,
+            m,
+            t,
+            Implantation::Mur {
+                points: vec![[0, 2], [8, 2]],
+                ferme: false,
+                base: 64,
+            },
+            &mut i,
+        )
+    });
+    assert_eq!(j.entrees().len(), avant + 1, "UNE entrée");
+    assert_eq!(a.redessines, 2, "le mur et sa porte");
+    assert_eq!(etat(&st, p(3, 64, 2)), cle_porte("south", "lower", "left"));
+    assert_eq!(etat(&st, p(3, 65, 2)), cle_porte("south", "upper", "left"));
+    assert_eq!(etat(&st, p(3, 66, 2)), PIERRE, "le linteau a suivi");
+    assert_eq!(etat(&st, p(2, 64, 2)), PIERRE);
+    for (x, y) in [(3, 64), (3, 65), (3, 66), (2, 64)] {
+        assert_eq!(etat(&st, p(x, y, 0)), AIR, "l'ancienne place ({x}, {y})");
+    }
+    assert_eq!(doc(&st).element(o).unwrap().implantation, dans(m, 3, false));
+
+    annuler(&st, &mut j);
+    assert_eq!(etat(&st, p(3, 64, 0)), cle_porte("south", "lower", "left"));
+    assert_eq!(etat(&st, p(3, 64, 2)), AIR);
+}
+
+/// **Retourner une porte ne réécrit que la porte** : ses deux moitiés, et
+/// pas une case du mur.
+#[test]
+fn retourner_une_porte_ne_reecrit_que_la_porte() {
+    let st = vide();
+    let mut j = Journal::new();
+    let mut i = Interner::new();
+    let (m, o) = mur_et_ouverture(
+        &st,
+        &mut j,
+        &mut i,
+        mur(PIERRE, 1, 4),
+        &[[0, 0], [8, 0]],
+        porte(1),
+        (0, 3),
+    );
+    let t = doc(&st).element(o).unwrap().type_id;
+    let a = fait(&st, &mut j, |d| {
+        modifier(&st, d, o, t, dans(m, 3, true), &mut i)
+    });
+    assert_eq!((a.redessines, a.cases), (1, 2));
+    assert_eq!(etat(&st, p(3, 64, 0)), cle_porte("north", "lower", "left"));
+    assert_eq!(etat(&st, p(3, 65, 0)), cle_porte("north", "upper", "left"));
+    assert_eq!(etat(&st, p(2, 64, 0)), PIERRE);
+}
+
+/// **Une ouverture glisse le long de son pan** : sa nouvelle baie est
+/// percée, l'ancienne rend le mur.
+#[test]
+fn une_ouverture_glisse_le_long_de_son_pan() {
+    let st = vide();
+    let mut j = Journal::new();
+    let mut i = Interner::new();
+    let (m, o) = mur_et_ouverture(
+        &st,
+        &mut j,
+        &mut i,
+        mur(PIERRE, 1, 4),
+        &[[0, 0], [8, 0]],
+        porte(1),
+        (0, 3),
+    );
+    let t = doc(&st).element(o).unwrap().type_id;
+    let a = fait(&st, &mut j, |d| {
+        modifier(&st, d, o, t, dans(m, 5, false), &mut i)
+    });
+    assert_eq!(a.cases, 4, "deux moitiés posées, deux rendues au mur");
+    assert_eq!(etat(&st, p(5, 64, 0)), cle_porte("south", "lower", "left"));
+    assert_eq!(etat(&st, p(3, 64, 0)), PIERRE);
+    assert_eq!(etat(&st, p(3, 65, 0)), PIERRE);
+}
+
+/// **Une ouverture dont la baie change se vérifie comme une pose** — une
+/// place qui mord sur le jambage, un type trop haut pour le mur — et le
+/// refus ne laisse rien.
+#[test]
+fn une_ouverture_qui_ne_tiendrait_pas_se_refuse_sans_rien_ecrire() {
+    let st = vide();
+    let mut j = Journal::new();
+    let mut i = Interner::new();
+    let (m, o) = mur_et_ouverture(
+        &st,
+        &mut j,
+        &mut i,
+        mur(PIERRE, 1, 4),
+        &[[0, 0], [8, 0]],
+        porte(1),
+        (0, 3),
+    );
+    let t = doc(&st).element(o).unwrap().type_id;
+    let haute = fait(&st, &mut j, |d| {
+        let mut g = porte(1);
+        g.hauteur = 5;
+        creer_type(d, "Porte haute", &Gabarit::Ouverture(g))
+    })
+    .type_id;
+    let (entrees, avant) = (j.entrees().len(), doc(&st));
+    for (type_id, debut, raison) in [(t, 8, "ne tient pas"), (haute, 3, "le mur n'en a que 4")] {
+        let e = faire(&st, &mut j, "essai", 0, |d| {
+            modifier(&st, d, o, type_id, dans(m, debut, false), &mut i)
+        })
+        .unwrap_err();
+        assert!(
+            matches!(&e, ErreurElement::Ouverture(s) if s.contains(raison)),
+            "{e}"
+        );
+    }
+    assert_eq!(j.entrees().len(), entrees);
+    assert_eq!(doc(&st), avant);
+    assert_eq!(etat(&st, p(3, 64, 0)), cle_porte("south", "lower", "left"));
+}
+
+/// **Une ouverture qui change de PAN se revérifie, même à case égale** : sa
+/// case se compte le long de SON pan, donc la même case sur un autre pan est
+/// une autre baie. Sur un pan trop court, elle ne tient pas — refusée sans
+/// rien écrire ; sur un pan où elle tient, elle y passe.
+#[test]
+fn une_ouverture_qui_change_de_pan_se_reverifie() {
+    let st = vide();
+    let mut j = Journal::new();
+    let mut i = Interner::new();
+    // Un pan de neuf cases, puis un de trois.
+    let (m, o) = mur_et_ouverture(
+        &st,
+        &mut j,
+        &mut i,
+        mur(PIERRE, 1, 4),
+        &[[0, 0], [8, 0], [8, 2]],
+        porte(1),
+        (0, 5),
+    );
+    let t = doc(&st).element(o).unwrap().type_id;
+    let sur = |segment, debut| Implantation::Ouverture {
+        hote: m,
+        segment,
+        debut,
+        retourne: false,
+        miroir: false,
+    };
+    let (entrees, avant) = (j.entrees().len(), doc(&st));
+    let e = faire(&st, &mut j, "essai", 0, |d| {
+        modifier(&st, d, o, t, sur(1, 5), &mut i)
+    })
+    .unwrap_err();
+    assert!(
+        matches!(&e, ErreurElement::Ouverture(s) if s.contains("ne tient pas")),
+        "{e}"
+    );
+    assert_eq!(j.entrees().len(), entrees);
+    assert_eq!(doc(&st), avant);
+    fait(&st, &mut j, |d| modifier(&st, d, o, t, sur(1, 1), &mut i));
+    assert_eq!(doc(&st).element(o).unwrap().implantation, sur(1, 1));
+    assert_eq!(
+        etat(&st, p(5, 64, 0)),
+        PIERRE,
+        "la baie quittée se rebouche"
+    );
+    assert_ne!(etat(&st, p(8, 64, 1)), PIERRE, "la nouvelle se perce");
+}
+
+/// **Retourner une porte ne bute pas sur un mur abaissé depuis** : sa baie ne
+/// change pas, et le mur qui la serre ne l'empêche pas de se retourner. La
+/// déplacer, si : sa nouvelle place se vérifie comme une pose.
+#[test]
+fn retourner_une_porte_serree_ne_bute_pas_sur_son_mur() {
+    let st = vide();
+    let mut j = Journal::new();
+    let mut i = Interner::new();
+    let (m, o) = mur_et_ouverture(
+        &st,
+        &mut j,
+        &mut i,
+        mur(PIERRE, 1, 4),
+        &[[0, 0], [8, 0]],
+        porte(1),
+        (0, 3),
+    );
+    let tm = doc(&st).element(m).unwrap().type_id;
+    let t = doc(&st).element(o).unwrap().type_id;
+    fait(&st, &mut j, |d| {
+        modifier_type(&st, &SURFACE, d, tm, "", &mur(PIERRE, 1, 1), &mut i)
+    });
+    assert_eq!(
+        etat(&st, p(3, 64, 0)),
+        AIR,
+        "la porte ne tient plus : la baie"
+    );
+    let a = fait(&st, &mut j, |d| {
+        modifier(&st, d, o, t, dans(m, 3, true), &mut i)
+    });
+    assert_eq!(a.cases, 0, "rien à réécrire : seul le document change");
+    assert_eq!(doc(&st).element(o).unwrap().implantation, dans(m, 3, true));
+    let e = faire(&st, &mut j, "essai", 0, |d| {
+        modifier(&st, d, o, t, dans(m, 5, true), &mut i)
+    })
+    .unwrap_err();
+    assert!(
+        matches!(&e, ErreurElement::Ouverture(s) if s.contains("le mur n'en a que 1")),
+        "{e}"
+    );
+}
+
+/// **Une ouverture ne change pas de mur** : posée avant son nouvel hôte, le
+/// document ne se relirait plus. Le refus dit quoi faire.
+#[test]
+fn une_ouverture_reste_dans_son_mur() {
+    let st = vide();
+    let mut j = Journal::new();
+    let mut i = Interner::new();
+    let (m, o) = mur_et_ouverture(
+        &st,
+        &mut j,
+        &mut i,
+        mur(PIERRE, 1, 4),
+        &[[0, 0], [8, 0]],
+        porte(1),
+        (0, 3),
+    );
+    let tm = doc(&st).element(m).unwrap().type_id;
+    let t = doc(&st).element(o).unwrap().type_id;
+    let m2 = fait(&st, &mut j, |d| {
+        tracer(
+            &st,
+            &SURFACE,
+            d,
+            Choix::Existant(tm),
+            Implantation::Mur {
+                points: vec![[0, 10], [8, 10]],
+                ferme: false,
+                base: 64,
+            },
+            MONDE,
+            &mut i,
+        )
+    })
+    .element
+    .unwrap();
+    let e = faire(&st, &mut j, "essai", 0, |d| {
+        modifier(&st, d, o, t, dans(m2, 3, false), &mut i)
+    })
+    .unwrap_err();
+    assert!(
+        matches!(&e, ErreurElement::Ouverture(s) if s.contains("reste dans son mur")),
+        "{e}"
+    );
+    assert_eq!(etat(&st, p(3, 64, 10)), PIERRE);
+}
+
+/// **Les débuts possibles sont ceux que la pose accepte, et eux seuls** :
+/// croisés à [`baie`] en `strict`, début par début, sur les deux axes, dans
+/// les deux sens de tracé, pour plusieurs épaisseurs et largeurs — jambage
+/// compris. Un pan en biais, un poteau, un pan qui n'existe pas n'en ont pas.
+#[test]
+fn les_debuts_possibles_sont_ceux_que_la_pose_accepte() {
+    for pts in [
+        vec![[0, 0], [12, 0]],
+        vec![[12, 0], [0, 0]],
+        vec![[0, 0], [0, 9]],
+        vec![[3, 9], [3, 0], [10, 0]],
+        // Cinq cases : UNE seule tient quand le pan fait juste deux jambages
+        // et la baie — une porte de trois dans un mur d'un, ou d'une dans un
+        // mur de quatre. Les bornes se touchent, et la place existe.
+        vec![[0, 0], [4, 0]],
+    ] {
+        for (epaisseur, largeur) in [(1, 1), (1, 3), (3, 2), (4, 1), (5, 6)] {
+            let Gabarit::Mur(m) = mur(PIERRE, epaisseur, 4) else {
+                unreachable!()
+            };
+            let hote = Element {
+                id: 2,
+                type_id: 1,
+                dim: SURFACE,
+                monde: MONDE,
+                implantation: Implantation::Mur {
+                    points: pts.clone(),
+                    ferme: false,
+                    base: 64,
+                },
+            };
+            let g = porte(largeur);
+            for segment in 0..pts.len() as u32 - 1 {
+                let acceptes: Vec<u32> = (0..40)
+                    .filter(|&d| baie(&m, &hote, &g, segment, d, true).is_ok())
+                    .collect();
+                let attendu = debuts_possibles(&m, &hote, &g, segment)
+                    .map(|(lo, hi)| (lo..=hi).collect::<Vec<_>>())
+                    .unwrap_or_default();
+                assert_eq!(
+                    acceptes, attendu,
+                    "{pts:?} pan {segment}, épaisseur {epaisseur}, largeur {largeur}"
+                );
+            }
+        }
+    }
+    let Gabarit::Mur(m) = mur(PIERRE, 1, 4) else {
+        unreachable!()
+    };
+    let avec = |points: Vec<[i32; 2]>| Element {
+        id: 2,
+        type_id: 1,
+        dim: SURFACE,
+        monde: MONDE,
+        implantation: Implantation::Mur {
+            points,
+            ferme: false,
+            base: 64,
+        },
+    };
+    assert_eq!(
+        debuts_possibles(&m, &avec(vec![[0, 0], [8, 8]]), &porte(1), 0),
+        None,
+        "en biais"
+    );
+    assert_eq!(
+        debuts_possibles(&m, &avec(vec![[0, 0], [0, 0]]), &porte(1), 0),
+        None,
+        "poteau"
+    );
+    assert_eq!(
+        debuts_possibles(&m, &avec(vec![[0, 0], [8, 0]]), &porte(1), 1),
+        None,
+        "pas de pan 1"
+    );
+    assert_eq!(
+        debuts_possibles(&m, &avec(vec![[0, 0], [2, 0]]), &porte(2), 0),
+        None,
+        "trop court"
+    );
+}
+
+/// Les paramètres d'une ouverture modifiée portent aussi son MUR : seuls,
+/// ils ne se reliraient pas.
+#[test]
+fn les_params_d_une_ouverture_modifiee_portent_son_mur() {
+    let st = vide();
+    let mut j = Journal::new();
+    let mut i = Interner::new();
+    let (m, o) = mur_et_ouverture(
+        &st,
+        &mut j,
+        &mut i,
+        mur(PIERRE, 3, 5),
+        &[[0, 0], [9, 0]],
+        vitre(2),
+        (0, 3),
+    );
+    let t = doc(&st).element(o).unwrap().type_id;
+    fait(&st, &mut j, |d| {
+        modifier(&st, d, o, t, dans(m, 5, false), &mut i)
+    });
+    let Genre::Operation { params, .. } = &j.entrees().last().unwrap().genre else {
+        panic!()
+    };
+    let x = Document::decoder(params).unwrap();
+    assert_eq!(x.elements.iter().map(|e| e.id).collect::<Vec<_>>(), [m, o]);
+    let r = x.rendu(x.element(o).unwrap()).unwrap();
+    assert_eq!(r.cases(), 2 * 2 * 3);
     for (bloc, cases) in &r.couches {
         for c in cases.cases() {
             assert_eq!(&etat(&st, c), bloc, "{c:?}");

@@ -2272,6 +2272,37 @@ pub fn contours_composants(
     l
 }
 
+/// Le bleu de l'élément CHOISI — celui de Revit pour ce qu'on a sélectionné :
+/// ni le vert de la sélection de cases, ni le violet des instances.
+pub const BLEU_ELEMENT_CHOISI: (u8, u8, u8) = (96, 170, 255);
+
+/// L'ambre de ce qui n'est pas encore posé : l'arrivée d'une pose, l'élément
+/// choisi tel que ses champs le feraient.
+pub const AMBRE_EN_ATTENTE: (u8, u8, u8) = (255, 196, 64);
+
+/// **L'élément choisi** : sa boîte telle que le document la porte, en bleu ;
+/// et, quand des champs attendent, celle qu'« Appliquer » lui donnerait, en
+/// ambre — on voit où il irait avant de l'envoyer. Rien d'autre à relire :
+/// les deux viennent de l'emprise du moteur (`Document::emprise`), celle
+/// qui borne ce qu'une modification réécrit.
+pub fn contour_de_l_element_choisi(e: &crate::etat::Etat) -> Lignes {
+    let mut l = Lignes::new();
+    let Some(ch) = &e.element_choisi else {
+        return l;
+    };
+    let mut boite = |b: tf_world::coords::BBox, (r, g, bl): (u8, u8, u8)| {
+        let (min, max) = b.coins();
+        l.contour(min, max, tf_render::rgba(r, g, bl, 255));
+    };
+    if let Some(b) = e.elements.doc.emprise(ch.vu()) {
+        boite(b, BLEU_ELEMENT_CHOISI);
+    }
+    if let Some(b) = e.emprise_en_attente() {
+        boite(b, AMBRE_EN_ATTENTE);
+    }
+    l
+}
+
 /// **Où la pose irait** — le presse-papiers ou le composant choisi, sur la
 /// case visée — en ambre : ni le vert de la sélection, ni le violet des
 /// instances. Poser par le coin sans le voir, c'était recommencer sa pose à
@@ -2280,7 +2311,8 @@ pub fn contour_d_arrivee(b: Option<tf_world::coords::BBox>) -> Lignes {
     let mut l = Lignes::new();
     if let Some(b) = b {
         let (min, max) = b.coins();
-        l.contour(min, max, tf_render::rgba(255, 196, 64, 255));
+        let (r, g, bl) = AMBRE_EN_ATTENTE;
+        l.contour(min, max, tf_render::rgba(r, g, bl, 255));
     }
     l
 }
@@ -2377,6 +2409,7 @@ pub fn calque(e: &crate::etat::Etat, camera: &tf_render::Camera, m: &Monde) -> C
         "instances de composants",
         contours_composants(&e.composants.projet, e.composant_choisi, visee),
     );
+    poser("élément choisi", contour_de_l_element_choisi(e));
     poser("arrivée", contour_d_arrivee(e.contour_d_arrivee()));
     let geste = geste_en_cours(e);
     let forme = filaire_de_la_forme(e);

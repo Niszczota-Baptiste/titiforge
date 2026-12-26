@@ -507,6 +507,13 @@ pub enum ActionElement {
     /// Retire un élément : ses cases rendent ce que les autres y montrent, ou
     /// de l'air.
     Supprimer { id: u64 },
+    /// UN élément prend ce type — de sa catégorie — et cette implantation :
+    /// la palette « Propriétés » de Revit. Ses ouvertures le suivent.
+    Modifier {
+        id: u64,
+        type_id: u64,
+        implantation: Implantation,
+    },
 }
 
 /// **Le document des murs et dalles typés, tel que le fil l'a lu** — publié
@@ -1136,15 +1143,20 @@ impl<S: RegionSource, O: RegionStore> Chantier<S, O> {
             ActionElement::Supprimer { id } => match el.doc.element(*id) {
                 Some(e) => format!(
                     "Retirer {} « {} »",
-                    match e.implantation.categorie() {
-                        Categorie::Mur => "le mur",
-                        Categorie::Dalle => "la dalle",
-                        Categorie::Ouverture => "l'ouverture",
-                        Categorie::Toit => "le toit",
-                    },
+                    designation(e.implantation.categorie()),
                     el.nom(e.type_id)
                 ),
                 None => format!("Retirer l'élément n° {id}"),
+            },
+            // Le NUMÉRO : deux murs du même type se distinguent par lui, et
+            // c'est lui que la fiche et le navigateur montrent.
+            ActionElement::Modifier { id, type_id, .. } => match el.doc.element(*id) {
+                Some(e) => format!(
+                    "Modifier {} n° {id} « {} »",
+                    designation(e.implantation.categorie()),
+                    el.nom(*type_id)
+                ),
+                None => format!("Modifier l'élément n° {id}"),
             },
         }
     }
@@ -1897,6 +1909,11 @@ impl<S: RegionSource, O: RegionStore> Chantier<S, O> {
                 ActionElement::CreerType { nom, gabarit } => elements::creer_type(d, nom, gabarit),
                 ActionElement::SupprimerType { id } => elements::supprimer_type(d, *id),
                 ActionElement::Supprimer { id } => elements::supprimer(staging, d, *id, interner),
+                ActionElement::Modifier {
+                    id,
+                    type_id,
+                    implantation,
+                } => elements::modifier(staging, d, *id, *type_id, implantation.clone(), interner),
             },
         );
         let (action, records) = match fait {
@@ -2452,6 +2469,17 @@ pub fn ecrire_sans_ecraser(voulu: &Path, octets: &[u8]) -> std::io::Result<PathB
 }
 
 /// Ce qu'une action sur les murs et dalles typés a fait, en une phrase.
+/// « le mur », « la dalle »… : ce que l'historique dit d'un élément — et la
+/// fiche de l'élément choisi.
+pub fn designation(c: Categorie) -> &'static str {
+    match c {
+        Categorie::Mur => "le mur",
+        Categorie::Dalle => "la dalle",
+        Categorie::Ouverture => "l'ouverture",
+        Categorie::Toit => "le toit",
+    }
+}
+
 fn resume_element(a: &ActionElement, act: &elements::Action) -> String {
     let nom = act
         .doc
@@ -2504,6 +2532,21 @@ fn resume_element(a: &ActionElement, act: &elements::Action) -> String {
                     " · {} ouverture(s) emportée(s) avec le mur",
                     act.emportes
                 ));
+            }
+            s
+        }
+        // Retourner une fenêtre, ou une porte que son mur serre, ne change
+        // aucun bloc : seul le document — et ça se DIT, sinon on chercherait
+        // ce qui a changé.
+        ActionElement::Modifier { .. } if act.cases == 0 => {
+            "aucun bloc ne change : seul le document".into()
+        }
+        ActionElement::Modifier { .. } => {
+            let mut s = format!("{} case(s) réécrite(s)", act.cases);
+            // Les portes et fenêtres d'un mur déplacé le suivent : ça se DIT.
+            let suivies = act.redessines.saturating_sub(1);
+            if suivies > 0 {
+                s.push_str(&format!(" · {suivies} ouverture(s) ont suivi le mur"));
             }
             s
         }

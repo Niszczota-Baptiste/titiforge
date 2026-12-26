@@ -17,14 +17,16 @@ use tf_ops::catalogue::{self, Param, Saisie, Valeur};
 use tf_render::controles::Mode;
 use tf_world::selection::DIRECTIONS;
 
-use crate::etat::{Etat, EtatDuType, GroupeOutils, Note, Outil, TypeEnMain, PLAN_Y};
+use crate::etat::{
+    Etat, EtatDeLElement, EtatDuType, GroupeOutils, Note, Outil, TypeEnMain, PLAN_Y,
+};
 use crate::gestes::{self, Action, OutilSelection};
 use crate::habit::{self, Allure, Palette, Sections, Theme, Titres};
 use crate::navigateur::{Destination, Entree, Rubrique};
 use crate::notes;
 use crate::nuancier::Nuancier;
 use crate::vues;
-use tf_ops::elements::{self, Categorie, Gabarit};
+use tf_ops::elements::{self, Categorie, Gabarit, Implantation};
 
 /// **Ce qu'un champ de bloc propose** : le nuancier, et le bloc visé — la
 /// première proposition, puisqu'on regarde en général ce qu'on veut prendre.
@@ -1583,6 +1585,42 @@ fn inspecteur(ui: &mut Ui, e: &mut Etat) {
     section(ui, "sous-le-curseur", ic, "Sous le curseur", true, |ui| {
         sous_le_curseur(ui, e)
     });
+    // **L'élément choisi**, dans les deux modes : le navigateur en choisit
+    // aussi depuis l'Édition. Juste sous ce que le curseur vise — c'est là
+    // qu'on regarde après un Ctrl + clic —, et l'inspecteur y défile quand
+    // on vient de le choisir. UNE demande suffit, à la différence du
+    // navigateur : rien au-dessus de la fiche ne change de taille d'une
+    // image à l'autre — aucune grille, donc aucune passe abandonnée qui
+    // déplacerait sa place —, et l'aire de défilement retient l'écart
+    // demandé pour l'image suivante.
+    if let Some(ch) = &e.element_choisi {
+        let titre = format!("Élément · {} n° {}", ch.categorie().nom(), ch.id());
+        let amener = std::mem::take(&mut e.montrer_element);
+        if amener {
+            let id = ui.make_persistent_id("element");
+            let mut pli = egui::collapsing_header::CollapsingState::load_with_default_open(
+                ui.ctx(),
+                id,
+                true,
+            );
+            pli.set_open(true);
+            pli.store(ui.ctx());
+        }
+        let haut = ui.cursor().top();
+        section(
+            ui,
+            "element",
+            icone::SLIDERS_HORIZONTAL,
+            &titre,
+            true,
+            |ui| fiche_element(ui, e),
+        );
+        if amener {
+            let place =
+                egui::Rect::from_x_y_ranges(ui.max_rect().x_range(), haut..=ui.cursor().top());
+            ui.scroll_to_rect(place, Some(egui::Align::TOP));
+        }
+    }
     // Le pousser-tirer n'a de sens qu'en Conception : l'afficher en Édition
     // proposerait un geste que les boutons n'y font pas.
     match e.mode {
@@ -5137,6 +5175,16 @@ fn element_sous_le_curseur(ui: &mut Ui, e: &mut Etat, doc: &elements::Document, 
             let retirer = e.demande_retirer_vise();
             ui.horizontal_wrapped(|ui| {
                 if ui
+                    .button("Choisir")
+                    .on_hover_text(
+                        "Sa fiche s'ouvre dans l'inspecteur : son type, sa hauteur, sa place — \
+                         Ctrl + gauche fait de même dans la vue",
+                    )
+                    .clicked()
+                {
+                    e.choisir_element_vise();
+                }
+                if ui
                     .button("Prendre son type")
                     .on_hover_text("Son type devient le type en main — pour en tracer d'autres, ou le modifier")
                     .clicked()
@@ -5157,6 +5205,301 @@ fn element_sous_le_curseur(ui: &mut Ui, e: &mut Etat, doc: &elements::Document, 
             });
         }
     }
+}
+
+/// **La fiche de l'élément choisi** — la palette « Propriétés » de Revit pour
+/// UNE instance : son type, dans sa catégorie, et ce qui le place. Les champs
+/// ne partent qu'à « Appliquer », comme ceux d'un type, et la vue montre en
+/// ambre où l'élément irait. Rien n'est décidé ici : l'état dit où en sont
+/// les champs (`etat_de_l_element`) et construit la commande.
+fn fiche_element(ui: &mut Ui, e: &mut Etat) {
+    let p = pal(ui);
+    if let Some(err) = &e.elements.erreur {
+        ui.colored_label(p.erreur, format!("{err} — rien n'y sera écrit"));
+    }
+    let actif = e.editable && !e.occupe && e.elements.erreur.is_none();
+    let doc = std::sync::Arc::clone(&e.elements.doc);
+    let Some(ch) = e.element_choisi.clone() else {
+        return;
+    };
+    let (c, vu) = (ch.categorie(), ch.vu().clone());
+
+    // ── ce qu'il est, et sa taille
+    let mut texte = e.nommer_element(&vu);
+    if let Some(b) = doc.emprise(&vu) {
+        let (x, y, z) = b.size();
+        texte.push_str(&format!(" · {x} × {y} × {z}"));
+    }
+    if let Some(h) = vu.implantation.hote() {
+        texte.push_str(&format!(" — dans le mur n° {h}"));
+    }
+    let percees = doc.ouvertures_de(vu.id).count();
+    if percees > 0 {
+        texte.push_str(&format!(" — {percees} ouverture(s), qui le suivent"));
+    }
+    ui.label(RichText::new(texte).small().color(p.texte_2));
+
+    // ── son type, dans SA catégorie : un mur ne devient pas une dalle
+    let compte = |id: u64| {
+        let n = doc.elements_de(id).count();
+        let s = if n > 1 { "s" } else { "" };
+        format!("{n} {}{s}", c.nom())
+    };
+    let affiche = match doc.type_(ch.type_id) {
+        Some(t) if t.id == vu.type_id => format!("{} · le sien", t.nom),
+        Some(t) => format!(
+            "{} · au lieu de « {} »",
+            t.nom,
+            nom_du_type(&doc, vu.type_id)
+        ),
+        None => format!("type n° {} — plus dans ce monde", ch.type_id),
+    };
+    let mut type_id = ch.type_id;
+    ui.horizontal(|ui| {
+        ui.label("type");
+        egui::ComboBox::from_id_salt("type de l'élément choisi")
+            .selected_text(affiche)
+            .width(ui.available_width())
+            .show_ui(ui, |ui| {
+                for t in doc.types_de(c) {
+                    let texte = format!("{} — {}", t.nom, compte(t.id));
+                    ui.selectable_value(&mut type_id, t.id, texte);
+                }
+            });
+    });
+
+    // ── ce qui le place : lu AVANT d'emprunter les champs
+    let gabarit = doc.type_(type_id).map(|t| t.gabarit.clone());
+    let debuts = e.debuts_de_l_ouverture_choisie();
+    let niveau = e.niveau_pour_l_element();
+    let Some(ch) = e.element_choisi.as_mut() else {
+        return;
+    };
+    ch.type_id = type_id;
+    let mut sur_le_niveau = false;
+    if let Some(y) = ch.hauteur() {
+        let (etiquette, aide) = match c {
+            Categorie::Dalle => (
+                "dessus",
+                "La case du DESSUS de la dalle : son épaisseur descend de là",
+            ),
+            Categorie::Toit => (
+                "base",
+                "La case des premières marches, sur le haut des murs : le débord descend \
+                 en dessous",
+            ),
+            _ => (
+                "base",
+                "La première case du mur, celle qui repose sur le niveau",
+            ),
+        };
+        let mut y = y;
+        ui.horizontal(|ui| {
+            ui.label(etiquette);
+            let r = ui
+                .add(
+                    egui::DragValue::new(&mut y)
+                        .range(vu.monde.min_y..=vu.monde.max_y)
+                        .clamp_existing_to_range(false),
+                )
+                .on_hover_text(aide);
+            if r.changed() {
+                ch.regler_hauteur(y);
+            }
+            if let Some((h, nom)) = &niveau {
+                let r = ui
+                    .add_enabled(*h != y, egui::Button::new("Sur le niveau").small())
+                    .on_hover_text(format!(
+                        "Le poser sur {nom}, comme s'il venait d'y être tracé"
+                    ));
+                sur_le_niveau |= r.clicked();
+            }
+        });
+    }
+    let mut decalage = None;
+    if let Some(mut d) = ch.decalage() {
+        let mut change = false;
+        ui.horizontal(|ui| {
+            ui.label("déplacer");
+            ui.label(RichText::new("x").color(p.texte_3));
+            change |= ui
+                .add(egui::DragValue::new(&mut d[0]).speed(0.25))
+                .on_hover_text("Vers l'est (+) ou l'ouest (−), en blocs, depuis sa place")
+                .changed();
+            ui.label(RichText::new("z").color(p.texte_3));
+            change |= ui
+                .add(egui::DragValue::new(&mut d[1]).speed(0.25))
+                .on_hover_text("Vers le sud (+) ou le nord (−), en blocs, depuis sa place")
+                .changed();
+        });
+        if change {
+            decalage = Some(d);
+        }
+    }
+    if sur_le_niveau {
+        e.poser_l_element_sur_le_niveau();
+    }
+    if let Some(d) = decalage {
+        e.decaler_element(d);
+    }
+    let Some(ch) = e.element_choisi.as_mut() else {
+        return;
+    };
+    match (&mut ch.implantation, &gabarit) {
+        (Implantation::Toit { orientation, .. }, Some(Gabarit::Toit(g))) if g.forme.oriente() => {
+            use tf_ops::toit::{FormeToit, Orientation};
+            let choix: &[(Orientation, &str)] = match g.forme {
+                FormeToit::DeuxPans => &[
+                    (Orientation::Sud, "faîtage est-ouest"),
+                    (Orientation::Est, "faîtage nord-sud"),
+                ],
+                _ => &[
+                    (Orientation::Nord, "bas au nord"),
+                    (Orientation::Est, "à l'est"),
+                    (Orientation::Sud, "au sud"),
+                    (Orientation::Ouest, "à l'ouest"),
+                ],
+            };
+            let nord_sud = |o: Orientation| matches!(o, Orientation::Nord | Orientation::Sud);
+            ui.horizontal_wrapped(|ui| {
+                ui.label("sens");
+                for &(o, texte) in choix {
+                    let choisi = match g.forme {
+                        FormeToit::DeuxPans => nord_sud(*orientation) == nord_sud(o),
+                        _ => *orientation == o,
+                    };
+                    if ui.selectable_label(choisi, texte).clicked() && !choisi {
+                        *orientation = o;
+                    }
+                }
+            });
+        }
+        (
+            Implantation::Ouverture {
+                segment,
+                debut,
+                retourne,
+                miroir,
+                ..
+            },
+            g,
+        ) => {
+            ui.horizontal(|ui| {
+                ui.label(format!("pan n° {}, case", *segment + 1));
+                match debuts {
+                    Some((lo, hi)) => {
+                        ui.add(
+                            egui::DragValue::new(debut)
+                                .range(lo..=hi)
+                                .clamp_existing_to_range(false),
+                        )
+                        .on_hover_text(format!(
+                            "Sa première case le long du pan, comptée depuis son premier \
+                             point — de {lo} à {hi} : un jambage reste à chaque bout"
+                        ));
+                    }
+                    None => {
+                        ui.label(RichText::new(format!("{debut}")).color(p.texte_2));
+                        ui.label(
+                            RichText::new("— ce type ne tient nulle part sur ce pan")
+                                .small()
+                                .color(p.attention),
+                        );
+                    }
+                }
+            });
+            // Une fenêtre se dessine pareil des deux côtés : seule une
+            // PORTE a un sens et une charnière.
+            let porte = matches!(g, Some(Gabarit::Ouverture(o))
+                if o.genre == elements::GenreOuverture::Porte && o.remplissage.is_some());
+            if porte {
+                ui.horizontal_wrapped(|ui| {
+                    ui.checkbox(retourne, "tournée de l'autre côté");
+                    ui.checkbox(miroir, "charnière de l'autre côté");
+                });
+            }
+        }
+        _ => {}
+    }
+
+    // ── où il en est, et les gestes
+    let etat = e.etat_de_l_element();
+    let (texte, couleur) = match &etat {
+        Some(EtatDeLElement::Modifie) => {
+            let mut t = "modifié — pas encore appliqué".to_string();
+            if percees > 0 {
+                t.push_str(&format!(" : ses {percees} ouverture(s) suivront"));
+            }
+            (t, p.attention)
+        }
+        Some(EtatDeLElement::Refus(m)) => (m.clone(), p.erreur),
+        _ => (
+            "Ctrl + gauche sur un autre élément pour le choisir · Échap pour le lâcher".into(),
+            p.texte_3,
+        ),
+    };
+    ui.label(RichText::new(texte).small().color(couleur));
+    let appliquer = e.demande_modifier_element();
+    let retirer = e.demande_retirer_element();
+    let attend = !matches!(etat, Some(EtatDeLElement::AJour) | None);
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .add_enabled(
+                actif && appliquer.is_some(),
+                bouton_principal(&p, "Appliquer"),
+            )
+            .on_hover_text(
+                "L'élément prend ces champs — ses portes et fenêtres le suivent. Seul ce \
+                 qui change est réécrit, et un Ctrl+Z défait le tout.",
+            )
+            .clicked()
+        {
+            e.demande = appliquer;
+        }
+        if ui
+            .add_enabled(attend, egui::Button::new("Rétablir"))
+            .on_hover_text("Les champs reprennent les valeurs du monde")
+            .clicked()
+        {
+            e.retablir_element();
+        }
+        if ui
+            .button("Montrer")
+            .on_hover_text("Le cadrer entier dans la vue, rien devant")
+            .clicked()
+        {
+            e.aller_a(Destination::Element(vu.id));
+        }
+        if ui
+            .button("Prendre son type")
+            .on_hover_text("Son type devient le type en main — pour en tracer d'autres")
+            .clicked()
+        {
+            e.prendre_type_de_l_element();
+        }
+        if ui
+            .add_enabled(actif && retirer.is_some(), bouton_icone(icone::TRASH))
+            .on_hover_text(
+                "Le retirer : ses cases rendent ce que les autres éléments y montrent, ou \
+                 de l'air. Un mur emporte ses portes et fenêtres.",
+            )
+            .clicked()
+        {
+            e.demande = retirer;
+        }
+        if ui
+            .add(bouton_icone(icone::X))
+            .on_hover_text("Le lâcher (Échap)")
+            .clicked()
+        {
+            e.oublier_element_choisi();
+        }
+    });
+}
+
+/// Le nom d'un type du document, « ? » s'il n'y est plus.
+fn nom_du_type(doc: &elements::Document, id: u64) -> String {
+    doc.type_(id).map_or_else(|| "?".into(), |t| t.nom.clone())
 }
 
 /// **La fiche de l'outil Composant** : les définitions du monde, la création

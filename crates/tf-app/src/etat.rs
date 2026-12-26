@@ -876,16 +876,20 @@ impl Outil {
                  chemin · Échap : l'abandonner"
             }
             Outil::Mur => {
-                "gauche : un point (le premier ferme, le dernier finit) · droit : retirer un point"
+                "gauche : un point (le premier ferme, le dernier finit) · droit : retirer un point \
+                 · Ctrl + gauche : choisir l'élément visé"
             }
             Outil::Dalle => {
-                "gauche : un sommet (le premier ou le dernier pose la dalle) · droit : retirer un sommet"
+                "gauche : un sommet (le premier ou le dernier pose la dalle) · droit : retirer un \
+                 sommet · Ctrl + gauche : choisir l'élément visé"
             }
             Outil::Ouverture => {
-                "gauche : percer l'ouverture dans le mur visé · droit : la tourner vers l'autre côté"
+                "gauche : percer l'ouverture dans le mur visé · droit : la tourner vers l'autre \
+                 côté · Ctrl + gauche : choisir l'élément visé"
             }
             Outil::Toit => {
-                "gauche : un sommet (le premier ou le dernier pose le toit) · droit : retirer un sommet"
+                "gauche : un sommet (le premier ou le dernier pose le toit) · droit : retirer un \
+                 sommet · Ctrl + gauche : choisir l'élément visé"
             }
             Outil::Metre => {
                 "gauche : le premier point, puis le second (un troisième recommence) · droit : \
@@ -1920,6 +1924,13 @@ pub struct Etat {
     pub type_ouverture: TypeEnMain,
     /// Le type de toit en main.
     pub type_toit: TypeEnMain,
+    /// L'élément CHOISI — sa fiche « Élément » dans l'inspecteur : la
+    /// palette « Propriétés » de Revit pour une instance.
+    pub element_choisi: Option<ElementChoisi>,
+    /// Demande de montrer la fiche de l'élément choisi : sa section se
+    /// déplie, et l'inspecteur défile jusqu'à elle. L'inspecteur la PREND
+    /// à la première image où il se dessine.
+    pub montrer_element: bool,
     /// Vers où regardent les pans du PROCHAIN toit — `None` : le long côté
     /// de l'emprise porte le faîtage (`Orientation::naturelle`). Propre au
     /// toit posé, pas à son type, comme le sens d'une ouverture.
@@ -2199,6 +2210,177 @@ impl TypeEnMain {
 /// Le bloc qu'une ouverture rebouchée prend quand on n'en a jamais tapé.
 const PORTE_PAR_DEFAUT: &str = "minecraft:oak_door";
 
+/// « du mur n° 2 », « de la dalle n° 4 », « de l'ouverture n° 6 » : `de`
+/// devant ce que `nommer_element` rend, contracté comme le français le veut.
+fn de_l_element(nom: &str) -> String {
+    match nom.strip_prefix("le ") {
+        Some(reste) => format!("du {reste}"),
+        None => format!("de {nom}"),
+    }
+}
+
+/// **La hauteur qu'un élément de la catégorie `c` prend sur un plan à `y`**
+/// — une frontière de cases : le mur commence SUR le plan, le toit y pose
+/// ses premières marches (sur le haut des murs, son débord descend en
+/// dessous), la dalle pend juste dessous — on y marche à la hauteur du
+/// niveau. Une seule règle, pour le tracé et pour « Sur le niveau » de la
+/// fiche d'un élément. `None` pour une ouverture : son mur la porte.
+pub fn hauteur_sur_le_plan(c: Categorie, y: i32) -> Option<i32> {
+    match c {
+        Categorie::Mur | Categorie::Toit => Some(y),
+        Categorie::Dalle => Some(y.saturating_sub(1)),
+        Categorie::Ouverture => None,
+    }
+}
+
+/// **L'élément CHOISI** — la palette « Propriétés » de Revit pour UNE
+/// instance : son type, dans sa catégorie, et son implantation. Les champs
+/// ne partent qu'à « Appliquer » ; ils suivent le document quand il change
+/// sous eux, sauf si des modifications attendaient — la règle du type en
+/// main.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ElementChoisi {
+    /// Les CHAMPS : le type et l'implantation qu'« Appliquer » enverra.
+    pub type_id: u64,
+    pub implantation: Implantation,
+    /// L'élément tel que le document le portait en dernier : son numéro, sa
+    /// dimension, et ce que les champs comparent.
+    vu: elements::Element,
+}
+
+/// Où en est l'élément choisi, comparé au document.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EtatDeLElement {
+    /// Les champs sont ceux du document.
+    AJour,
+    /// Un champ diffère, et le moteur l'accepterait : « Appliquer » l'envoie.
+    Modifie,
+    /// Un champ diffère, et le moteur le REFUSERAIT — ce qu'il faut en dire.
+    /// Rien ne part.
+    Refus(String),
+}
+
+impl ElementChoisi {
+    /// Un élément du document, champs à jour.
+    pub fn du_document(e: &elements::Element) -> ElementChoisi {
+        ElementChoisi {
+            type_id: e.type_id,
+            implantation: e.implantation.clone(),
+            vu: e.clone(),
+        }
+    }
+
+    pub fn id(&self) -> u64 {
+        self.vu.id
+    }
+
+    /// L'élément tel que le document le porte.
+    pub fn vu(&self) -> &elements::Element {
+        &self.vu
+    }
+
+    pub fn categorie(&self) -> Categorie {
+        self.vu.implantation.categorie()
+    }
+
+    /// Des modifications attendent-elles ?
+    pub fn modifie(&self) -> bool {
+        self.type_id != self.vu.type_id || self.implantation != self.vu.implantation
+    }
+
+    /// L'élément tel que les CHAMPS le disent : son numéro, sa dimension et
+    /// ses bornes de monde restent celles du document.
+    pub fn candidat(&self) -> elements::Element {
+        elements::Element {
+            type_id: self.type_id,
+            implantation: self.implantation.clone(),
+            ..self.vu.clone()
+        }
+    }
+
+    /// Les champs reprennent les valeurs du document.
+    pub fn retablir(&mut self) {
+        self.type_id = self.vu.type_id;
+        self.implantation = self.vu.implantation.clone();
+    }
+
+    /// De combien les champs DÉPLACENT le tracé, en (x, z), depuis le
+    /// document. `None` pour une ouverture : son mur la porte.
+    pub fn decalage(&self) -> Option<[i32; 2]> {
+        let (a, b) = (
+            self.vu.implantation.points().first()?,
+            self.implantation.points().first()?,
+        );
+        let d = |k: usize| (b[k] as i64 - a[k] as i64).clamp(i32::MIN as i64, i32::MAX as i64);
+        Some([d(0) as i32, d(1) as i32])
+    }
+
+    /// **Déplace tout le tracé de `d`**, compté depuis le document — pas
+    /// depuis les champs : deux réglages successifs ne s'additionnent pas.
+    /// Un point qui sortirait des coordonnées refuse le tout : un tracé
+    /// déplacé à moitié ne serait plus le même tracé. Une ouverture ne se
+    /// déplace pas : son mur la porte. Le refus rend ce qu'il faut en dire —
+    /// la fiche l'affiche, la capture le rend tel quel.
+    pub fn decaler(&mut self, d: [i32; 2]) -> Result<(), String> {
+        let c = self.categorie();
+        let p = match &mut self.implantation {
+            Implantation::Mur { points, .. }
+            | Implantation::Dalle { points, .. }
+            | Implantation::Toit { points, .. } => points,
+            Implantation::Ouverture { .. } => {
+                return Err(
+                    "une ouverture ne se déplace pas : son mur la porte — sa case la \
+                            fait glisser le long du pan"
+                        .into(),
+                )
+            }
+        };
+        let decales: Option<Vec<[i32; 2]>> = self
+            .vu
+            .implantation
+            .points()
+            .iter()
+            .map(|q| Some([q[0].checked_add(d[0])?, q[1].checked_add(d[1])?]))
+            .collect();
+        *p = decales.ok_or_else(|| {
+            format!(
+                "{} ne va pas si loin : le tracé sortirait des coordonnées du monde",
+                crate::moteur::designation(c)
+            )
+        })?;
+        Ok(())
+    }
+
+    /// La hauteur des champs : la BASE d'un mur ou d'un toit, le DESSUS d'une
+    /// dalle. `None` pour une ouverture : son mur la porte.
+    pub fn hauteur(&self) -> Option<i32> {
+        match &self.implantation {
+            Implantation::Mur { base, .. } | Implantation::Toit { base, .. } => Some(*base),
+            Implantation::Dalle { haut, .. } => Some(*haut),
+            Implantation::Ouverture { .. } => None,
+        }
+    }
+
+    pub fn regler_hauteur(&mut self, y: i32) {
+        match &mut self.implantation {
+            Implantation::Mur { base, .. } | Implantation::Toit { base, .. } => *base = y,
+            Implantation::Dalle { haut, .. } => *haut = y,
+            Implantation::Ouverture { .. } => {}
+        }
+    }
+
+    /// Le document a changé : l'élément y est encore, peut-être autre. Des
+    /// champs qui attendaient restent tels quels — même rejoints par le
+    /// document, ils sont déjà ce qu'il porte.
+    fn suivre(&mut self, e: &elements::Element) {
+        if !self.modifie() {
+            self.type_id = e.type_id;
+            self.implantation = e.implantation.clone();
+        }
+        self.vu = e.clone();
+    }
+}
+
 /// Le bloc des pignons recochés quand on n'en a jamais tapé.
 const PIGNON_PAR_DEFAUT: &str = "minecraft:oak_planks";
 
@@ -2419,6 +2601,8 @@ impl Etat {
             type_dalle: TypeEnMain::modele(Categorie::Dalle, 0),
             type_ouverture: TypeEnMain::modele(Categorie::Ouverture, 0),
             type_toit: TypeEnMain::modele(Categorie::Toit, 0),
+            element_choisi: None,
+            montrer_element: false,
             pose_toit: None,
             pose_ouverture: PoseOuverture::default(),
             familles: Familles::default(),
@@ -2479,6 +2663,10 @@ impl Etat {
         for c in Categorie::TOUTES {
             self.type_en_main_mut(c).oublier_le_document();
         }
+        // L'élément choisi désignerait, dans le nouveau monde, autre chose
+        // ou rien.
+        self.element_choisi = None;
+        self.montrer_element = false;
         // Le presse-papiers vivait dans le moteur de l'ANCIEN monde : ses
         // états sont ceux de son interner, et il est parti avec lui.
         self.presse = crate::moteur::PressePapiers::default();
@@ -3351,7 +3539,7 @@ impl Etat {
         let e = match self.en_plan.take() {
             Some(p) => {
                 let (h, _) = p.axes();
-                let y = self.plan.y.clamp(PLAN_Y.0, PLAN_Y.1) as f32;
+                let y = self.plan.y as f32;
                 VueElevation::vers([p.centre[0], y + 0.5 * p.demi, p.centre[1]], p.demi, h)
             }
             None => {
@@ -4145,6 +4333,12 @@ impl Etat {
             self.polyligne = Polyligne::default();
             self.saisie = gestes::Saisie::default();
             self.message = "tracé abandonné".into();
+            return true;
+        }
+        // L'élément choisi se lâche, comme une sélection de Revit — après
+        // le tracé : Échap pendant un tracé abandonne le tracé, pas le
+        // choix qu'on regarde à côté.
+        if self.oublier_element_choisi() {
             return true;
         }
         // Une mesure, même figée : c'est le seul moyen de l'ôter depuis un
@@ -6366,6 +6560,24 @@ impl Etat {
             }
             t.vu = Some(neuf);
         }
+        // L'élément choisi suit par la même règle ; disparu — retiré, ou sa
+        // pose défaite par un Ctrl+Z —, il se lâche, et ça se DIT à la suite
+        // du compte rendu de l'action, qui vient d'arriver.
+        if let Some(ch) = &mut self.element_choisi {
+            match doc.element(ch.id()) {
+                Some(e) => ch.suivre(e),
+                None => {
+                    let id = ch.id();
+                    self.element_choisi = None;
+                    let dit = format!("l'élément n° {id} n'est plus là — plus d'élément choisi");
+                    if self.message.is_empty() {
+                        self.message = dit;
+                    } else {
+                        self.message = format!("{} · {dit}", self.message);
+                    }
+                }
+            }
+        }
     }
 
     /// Où en est le type en main de `c`, comparé au document.
@@ -6481,6 +6693,12 @@ impl Etat {
             return;
         };
         let (id, c) = (e.type_id, e.implantation.categorie());
+        self.prendre_type(id, c);
+    }
+
+    /// Le type `id`, de la catégorie `c`, devient le type en main, et l'outil
+    /// qui le trace passe en main.
+    fn prendre_type(&mut self, id: u64, c: Categorie) {
         self.choisir_type(id);
         self.choisir_outil(Etat::outil_de(c));
         self.message = format!("en main : le type « {} »", self.type_en_main(c).nom);
@@ -6490,6 +6708,240 @@ impl Etat {
     pub fn demande_retirer_vise(&self) -> Option<Commande> {
         let id = self.element_vise()?.id;
         Some(Commande::Element(ActionElement::Supprimer { id }))
+    }
+
+    // ── l'élément choisi ────────────────────────────────────────────────────
+
+    /// « le mur n° 3 « Colombage » » : ce que la fiche et les messages disent
+    /// d'un élément.
+    pub fn nommer_element(&self, e: &elements::Element) -> String {
+        let nom = self
+            .elements
+            .doc
+            .type_(e.type_id)
+            .map_or("?", |t| t.nom.as_str());
+        format!(
+            "{} n° {} « {nom} »",
+            crate::moteur::designation(e.implantation.categorie()),
+            e.id
+        )
+    }
+
+    /// Choisit l'élément n° `id`, sans rien dire — ce que le clic et le
+    /// navigateur partagent. Seulement dans la dimension qu'on regarde : on
+    /// ne modifie pas ce qu'on ne voit pas. Déjà choisi, il garde ses champs :
+    /// le rechoisir ne jette pas ce qu'on y a tapé.
+    pub(crate) fn prendre_element(&mut self, id: u64) -> Result<(), String> {
+        let e = match self.elements.doc.element(id) {
+            Some(e) if e.dim == DIMENSION_VUE => e,
+            Some(_) => return Err(format!("l'élément n° {id} est dans une autre dimension")),
+            None => return Err(format!("l'élément n° {id} n'est plus dans ce monde")),
+        };
+        self.montrer_element = true;
+        if self.element_choisi.as_ref().map(ElementChoisi::id) != Some(id) {
+            self.element_choisi = Some(ElementChoisi::du_document(e));
+        }
+        Ok(())
+    }
+
+    /// **Choisit l'élément n° `id`** : sa fiche « Élément » s'ouvre dans
+    /// l'inspecteur. Des modifications qui attendaient sur l'élément d'avant
+    /// sont oubliées — et ça se dit. Rend `false`, en le disant, s'il n'est
+    /// pas là.
+    pub fn choisir_element(&mut self, id: u64) -> bool {
+        let oublie = self
+            .element_choisi
+            .as_ref()
+            .filter(|ch| ch.id() != id && ch.modifie())
+            .map(|ch| self.nommer_element(ch.vu()));
+        if let Err(m) = self.prendre_element(id) {
+            self.message = m;
+            return false;
+        }
+        let vu = self.element_choisi.as_ref().map(|ch| ch.vu().clone());
+        let nom = vu.map(|e| self.nommer_element(&e)).unwrap_or_default();
+        self.message = match oublie {
+            Some(o) => format!(
+                "choisi : {nom} — les modifications non appliquées {} sont oubliées",
+                de_l_element(&o)
+            ),
+            None => format!("choisi : {nom} — ses propriétés sont dans l'inspecteur"),
+        };
+        true
+    }
+
+    /// **Ctrl + gauche** avec un outil d'élément : l'élément sous le curseur
+    /// devient le choisi. Sur rien, le choix se lâche — le clic dans le vide
+    /// de Revit.
+    pub fn choisir_element_vise(&mut self) {
+        match self.element_vise().map(|e| e.id) {
+            Some(id) => {
+                self.choisir_element(id);
+            }
+            None => {
+                if !self.oublier_element_choisi() {
+                    self.message = "aucun élément typé sous le curseur — Ctrl + gauche sur un \
+                                    mur, une dalle, une ouverture ou un toit"
+                        .into();
+                }
+            }
+        }
+    }
+
+    /// Lâche l'élément choisi, en disant ce qui se perd. Rend `false` s'il
+    /// n'y en avait pas.
+    pub fn oublier_element_choisi(&mut self) -> bool {
+        let Some(ch) = self.element_choisi.take() else {
+            return false;
+        };
+        self.message = if ch.modifie() {
+            format!(
+                "plus d'élément choisi — les modifications non appliquées {} sont oubliées",
+                de_l_element(&self.nommer_element(ch.vu()))
+            )
+        } else {
+            "plus d'élément choisi".into()
+        };
+        true
+    }
+
+    /// Les champs de l'élément choisi reprennent les valeurs du document.
+    pub fn retablir_element(&mut self) {
+        if let Some(ch) = &mut self.element_choisi {
+            ch.retablir();
+        }
+    }
+
+    /// **Où en est l'élément choisi** : à jour, modifié — ou modifié d'une
+    /// façon que le moteur refuserait, ce qui se dit AVANT d'envoyer, par ses
+    /// règles à lui (`verifier_modification`, puis l'emprise) : la fiche et
+    /// le bouton ne peuvent pas contredire le moteur. `None` : rien de
+    /// choisi.
+    pub fn etat_de_l_element(&self) -> Option<EtatDeLElement> {
+        let ch = self.element_choisi.as_ref()?;
+        if !ch.modifie() {
+            return Some(EtatDeLElement::AJour);
+        }
+        Some(match self.refus_de_l_element(ch) {
+            Some(m) => EtatDeLElement::Refus(m),
+            None => EtatDeLElement::Modifie,
+        })
+    }
+
+    /// Le refus du MOTEUR, dit par ses règles (`verifier_modification`),
+    /// puis l'emprise : un élément qui sortirait du monde n'aurait rien à
+    /// dessiner. Le rendu entier, que le moteur fait aussi, coûterait une
+    /// dalle de cent mille cases à chaque image : l'emprise en est la borne
+    /// bon marché.
+    fn refus_de_l_element(&self, ch: &ElementChoisi) -> Option<String> {
+        let doc = &self.elements.doc;
+        let neuf = match doc.verifier_modification(ch.id(), ch.type_id, &ch.implantation) {
+            Ok(neuf) => neuf,
+            Err(e) => return Some(e.to_string()),
+        };
+        if doc.emprise(&neuf).is_none() {
+            return Some(format!(
+                "{} sortirait des bornes du monde : rien à y dessiner",
+                crate::moteur::designation(ch.categorie())
+            ));
+        }
+        None
+    }
+
+    /// **« Appliquer »** : l'élément choisi prend ses champs — une entrée de
+    /// journal, ses ouvertures avec lui. Rien si rien n'attend, ou si le
+    /// moteur refuserait.
+    pub fn demande_modifier_element(&self) -> Option<Commande> {
+        let ch = self.element_choisi.as_ref()?;
+        match self.etat_de_l_element()? {
+            EtatDeLElement::Modifie => Some(Commande::Element(ActionElement::Modifier {
+                id: ch.id(),
+                type_id: ch.type_id,
+                implantation: ch.implantation.clone(),
+            })),
+            EtatDeLElement::AJour | EtatDeLElement::Refus(_) => None,
+        }
+    }
+
+    /// Retire l'élément choisi — un mur emporte ses ouvertures.
+    pub fn demande_retirer_element(&self) -> Option<Commande> {
+        let id = self.element_choisi.as_ref()?.id();
+        Some(Commande::Element(ActionElement::Supprimer { id }))
+    }
+
+    /// Le type de l'élément choisi — tel que le DOCUMENT le porte — devient
+    /// le type en main, et son outil passe en main.
+    pub fn prendre_type_de_l_element(&mut self) {
+        let Some((id, c)) = self
+            .element_choisi
+            .as_ref()
+            .map(|ch| (ch.vu().type_id, ch.categorie()))
+        else {
+            return;
+        };
+        self.prendre_type(id, c);
+    }
+
+    /// **Où « Sur le niveau » poserait l'élément choisi** — par la règle du
+    /// tracé —, et comment dire ce niveau : son nom si le plan en porte un.
+    /// `None` pour une ouverture, ou rien de choisi. Le plan est déjà dans
+    /// ses bornes — tout ce qui l'écrit les applique : une seconde borne ici
+    /// serait morte, et la mutation l'a montré.
+    pub fn niveau_pour_l_element(&self) -> Option<(i32, String)> {
+        let c = self.element_choisi.as_ref()?.categorie();
+        let y = self.plan.y;
+        let h = hauteur_sur_le_plan(c, y)?;
+        let n = self.niveaux.courant();
+        let nom = if n.y == y {
+            format!("« {} »", n.nom)
+        } else {
+            format!("le plan (y = {y})")
+        };
+        Some((h, nom))
+    }
+
+    /// **« Sur le niveau »** : les champs de l'élément choisi le posent sur
+    /// le plan, comme s'il venait d'y être tracé.
+    pub fn poser_l_element_sur_le_niveau(&mut self) {
+        let Some((h, _)) = self.niveau_pour_l_element() else {
+            return;
+        };
+        if let Some(ch) = &mut self.element_choisi {
+            ch.regler_hauteur(h);
+        }
+    }
+
+    /// **Déplace les champs de l'élément choisi de `d`**, compté depuis le
+    /// document. Un pas qui sortirait des coordonnées du monde ne bouge
+    /// rien, et le dit.
+    pub fn decaler_element(&mut self, d: [i32; 2]) {
+        let Some(ch) = &mut self.element_choisi else {
+            return;
+        };
+        if let Err(m) = ch.decaler(d) {
+            self.message = m;
+        }
+    }
+
+    /// Où l'ouverture choisie peut glisser le long de son pan, avec le type
+    /// des CHAMPS — sa largeur compte. `None` hors d'une ouverture, ou si
+    /// elle n'y tient nulle part.
+    pub fn debuts_de_l_ouverture_choisie(&self) -> Option<(u32, u32)> {
+        let ch = self.element_choisi.as_ref()?;
+        let doc = &self.elements.doc;
+        let Some(Gabarit::Ouverture(g)) = doc.type_(ch.type_id).map(|t| &t.gabarit) else {
+            return None;
+        };
+        doc.debuts_de(g, &ch.implantation)
+    }
+
+    /// La boîte de l'élément choisi telle que les CHAMPS la feraient — ce que
+    /// la vue dessine en attente. `None` : rien de choisi, rien de modifié,
+    /// ou rien à dessiner — un type d'une autre catégorie compris : le
+    /// moteur ne lui donne pas d'emprise.
+    pub fn emprise_en_attente(&self) -> Option<tf_world::coords::BBox> {
+        let ch = self.element_choisi.as_ref().filter(|ch| ch.modifie())?;
+        self.elements.doc.emprise(&ch.candidat())
     }
 
     // ── les ouvertures ──────────────────────────────────────────────────────
@@ -6702,22 +7154,17 @@ impl Etat {
         }
         let c = self.categorie_de_l_outil()?;
         let monde = self.hauteur_du_monde();
-        let y = self.plan.y.clamp(PLAN_Y.0, PLAN_Y.1);
+        let y = self.plan.y;
+        // Une ouverture ne se trace pas : elle se perce d'un clic.
+        let h = hauteur_sur_le_plan(c, y)?;
         let points = self.polyligne.points.clone();
         let implantation = match c {
-            // Le mur commence SUR le plan ; la dalle pend juste dessous — on
-            // y marche à la hauteur du niveau.
             Categorie::Mur => Implantation::Mur {
                 points,
                 ferme,
-                base: y,
+                base: h,
             },
-            Categorie::Dalle => Implantation::Dalle {
-                points,
-                haut: y - 1,
-            },
-            // Le toit pose ses premières marches SUR le plan — sur le haut
-            // des murs —, et son débord descend en dessous.
+            Categorie::Dalle => Implantation::Dalle { points, haut: h },
             Categorie::Toit => {
                 if let Some(m) = self.avertissement_toit() {
                     self.message = m;
@@ -6726,7 +7173,7 @@ impl Etat {
                 let orientation = self.orientation_du_toit(&points);
                 Implantation::Toit {
                     points,
-                    base: y,
+                    base: h,
                     orientation,
                 }
             }

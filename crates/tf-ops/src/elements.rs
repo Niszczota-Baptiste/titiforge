@@ -1370,6 +1370,33 @@ pub fn placer_ouverture(
     meilleur.map(|(_, s, d)| (s, d))
 }
 
+/// **Où une ouverture peut glisser le long de son pan** : le premier et le
+/// dernier début que la pose accepterait — un jambage à chaque bout, sa
+/// largeur comprise. C'est ce que la fiche d'une ouverture borne, par la
+/// règle même de [`baie`] : un test les croise, début par début. `None` :
+/// pas un pan droit, ou l'ouverture n'y tient nulle part.
+pub fn debuts_possibles(
+    mur: &GabaritMur,
+    hote: &Element,
+    g: &GabaritOuverture,
+    segment: u32,
+) -> Option<(u32, u32)> {
+    let Implantation::Mur { points, ferme, .. } = &hote.implantation else {
+        return None;
+    };
+    let &(a, b) = trace::segments(points, *ferme).get(segment as usize)?;
+    let (ua, ub) = match (a[0] == b[0], a[1] == b[1]) {
+        (true, true) => return None,
+        (false, true) => (a[0], b[0]),
+        (true, false) => (a[1], b[1]),
+        (false, false) => return None,
+    };
+    let longueur = (ub as i64 - ua as i64).abs() + 1;
+    let m = jambage(mur.epaisseur) as i64;
+    let (lo, hi) = (m, longueur - m - g.largeur as i64);
+    (lo <= hi).then(|| (lo as u32, hi.min(u32::MAX as i64) as u32))
+}
+
 // ── le composite ────────────────────────────────────────────────────────────
 
 /// **Le composite** d'éléments sur une zone : case par case, le bloc du
@@ -1660,6 +1687,84 @@ impl Document {
             Some(t) => contient(t, e, p),
             None => false,
         }
+    }
+
+    /// [`debuts_possibles`] pour une ouverture de ce document — dans son mur,
+    /// avec le gabarit `g` : celui qu'on s'apprête à lui donner.
+    pub fn debuts_de(
+        &self,
+        g: &GabaritOuverture,
+        implantation: &Implantation,
+    ) -> Option<(u32, u32)> {
+        let Implantation::Ouverture { hote, segment, .. } = implantation else {
+            return None;
+        };
+        let (h, m) = self.hote_de(*hote).ok()?;
+        debuts_possibles(m, h, g, *segment)
+    }
+
+    /// **Ce qu'une modification de l'élément n° `element` demande au
+    /// document** — tout ce qui se juge sans le monde, et sans rien rendre :
+    /// le type existe et il est de la catégorie de l'élément, l'implantation
+    /// aussi, son tracé se tient. Une ouverture se vérifie comme une pose dès
+    /// que sa BAIE change (sa place, son type) ; la retourner seulement ne
+    /// bute pas sur un mur abaissé depuis, qui la serre. Elle ne change
+    /// jamais de MUR : posée avant son nouvel hôte, ou dans une autre
+    /// dimension, elle rendrait le document illisible.
+    ///
+    /// Rend l'élément tel qu'il deviendrait. [`modifier`] commence par là, et
+    /// la coque aussi, pour dire un refus AVANT d'envoyer : les deux ne
+    /// peuvent pas se contredire. Ce qui demande le monde — du terrain jamais
+    /// généré — ou un rendu entier — un tracé qui ne dessinerait rien — reste
+    /// au moteur.
+    pub fn verifier_modification(
+        &self,
+        element: u64,
+        type_id: u64,
+        implantation: &Implantation,
+    ) -> Result<Element, ErreurElement> {
+        let avant = self
+            .element(element)
+            .ok_or(ErreurElement::ElementInconnu(element))?;
+        let t = self
+            .type_(type_id)
+            .ok_or(ErreurElement::TypeInconnu(type_id))?;
+        let categorie = avant.implantation.categorie();
+        for c in [t.gabarit.categorie(), implantation.categorie()] {
+            if c != categorie {
+                return Err(ErreurElement::Categorie {
+                    type_: c,
+                    element: categorie,
+                });
+            }
+        }
+        implantation
+            .valider()
+            .map_err(ErreurElement::Implantation)?;
+        if let (Some(h0), Some(h1)) = (avant.implantation.hote(), implantation.hote()) {
+            if h0 != h1 {
+                return Err(ErreurElement::Ouverture(format!(
+                    "une ouverture reste dans son mur (n° {h0}) : la retirer, puis la percer \
+                     dans le n° {h1}"
+                )));
+            }
+        }
+        if let (Gabarit::Ouverture(g), Implantation::Ouverture { segment, debut, .. }) =
+            (&t.gabarit, implantation)
+        {
+            let meme_baie = avant.type_id == type_id
+                && matches!(&avant.implantation, Implantation::Ouverture {
+                    segment: s, debut: d, ..
+                } if s == segment && d == debut);
+            if !meme_baie {
+                self.verifier_ouverture(&avant.dim, g, implantation)?;
+            }
+        }
+        Ok(Element {
+            type_id,
+            implantation: implantation.clone(),
+            ..avant.clone()
+        })
     }
 
     /// **Vérifie la pose d'une ouverture** avant de l'envoyer : son mur
@@ -2245,7 +2350,8 @@ pub struct Action {
     /// Les cases ÉCRITES : celles de l'élément posé ; pour une modification
     /// ou un retrait, celles dont le composite a changé.
     pub cases: u64,
-    /// Les éléments redessinés par une modification de type.
+    /// Les éléments redessinés par une modification de type — ou par celle
+    /// d'UN élément : lui, et les ouvertures qu'il porte.
     pub redessines: usize,
     /// Parmi eux, ceux d'une AUTRE dimension que celle de l'appelant :
     /// redessinés aussi, mais invisibles d'ici — le compte rendu le dit.
@@ -2451,6 +2557,61 @@ pub fn modifier_type<S: RegionSource, O: RegionStore>(
     }
     action.doc = apres;
     Ok(action)
+}
+
+/// **Modifie UN élément** — son type, dans sa catégorie, et son
+/// implantation : la palette « Propriétés » de Revit. Il garde son numéro,
+/// donc son RANG dans le composite : déplacé, un mur passe toujours sous ce
+/// qui a été posé après lui, et sur ce qui l'a été avant. Les ouvertures
+/// d'un mur le suivent — leur place se compte depuis son tracé —, dans la
+/// même entrée de journal.
+///
+/// N'écrit que ce qui change entre le composite d'avant et celui d'après :
+/// la règle de [`modifier_type`]. Refuse ce que
+/// [`Document::verifier_modification`] refuse, puis un élément qui sortirait
+/// du monde ou tomberait dans du terrain jamais généré — et rien n'est écrit.
+pub fn modifier<S: RegionSource, O: RegionStore>(
+    staging: &Staging<S, O>,
+    doc: &Document,
+    element: u64,
+    type_id: u64,
+    implantation: Implantation,
+    interner: &mut Interner,
+) -> Result<Action, ErreurElement> {
+    let neuf = doc.verifier_modification(element, type_id, &implantation)?;
+    let mut apres = doc.clone();
+    if let Some(e) = apres.elements.iter_mut().find(|e| e.id == element) {
+        *e = neuf.clone();
+    }
+    if apres.rendu(&neuf)?.est_vide() {
+        return Err(ErreurElement::Vide);
+    }
+    // L'élément, et les ouvertures qu'il porte : leur rendu dépend de lui —
+    // rendues avant ET après.
+    let mut concernes = vec![element];
+    concernes.extend(doc.ouvertures_de(element).map(|o| o.id));
+    let (rapport, cases) = redessiner(staging, doc, &apres, &concernes, interner)?;
+    // De quoi rejouer : l'élément tel qu'il devient, son type, et le mur
+    // d'une ouverture — sans lui, l'extrait ne se relirait pas.
+    let mut elements = vec![neuf];
+    if let Some(h) = elements[0].implantation.hote().and_then(|h| doc.element(h)) {
+        elements.push(h.clone());
+    }
+    let types = elements
+        .iter()
+        .filter_map(|x| apres.type_(x.type_id).cloned())
+        .collect();
+    let params = Document::extrait(types, elements).encoder();
+    Ok(Action {
+        rapport,
+        doc: apres,
+        type_id,
+        element: Some(element),
+        cases,
+        redessines: concernes.len(),
+        params,
+        ..Default::default()
+    })
 }
 
 /// **Retire un élément** : ses cases rendent ce que les autres éléments y

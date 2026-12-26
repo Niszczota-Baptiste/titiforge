@@ -2490,3 +2490,183 @@ fn un_bloc_pose_en_symetrie_l_est_sur_chaque_image() {
     }
     assert_eq!(m.historique().entrees.len(), 1, "UNE entrée");
 }
+
+/// **La fiche d'un élément et le moteur ne se contredisent pas.** Pour chaque
+/// champ qu'on peut taper, la fiche ne dit « refusé » que si le moteur
+/// refuse — avec SA phrase quand c'est sa règle —, et ce qu'elle laisse
+/// partir, le moteur le fait, à travers le fil. Le seul refus qu'elle ne
+/// peut pas voir est celui du TERRAIN : elle n'a pas le monde, et c'est
+/// écrit ici plutôt que découvert.
+#[test]
+fn la_fiche_de_l_element_et_le_moteur_ne_se_contredisent_pas() {
+    use tf_app::etat::{Etat, EtatDeLElement};
+    use tf_ops::elements::{
+        Choix, Gabarit, GabaritDalle, GabaritOuverture, GenreOuverture, Implantation,
+    };
+    let (mut m, _st) = moteur_et_copie();
+    let monde = tf_world::coords::Height::MODERNE;
+    let porte = |hauteur: u32| {
+        Gabarit::Ouverture(GabaritOuverture {
+            genre: GenreOuverture::Porte,
+            remplissage: Some("minecraft:oak_door".into()),
+            relier: false,
+            largeur: 1,
+            hauteur,
+            allege: 0,
+        })
+    };
+    let mur_en = |x: i32, base: i32| Implantation::Mur {
+        points: vec![[x, 0], [x + 8, 0]],
+        ferme: false,
+        base,
+    };
+    let poser = |m: &mut Moteur, nom: &str, gabarit: Gabarit, implantation: Implantation| {
+        let r = faire(
+            m,
+            Commande::Element(ActionElement::Tracer {
+                choix: Choix::Nouveau {
+                    nom: nom.into(),
+                    gabarit,
+                },
+                implantation,
+                monde,
+            }),
+        );
+        assert!(matches!(r, Reponse::Fait { .. }), "{r:?}");
+        m.elements().doc.elements.last().unwrap().id
+    };
+    let mur = poser(&mut m, "Colombage", colombage("oak_planks"), mur_en(0, -40));
+    let la_porte = poser(
+        &mut m,
+        "Porte",
+        porte(2),
+        Implantation::Ouverture {
+            hote: mur,
+            segment: 0,
+            debut: 3,
+            retourne: false,
+            miroir: false,
+        },
+    );
+    let dalle = poser(
+        &mut m,
+        "Plancher",
+        Gabarit::Dalle(GabaritDalle {
+            remplissage: "oak_planks".into(),
+            bordure: None,
+            epaisseur: 1,
+        }),
+        Implantation::Dalle {
+            points: vec![[0, 4], [4, 4], [4, 8], [0, 8]],
+            haut: -41,
+        },
+    );
+    let r = faire(
+        &mut m,
+        Commande::Element(ActionElement::CreerType {
+            nom: "Grande porte".into(),
+            gabarit: porte(5),
+        }),
+    );
+    assert!(matches!(r, Reponse::Fait { .. }), "{r:?}");
+    let doc = m.elements().doc;
+    let type_de = |id: u64| doc.element(id).unwrap().type_id;
+    let grande = doc.types.last().unwrap().id;
+    let dans = |debut: u32, retourne: bool, hote: u64| Implantation::Ouverture {
+        hote,
+        segment: 0,
+        debut,
+        retourne,
+        miroir: false,
+    };
+    // (élément, type, implantation, la fiche doit-elle refuser ?)
+    let candidats = [
+        (mur, type_de(mur), mur_en(0, -38), false),
+        (mur, type_de(mur), mur_en(2, -40), false),
+        (mur, type_de(mur), mur_en(0, 400), true),
+        (mur, type_de(dalle), mur_en(0, -40), true),
+        (mur, 999, mur_en(0, -40), true),
+        (
+            mur,
+            type_de(mur),
+            Implantation::Mur {
+                points: vec![],
+                ferme: false,
+                base: -40,
+            },
+            true,
+        ),
+        (la_porte, type_de(la_porte), dans(7, false, mur), false),
+        (la_porte, type_de(la_porte), dans(8, false, mur), true),
+        (la_porte, type_de(la_porte), dans(0, false, mur), true),
+        (la_porte, type_de(la_porte), dans(3, true, mur), false),
+        (la_porte, grande, dans(3, false, mur), true),
+        (la_porte, type_de(la_porte), dans(3, false, dalle), true),
+        (
+            dalle,
+            type_de(dalle),
+            Implantation::Dalle {
+                points: vec![[0, 4], [6, 4], [6, 8], [0, 8]],
+                haut: -39,
+            },
+            false,
+        ),
+        (dalle, type_de(mur), mur_en(0, -40), true),
+    ];
+    for (i, (id, type_id, implantation, refuse)) in candidats.into_iter().enumerate() {
+        let mut e = Etat::cadre([0.0; 3], [8.0; 3], 1.0);
+        e.suivre_elements(m.elements());
+        assert!(e.choisir_element(id), "[{i}] {}", e.message);
+        let ch = e.element_choisi.as_mut().unwrap();
+        ch.type_id = type_id;
+        ch.implantation = implantation.clone();
+        let verdict = e.etat_de_l_element().unwrap();
+        let envoye = e.demande_modifier_element();
+        let r = faire(
+            &mut m,
+            Commande::Element(ActionElement::Modifier {
+                id,
+                type_id,
+                implantation,
+            }),
+        );
+        match verdict {
+            EtatDeLElement::Refus(phrase) => {
+                assert!(refuse, "[{i}] la fiche refuse à tort : {phrase}");
+                assert!(envoye.is_none(), "[{i}] un refus n'envoie rien");
+                assert!(r.echoue(), "[{i}] la fiche refuse, le moteur fait : {r:?}");
+                if !phrase.contains("bornes du monde") {
+                    assert!(
+                        r.texte().contains(&phrase),
+                        "[{i}] {phrase} / {}",
+                        r.texte()
+                    );
+                }
+            }
+            EtatDeLElement::Modifie => {
+                assert!(
+                    !refuse,
+                    "[{i}] la fiche laisse partir ce qu'il faut refuser"
+                );
+                assert!(envoye.is_some());
+                assert!(matches!(r, Reponse::Fait { .. }), "[{i}] {}", r.texte());
+                let r = faire(&mut m, Commande::Annuler);
+                assert!(matches!(r, Reponse::Defait { .. }), "[{i}] {r:?}");
+            }
+            EtatDeLElement::AJour => panic!("[{i}] chaque candidat change quelque chose"),
+        }
+    }
+
+    // Le terrain : la fiche laisse partir, le moteur refuse — rien d'écrit.
+    let mut e = Etat::cadre([0.0; 3], [8.0; 3], 1.0);
+    e.suivre_elements(m.elements());
+    e.choisir_element(mur);
+    e.decaler_element([600, 0]);
+    assert_eq!(e.etat_de_l_element(), Some(EtatDeLElement::Modifie));
+    let r = faire(&mut m, e.demande_modifier_element().unwrap());
+    assert!(
+        r.echoue() && r.texte().contains("jamais générés"),
+        "{}",
+        r.texte()
+    );
+}

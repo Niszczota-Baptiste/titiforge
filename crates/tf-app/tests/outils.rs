@@ -3700,3 +3700,511 @@ fn l_apercu_du_bruit_ne_se_refait_que_s_il_le_faut() {
     assert_eq!(e.calculs_du_bruit(), (2, 4), "un autre motif : tout");
     assert_ne!(autre.bandes, premier.bandes);
 }
+
+// ── l'élément choisi : ses propriétés d'instance ────────────────────────────
+
+use tf_app::etat::{hauteur_sur_le_plan, EtatDeLElement};
+use tf_app::navigateur::Destination;
+
+/// Le mur de briques n° 2 d'`avec_un_mur`, une dalle n° 4 de type n° 3 à
+/// côté, et une porte n° 6 de type n° 5 percée dans le mur, en case 4 :
+/// trois catégories sous la main.
+fn trois_elements(o: Outil) -> Etat {
+    let mut e = conception(o);
+    publier(
+        &mut e,
+        1,
+        trois_types(),
+        vec![mur_a(64), dalle_4(), porte_6(4)],
+    );
+    e
+}
+
+fn trois_types() -> Vec<TypeElement> {
+    vec![
+        un_type(1, "Briques", mur_de("bricks", 1, 4)),
+        un_type(
+            3,
+            "Plancher",
+            Gabarit::Dalle(GabaritDalle {
+                remplissage: "oak_planks".into(),
+                bordure: None,
+                epaisseur: 1,
+            }),
+        ),
+        un_type(5, "Porte", porte_de(Some("oak_door"), 1)),
+    ]
+}
+
+/// Le mur n° 2, pied à `base`.
+fn mur_a(base: i32) -> Element {
+    let mut m = un_mur(2, 1, vec![[0, 0], [10, 0]]);
+    if let Implantation::Mur { base: b, .. } = &mut m.implantation {
+        *b = base;
+    }
+    m
+}
+
+fn dalle_4() -> Element {
+    Element {
+        id: 4,
+        type_id: 3,
+        dim: Dimension::Overworld,
+        monde: Height::MODERNE,
+        implantation: Implantation::Dalle {
+            points: vec![[20, 0], [24, 0], [24, 4], [20, 4]],
+            haut: 63,
+        },
+    }
+}
+
+fn porte_6(debut: u32) -> Element {
+    Element {
+        id: 6,
+        type_id: 5,
+        dim: Dimension::Overworld,
+        monde: Height::MODERNE,
+        implantation: Implantation::Ouverture {
+            hote: 2,
+            segment: 0,
+            debut,
+            retourne: false,
+            miroir: false,
+        },
+    }
+}
+
+fn choisi(e: &Etat) -> Option<u64> {
+    e.element_choisi.as_ref().map(|ch| ch.id())
+}
+
+fn champs(e: &mut Etat) -> &mut tf_app::etat::ElementChoisi {
+    e.element_choisi.as_mut().expect("un élément est choisi")
+}
+
+fn refus(e: &Etat) -> String {
+    match e.etat_de_l_element() {
+        Some(EtatDeLElement::Refus(m)) => m,
+        x => panic!("pas un refus : {x:?}"),
+    }
+}
+
+/// **Ctrl + gauche choisit l'élément sous le curseur** — sa fiche s'ouvre et
+/// l'inspecteur y va. Quelle que soit sa catégorie, sans changer d'outil :
+/// on choisit ce qu'on VISE. Dans le vide, le choix se lâche, puis le vide
+/// dit comment choisir.
+#[test]
+fn ctrl_gauche_choisit_l_element_vise_et_le_vide_le_lache() {
+    let mut e = trois_elements(Outil::Mur);
+    viser(&mut e, 8, 65, 0);
+    e.choisir_element_vise();
+    assert_eq!(choisi(&e), Some(2));
+    assert!(e.montrer_element, "l'inspecteur va à sa fiche");
+    assert_eq!(
+        e.message,
+        "choisi : le mur n° 2 « Briques » — ses propriétés sont dans l'inspecteur"
+    );
+    assert_eq!(e.etat_de_l_element(), Some(EtatDeLElement::AJour));
+    assert!(e.demande.is_none(), "choisir n'envoie rien");
+
+    for (x, y, z, id) in [(21, 63, 1, 4), (4, 64, 0, 6)] {
+        viser(&mut e, x, y, z);
+        e.choisir_element_vise();
+        assert_eq!(choisi(&e), Some(id));
+    }
+    assert_eq!(e.outil, Outil::Mur, "choisir ne change pas d'outil");
+
+    e.vise.case = None;
+    e.choisir_element_vise();
+    assert_eq!(choisi(&e), None);
+    assert_eq!(e.message, "plus d'élément choisi");
+    e.choisir_element_vise();
+    assert!(
+        e.message.starts_with("aucun élément typé sous le curseur"),
+        "{}",
+        e.message
+    );
+    // Le plan de référence n'est pas un élément, même sur un mur.
+    viser(&mut e, 8, 65, 0);
+    e.vise.sur_le_plan = true;
+    e.choisir_element_vise();
+    assert_eq!(choisi(&e), None);
+}
+
+/// **Les champs attendent « Appliquer »**, comme ceux d'un type : la commande
+/// porte EXACTEMENT les champs, « Rétablir » les rend au document, et un
+/// décalage se compte depuis le document — deux réglages ne s'additionnent
+/// pas. Un pas qui sortirait des coordonnées ne bouge rien.
+#[test]
+fn les_champs_de_l_element_attendent_appliquer() {
+    let mut e = trois_elements(Outil::Mur);
+    assert!(e.choisir_element(2));
+    assert_eq!(action(e.demande_modifier_element()), None, "rien n'attend");
+    champs(&mut e).regler_hauteur(66);
+    e.decaler_element([3, -2]);
+    e.decaler_element([1, 5]);
+    assert_eq!(
+        champs(&mut e).decalage(),
+        Some([1, 5]),
+        "depuis le document"
+    );
+    assert_eq!(e.etat_de_l_element(), Some(EtatDeLElement::Modifie));
+    let attendu = ActionElement::Modifier {
+        id: 2,
+        type_id: 1,
+        implantation: Implantation::Mur {
+            points: vec![[1, 5], [11, 5]],
+            ferme: false,
+            base: 66,
+        },
+    };
+    assert_eq!(action(e.demande_modifier_element()), Some(attendu));
+    assert!(e.demande.is_none(), "l'état construit, le bouton envoie");
+
+    e.message.clear();
+    e.decaler_element([i32::MAX, 0]);
+    assert_eq!(champs(&mut e).decalage(), Some([1, 5]), "rien n'a bougé");
+    assert_eq!(
+        e.message,
+        "le mur ne va pas si loin : le tracé sortirait des coordonnées du monde"
+    );
+    // Jusqu'au bord exact, en revanche, il va.
+    assert_eq!(champs(&mut e).decaler([i32::MIN, 0]), Ok(()));
+    assert_eq!(champs(&mut e).decalage(), Some([i32::MIN, 0]));
+
+    e.retablir_element();
+    assert_eq!(e.etat_de_l_element(), Some(EtatDeLElement::AJour));
+    assert_eq!(action(e.demande_modifier_element()), None);
+    assert_eq!(
+        action(e.demande_retirer_element()),
+        Some(ActionElement::Supprimer { id: 2 })
+    );
+
+    // Sur l'autre axe aussi — la dalle va jusqu'à z = 4 : le tracé entier,
+    // ou rien.
+    assert!(e.choisir_element(4));
+    e.decaler_element([0, i32::MAX]);
+    assert_eq!(champs(&mut e).decalage(), Some([0, 0]), "rien n'a bougé");
+    assert_eq!(
+        e.message,
+        "la dalle ne va pas si loin : le tracé sortirait des coordonnées du monde"
+    );
+}
+
+/// Rechoisir l'élément choisi garde ce qu'on y a tapé ; en choisir un autre
+/// l'oublie — et le dit, en bon français, quelle que soit la catégorie. Ce
+/// qui n'attendait rien, ou qu'on garde, ne se dit pas oublié.
+#[test]
+fn rechoisir_garde_les_champs_et_changer_d_element_le_dit() {
+    let mut e = trois_elements(Outil::Mur);
+    e.choisir_element(2);
+    // D'un élément à l'autre sans rien avoir tapé : rien n'est oublié.
+    assert!(e.choisir_element(4));
+    assert_eq!(
+        e.message,
+        "choisi : la dalle n° 4 « Plancher » — ses propriétés sont dans l'inspecteur"
+    );
+    e.choisir_element(2);
+    champs(&mut e).regler_hauteur(70);
+    e.montrer_element = false;
+    assert!(e.choisir_element(2));
+    assert_eq!(champs(&mut e).hauteur(), Some(70), "ce qu'on a tapé reste");
+    assert_eq!(
+        e.message, "choisi : le mur n° 2 « Briques » — ses propriétés sont dans l'inspecteur",
+        "et le message ne le dit pas oublié"
+    );
+    assert!(e.montrer_element, "mais l'inspecteur y retourne");
+
+    assert!(e.choisir_element(4));
+    assert_eq!(
+        e.message,
+        "choisi : la dalle n° 4 « Plancher » — les modifications non appliquées du mur n° 2 \
+         « Briques » sont oubliées"
+    );
+    champs(&mut e).regler_hauteur(70);
+    assert!(e.oublier_element_choisi());
+    assert_eq!(
+        e.message,
+        "plus d'élément choisi — les modifications non appliquées de la dalle n° 4 « Plancher » \
+         sont oubliées"
+    );
+    assert!(!e.oublier_element_choisi(), "plus rien à lâcher");
+}
+
+/// **Les champs suivent le document** quand rien n'attend — une annulation
+/// qui remonte le mur se voit dans la fiche ; ce qu'on a tapé, si, attend
+/// toujours, comparé au document NEUF. L'élément qui disparaît lâche le
+/// choix, et le message le dit APRÈS ce que l'action disait.
+#[test]
+fn l_element_choisi_suit_le_document() {
+    let mut e = trois_elements(Outil::Mur);
+    e.choisir_element(2);
+    publier(&mut e, 2, trois_types(), vec![mur_a(66), dalle_4()]);
+    assert_eq!(champs(&mut e).hauteur(), Some(66), "rien n'attendait");
+    assert_eq!(e.etat_de_l_element(), Some(EtatDeLElement::AJour));
+
+    champs(&mut e).regler_hauteur(70);
+    publier(&mut e, 3, trois_types(), vec![mur_a(64), dalle_4()]);
+    assert_eq!(champs(&mut e).hauteur(), Some(70), "ce qu'on a tapé attend");
+    assert_eq!(champs(&mut e).vu(), &mur_a(64), "comparé au document neuf");
+    assert_eq!(e.etat_de_l_element(), Some(EtatDeLElement::Modifie));
+    // Le document rejoint les champs : plus rien n'attend.
+    publier(&mut e, 4, trois_types(), vec![mur_a(70), dalle_4()]);
+    assert_eq!(e.etat_de_l_element(), Some(EtatDeLElement::AJour));
+
+    e.message = "Retirer le mur n° 2 « Briques »".into();
+    publier(&mut e, 5, trois_types(), vec![dalle_4()]);
+    assert_eq!(choisi(&e), None);
+    assert_eq!(
+        e.message,
+        "Retirer le mur n° 2 « Briques » · l'élément n° 2 n'est plus là — plus d'élément choisi"
+    );
+    // Sans compte rendu devant, la phrase est seule.
+    e.choisir_element(4);
+    e.message.clear();
+    publier(&mut e, 6, trois_types(), vec![]);
+    assert_eq!(
+        e.message,
+        "l'élément n° 4 n'est plus là — plus d'élément choisi"
+    );
+
+    // Un document qui bouge sous un déplacement en attente : l'écart peut
+    // dépasser ce qu'un `i32` tient. Il s'affiche à la borne — jamais
+    // retourné de l'autre côté du monde.
+    publier(&mut e, 7, trois_types(), vec![dalle_4()]);
+    assert!(e.choisir_element(4));
+    assert_eq!(champs(&mut e).decaler([i32::MIN, 0]), Ok(()));
+    let mut loin = dalle_4();
+    if let Implantation::Dalle { points, .. } = &mut loin.implantation {
+        points.iter_mut().for_each(|q| q[0] += 20);
+    }
+    publier(&mut e, 8, trois_types(), vec![loin]);
+    assert_eq!(champs(&mut e).decalage(), Some([i32::MIN, 0]));
+}
+
+/// **Échap lâche l'élément choisi — après le geste en cours** : pendant un
+/// tracé, il abandonne le tracé, pas ce qu'on regarde à côté.
+#[test]
+fn echap_abandonne_le_trace_avant_de_lacher_l_element() {
+    let mut e = trois_elements(Outil::Mur);
+    e.choisir_element(2);
+    e.polyligne.points = vec![[0, 5]];
+    assert!(e.abandonner());
+    assert_eq!(e.message, "tracé abandonné");
+    assert_eq!(choisi(&e), Some(2));
+    assert!(e.abandonner());
+    assert_eq!(choisi(&e), None);
+    assert_eq!(e.message, "plus d'élément choisi");
+}
+
+/// On ne choisit que ce qu'on regarde : un élément d'une autre dimension, ou
+/// absent, se refuse en le disant. Le navigateur, lui, montre ET choisit ;
+/// un autre monde lâche le choix — ses numéros ne sont plus les nôtres.
+#[test]
+fn on_ne_choisit_que_ce_qu_on_regarde() {
+    let mut e = trois_elements(Outil::Mur);
+    let mut ailleurs = un_mur(7, 1, vec![[0, 0], [4, 0]]);
+    ailleurs.dim = Dimension::Nether;
+    publier(&mut e, 2, trois_types(), vec![mur_a(64), ailleurs]);
+    assert!(!e.choisir_element(7));
+    assert_eq!(e.message, "l'élément n° 7 est dans une autre dimension");
+    assert!(!e.choisir_element(99));
+    assert_eq!(e.message, "l'élément n° 99 n'est plus dans ce monde");
+    assert_eq!(choisi(&e), None);
+
+    e.aller_a(Destination::Element(2));
+    assert_eq!(choisi(&e), Some(2));
+    assert!(e.montrer_element);
+    assert!(
+        e.message
+            .ends_with(" — choisi, sa fiche est dans l'inspecteur"),
+        "{}",
+        e.message
+    );
+    e.recadrer([0.0; 3], [8.0; 3], 1.0);
+    assert_eq!(choisi(&e), None);
+    assert!(!e.montrer_element);
+}
+
+/// **Ce que le moteur refuserait se dit AVANT d'envoyer**, par SA règle
+/// (`verifier_modification`) — les phrases sont les siennes : un type d'une
+/// autre catégorie, un type disparu, une ouverture qui ne tiendrait pas ou
+/// qui changerait de mur ; puis l'emprise : un élément sorti du monde. Rien
+/// ne part, et rien ne s'attend en ambre.
+#[test]
+fn la_fiche_refuse_ce_que_le_moteur_refuserait() {
+    let mut e = trois_elements(Outil::Mur);
+    e.choisir_element(2);
+    champs(&mut e).type_id = 3;
+    assert_eq!(refus(&e), "un mur ne se pose pas avec un type de dalle");
+    assert_eq!(action(e.demande_modifier_element()), None);
+    assert_eq!(e.emprise_en_attente(), None, "rien à dessiner en attente");
+    champs(&mut e).type_id = 99;
+    assert_eq!(refus(&e), "aucun type n° 99 dans le document");
+    e.retablir_element();
+    champs(&mut e).regler_hauteur(400);
+    assert_eq!(
+        refus(&e),
+        "le mur sortirait des bornes du monde : rien à y dessiner"
+    );
+    assert_eq!(e.emprise_en_attente(), None);
+
+    // La porte : glisser hors de son pan se refuse, la retourner non.
+    e.choisir_element(6);
+    assert_eq!(e.debuts_de_l_ouverture_choisie(), Some((1, 9)));
+    // Les cases possibles sont celles du type TAPÉ : une porte double en a
+    // une de moins, avant même qu'on applique.
+    let mut avec_double = trois_types();
+    avec_double.push(un_type(7, "Porte double", porte_de(Some("oak_door"), 2)));
+    publier(
+        &mut e,
+        2,
+        avec_double,
+        vec![mur_a(64), dalle_4(), porte_6(4)],
+    );
+    champs(&mut e).type_id = 7;
+    assert_eq!(e.debuts_de_l_ouverture_choisie(), Some((1, 8)));
+    e.retablir_element();
+    // Elle ne se DÉPLACE pas : son mur la porte, sa case la fait glisser.
+    e.decaler_element([1, 0]);
+    assert_eq!(
+        e.message,
+        "une ouverture ne se déplace pas : son mur la porte — sa case la fait glisser le long \
+         du pan"
+    );
+    assert_eq!(e.etat_de_l_element(), Some(EtatDeLElement::AJour));
+    let ouverture = |e: &mut Etat, f: &dyn Fn(&mut u64, &mut u32, &mut bool)| {
+        if let Implantation::Ouverture {
+            hote,
+            debut,
+            retourne,
+            ..
+        } = &mut champs(e).implantation
+        {
+            f(hote, debut, retourne);
+        }
+    };
+    ouverture(&mut e, &|_, d, _| *d = 10);
+    assert!(refus(&e).contains("ne tient pas"), "{}", refus(&e));
+    ouverture(&mut e, &|_, d, _| *d = 9);
+    assert_eq!(e.etat_de_l_element(), Some(EtatDeLElement::Modifie));
+    e.retablir_element();
+    ouverture(&mut e, &|_, _, r| *r = true);
+    assert_eq!(e.etat_de_l_element(), Some(EtatDeLElement::Modifie));
+    ouverture(&mut e, &|h, _, _| *h = 4);
+    assert!(
+        refus(&e).contains("reste dans son mur (n° 2)"),
+        "{}",
+        refus(&e)
+    );
+}
+
+/// **La boîte d'arrivée suit les CHAMPS**, la boîte bleue le document : la
+/// vue montre les deux, et seulement quand une modification attend.
+#[test]
+fn la_vue_montre_l_element_choisi_et_ou_il_irait() {
+    use tf_app::scene::{contour_de_l_element_choisi, AMBRE_EN_ATTENTE, BLEU_ELEMENT_CHOISI};
+    let mut e = trois_elements(Outil::Mur);
+    assert!(contour_de_l_element_choisi(&e).sommets.is_empty());
+    e.choisir_element(2);
+    assert_eq!(e.emprise_en_attente(), None, "rien n'attend");
+    let l = contour_de_l_element_choisi(&e);
+    assert_eq!(l.len(), 12, "une boîte");
+    let couleur = |(r, g, b): (u8, u8, u8)| tf_render::rgba(r, g, b, 255);
+    assert!(l
+        .sommets
+        .iter()
+        .all(|s| s.couleur == couleur(BLEU_ELEMENT_CHOISI)));
+    let bornes = |l: &tf_render::Lignes, c: u32| {
+        let p: Vec<[f32; 3]> = l
+            .sommets
+            .iter()
+            .filter(|s| s.couleur == c)
+            .map(|s| s.position)
+            .collect();
+        let m = |k: usize, f: fn(f32, f32) -> f32| p.iter().map(|q| q[k]).fold(p[0][k], f);
+        (
+            [m(0, f32::min), m(1, f32::min), m(2, f32::min)],
+            [m(0, f32::max), m(1, f32::max), m(2, f32::max)],
+        )
+    };
+    assert_eq!(
+        bornes(&l, couleur(BLEU_ELEMENT_CHOISI)),
+        ([0.0, 64.0, 0.0], [11.0, 68.0, 1.0]),
+        "le mur : onze cases, quatre de haut"
+    );
+    champs(&mut e).regler_hauteur(70);
+    e.decaler_element([2, 3]);
+    let b = e.emprise_en_attente().expect("une modification attend");
+    let l = contour_de_l_element_choisi(&e);
+    assert_eq!(l.len(), 24, "les deux boîtes");
+    let (min, max) = b.coins();
+    assert_eq!(bornes(&l, couleur(AMBRE_EN_ATTENTE)), (min, max));
+    assert_eq!((min, max), ([2.0, 70.0, 3.0], [13.0, 74.0, 4.0]));
+}
+
+/// **« Sur le niveau » suit la règle du tracé** : un mur et un toit partent
+/// DU plan, une dalle pend dessous ; une ouverture n'a pas de niveau, son
+/// mur la porte. Le niveau se nomme quand le plan en est un.
+#[test]
+fn sur_le_niveau_pose_comme_le_trace() {
+    let mut e = trois_elements(Outil::Mur);
+    for (c, attendu) in [
+        (Categorie::Mur, Some(70)),
+        (Categorie::Toit, Some(70)),
+        (Categorie::Dalle, Some(69)),
+        (Categorie::Ouverture, None),
+    ] {
+        assert_eq!(hauteur_sur_le_plan(c, 70), attendu, "{c:?}");
+    }
+    assert_eq!(
+        hauteur_sur_le_plan(Categorie::Dalle, i32::MIN),
+        Some(i32::MIN)
+    );
+    e.choisir_element(4);
+    assert_eq!(
+        e.niveau_pour_l_element(),
+        Some((63, "« Niveau 0 »".to_string())),
+        "le plan est au niveau 0, à 64"
+    );
+    e.plan.y = 70;
+    assert_eq!(
+        e.niveau_pour_l_element(),
+        Some((69, "le plan (y = 70)".to_string()))
+    );
+    e.poser_l_element_sur_le_niveau();
+    assert_eq!(champs(&mut e).hauteur(), Some(69));
+    // Et c'est la hauteur qu'un tracé de dalle prendrait sur ce plan.
+    e.choisir_outil(Outil::Dalle);
+    e.polyligne.points = vec![[30, 0], [33, 0], [33, 3]];
+    let c = e.finir_trace(true).expect("le tracé part");
+    let Commande::Element(ActionElement::Tracer {
+        implantation: Implantation::Dalle { haut, .. },
+        ..
+    }) = c
+    else {
+        panic!("pas une dalle : {c:?}");
+    };
+    assert_eq!(Some(haut), champs(&mut e).hauteur());
+    e.choisir_element(6);
+    assert_eq!(
+        e.niveau_pour_l_element(),
+        None,
+        "une porte n'a pas de niveau"
+    );
+    e.poser_l_element_sur_le_niveau();
+    assert_eq!(e.etat_de_l_element(), Some(EtatDeLElement::AJour));
+}
+
+/// « Prendre son type » prend le type du DOCUMENT — pas celui des champs —
+/// et l'outil de sa catégorie.
+#[test]
+fn prendre_le_type_de_l_element_choisi() {
+    let mut e = trois_elements(Outil::Mur);
+    e.choisir_element(4);
+    champs(&mut e).type_id = 1;
+    e.prendre_type_de_l_element();
+    assert_eq!(e.outil, Outil::Dalle);
+    assert_eq!(e.type_dalle.id, Some(3));
+    assert_eq!(champs(&mut e).type_id, 1, "les champs n'ont pas bougé");
+}

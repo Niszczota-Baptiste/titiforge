@@ -2477,3 +2477,276 @@ fn le_navigateur_de_projet_se_dessine_et_un_clic_y_mene() {
     let v = textes_places(&ctx, &mut e, ecran());
     assert!(place(&v, "rien ne répond à « zzz »").is_some());
 }
+
+/// **La fiche de l'élément choisi se dessine** — ce qu'il est et sa taille,
+/// son type, ses champs, où il en est, ses gestes —, dans les deux modes :
+/// le navigateur en choisit aussi depuis l'Édition. Une porte montre son pan
+/// et ses deux sens ; une fenêtre, qui se dessine pareil des deux côtés, ne
+/// les montre pas. L'inspecteur cesse de défiler vers elle une fois là.
+#[test]
+fn la_fiche_de_l_element_choisi_se_dessine() {
+    use tf_app::etat::EtatDeLElement;
+    use tf_ops::elements::{
+        Document, Element, Gabarit, GabaritMur, GabaritOuverture, GenreOuverture, Implantation,
+        TypeElement,
+    };
+    let ouverture = |genre| {
+        Gabarit::Ouverture(GabaritOuverture {
+            genre,
+            remplissage: Some("minecraft:oak_door".into()),
+            relier: false,
+            largeur: 1,
+            hauteur: 2,
+            allege: 0,
+        })
+    };
+    let un_type = |id: u64, nom: &str, gabarit: Gabarit| TypeElement {
+        id,
+        nom: nom.into(),
+        gabarit: gabarit.normaliser().unwrap(),
+    };
+    let element = |id: u64, type_id: u64, implantation: Implantation| Element {
+        id,
+        type_id,
+        dim: tf_world::source::Dimension::Overworld,
+        monde: tf_world::coords::Height::MODERNE,
+        implantation,
+    };
+    let dans_le_mur = |debut: u32| Implantation::Ouverture {
+        hote: 2,
+        segment: 0,
+        debut,
+        retourne: false,
+        miroir: false,
+    };
+    let doc = Document {
+        prochain: 6,
+        types: vec![
+            un_type(
+                1,
+                "Colombage",
+                Gabarit::Mur(GabaritMur {
+                    remplissage: "minecraft:oak_planks".into(),
+                    cadre: None,
+                    entraxe: 0,
+                    epaisseur: 1,
+                    hauteur: 4,
+                }),
+            ),
+            un_type(3, "Porte", ouverture(GenreOuverture::Porte)),
+            un_type(4, "Fenêtre", ouverture(GenreOuverture::Fenetre)),
+        ],
+        elements: vec![
+            element(
+                2,
+                1,
+                Implantation::Mur {
+                    points: vec![[0, 0], [10, 0]],
+                    ferme: false,
+                    base: 64,
+                },
+            ),
+            element(5, 3, dans_le_mur(3)),
+            element(6, 4, dans_le_mur(7)),
+        ],
+    };
+    for mode in [
+        tf_render::controles::Mode::Edition,
+        tf_render::controles::Mode::Conception,
+    ] {
+        let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
+        e.mode = mode;
+        e.editable = true;
+        e.suivre_elements(tf_app::moteur::Elements {
+            doc: std::sync::Arc::new(doc.clone()),
+            erreur: None,
+            version: 1,
+        });
+        let t = texte_affiche(&mut e);
+        assert!(
+            !t.contains("Élément ·"),
+            "rien de choisi, pas de fiche : {t}"
+        );
+        assert!(e.choisir_element(2));
+        assert!(e.montrer_element);
+        let t = texte_affiche(&mut e);
+        for attendu in [
+            "Élément · mur n° 2",
+            "le mur n° 2 « Colombage » · 11 × 4 × 1 — 2 ouverture(s), qui le suivent",
+            "Colombage · le sien",
+            "base",
+            "Sur le niveau",
+            "déplacer",
+            "Appliquer",
+            "Rétablir",
+            "Montrer",
+            "Prendre son type",
+            "Échap pour le lâcher",
+        ] {
+            assert!(t.contains(attendu), "{mode:?} : « {attendu} » manque : {t}");
+        }
+        assert!(!e.montrer_element, "{mode:?} : la fiche est à l'écran");
+        assert!(e.demande.is_none(), "dessiner n'envoie rien tout seul");
+
+        e.element_choisi.as_mut().unwrap().regler_hauteur(66);
+        let t = texte_affiche(&mut e);
+        assert!(
+            t.contains("modifié — pas encore appliqué : ses 2 ouverture(s) suivront"),
+            "{t}"
+        );
+        e.element_choisi.as_mut().unwrap().type_id = 3;
+        let t = texte_affiche(&mut e);
+        assert!(t.contains("Porte · au lieu de « Colombage »"), "{t}");
+        let Some(EtatDeLElement::Refus(phrase)) = e.etat_de_l_element() else {
+            panic!("un mur ne prend pas un type de porte");
+        };
+        assert!(t.contains(&phrase), "le refus se lit : {phrase} / {t}");
+        assert!(e.demande.is_none());
+
+        e.choisir_element(5);
+        let t = texte_affiche(&mut e);
+        for attendu in [
+            "Élément · ouverture n° 5",
+            "dans le mur n° 2",
+            "pan n° 1, case",
+            "tournée de l'autre côté",
+            "charnière de l'autre côté",
+        ] {
+            assert!(t.contains(attendu), "{mode:?} : « {attendu} » manque : {t}");
+        }
+        assert!(
+            !t.contains("Sur le niveau"),
+            "une porte n'a pas de niveau : {t}"
+        );
+        e.choisir_element(6);
+        let t = texte_affiche(&mut e);
+        assert!(t.contains("Élément · ouverture n° 6"), "{t}");
+        assert!(
+            !t.contains("charnière"),
+            "une fenêtre n'a pas de sens : {t}"
+        );
+    }
+}
+
+/// **Choisir un élément amène sa fiche OUVERTE à l'écran** — même repliée
+/// d'un clic, même l'inspecteur défilé jusqu'au navigateur, tout en bas. Le
+/// Ctrl + clic se fait en regardant la VUE, et la fiche s'ouvre sous « Sous
+/// le curseur », au-dessus de ce qu'on voyait : sans la demande, le choix
+/// aurait lieu hors de l'écran, et rien ne dirait qu'il a eu lieu.
+#[test]
+fn choisir_un_element_amene_sa_fiche_ouverte_a_l_ecran() {
+    use tf_ops::elements::{Document, Element, Gabarit, GabaritMur, Implantation, TypeElement};
+    let (larg, haut) = (1400.0_f32, 520.0_f32);
+    let ecran = |events: Vec<egui::Event>| egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(larg, haut),
+        )),
+        events,
+        ..Default::default()
+    };
+    let mur = |id: u64, z: i32| Element {
+        id,
+        type_id: 1,
+        dim: tf_world::source::Dimension::Overworld,
+        monde: tf_world::coords::Height::MODERNE,
+        implantation: Implantation::Mur {
+            points: vec![[0, z], [10, z]],
+            ferme: false,
+            base: 64,
+        },
+    };
+    let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
+    // Assez de lignes sous le navigateur pour que son titre monte EN HAUT,
+    // et que la fiche, au-dessus, sorte de la vue.
+    let etages: Vec<String> = (0..12)
+        .map(|i| format!("Étage {i}:{}", 60 + 4 * i))
+        .collect();
+    let (niveaux, _) = tf_app::gestes::Niveaux::depuis_texte(&etages.join(";")).unwrap();
+    e.niveaux = niveaux;
+    e.suivre_elements(tf_app::moteur::Elements {
+        doc: std::sync::Arc::new(Document {
+            prochain: 4,
+            types: vec![TypeElement {
+                id: 1,
+                nom: "Colombage".into(),
+                gabarit: Gabarit::Mur(GabaritMur {
+                    remplissage: "minecraft:oak_planks".into(),
+                    cadre: None,
+                    entraxe: 0,
+                    epaisseur: 1,
+                    hauteur: 4,
+                })
+                .normaliser()
+                .unwrap(),
+            }],
+            elements: vec![mur(2, 0), mur(3, 5)],
+        }),
+        erreur: None,
+        version: 1,
+    });
+    let ctx = egui::Context::default();
+    // Les animations du thème restent actives : soixante images les finissent.
+    let images = |e: &mut Etat, events: Vec<egui::Event>| {
+        let mut sortie = ctx.run(ecran(events), |ctx| tf_app::interface::dessiner(ctx, e));
+        for _ in 0..60 {
+            sortie = ctx.run(ecran(Vec::new()), |ctx| tf_app::interface::dessiner(ctx, e));
+        }
+        textes_et_rognures(&sortie)
+    };
+    // À l'écran : peint, et dans la vue qui le rogne.
+    let a_l_ecran = |v: &[(String, egui::Rect, egui::Rect)], fin: &str| {
+        v.iter()
+            .find(|(x, r, rognure)| x.ends_with(fin) && rognure.contains_rect(*r))
+            .map(|(_, r, _)| *r)
+    };
+
+    // Le mur n° 2 choisi : sa fiche s'ouvre — un clic sur son titre la replie.
+    assert!(e.choisir_element(2));
+    let v = images(&mut e, Vec::new());
+    assert!(
+        a_l_ecran(&v, "Prendre son type").is_some(),
+        "ouverte : {v:?}"
+    );
+    let pos = a_l_ecran(&v, "Élément · mur n° 2")
+        .expect("son titre")
+        .center();
+    let bouton = |pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    // L'appui puis le relâché sur deux images de suite : tenu plus de
+    // `max_click_duration`, ce ne serait plus un clic.
+    let _ = ctx.run(
+        ecran(vec![egui::Event::PointerMoved(pos), bouton(true)]),
+        |ctx| tf_app::interface::dessiner(ctx, &mut e),
+    );
+    let v = images(&mut e, vec![bouton(false)]);
+    assert!(a_l_ecran(&v, "Prendre son type").is_none(), "repliée");
+
+    // L'inspecteur défile jusqu'au navigateur : la fiche passe au-dessus.
+    e.montrer_projet = true;
+    let v = images(&mut e, Vec::new());
+    assert!(!e.montrer_projet);
+    assert!(
+        a_l_ecran(&v, "Élément · mur n° 2").is_none(),
+        "défilé : la fiche est au-dessus de la vue"
+    );
+
+    // Ctrl + clic sur le mur n° 3 : la fiche se ROUVRE, et l'inspecteur y
+    // remonte.
+    assert!(e.choisir_element(3));
+    let v = images(&mut e, Vec::new());
+    assert!(!e.montrer_element, "la demande retombe");
+    assert!(
+        a_l_ecran(&v, "Élément · mur n° 3").is_some(),
+        "son titre est à l'écran"
+    );
+    assert!(
+        a_l_ecran(&v, "Prendre son type").is_some(),
+        "et elle est rouverte"
+    );
+    assert!(e.demande.is_none(), "rien n'est parti au moteur");
+}

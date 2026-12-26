@@ -122,6 +122,10 @@ fn lancer() {
     // Le NAVIGATEUR DE PROJET déplié (`--projet`), et sa recherche si un
     // texte suit (`--projet "etage"`).
     let mut projet: Option<String> = None;
+    // L'ÉLÉMENT CHOISI et des champs qui attendent : `--choisir "3 x=4
+    // base=70"` — son numéro, puis `type=`, `base=` (le dessus d'une dalle),
+    // `x=`, `z=` (un décalage), `case=` (la place d'une ouverture).
+    let mut choisir: Option<String> = None;
     let mut ranger: Option<String> = None;
     let mut texte: Option<String> = None;
     // L'outil CHEMIN et ses nœuds : `--chemin "chainette 0,64,0 30,64,0"` —
@@ -228,6 +232,7 @@ fn lancer() {
             // Coller en main et son contour d'arrivée.
             "--importer" => a_importer = args.next(),
             "--plans" => plans = true,
+            "--choisir" => choisir = args.next(),
             "--projet" => {
                 let recherche = match args.peek() {
                     Some(a) if !a.starts_with("--") => args.next(),
@@ -467,6 +472,7 @@ fn lancer() {
              \x20       titiforge [<assets>] --capture sortie.png [--taille 1400x900]\n\
              \x20                 [--curseur x,y] [--accueil] [--bloc <texte>] [--mode conception] [--theme graphite]\n\
              \x20                 [--outil composant] [--importer <fichier>] [--plans] [--projet [recherche]]\n\
+             \x20                 [--choisir \"<n°> [type=<n°>] [base=<y>] [x=<dx>] [z=<dz>] [case=<n>]\"]\n\
              \x20                 [--ranger <nom>] [--texte <texte>] [--chemin \"[courbe] x,y,z x,y,z …\"]\n\
              \x20                 [--degrade \"[forme] [passage] x,y,z x,y,z\"]\n\
              \x20                 [--bruit \"[genre] [passage] [echelle] [motif]\"]\n\n\
@@ -600,6 +606,7 @@ fn lancer() {
                     forme,
                     plans,
                     projet,
+                    choisir,
                     ranger,
                     texte,
                     chemin,
@@ -690,6 +697,8 @@ struct AMontrer {
     plans: bool,
     /// Le navigateur de projet déplié, sur cette recherche.
     projet: Option<String>,
+    /// L'élément choisi, et ses champs en attente (`--choisir`).
+    choisir: Option<String>,
     /// Le rangement ouvert (Ctrl+P), sur ce nom.
     ranger: Option<String>,
     /// L'outil Texte en main, sur ce texte.
@@ -757,6 +766,62 @@ enum VueDeCapture {
 
 /// Le presse-papiers qu'un fichier donnerait — lu par le MÊME lecteur que le
 /// moteur, pour que la capture montre ce que la fenêtre montrerait.
+/// **`--choisir`** : l'élément n° … devient le choisi, son outil en main, et
+/// les champs tapés ATTENDENT — la capture montre la fiche « modifié » et la
+/// boîte d'arrivée en ambre. Ce qui ne se lit pas est refusé en le nommant.
+fn choisir_pour_la_capture(etat: &mut tf_app::etat::Etat, texte: &str) -> Result<(), String> {
+    let mut mots = texte.split_whitespace();
+    let id: u64 = mots
+        .next()
+        .ok_or("il faut le numéro de l'élément")?
+        .parse()
+        .map_err(|_| "le premier mot est le numéro de l'élément")?;
+    if !etat.choisir_element(id) {
+        return Err(etat.message.clone());
+    }
+    let c = etat
+        .element_choisi
+        .as_ref()
+        .map(|ch| ch.categorie())
+        .ok_or("rien de choisi")?;
+    etat.mode = tf_render::controles::Mode::Conception;
+    etat.outil = tf_app::etat::Etat::outil_de(c);
+    let mut decalage = [0, 0];
+    for m in mots {
+        let (cle, v) = m
+            .split_once('=')
+            .ok_or_else(|| format!("« {m} » : il faut cle=valeur"))?;
+        let n: i64 = v
+            .parse()
+            .map_err(|_| format!("« {m} » : « {v} » n'est pas un nombre"))?;
+        let ch = etat.element_choisi.as_mut().ok_or("rien de choisi")?;
+        let i32_ = |n: i64| i32::try_from(n).map_err(|_| format!("« {m} » : hors des bornes"));
+        match cle {
+            "type" => ch.type_id = n as u64,
+            "base" | "dessus" if ch.hauteur().is_none() => {
+                return Err(format!(
+                    "« {m} » : une ouverture n'a pas de hauteur à elle — son mur la porte"
+                ))
+            }
+            "base" | "dessus" => ch.regler_hauteur(i32_(n)?),
+            "x" => decalage[0] = i32_(n)?,
+            "z" => decalage[1] = i32_(n)?,
+            "case" => match &mut ch.implantation {
+                tf_ops::elements::Implantation::Ouverture { debut, .. } => {
+                    *debut = u32::try_from(n).map_err(|_| format!("« {m} » : hors des bornes"))?
+                }
+                _ => return Err(format!("« {m} » : seule une ouverture a une case")),
+            },
+            _ => return Err(format!("« {cle} » : type, base, x, z ou case")),
+        }
+    }
+    if decalage != [0, 0] {
+        let ch = etat.element_choisi.as_mut().ok_or("rien de choisi")?;
+        ch.decaler(decalage)?;
+    }
+    Ok(())
+}
+
 fn presse_de(fichier: &str) -> tf_app::moteur::PressePapiers {
     let octets = std::fs::read(fichier).unwrap_or_else(|e| fatal(1, &format!("{fichier} : {e}")));
     let lu = tf_formats::lire(&octets, &mut tf_anvil::Interner::new())
@@ -807,6 +872,7 @@ fn capturer(
         forme,
         plans,
         projet,
+        choisir,
         ranger,
         texte,
         chemin,
@@ -1025,6 +1091,11 @@ fn capturer(
     if let Some(r) = projet {
         etat.montrer_projet = true;
         etat.recherche_du_projet = r;
+    }
+    if let Some(texte) = choisir {
+        if let Err(m) = choisir_pour_la_capture(&mut etat, &texte) {
+            fatal(2, &format!("--choisir « {texte} » : {m}"));
+        }
     }
     if let Some(nom) = ranger {
         etat.agir(tf_app::gestes::Action::RangerPlan);

@@ -492,6 +492,16 @@ impl ApplicationHandler for Coque {
                                     let droit = b == MouseButton::Right;
                                     g.etat.commencer_sculpture(g.ctrl, droit);
                                 }
+                                // Ctrl + gauche CHOISIT l'élément visé, avec
+                                // chacun des outils qui en posent : sa fiche
+                                // s'ouvre dans l'inspecteur — la palette
+                                // « Propriétés » de Revit.
+                                (
+                                    Outil::Mur | Outil::Dalle | Outil::Toit | Outil::Ouverture,
+                                    MouseButton::Left,
+                                ) if g.ctrl => {
+                                    g.etat.choisir_element_vise();
+                                }
                                 (Outil::Mur | Outil::Dalle | Outil::Toit, MouseButton::Left) => {
                                     g.etat.demande = g.etat.cliquer_trace();
                                 }

@@ -389,6 +389,12 @@ impl Etat {
                             format!("{nom} n° {id} : hors des bornes du monde, rien à montrer")
                     }
                 }
+                // Montré, il est aussi CHOISI : c'est pour le changer qu'on
+                // va le chercher, et sa fiche s'ouvre à côté.
+                if self.prendre_element(id).is_ok() {
+                    self.message
+                        .push_str(" — choisi, sa fiche est dans l'inspecteur");
+                }
             }
             Destination::Definition(id) => {
                 let Some(nom) = self.composants.projet.definition(id).map(|d| d.nom.clone()) else {

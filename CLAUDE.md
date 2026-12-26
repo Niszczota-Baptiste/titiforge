@@ -209,7 +209,7 @@ contre 11 718 ms pour le moteur JS. Voir `docs/RESULTATS.md`.
 ## Commandes
 
 ```bash
-cargo test            # tous les crates (2055 tests aujourd’hui)
+cargo test            # tous les crates (2085 tests aujourd’hui)
 cargo clippy --all-targets
 cargo fmt
 
@@ -387,6 +387,10 @@ cargo run --release -p tf-app -- ../titisite/public/codex --capture notes.png --
 # accent) ; les rameaux d'une recherche s'ouvrent d'eux-mêmes
 cargo run --release -p tf-app -- ../titisite/public/codex --capture projet.png --niveaux "Sol:-20*;Étage 1:-10;Toit:12" --vues "Tour nord;Pont*" --notes "0,-10,0 haut Porte du donjon" --projet
 cargo run --release -p tf-app -- ../titisite/public/codex --capture projet.png --monde D:\monde-essai --projet "colombage"
+# l'ÉLÉMENT CHOISI et des champs qui attendent : son numéro, puis type=,
+# base= (le dessus d'une dalle), x=, z= (un décalage), case= (une
+# ouverture) ; la fiche dit « modifié », la vue montre en ambre où il irait
+cargo run --release -p tf-app -- ../titisite/public/codex --capture element.png --monde D:\monde-essai --choisir "2 base=67 x=4"
 # la FICHE d'une opération, champs de bloc tapés comme au clavier
 cargo run --release -p tf-app -- ../titisite/public/codex --capture rempl.png --operation remplacer --param de=grass_block --param vers=dirt
 # l'autre THÈME : « graphite » (Apple, par défaut) ou « nuit » (le site)
@@ -484,6 +488,13 @@ crates/
                faîtage ; chaque marche porte la forme que le jeu lui
                recalculerait — croisé à une transcription indépendante de
                `getStairsShape` (document en version 3)
+               MODIFIER UN ÉLÉMENT ✅ (`elements::modifier`) : son type —
+               dans sa catégorie — et son implantation ; il garde son
+               numéro, donc son RANG dans le composite, et ses ouvertures
+               le suivent, en une entrée de journal ; n'écrit que ce qui
+               change. Ce qui se juge sans le monde est une fonction PURE
+               du document (`verifier_modification`), que la coque appelle
+               aussi : la fiche et le moteur ne peuvent pas se contredire
                RENOMMER ✅ (`renommer.rs`) : remplacer par NOM en gardant
                l'état — un bloc (`//replace ^`) ou une ESSENCE lue dans un
                exemple (chêne → sapin, dans tous les noms, `minefield:*`
@@ -808,6 +819,20 @@ crates/
                  cadré en vol, au plan du niveau qui le PORTE (sinon un plan
                  posé à sa base), devant la coupe en élévation. Pur, l'arbre
                  et le clic se décident dans l'état
+               · PROPRIÉTÉS D'INSTANCE ✅ (`ElementChoisi`) : Ctrl + gauche
+                 avec un outil d'élément, le navigateur ou « Choisir » sous
+                 le curseur CHOISIT un élément typé ; sa fiche « Élément »
+                 règle son type — dans sa catégorie —, sa base ou son
+                 dessus (« Sur le niveau » : la règle du tracé,
+                 `hauteur_sur_le_plan`), un déplacement, la case d'une
+                 ouverture le long de son pan (bornée par
+                 `debuts_possibles`) et les sens d'une porte, le sens d'un
+                 toit. Les champs attendent « Appliquer » et suivent le
+                 document sauf modification en attente ; la vue montre
+                 l'élément en bleu et, en ambre, où il irait. Le refus se
+                 dit AVANT d'envoyer, par la règle du moteur — croisé au
+                 fil, phrase comprise ; Échap le lâche après le geste en
+                 cours
                · ÉCHAP N'EST JAMAIS « QUITTER » ✅ : il abandonne le geste en
                  cours ; sur rien, il DIT où l'on ferme (Fichier › Quitter,
                  Alt+F4). Aucune touche ne ferme la fenêtre
@@ -875,7 +900,8 @@ couvriront le même terrain.
 | Un GESTE de sculpture (aplatir, gonfler…) | `Sculpture` (`tf-app/src/gestes.rs`) — sa variante, son `nom`, son `op` : une opération du CATALOGUE qui accepte une forme (un test l'exige ; sans elle, le trait s'écrirait dans sa BOÎTE) —, sa place dans `TOUTES`, son bouton dans `Etat::commencer_sculpture`, ses paramètres dans `finir_trait`, la case qu'il suit dans `case_du_trait` (`pose` s'il fait avancer la matière, `case` s'il travaille ce qui est bâti — et alors il ne commence pas sur le plan), et la couleur de son trait dans `scene::geste_en_cours`. Le journal le nomme par `libelle_sculpture`, rien à écrire |
 | Un paramètre de bloc qui devient un MASQUE d'état exact | sa ligne dans `MASQUES_EXACTS` (`tf-ops/src/catalogue.rs`), avec l'opération qui vise le même bloc par son NOM et prend les mêmes clés. Un test la relie, dans les deux sens, au masque que `construire` fabrique ; la coque en tire le conseil « tapé sans état » et son bouton (`Etat::conseil_d_etat`) sans une ligne de plus |
 | Une opération qui décide sur le NOM d'un état (« tout ce qui est en chêne ») | `Operation::appliquer_nommee` : elle reçoit l'interner de TRAVAIL du fil, le seul où vivent les états que ce chunk fait découvrir — ce qu'elle y interne ne sort pas du fil, et n'a pas à en sortir, le fichier porte des noms. Si elle doit savoir quels blocs EXISTENT, `Cout::pack` dans son descripteur : l'hôte attend alors les règles et les passe en `Options::noms` (`tf-app/src/moteur.rs`). Si une block entity doit survivre à la réécriture de sa case, `garde_entites` — la jonction ne l'orphelinera plus. Croisée case par case à sa règle pure, comme `tests/renommer.rs` |
-| Une ACTION sur les éléments typés | sa fonction dans `elements.rs`, qui rend une `Action` sans rien pousser au journal — `elements::faire` en fait UNE entrée —, puis sa variante d'`ActionElement` et son bras dans `Chantier::element` (`moteur.rs`), son libellé dans `label_element` et son compte rendu dans `resume_element`, sa `demande_*` dans `Etat` (c'est l'état qui CONSTRUIT la commande, jamais un bouton), et son bouton dans `interface::type_d_element` |
+| Une ACTION sur les éléments typés | sa fonction dans `elements.rs`, qui rend une `Action` sans rien pousser au journal — `elements::faire` en fait UNE entrée —, puis sa variante d'`ActionElement` et son bras dans `Chantier::element` (`moteur.rs`), son libellé dans `label_element` et son compte rendu dans `resume_element`, sa `demande_*` dans `Etat` (c'est l'état qui CONSTRUIT la commande, jamais un bouton), et son bouton dans `interface::type_d_element` (un type) ou `interface::fiche_element` (un élément) |
+| Un CHAMP de la fiche d'un ÉLÉMENT (propriétés d'instance) | un accesseur d'`ElementChoisi` (`etat.rs`) qui lit et règle les CHAMPS — jamais le document : ils ne partent qu'à « Appliquer » —, son contrôle dans `interface::fiche_element`, qui ne décide rien (un message passe par une méthode d'`Etat`, comme `decaler_element`). Si la règle qu'il doit respecter se juge sans le monde, sa ligne dans `Document::verifier_modification` (`elements.rs`) : le moteur ET la fiche la lisent, et `la_fiche_de_l_element_et_le_moteur_ne_se_contredisent_pas` (`tests/moteur.rs`) les croise à travers le fil, candidat par candidat, phrase comprise |
 | Une ENTRÉE de dessin à la scène (une cible autre que la fenêtre et la capture) | elle passe par `Scene::dessiner` (`tf-render/src/scene.rs`) : c'est lui qui écrit la caméra et DÉCOUPE les lignes pour elle. Une entrée qui appellerait `passe` directement enverrait au rastériseur des lignes qui sortent de l'écran — et seule la capture est vérifiée au pixel |
 | Un format d'échange | son module dans `tf-formats/src/` (lire + écrire), sa variante de `Format`, et sa détection dans `lire` (`lib.rs`) — par le CONTENU, jamais l'extension. Ses tests : un aller-retour (`aller_retour.rs`), un fichier tel que l'OUTIL D'ORIGINE l'écrit, construit par l'écrivain d'arbre indépendant (`outils.rs`), et la troncature à chaque longueur (`robustesse.rs`). Un lecteur ne réserve jamais une grille que le fichier ne remplit pas. Côté coque, son dossier dans `dossier_par_defaut` (`tf-app/src/etat.rs`, le compilateur l'exige) : là où l'outil qui le lit le CHERCHE. Son extension, l'export et la liste d'import la tirent de `Format::extension` |
 | Une règle de TEXTURE (uv par défaut, sens d'une face, `uvlock`) | `tf-assets/src/uv.rs`, dans l'ordre du jeu — jamais une correction dans un shader. Ses propriétés dans `tf-assets/tests/uv.rs` (ce que la règle doit VOULOIR DIRE : projection, texture qui suit la géométrie, alignement sur le monde), et la jonction au pixel dans `tf-render/tests/orientation.rs`. Le rendu ne reçoit que les uv de deux coins et l'échange des axes |
@@ -3504,3 +3530,16 @@ propres à ce dépôt.
   le rendait rouge trois fois sur trois. Le test attend maintenant les
   CELLULES voulues, trente secondes au plus — ce qu'il veut dire, et non
   ce qu'il compte.
+- **Une règle recopiée pour « dire avant d'envoyer » diverge le jour même.**
+  La première fiche d'élément refaisait de son côté les refus du moteur —
+  la catégorie, la baie d'une ouverture — pour éteindre « Appliquer » à
+  temps. Elle avait oublié le seul refus qui n'existe pas à la POSE : une
+  ouverture ne change pas de mur. Rien ne l'aurait montré à l'écran — la
+  fiche n'a pas de champ pour l'hôte —, mais l'état aurait dit « modifié »
+  pour une commande que le moteur refuse. C'est en dressant la liste des
+  candidats du croisement, chacun joué par la fiche PUIS par le fil, que
+  l'écart est sorti : sixième forme de « deux implémentations d'une même
+  règle divergent », attrapée avant d'être commitée. Le refus vit dans UNE
+  fonction pure du document (`verifier_modification`), que les deux
+  appellent ; ce qui demande le monde (le terrain) ou un rendu entier reste
+  au moteur, et le test l'ÉCRIT au lieu de le laisser découvrir.
