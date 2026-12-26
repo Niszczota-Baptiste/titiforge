@@ -25,7 +25,7 @@ use crate::catalogue::{Composee, Travail};
 use crate::creuser::{creuser, extrait_creuse};
 use crate::edition::{
     appliquer, coller, copier_blocs, deplacer_dans, empiler, extrait_de_forme, Erreur, Pas,
-    RapportRegion, HORS_FORME, OCTETS_CREUSAGE,
+    RapportRegion, HORS_FORME, OCTETS_CREUSAGE, OCTETS_REMPLISSAGE,
 };
 use crate::forme::Forme;
 use crate::masque::Masque;
@@ -114,15 +114,19 @@ pub struct CompteRendu {
     /// il manque un pack.
     pub sans_regle: bool,
     pub colonnes_relevees: usize,
-    /// Les cases que l'opération a matérialisées en mémoire. Zéro pour tout
-    /// ce qui travaille sur des sections packées.
-    pub cases_materialisees: u64,
+    /// Les OCTETS que l'opération a tenus en mémoire d'un coup — ses cases
+    /// matérialisées, à son appétit par case. Zéro pour tout ce qui
+    /// travaille sur des sections packées.
+    pub octets_materialises: u64,
     /// Le pas effectif d'un `//stack`, calculé depuis la taille de la
     /// sélection. L'hôte ne le devine pas.
     pub pas: Option<[i32; 3]>,
     /// Ce qu'un RENOMMAGE a fait, en noms : les blocs renommés, et ceux qu'il
     /// a visés sans leur trouver d'équivalent — laissés tels quels, NOMMÉS.
     pub bilan: Option<Bilan>,
+    /// Ce qu'un REMPLISSAGE a pris : ses cases, comptées sans rien coûter, et
+    /// en bassin le dessus de l'eau.
+    pub rempli: Option<crate::remplissage::Rempli>,
 }
 
 impl CompteRendu {
@@ -144,12 +148,22 @@ impl CompteRendu {
         self.entites_copiees += autre.entites_copiees;
         self.mobiles_copies += autre.mobiles_copies;
         self.colonnes_relevees += autre.colonnes_relevees;
-        self.cases_materialisees += autre.cases_materialisees;
+        self.octets_materialises += autre.octets_materialises;
         if self.extrait.is_none() {
             self.extrait = autre.extrait;
         }
         if self.pas.is_none() {
             self.pas = autre.pas;
+        }
+        // Les images d'une symétrie remplissent chacune SA région : les cases
+        // s'additionnent, et l'eau la plus haute est celle qu'on annonce.
+        match (&mut self.rempli, autre.rempli) {
+            (Some(r), Some(a)) => {
+                r.cases += a.cases;
+                r.niveau = r.niveau.max(a.niveau);
+            }
+            (r @ None, a) => *r = a,
+            (Some(_), None) => {}
         }
         match (&mut self.bilan, autre.bilan) {
             (Some(b), Some(a)) => {
@@ -460,14 +474,14 @@ pub fn executer<S: RegionSource, O: RegionStore>(
                 interner,
             )?;
             cr.rapport = rapport;
-            cr.cases_materialisees = lues * crate::edition::OCTETS_COPIE;
+            cr.octets_materialises = lues * crate::edition::OCTETS_COPIE;
         }
         Composee::Creuser { epaisseur } => {
             // Le creusage a son PROPRE appétit — la copie, les quatre tampons
             // de diffusion, et l'extrait creusé. Vérifier avec celui de
             // `//copy` laisserait passer trois fois trop, et une allocation
             // refusée ABANDONNE le processus au lieu de rendre une erreur.
-            cr.cases_materialisees =
+            cr.octets_materialises =
                 crate::edition::verifier_materialisable(sel, OCTETS_CREUSAGE)? * OCTETS_CREUSAGE;
             // Les blocs SEULS : l'extrait creusé se repose à sa propre place,
             // et des entités qui le suivraient seraient reposées par-dessus
@@ -490,6 +504,79 @@ pub fn executer<S: RegionSource, O: RegionStore>(
             };
             let portee = collage.bornes();
             cr.rapport = appliquer(staging, dim, folder, &portee, &collage, interner)?;
+        }
+        Composee::Remplissage {
+            bloc,
+            depart,
+            etendue,
+            face,
+            critere,
+            bord,
+        } => {
+            let depart = BlockPos::new(depart[0], depart[1], depart[2]);
+            if !sel.contains(depart) {
+                return Err(Erreur::Refus {
+                    operation: crate::remplissage::LIBELLE,
+                    pourquoi: "le départ est hors de la sélection — c'est elle qui borne \
+                               la région",
+                });
+            }
+            // La sélection ET une case autour, qui dit si la région fuit. Son
+            // appétit à elle, vérifié AVANT de lire — `Materialise` dans le
+            // descripteur annonce le même chiffre.
+            let lue = crate::remplissage::boite_lue(sel);
+            cr.octets_materialises =
+                crate::edition::verifier_materialisable(&lue, OCTETS_REMPLISSAGE)?
+                    * OCTETS_REMPLISSAGE;
+            let p = copier_blocs(staging, dim, folder, &lue, interner)?;
+            cr.extrait = Some(p.taille);
+            let bloc = interner.intern(bloc);
+            let airs = crate::catalogue::AIRS.map(|a| interner.intern(a));
+            let lecteur: &Interner = interner;
+            // Le nom seul, avant le `|` des propriétés : la clé d'identité.
+            let nom_de = |id: StateId| {
+                lecteur
+                    .resolve(id)
+                    .map(|k| k.split('|').next().unwrap_or(k))
+            };
+            // Les trois airs ne font qu'UN vide, quelle que soit la
+            // ressemblance : une grotte est pleine de `cave_air`, ce qu'on y a
+            // creusé d'`air`. Chaque état lu a été interné par la copie : son
+            // nom se résout toujours.
+            let accepte = |id0: StateId, id: StateId| -> bool {
+                if airs.contains(&id0) {
+                    return airs.contains(&id);
+                }
+                match critere {
+                    crate::remplissage::Ressemblance::MemeEtat => id == id0,
+                    crate::remplissage::Ressemblance::MemeBloc => nom_de(id) == nom_de(id0),
+                }
+            };
+            let demande = crate::remplissage::Demande {
+                sel: *sel,
+                depart,
+                etendue: *etendue,
+                face: *face,
+                bord: *bord,
+                accepte: &accepte,
+            };
+            let region =
+                crate::remplissage::region(&p, lue.min, &demande).map_err(|s| Erreur::Fuite {
+                    operation: crate::remplissage::LIBELLE,
+                    case: s.case,
+                    sortie: s.direction,
+                })?;
+            cr.rempli = Some(crate::remplissage::Rempli {
+                cases: region.cases.len(),
+                niveau: region.niveau,
+            });
+            let mut plan = Plan::nouveau(Masque::Tout, crate::motif::Motif::Bloc(bloc))
+                .dans(Forme::cases(region.cases));
+            if opts.compter {
+                plan = plan.en_comptant();
+            }
+            let portee = plan.portee(sel);
+            cr.rapport = appliquer(staging, dim, folder, &portee, &plan, interner)?;
         }
     }
     Ok(cr)

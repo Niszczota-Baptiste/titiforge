@@ -4208,3 +4208,246 @@ fn prendre_le_type_de_l_element_choisi() {
     assert_eq!(e.type_dalle.id, Some(3));
     assert_eq!(champs(&mut e).type_id, 1, "les champs n'ont pas bougé");
 }
+
+// ── le pot de peinture ──────────────────────────────────────────────────────
+
+/// Le pot en main, la souris sur le dessus d'un sol bâti en (10, 64, 10).
+fn pot() -> Etat {
+    let mut e = conception(Outil::PotDePeinture);
+    viser_face(&mut e, [10, 64, 10], [10, 65, 10]);
+    e.bloc_tirage = "minecraft:glass".into();
+    e.reglage_remplissage.portee = 4;
+    e
+}
+
+/// Le geste du pot : son libellé, son opération, son départ, sa face, et
+/// la boîte qu'il lira.
+fn geste_du_pot(c: &Commande) -> (&str, &'static str, Valeur, Valeur, BBox) {
+    match c {
+        Commande::Geste {
+            libelle,
+            op,
+            params,
+            trace,
+            ..
+        } => {
+            let (sel, forme) = trace.cases().expect("des cases");
+            assert_eq!(forme, Forme::Boite, "le pot lit une BOÎTE");
+            (
+                libelle,
+                op,
+                params.get("depart").cloned().expect("un départ"),
+                params.get("face").cloned().expect("une face"),
+                sel,
+            )
+        }
+        autre => panic!("un geste attendu, pas {autre:?}"),
+    }
+}
+
+/// **Gauche remplit le vide DEVANT la face, droit remplace le bloc VISÉ** —
+/// la portée autour du départ, la face visée pour le plan d'« à plat ».
+#[test]
+fn le_pot_part_devant_la_face_ou_du_bloc_vise() {
+    use tf_world::selection::Direction;
+    let mut e = pot();
+    let c = e.remplir_ici(false).expect("un remplissage");
+    let (libelle, op, depart, face, sel) = geste_du_pot(&c);
+    assert_eq!(libelle, "Pot de peinture · volume");
+    assert_eq!(op, "remplissage");
+    assert_eq!(depart, Valeur::Vecteur([10, 65, 10]));
+    assert_eq!(face, Valeur::Direction(Direction::PlusY));
+    assert_eq!(sel, b([6, 61, 6], [14, 69, 14]));
+    let Commande::Geste { params, .. } = &c else {
+        unreachable!()
+    };
+    assert_eq!(params.get("bloc"), Some(&Valeur::texte("minecraft:glass")));
+    assert_eq!(params.get("bord"), Some(&Valeur::texte("refuser")));
+    // Le compte demandé dans la barre d'état part avec le geste.
+    for compter in [true, false] {
+        e.compter = compter;
+        let c = e.remplir_ici(false).unwrap();
+        assert!(matches!(c, Commande::Geste { compter: x, .. } if x == compter));
+    }
+
+    // Droit : le bloc visé lui-même.
+    let c = e.remplir_ici(true).expect("un remplacement");
+    let (_, _, depart, face, sel) = geste_du_pot(&c);
+    assert_eq!(depart, Valeur::Vecteur([10, 64, 10]));
+    assert_eq!(face, Valeur::Direction(Direction::PlusY));
+    assert_eq!(sel, b([6, 60, 6], [14, 68, 14]));
+
+    // Sur le flanc ouest d'un mur, la face regarde vers l'ouest.
+    viser_face(&mut e, [10, 64, 10], [9, 64, 10]);
+    e.reglage_remplissage.etendue = tf_ops::remplissage::Etendue::APlat;
+    let c = e.remplir_ici(false).unwrap();
+    let (libelle, _, depart, face, _) = geste_du_pot(&c);
+    assert_eq!(libelle, "Pot de peinture · à plat");
+    assert_eq!(depart, Valeur::Vecteur([9, 64, 10]));
+    assert_eq!(face, Valeur::Direction(Direction::MoinsX));
+}
+
+/// **Le pot refuse le vide, ne remplace pas le plan, et ne sort pas du
+/// monde** — chaque refus DIT pourquoi, et n'envoie rien.
+#[test]
+fn le_pot_refuse_le_vide_le_plan_et_le_dehors_du_monde() {
+    use tf_world::selection::Direction;
+    let mut e = pot();
+    e.vise.case = None;
+    e.vise.pose = None;
+    assert!(e.remplir_ici(false).is_none());
+    assert!(e.message.contains("viser une face"), "{}", e.message);
+    assert!(e.remplir_ici(true).is_none());
+    assert!(e.message.contains("viser une face"), "{}", e.message);
+
+    // Sur le plan de référence, il y a du vide à remplir, posé sur le plan
+    // — la face regarde vers le haut —, et rien à remplacer.
+    let mut e = pot();
+    e.vise.sur_le_plan = true;
+    let c = e.remplir_ici(false).expect("le vide posé sur le plan");
+    assert_eq!(geste_du_pot(&c).3, Valeur::Direction(Direction::PlusY));
+    assert!(e.remplir_ici(true).is_none());
+    assert!(e.message.contains("plan de référence"), "{}", e.message);
+
+    // Au-dessus du plafond du monde.
+    let mut e = pot();
+    let haut = e.hauteur_du_monde().max_y;
+    viser_face(&mut e, [10, haut, 10], [10, haut + 1, 10]);
+    assert!(e.remplir_ici(false).is_none());
+    assert!(e.message.contains("hors du monde"), "{}", e.message);
+    assert!(
+        e.remplir_ici(true).is_some(),
+        "le bloc visé, lui, est dedans"
+    );
+}
+
+/// **La portée ne se montre qu'avec le pot en main**, autour de la case où
+/// le clic gauche partirait — et c'est la boîte que le geste lira.
+#[test]
+fn la_portee_du_pot_ne_se_montre_qu_avec_son_outil() {
+    let mut e = pot();
+    let portee = e.portee_du_pot().expect("la portée");
+    let c = e.remplir_ici(false).unwrap();
+    assert_eq!(geste_du_pot(&c).4, portee);
+    e.choisir_outil(Outil::Peindre);
+    assert_eq!(e.portee_du_pot(), None);
+    e.choisir_outil(Outil::PotDePeinture);
+    e.mode = Mode::Edition;
+    assert_eq!(e.portee_du_pot(), None);
+}
+
+/// **Une fuite se MARQUE, une écriture l'efface** — un nouveau remplissage
+/// aussi, et Échap ; un échec qui n'est pas une fuite la laisse.
+#[test]
+fn une_fuite_se_marque_et_s_efface() {
+    use tf_app::moteur::Reponse;
+    use tf_ops::remplissage::Sortie;
+    use tf_world::selection::Direction;
+    let mut e = pot();
+    let fuite = Reponse::Fuite {
+        texte: "fuite".into(),
+        case: BlockPos::new(3, 4, 5),
+        sortie: Direction::MoinsZ,
+    };
+    let marque = Some(Sortie {
+        case: BlockPos::new(3, 4, 5),
+        direction: Direction::MoinsZ,
+    });
+    e.suivre_fuite(&fuite);
+    assert_eq!(e.fuite, marque);
+    e.suivre_fuite(&Reponse::Echec("autre chose".into()));
+    e.suivre_fuite(&Reponse::Note("une note".into()));
+    assert_eq!(e.fuite, marque, "ce qui n'écrit rien ne bouche rien");
+
+    let fait = Reponse::Fait {
+        op: "Poser".into(),
+        resume: String::new(),
+        bornes: None,
+        zones: Vec::new(),
+    };
+    e.suivre_fuite(&fait);
+    assert_eq!(
+        e.fuite, None,
+        "le monde a changé : le passage est peut-être bouché"
+    );
+    for r in [
+        Reponse::Defait {
+            label: "Poser".into(),
+            bornes: None,
+            zones: Vec::new(),
+        },
+        Reponse::Refait {
+            label: "Poser".into(),
+            bornes: None,
+            zones: Vec::new(),
+        },
+    ] {
+        e.suivre_fuite(&fuite);
+        e.suivre_fuite(&r);
+        assert_eq!(e.fuite, None, "{r:?}");
+    }
+
+    e.suivre_fuite(&fuite);
+    assert!(e.remplir_ici(false).is_some());
+    assert_eq!(e.fuite, None, "un autre remplissage part");
+
+    e.suivre_fuite(&fuite);
+    assert!(e.abandonner());
+    assert_eq!(e.fuite, None);
+    assert!(e.message.contains("fuite"), "{}", e.message);
+}
+
+/// **La fuite se marque en ROUGE, avec son sens** — un contour un peu plus
+/// grand que la case, pour ne pas se confondre avec celui du bloc visé, et
+/// un trait d'un bloc et demi qui part de son centre vers le DEHORS ; la
+/// portée, pâle, exactement sur les cases qu'elle lira.
+#[test]
+fn la_fuite_se_marque_en_rouge_avec_son_sens() {
+    use tf_app::scene::{portee_et_fuite, ROUGE_FUITE};
+    use tf_ops::remplissage::Sortie;
+    use tf_world::selection::DIRECTIONS;
+    assert!(portee_et_fuite(None, None).sommets.is_empty());
+    let (r, g, bl) = ROUGE_FUITE;
+    let rouge = tf_render::rgba(r, g, bl, 255);
+    for direction in DIRECTIONS {
+        let f = Sortie {
+            case: BlockPos::new(3, -2, 7),
+            direction,
+        };
+        let l = portee_et_fuite(None, Some(f));
+        assert_eq!(l.sommets.len(), 24 + 2, "douze arêtes et un trait");
+        assert!(l.sommets.iter().all(|s| s.couleur == rouge));
+        // Le contour enveloppe la case, d'un peu — moins d'un dixième.
+        for s in &l.sommets[..24] {
+            for (k, (bas, v)) in [3.0f32, -2.0, 7.0].into_iter().zip(s.position).enumerate() {
+                let ecart = (v - bas).min(bas + 1.0 - v);
+                assert!(
+                    (-0.1..0.0).contains(&ecart),
+                    "{direction:?} axe {k} : {v} n'est ni juste dehors ni sur un bord"
+                );
+            }
+        }
+        // Le trait : du centre de la case, vers la sortie.
+        let pas = direction.pas();
+        let centre = [3.5f32, -1.5, 7.5];
+        assert_eq!(l.sommets[24].position, centre);
+        let bout = [0, 1, 2].map(|k| centre[k] + 1.5 * pas[k] as f32);
+        assert_eq!(l.sommets[25].position, bout, "{direction:?}");
+    }
+
+    let portee = b([-4, 60, 2], [4, 68, 10]);
+    let l = portee_et_fuite(Some(portee), None);
+    assert_eq!(l.sommets.len(), 24);
+    let alpha = |c: u32| c >> 24;
+    assert!(l.sommets.iter().all(|s| alpha(s.couleur) < 128), "pâle");
+    let (min, max) = portee.coins();
+    for s in &l.sommets {
+        for k in 0..3 {
+            assert!(
+                s.position[k] == min[k] || s.position[k] == max[k],
+                "{:?} hors des coins de la portée",
+                s.position
+            );
+        }
+    }
+}

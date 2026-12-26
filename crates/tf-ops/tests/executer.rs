@@ -82,7 +82,19 @@ fn remplir(d: &tf_ops::catalogue::Descripteur) -> Params {
                         (1, "minecraft:stone".into()),
                     ]),
                     Saisie::Entier { min, .. } => Valeur::Entier(min),
-                    Saisie::Vecteur | Saisie::Point => Valeur::Vecteur([0, 0, 0]),
+                    Saisie::Vecteur => Valeur::Vecteur([0, 0, 0]),
+                    // Une POSITION plausible est dans la sélection où l'on
+                    // travaille — un départ de remplissage hors d'elle serait
+                    // refusé, et à raison.
+                    Saisie::Point => {
+                        let s = sel_au_milieu();
+                        let c = |a: i32, b: i32| a + (b - a) / 2;
+                        Valeur::Vecteur([
+                            c(s.min.x, s.max.x),
+                            c(s.min.y, s.max.y),
+                            c(s.min.z, s.max.z),
+                        ])
+                    }
                     Saisie::Direction => Valeur::Direction(tf_world::selection::Direction::PlusX),
                     Saisie::Transformation => Valeur::Transformation(None),
                     Saisie::Choix(mots) => Valeur::texte(mots[0]),
@@ -128,9 +140,15 @@ fn chaque_operation_du_catalogue_s_execute() {
             &mut interner,
             &opts,
         );
-        match r {
-            Ok(_) => {}
+        let cr = match r {
+            Ok(cr) => cr,
             Err(e) => panic!("« {} » ne s'exécute pas : {e}", d.id),
+        };
+        // **L'annonce et la garde lisent le MÊME chiffre** : ce que la coque
+        // prévient de matérialiser est ce que le moteur a tenu, à l'octet.
+        if let Some(m) = d.cout.materialise {
+            let annonce = m.verifier(&sel_au_milieu()).unwrap() * m.octets;
+            assert_eq!(cr.octets_materialises, annonce, "« {} »", d.id);
         }
     }
 }
@@ -324,7 +342,7 @@ fn creuser_pose_de_l_air() {
         contenu(&plein),
         "le creusage n'a rien changé"
     );
-    assert!(cr.cases_materialisees > 0, "le coût doit être rapporté");
+    assert!(cr.octets_materialises > 0, "le coût doit être rapporté");
     let _ = avant;
 }
 
@@ -729,6 +747,7 @@ fn deux_passes_rendent_un_seul_compte_rendu() {
     use std::collections::BTreeSet;
     use tf_ops::executer::CompteRendu;
     use tf_ops::mobiles::Approche;
+    use tf_ops::remplissage::Rempli;
     use tf_ops::Bilan;
     let paire = |a: &str, b: &str| (a.to_string(), b.to_string());
     let approche = |id: &str| Approche {
@@ -743,8 +762,12 @@ fn deux_passes_rendent_un_seul_compte_rendu() {
         intacts: vec![7, 8],
         sans_regle: false,
         colonnes_relevees: 3,
-        cases_materialisees: 4,
+        octets_materialises: 4,
         pas: Some([1, 0, 0]),
+        rempli: Some(Rempli {
+            cases: 5,
+            niveau: Some(3),
+        }),
         bilan: Some(Bilan {
             renommes: BTreeSet::from([paire("chene", "sapin")]),
             sans_equivalent: BTreeSet::new(),
@@ -759,8 +782,12 @@ fn deux_passes_rendent_un_seul_compte_rendu() {
         intacts: vec![8, 9],
         sans_regle: true,
         colonnes_relevees: 30,
-        cases_materialisees: 40,
+        octets_materialises: 40,
         pas: Some([0, 0, 1]),
+        rempli: Some(Rempli {
+            cases: 7,
+            niveau: Some(9),
+        }),
         bilan: Some(Bilan {
             renommes: BTreeSet::from([paire("bouleau", "sapin")]),
             sans_equivalent: BTreeSet::from([paire("minefield:banc_chene", "x")]),
@@ -770,7 +797,15 @@ fn deux_passes_rendent_un_seul_compte_rendu() {
     assert_eq!(total.entites_copiees, 11);
     assert_eq!(total.mobiles_copies, 22);
     assert_eq!(total.colonnes_relevees, 33);
-    assert_eq!(total.cases_materialisees, 44);
+    assert_eq!(total.octets_materialises, 44);
+    assert_eq!(
+        total.rempli,
+        Some(Rempli {
+            cases: 12,
+            niveau: Some(9)
+        }),
+        "les régions des images s'additionnent, l'eau la plus haute s'annonce"
+    );
     assert_eq!(
         total.intacts,
         vec![7, 8, 9],
@@ -800,4 +835,21 @@ fn deux_passes_rendent_un_seul_compte_rendu() {
     assert!(sans.bilan.is_some());
     sans.absorber(CompteRendu::default());
     assert!(sans.bilan.is_some());
+
+    // Même règle pour un remplissage — et l'eau la plus haute, d'où qu'elle
+    // vienne : plus haut, de la seconde passe ; ici, de la première.
+    let eau = |cases, niveau| Rempli { cases, niveau };
+    let mut seul = CompteRendu::default();
+    seul.absorber(CompteRendu {
+        rempli: Some(eau(2, Some(4))),
+        ..CompteRendu::default()
+    });
+    assert_eq!(seul.rempli, Some(eau(2, Some(4))));
+    seul.absorber(CompteRendu::default());
+    assert_eq!(seul.rempli, Some(eau(2, Some(4))));
+    seul.absorber(CompteRendu {
+        rempli: Some(eau(1, None)),
+        ..CompteRendu::default()
+    });
+    assert_eq!(seul.rempli, Some(eau(3, Some(4))));
 }

@@ -1204,3 +1204,144 @@ fn abaisser_c_est_une_hauteur_negative() {
         assert_eq!(Elever(d).libelle_selection(), de_la_selection, "{d}");
     }
 }
+
+// ── le pot de peinture ──────────────────────────────────────────────────────
+
+/// **Le pot se prend à Ctrl+G** — le G du pot de Photoshop ; G seul reste
+/// l'outil Composant.
+#[test]
+fn le_pot_se_prend_a_ctrl_g() {
+    assert_eq!(
+        action(Touche::Lettre('g'), true),
+        Some(Action::Outil(Outil::PotDePeinture))
+    );
+    assert_eq!(
+        action(Touche::Lettre('g'), false),
+        Some(Action::Outil(Outil::Composant)),
+        "sans Ctrl, G reste le composant"
+    );
+}
+
+/// **La portée est un cube autour du départ, bornée au monde** : sa
+/// demi-arête est la portée, serrée de 1 à `PORTEE_POT_MAX` ; en hauteur,
+/// le monde la coupe ; un départ hors du monde n'a pas de boîte.
+#[test]
+fn la_portee_du_pot_est_un_cube_borne_au_monde() {
+    use tf_app::gestes::{ReglageRemplissage, PORTEE_POT_MAX};
+    use tf_world::coords::Height;
+    let monde = Height {
+        min_y: -64,
+        max_y: 319,
+    };
+    let p = |x, y, z| BlockPos::new(x, y, z);
+    let b = |a: [i32; 3], c: [i32; 3]| BBox::new(p(a[0], a[1], a[2]), p(c[0], c[1], c[2]));
+    let mut r = ReglageRemplissage::default();
+    assert_eq!(r.portee, 32);
+    assert_eq!(
+        r.boite(p(10, 70, -5), monde),
+        Some(b([-22, 38, -37], [42, 102, 27]))
+    );
+    // Le fond et le plafond du monde coupent la boîte, jamais les côtés.
+    assert_eq!(
+        r.boite(p(0, -60, 0), monde),
+        Some(b([-32, -64, -32], [32, -28, 32]))
+    );
+    assert_eq!(
+        r.boite(p(0, 310, 0), monde),
+        Some(b([-32, 278, -32], [32, 319, 32]))
+    );
+    // Les deux bouts du monde sont DEDANS ; un bloc de plus, dehors.
+    assert!(r.boite(p(0, -64, 0), monde).is_some());
+    assert!(r.boite(p(0, 319, 0), monde).is_some());
+    assert_eq!(r.boite(p(0, -65, 0), monde), None);
+    assert_eq!(r.boite(p(0, 320, 0), monde), None);
+
+    // La portée se serre : zéro vaut un, au-delà du plafond vaut le plafond.
+    r.portee = 0;
+    assert_eq!(r.boite(p(0, 0, 0), monde), Some(b([-1, -1, -1], [1, 1, 1])));
+    r.portee = 1;
+    assert_eq!(r.boite(p(0, 0, 0), monde), Some(b([-1, -1, -1], [1, 1, 1])));
+    r.portee = PORTEE_POT_MAX + 50;
+    let m = PORTEE_POT_MAX as i32;
+    assert_eq!(
+        r.boite(p(0, 100, 0), monde),
+        Some(b([-m, 100 - m, -m], [m, 100 + m, m]))
+    );
+    // Au bord des entiers, la boîte sature au lieu de déborder — aux quatre
+    // bouts : chacun a son addition ou sa soustraction.
+    let bout = r.boite(p(i32::MAX, 0, i32::MIN), monde).unwrap();
+    assert_eq!((bout.max.x, bout.min.z), (i32::MAX, i32::MIN));
+    let bout = r.boite(p(i32::MIN, 0, i32::MAX), monde).unwrap();
+    assert_eq!((bout.min.x, bout.max.z), (i32::MIN, i32::MAX));
+}
+
+/// **La plus grande portée du pot passe la garde du moteur, et pèse ce que
+/// la fiche annonce** : 226 Mo lus d'un coup. Au-delà de la garde, le pot à
+/// fond serait refusé à chaque clic ; un plafond changé sans changer
+/// l'annonce mentirait sur ce qu'un clic coûte.
+#[test]
+fn la_plus_grande_portee_du_pot_passe_la_garde_du_moteur() {
+    use tf_app::gestes::{ReglageRemplissage, PORTEE_POT_MAX};
+    use tf_world::coords::Height;
+    let r = ReglageRemplissage {
+        portee: PORTEE_POT_MAX,
+        ..Default::default()
+    };
+    let boite = r.boite(BlockPos::new(0, 100, 0), Height::MODERNE).unwrap();
+    let m = tf_ops::catalogue::descripteur("remplissage")
+        .and_then(|d| d.cout.materialise)
+        .expect("le remplissage matérialise");
+    let cases = m
+        .verifier(&boite)
+        .expect("la garde laisse passer le pot à fond");
+    assert_eq!(cases * m.octets, 225_861_727, "« 226 Mo » dans la fiche");
+}
+
+/// **Les mots du pot sont ceux que le moteur relit** — pour CHAQUE
+/// combinaison d'étendue, de ressemblance et de bord, par le normaliseur et
+/// `construire`, le chemin de toute opération. Le catalogue retombe sur son
+/// défaut devant un mot qu'il ne connaît pas : un mot mal recopié ici ne
+/// planterait rien, il remplirait autrement — « rogner » au lieu de
+/// « refuser », un cube de verre au milieu de la plaine.
+#[test]
+fn les_mots_du_pot_sont_ceux_que_le_moteur_relit() {
+    use tf_app::gestes::ReglageRemplissage;
+    use tf_ops::catalogue::{construire, Composee, Travail};
+    use tf_ops::remplissage::{Bord, Etendue, Ressemblance};
+    use tf_world::selection::DIRECTIONS;
+    let mut i = tf_anvil::Interner::new();
+    let mut vus = 0;
+    for etendue in Etendue::TOUTES {
+        for ressemblance in Ressemblance::TOUTES {
+            for bord in Bord::TOUS {
+                for face in DIRECTIONS {
+                    let r = ReglageRemplissage {
+                        etendue,
+                        ressemblance,
+                        bord,
+                        portee: 9,
+                    };
+                    let depart = BlockPos::new(-3, 70, 12);
+                    let p = r.params("minecraft:glass", depart, face);
+                    let t = construire("remplissage", &p, &mut i).unwrap();
+                    let Travail::Composee(Composee::Remplissage {
+                        bloc,
+                        depart: d,
+                        etendue: e,
+                        face: f,
+                        critere,
+                        bord: b,
+                    }) = t
+                    else {
+                        panic!("{t:?}")
+                    };
+                    assert_eq!(bloc, "minecraft:glass");
+                    assert_eq!(d, [-3, 70, 12]);
+                    assert_eq!((e, critere, b, f), (etendue, ressemblance, bord, face));
+                    vus += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(vus, 4 * 2 * 2 * 6);
+}

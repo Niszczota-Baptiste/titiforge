@@ -209,7 +209,7 @@ contre 11 718 ms pour le moteur JS. Voir `docs/RESULTATS.md`.
 ## Commandes
 
 ```bash
-cargo test            # tous les crates (2225 tests aujourd’hui)
+cargo test            # tous les crates (2259 tests aujourd’hui)
 cargo clippy --all-targets
 cargo fmt
 
@@ -318,6 +318,12 @@ cargo run --release -p tf-ops --example editer -- D:\monde-essai --sel "0,-64,0,
 cargo run --release -p tf-ops --example editer -- D:\monde-essai --sel "40,-60,8,55,-40,11" --reseau "48,0,32" 6
 cargo run --release -p tf-ops --example editer -- D:\monde-essai --sel "20,-60,30,22,-30,30" --revolution "16,0,30" 360
 cargo run --release -p tf-ops --example editer -- D:\monde-essai --sel "10,-60,10,18,-20,14" --torsion 90 --choix sens=antihoraire
+# le REMPLISSAGE (//fill, //fillr) : ce qui est relié au départ et lui
+# ressemble, dans la sélection, qui le BORNE ; --choix etendue=bassin (ou
+# « a plat », « sous le depart »), critere, et bord=refuser pour refuser une
+# région qui touche le bord — la case par où elle sort est nommée
+cargo run --release -p tf-ops --example editer -- D:\monde-essai --sel "36,6,36,50,18,50" --remplissage minecraft:glass "42,11,42" --choix bord=refuser
+cargo run --release -p tf-ops --example editer -- D:\monde-essai --sel "36,6,36,50,18,50" --remplissage minecraft:glass "42,10,42" --choix etendue=bassin
 # //hollow : TOPOLOGIQUE. Ce qu'aucun chemin de vide ne relie au dehors s'en va.
 # C'est la seule opération qui matérialise toute la sélection — elle l'annonce.
 cargo run --release -p tf-ops --example editer -- D:\monde-essai --sel "0,-40,0,20,-20,20" --creuser
@@ -392,6 +398,10 @@ cargo run --release -p tf-app -- ../titisite/public/codex --capture relief.png -
 # aussi les nombres et les points, « x,y,z » — et l'aperçu dans la vue
 cargo run --release -p tf-app -- ../titisite/public/codex --capture reseau.png --operation reseau --param axe=4,0,32 --param nombre=6
 cargo run --release -p tf-app -- ../titisite/public/codex --capture torsion.png --operation torsion --param angle=120
+# le POT DE PEINTURE : l'étendue (sans accent), la portée, puis une FUITE à
+# marquer — sa case et son côté ; la portée se montre autour du curseur
+cargo run --release -p tf-app -- ../titisite/public/codex --capture pot.png --pot "bassin 6" --curseur 720,250
+cargo run --release -p tf-app -- ../titisite/public/codex --capture fuite.png --pot "volume 6 40,1,29 est" --curseur 720,250
 # la SYMÉTRIE : le nœud en blocs (demi-blocs compris), puis ses miroirs (x, z)
 # et sa rotation (2, 4) ; avec un autre outil, ses aperçus se dédoublent
 cargo run --release -p tf-app -- ../titisite/public/codex --capture sym.png --symetrie "0.5,-10,0.5 x z" --forme "sphere 9" --curseur 720,250
@@ -606,6 +616,20 @@ crates/
                n'a pas de bloc qui le porte, il est sauté et pas compté.
                Tout ce qui peut arriver se vérifie AVANT de lire, puis UNE
                entrée de journal ; une passe qui échoue défait les autres
+               REMPLISSAGE ✅ (`remplissage.rs`, le *Floodfill* d'Axiom,
+               `//fill` et `//fillr`) : ce qui est RELIÉ au départ et lui
+               RESSEMBLE prend le bloc — en volume, à plat dans le plan
+               d'une face, sous le départ, ou en BASSIN, qui monte comme
+               l'eau d'une couche tant qu'elle ne fuit pas. Les trois airs
+               ne font qu'un vide ; ailleurs, même bloc ou même état. Une
+               lecture (la sélection ET une case autour), une diffusion
+               PURE — croisée à une diffusion lente, recalculée autrement,
+               sur trois mille extraits —, puis une pose dans la forme
+               libre qu'est la région : l'étage palette là où elle couvre
+               des sections, UNE entrée de journal. La sélection borne :
+               son bord fait mur (« rogner », le défaut), ou une région qui
+               le touche est REFUSÉE et la case par où elle sort NOMMÉE
+               (`Erreur::Fuite`) — c'est là qu'est le trou
   tf-formats/  .schem (Sponge v1–v3) ✅ · .litematic (v4–v7) ✅ · .nbt de
                structure ✅ — entre un fichier et le presse-papiers ; le
                .schematic d'avant 1.13 est refusé et NOMMÉ
@@ -827,7 +851,8 @@ crates/
                  rotation. Le réglage survit aux changements d'outil, et un
                  réglage qui ne tiendrait pas n'est jamais pris. Les gestes
                  d'outil (poser, casser, extruder, peindre, dégradé, bruit,
-                 sculpter, forme, texte, chemin) partent enveloppés
+                 pot de peinture, sculpter, relief, pente, forme, texte,
+                 chemin) partent enveloppés
                  (`Commande::Symetrique`) : le fil les répète, UNE entrée de
                  journal. Jamais « Appliquer à la sélection » ni les éléments
                  typés. La vue dessine le nœud (jaune, gris éteint), les
@@ -921,6 +946,18 @@ crates/
                  coins du MOTEUR (`Axe::coins`) : un quart de tour y tombe
                  juste sur les cases, et une torsion que le moteur refuserait
                  ne se montre pas
+               · POT DE PEINTURE ✅ (Ctrl+G) : le *Floodfill* d'Axiom d'un
+                 clic — gauche remplit le VIDE devant la face visée, droit
+                 remplace le bloc visé et ce qui lui est relié ; la face
+                 donne le plan d'« à plat ». Une PORTÉE autour du départ (32
+                 blocs, jusqu'à 128 : 226 Mo lus), montrée pâle avant le
+                 clic. Elle REFUSE par défaut une région qui en sort, à
+                 l'inverse de la fiche : cette boîte, personne ne l'a
+                 dessinée, et un seau qui fuit par une porte poserait un
+                 cube de verre dans la plaine. La case par où elle sort se
+                 MARQUE en rouge avec le sens de la sortie
+                 (`scene::portee_et_fuite`), jusqu'à Échap, un autre
+                 remplissage ou la prochaine écriture (`Etat::suivre_fuite`)
                · ÉCHAP N'EST JAMAIS « QUITTER » ✅ : il abandonne le geste en
                  cours ; sur rien, il DIT où l'on ferme (Fichier › Quitter,
                  Alt+F4). Aucune touche ne ferme la fenêtre
@@ -1015,6 +1052,7 @@ couvriront le même terrain.
 | Une capacité de la BIBLIOTHÈQUE de plans (vignettes, étiquettes, auteurs) | `tf-app/src/bibliotheque.rs` (pur, testé sur un dossier temporaire dans `tests/bibliotheque.rs`) et la section `interface::plans`. Le DOSSIER est la vérité : jamais d'index à côté des fichiers — il se désaccorderait au premier plan copié à la main. Ce qui doit voyager AVEC un plan va dans le fichier (`tf_formats::Meta`), ce qui se recalcule (une vignette) va dans un cache qu'on peut effacer sans rien perdre |
 | Un paramètre de POSITION (un point du monde) | `Saisie::Point`, jamais `Saisie::Vecteur` : la symétrie réfléchit un point comme une CASE, un vecteur par sa seule partie linéaire. Confondus, le dégradé d'une image partirait de l'autre côté de l'origine du monde. Le champ de la fiche est le même, à deux boutons près : la case visée et le centre de la sélection (`Etat::points_proposes`), qu'un déplacement n'a pas |
 | Une opération qui TOURNE d'un angle libre (une spirale, un balayage le long d'un chemin) | `tf-ops/src/axe.rs` : l'angle en `Angle` (des degrés RATIONNELS) et sa `Rotation` — jamais un `f64::sin` dans le moteur, deux machines rendraient deux mondes ; `la_table_des_sinus_est_figee` tient la série au bit près. Les blocs se TIRENT (`Axe::rangee`), la boîte d'arrivée est la préimage exacte (`Axe::enveloppe`) et se vérifie avant de lire ; les coffres se POUSSENT (`placer_coffres`) — tirés, un sur six se perdrait à 45°. Son aperçu : un bras de `scene::apercu_autour_d_un_axe`, avec les coins du moteur (`Axe::coins`) |
+| Une ÉTENDUE de remplissage (une ressemblance, un bord) | `Etendue`, `Ressemblance` ou `Bord` (`tf-ops/src/remplissage.rs`) : la variante, son `nom` — le mot du catalogue, dont `ETENDUES`, `CRITERES_DE_REMPLISSAGE` et `BORDS` DÉRIVENT —, sa place dans `TOUTES` / `TOUS`, et son effet dans `region` (les pas, le plafond), en restant PUR. Puis son cas dans la diffusion LENTE de `tests/remplissage.rs` (`attendue`), qui la recalcule AUTREMENT : c'est leur croisement sur trois mille extraits qui tranche. Côté coque, la fiche du pot boucle sur `TOUTES` ; seule sa phrase s'écrit, dans `interface::aide_etendue`, que le compilateur exige |
 | Un geste qui doit se RÉPÉTER en symétrie | sa commande passe par `Etat::symetriser` là où l'état la CONSTRUIT — jamais dans un bouton —, son outil dans `Outil::repete_en_symetrie` (l'aperçu des images et la pastille le lisent), et si c'est une variante de `Commande` neuve, son bras dans `Chantier::symetrique` (`moteur.rs`) : sans lui, il part UNE fois. Ses images dans la vue : rien à écrire, `scene::images_de_symetrie` les tire de ses aperçus |
 | Un GÉNÉRATEUR de symétrie (un miroir diagonal, haut-bas) | `Image` et `Symetrie::nouvelle` (`tf-ops/src/symetrie.rs`) — le groupe se ferme tout seul ; un miroir haut-bas demande d'abord une règle d'état qui sache renverser (`half=top`), sinon il poserait des escaliers à l'envers. Côté coque : un champ de `ReglageSymetrie` et sa case dans `interface::fiche_symetrie` |
 | Un fichier PAR MONDE qui doit survivre aux séances (vues, notes, réglages d'un monde) | `fichier_de_monde.rs`, et rien d'autre : `chemin` le range à côté des séances, sous la clé de `tf_world::session::dossier_de` — jamais DANS le dossier de séance, que `Seance::fermer` efface quand rien n'attend d'être écrit —, `ecrire` l'écrit d'un coup (un voisin, puis renommé), `lire` le relit par SON décodeur, qui rend `None` au moindre doute, et met de côté ce qui ne se relit pas ; un fichier qu'on n'a pas pu LIRE ne s'écrase jamais (`Lecture::laisse_ecrire`). Le module n'a que le décodeur à fournir : `vues.rs` et `notes.rs` en sont deux exemples |
@@ -3657,6 +3695,22 @@ propres à ce dépôt.
   est maintenant la préimage EXACTE par la réciproque du tirage, en
   rationnels sur 128 bits (`Axe::enveloppe`), et un test la croise case par
   case à ce que la rangée tire vraiment.
+- **Un test qui lit une section sans la faire venir passe tant qu'elle tient
+  à l'écran.** Celui du navigateur de projet lisait la section « Projet » là
+  où elle était. Le remplissage a ajouté une opération au catalogue, donc une
+  ligne à l'inspecteur, et la section — la dernière — est passée sous le
+  pli : le test est tombé sans que rien ne soit cassé dans l'application. Il
+  la ramène maintenant comme le menu la ramène (`montrer_projet`), et rend
+  TRENTE images : le défilement d'egui est ANIMÉ, un dixième de seconde au
+  moins, et une image sans horloge n'en vaut qu'un soixantième — une seule
+  la laisserait à mi-chemin.
+- **Un chiffre écrit dans une phrase se RECALCULE dans un test.** La fiche du
+  pot annonçait « 220 Mo » pour sa portée la plus grande ; la garde du moteur
+  en compte 226 (259³ cases de 13 octets — la marge d'une case comprise).
+  Faux de 3 %, sans conséquence aujourd'hui, et rien ne l'aurait dit le jour
+  où le plafond change. `la_plus_grande_portee_du_pot_passe_la_garde_du_moteur`
+  calcule le chiffre par le descripteur du moteur et exige celui que la
+  fiche écrit.
 - **Un terme de série qu'aucun arrondi ne voit est un terme qu'on peut
   écrire faux.** La série du sinus allait plus loin que x¹³. À 45°, le
   premier terme omis vaut 2·10⁻¹⁴, moins d'un millième d'unité de la

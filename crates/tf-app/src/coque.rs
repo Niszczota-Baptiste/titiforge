@@ -486,6 +486,13 @@ impl ApplicationHandler for Coque {
                                 (Outil::Bruit, MouseButton::Left | MouseButton::Right) => {
                                     g.etat.cliquer_bruit(b == MouseButton::Right);
                                 }
+                                // Le pot : gauche remplit le vide devant la
+                                // face, droit remplace le bloc visé — l'ÉTAT
+                                // décide d'où il part.
+                                (Outil::PotDePeinture, MouseButton::Left | MouseButton::Right) => {
+                                    let droit = b == MouseButton::Right;
+                                    g.etat.demande = g.etat.remplir_ici(droit);
+                                }
                                 // Sculpter : l'ÉTAT choisit le geste — droit
                                 // creuse, Ctrl + gauche lisse, gauche ajoute.
                                 (Outil::Sculpter, MouseButton::Left | MouseButton::Right) => {
@@ -1144,6 +1151,8 @@ fn ramasser(m: &mut Option<Moteur>, e: &mut Etat) -> Vec<tf_world::BBox> {
             e.recevoir_selection(cases, combinaison, &texte);
             continue;
         }
+        // Une fuite se MONTRE ; une écriture efface la marque d'avant.
+        e.suivre_fuite(&r);
         e.message = r.texte();
         // Un export vient peut-être d'écrire dans un dossier que la liste
         // d'import montre, un rangement dans la bibliothèque : elles se

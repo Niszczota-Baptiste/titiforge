@@ -638,6 +638,15 @@ pub enum Reponse {
         texte: String,
         combinaison: crate::gestes::Combinaison,
     },
+    /// **Un remplissage qui n'est pas fermé** : rien n'a été écrit, et la
+    /// case par où la région sort — hors de la sélection ou de la portée —
+    /// voyage AVEC le texte, pour que la vue la montre : c'est elle qu'on
+    /// va boucher.
+    Fuite {
+        texte: String,
+        case: BlockPos,
+        sortie: tf_world::selection::Direction,
+    },
     Echec(String),
 }
 
@@ -677,11 +686,12 @@ impl Reponse {
             } => format!("écrit : {regions} région(s) · sauvegarde dans {sauvegarde}"),
             Reponse::Note(s) | Reponse::Echec(s) => s.clone(),
             Reponse::Selection { texte, .. } => format!("baguette : {texte}"),
+            Reponse::Fuite { texte, .. } => texte.clone(),
         }
     }
 
     pub fn echoue(&self) -> bool {
-        matches!(self, Reponse::Echec(_))
+        matches!(self, Reponse::Echec(_) | Reponse::Fuite { .. })
     }
 }
 
@@ -2153,6 +2163,9 @@ impl<S: RegionSource, O: RegionStore> Chantier<S, O> {
             regle: Some(&regle),
             noms,
         };
+        // Un GESTE d'outil n'a pas de sélection dessinée : sa boîte est la
+        // portée de l'outil, et c'est ce mot que ses refus doivent dire.
+        let geste = libelle.is_some();
         let label = libelle.unwrap_or_else(|| {
             tf_ops::catalogue::descripteur(op)
                 .map(|d| d.label.to_string())
@@ -2202,6 +2215,36 @@ impl<S: RegionSource, O: RegionStore> Chantier<S, O> {
         };
         let cr = match resultat {
             Ok(cr) => cr,
+            Err(tf_ops::edition::Erreur::Fuite {
+                operation,
+                case,
+                sortie,
+            }) => {
+                let texte = if geste {
+                    format!(
+                        "{} : la région n'est pas fermée — elle sort de la portée par {}, \
+                         en ({}, {}, {}), marquée en rouge. Rien n'a été écrit : boucher ce \
+                         passage, agrandir la portée, ou choisir « rogner »",
+                        label.to_lowercase(),
+                        sortie.avec_article(),
+                        case.x,
+                        case.y,
+                        case.z
+                    )
+                } else {
+                    tf_ops::edition::Erreur::Fuite {
+                        operation,
+                        case,
+                        sortie,
+                    }
+                    .to_string()
+                };
+                return Reponse::Fuite {
+                    texte,
+                    case,
+                    sortie,
+                };
+            }
             Err(e) => return Reponse::Echec(e.to_string()),
         };
         let label = match symetrie {
@@ -2281,6 +2324,15 @@ impl<S: RegionSource, O: RegionStore> Chantier<S, O> {
         }
         if let Some(b) = &cr.bilan {
             blocs.push_str(&dire_le_bilan(b));
+        }
+        // Un remplissage dit la taille de sa RÉGION — même sans comptage :
+        // la diffusion l'a mesurée pour rien —, et un bassin jusqu'où l'eau
+        // est montée.
+        if let Some(r) = cr.rempli {
+            blocs.push_str(&format!(" · région de {} case(s)", r.cases));
+            if let Some(y) = r.niveau {
+                blocs.push_str(&format!(", l'eau jusqu'en y = {y}"));
+            }
         }
         blocs.push_str(&note);
         Reponse::Fait {

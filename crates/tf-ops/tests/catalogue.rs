@@ -370,18 +370,19 @@ fn la_recherche_rend_tous_les_candidats() {
     );
 }
 
-/// **Ce qui matérialise toute la sélection doit l'ANNONCER.** `//hollow` est la
-/// seule : c'est assumé, c'est borné, et ça se découvrirait autrement quand
-/// l'éditeur disparaît avec le travail en cours. En ajouter une est une
-/// décision, pas un effet de bord — d'où cette liste, qui la rend délibérée.
+/// **Ce qui matérialise toute la sélection doit l'ANNONCER.** `//hollow` et
+/// `//fill` le font : c'est assumé, c'est borné, et ça se découvrirait
+/// autrement quand l'éditeur disparaît avec le travail en cours. En ajouter
+/// une est une décision, pas un effet de bord — d'où cette liste, qui la rend
+/// délibérée.
 #[test]
-fn seul_creuser_annonce_materialiser_toute_la_selection() {
+fn seuls_creuser_et_remplir_annoncent_materialiser_la_selection() {
     let m: Vec<&str> = OPS
         .iter()
-        .filter(|d| d.cout.materialise)
+        .filter(|d| d.cout.materialise.is_some())
         .map(|d| d.id)
         .collect();
-    assert_eq!(m, ["creuser"]);
+    assert_eq!(m, ["creuser", "remplissage"]);
 }
 
 /// **Le coût annoncé se croise avec ce que l'opération DÉCLARE au moteur.**
@@ -454,7 +455,8 @@ fn chaque_defaut_repond_a_sa_saisie() {
 /// Ce que le formulaire montre À L'OUVERTURE : les défauts seuls. Ils doivent
 /// suffire, SAUF pour ce qu'on ne peut pas deviner — « remplacer quoi ? » n'a
 /// pas de réponse raisonnable, et en inventer une ferait remplacer l'air par
-/// de la pierre au premier clic distrait.
+/// de la pierre au premier clic distrait. « Remplir depuis où ? » non plus :
+/// l'origine du monde n'est le départ de personne.
 #[test]
 fn les_defauts_seuls_suffisent_sauf_pour_ce_qui_ne_se_devine_pas() {
     let mut sans_defaut = Vec::new();
@@ -475,7 +477,7 @@ fn les_defauts_seuls_suffisent_sauf_pour_ce_qui_ne_se_devine_pas() {
     }
     assert_eq!(
         sans_defaut,
-        ["remplacer"],
+        ["remplacer", "remplissage"],
         "une opération qui exige une saisie est une décision"
     );
 }

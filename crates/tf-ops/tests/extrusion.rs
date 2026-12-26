@@ -589,5 +589,5 @@ fn zero_couche_ne_fait_rien() {
     )
     .unwrap();
     assert!(cr.rapport.patches.is_empty());
-    assert_eq!(cr.cases_materialisees, 0);
+    assert_eq!(cr.octets_materialises, 0);
 }

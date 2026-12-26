@@ -528,15 +528,15 @@ impl Atelier {
         // **Ce qui matérialise toute la sélection doit l'ANNONCER avant de
         // commencer.** `vec![]` n'échoue pas gentiment : une allocation
         // refusée ABANDONNE le processus, et l'éditeur disparaîtrait avec le
-        // travail en cours.
-        if d.cout.materialise {
+        // travail en cours. La boîte et l'appétit sont ceux du DESCRIPTEUR :
+        // la garde du moteur lit les mêmes.
+        if let Some(m) = d.cout.materialise {
             let boite = tf_world::coords::BBox::new(s.min, s.max);
-            match tf_ops::edition::verifier_materialisable(&boite, tf_ops::edition::OCTETS_CREUSAGE)
-            {
+            match m.verifier(&boite) {
                 Ok(cases) => out.push(Note::Attention(format!(
                     "matérialise {} cases — {}",
                     cases,
-                    octets(cases * tf_ops::edition::OCTETS_CREUSAGE)
+                    octets(cases * m.octets)
                 ))),
                 Err(e) => out.push(Note::Bloquant(e.to_string())),
             }
@@ -716,6 +716,12 @@ pub enum Outil {
     /// blocs tirés par un champ de BRUIT — perlin, veines, cellules,
     /// fissures, blanc —, chacun sa part des cases.
     Bruit,
+    /// Le *Floodfill* d'Axiom, le `//fill` de WorldEdit : ce qui est RELIÉ
+    /// au départ et lui ressemble prend le bloc en main — le vide d'une
+    /// salle, l'eau d'un bassin jusqu'à son bord, un mur repeint sans ses
+    /// voisins. Borné par sa PORTÉE ; une région qui en sort n'est pas
+    /// fermée, et le pot le dit en montrant par où.
+    PotDePeinture,
     /// Les pinceaux de sculpture d'Axiom : changent la FORME de ce qui est
     /// bâti — ajouter, creuser, lisser. Un trait est une opération.
     Sculpter,
@@ -763,7 +769,7 @@ pub enum Outil {
 }
 
 impl Outil {
-    pub const TOUS: [Outil; 23] = [
+    pub const TOUS: [Outil; 24] = [
         Outil::Tirer,
         Outil::Deplacer,
         Outil::Extruder,
@@ -772,6 +778,7 @@ impl Outil {
         Outil::Peindre,
         Outil::Degrade,
         Outil::Bruit,
+        Outil::PotDePeinture,
         Outil::Sculpter,
         Outil::Relief,
         Outil::Pente,
@@ -807,6 +814,7 @@ impl Outil {
                 | Outil::Peindre
                 | Outil::Degrade
                 | Outil::Bruit
+                | Outil::PotDePeinture
                 | Outil::Sculpter
                 | Outil::Relief
                 | Outil::Pente
@@ -828,6 +836,7 @@ impl Outil {
             Outil::Peindre => "Peindre",
             Outil::Degrade => "Dégradé",
             Outil::Bruit => "Bruit",
+            Outil::PotDePeinture => "Pot de peinture",
             Outil::Sculpter => "Sculpter",
             Outil::Relief => "Relief",
             Outil::Pente => "Pente",
@@ -873,6 +882,10 @@ impl Outil {
                  points · Ctrl + gauche : déplacer le départ · Ctrl + droit : tenir l'arrivée"
             }
             Outil::Bruit => "gauche : peindre le bruit sur ce qui est bâti · droit : un autre motif",
+            Outil::PotDePeinture => {
+                "gauche : remplir le vide devant la face visée · droit : remplacer le bloc \
+                 visé et ce qui lui est relié"
+            }
             Outil::Sculpter => {
                 "gauche : ajouter le bloc en main · droit : creuser · Ctrl + gauche : lisser"
             }
@@ -941,7 +954,7 @@ pub enum GroupeOutils {
     Faconner,
     /// Poser et casser — le clic droit de l'un fait l'autre.
     Blocs,
-    /// Les trois peintres.
+    /// Les peintres — et le pot, qui peint ce qui est RELIÉ.
     Peinture,
     /// Ce qui change la FORME du terrain : sculpter, élever, mettre en
     /// pente.
@@ -990,7 +1003,12 @@ impl GroupeOutils {
         match self {
             GroupeOutils::Faconner => &[Outil::Tirer, Outil::Deplacer, Outil::Extruder],
             GroupeOutils::Blocs => &[Outil::Poser, Outil::Casser],
-            GroupeOutils::Peinture => &[Outil::Peindre, Outil::Degrade, Outil::Bruit],
+            GroupeOutils::Peinture => &[
+                Outil::Peindre,
+                Outil::Degrade,
+                Outil::Bruit,
+                Outil::PotDePeinture,
+            ],
             GroupeOutils::Terrain => &[Outil::Sculpter, Outil::Relief, Outil::Pente],
             GroupeOutils::Generer => &[Outil::Forme, Outil::Texte, Outil::Chemin],
             GroupeOutils::Construire => &[Outil::Mur, Outil::Dalle, Outil::Ouverture, Outil::Toit],
@@ -2053,6 +2071,13 @@ pub struct Etat {
     pub aspect_de_l_image: f32,
     /// Les réglages de l'outil Forme : genre, taille, creux, pivot.
     pub reglage_forme: gestes::ReglageForme,
+    /// Les réglages du pot de peinture : étendue, ressemblance, bord, portée.
+    pub reglage_remplissage: gestes::ReglageRemplissage,
+    /// **Par où le dernier remplissage est SORTI** — la case marquée en
+    /// rouge dans la vue. Un message nomme une case ; la vue la MONTRE, et
+    /// c'est elle qu'on va boucher. Oubliée dès que le monde change, qu'un
+    /// autre remplissage part, ou à Échap.
+    pub fuite: Option<tf_ops::remplissage::Sortie>,
     /// Les réglages de l'outil Texte : le texte, sa police, sa hauteur.
     pub reglage_texte: crate::texte::ReglageTexte,
     /// Le raster de ce texte, refait seulement quand ce qui DESSINE change.
@@ -2763,6 +2788,8 @@ impl Etat {
             montrer_projet: false,
             aspect_de_l_image: 16.0 / 9.0,
             reglage_forme: gestes::ReglageForme::default(),
+            reglage_remplissage: gestes::ReglageRemplissage::default(),
+            fuite: None,
             reglage_texte: crate::texte::ReglageTexte::default(),
             memo_texte: Default::default(),
             reglage_chemin: crate::chemin::ReglageChemin::default(),
@@ -4541,6 +4568,10 @@ impl Etat {
             self.oublier_pente();
             return true;
         }
+        if self.fuite.take().is_some() {
+            self.message = "marque de fuite effacée".into();
+            return true;
+        }
         if !self.polyligne.points.is_empty() || !self.saisie.vide() {
             self.polyligne = Polyligne::default();
             self.saisie = gestes::Saisie::default();
@@ -6209,6 +6240,91 @@ impl Etat {
             compter: self.compter,
             seed: self.seed,
         }))
+    }
+
+    // ── le pot de peinture ─────────────────────────────────────────────────
+
+    /// **D'où partirait le pot, et vers où regarde la face** : la case DEVANT
+    /// la face visée pour remplir le vide, le bloc visé lui-même pour le
+    /// remplacer. Sur le plan de référence, il n'y a que du vide à remplir,
+    /// posé sur le plan — dont la face regarde vers le haut.
+    pub fn depart_du_pot(&self, remplacer: bool) -> Option<(BlockPos, Direction)> {
+        if remplacer && self.vise.sur_le_plan {
+            return None;
+        }
+        let depart = if remplacer {
+            self.vise.case
+        } else {
+            self.vise.pose
+        }?;
+        Some((depart, self.sortie_visee().unwrap_or(Direction::PlusY)))
+    }
+
+    /// **La portée sous le curseur** — la boîte que remplir le vide visé
+    /// lirait, pour que la vue la montre avant le clic. `None` hors de
+    /// l'outil.
+    pub fn portee_du_pot(&self) -> Option<BBox> {
+        if self.mode != Mode::Conception || self.outil != Outil::PotDePeinture {
+            return None;
+        }
+        let (depart, _) = self.depart_du_pot(false)?;
+        self.reglage_remplissage
+            .boite(depart, self.hauteur_du_monde())
+    }
+
+    /// **Le clic du pot de peinture** : ce qui est relié au départ et lui
+    /// ressemble prend le bloc en main, dans la portée. `remplacer` part du
+    /// bloc visé (le clic droit), sinon de la case devant la face (le
+    /// gauche). La face visée donne le plan d'« à plat ».
+    pub fn remplir_ici(&mut self, remplacer: bool) -> Option<Commande> {
+        let Some((depart, face)) = self.depart_du_pot(remplacer) else {
+            self.message = if remplacer && self.vise.sur_le_plan {
+                "rien à remplacer : c'est le plan de référence".into()
+            } else {
+                "rien sous le curseur : viser une face pour y remplir".into()
+            };
+            return None;
+        };
+        let r = self.reglage_remplissage;
+        let Some(boite) = r.boite(depart, self.hauteur_du_monde()) else {
+            self.message = format!(
+                "rien à remplir : ({}, {}, {}) est hors du monde",
+                depart.x, depart.y, depart.z
+            );
+            return None;
+        };
+        // La marque d'avant désignait le passage d'un AUTRE remplissage.
+        self.fuite = None;
+        self.symetriser(Some(Commande::Geste {
+            libelle: format!("Pot de peinture · {}", r.etendue.nom()),
+            op: "remplissage",
+            params: r.params(&self.bloc_tirage, depart, face),
+            trace: crate::moteur::Trace::Donnee {
+                sel: boite,
+                forme: Forme::Boite,
+            },
+            compter: self.compter,
+            seed: self.seed,
+        }))
+    }
+
+    /// **Ce qu'une réponse du fil fait de la marque de fuite** : une fuite
+    /// la pose, une écriture l'efface — le passage est peut-être bouché, et
+    /// une marque qui survivrait désignerait un trou qui n'existe plus.
+    pub fn suivre_fuite(&mut self, r: &crate::moteur::Reponse) {
+        use crate::moteur::Reponse;
+        match r {
+            Reponse::Fuite { case, sortie, .. } => {
+                self.fuite = Some(tf_ops::remplissage::Sortie {
+                    case: *case,
+                    direction: *sortie,
+                });
+            }
+            Reponse::Fait { .. } | Reponse::Defait { .. } | Reponse::Refait { .. } => {
+                self.fuite = None;
+            }
+            _ => {}
+        }
     }
 
     /// Change la forme. Tailles liées, la nouvelle prend ses PROPORTIONS :

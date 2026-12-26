@@ -263,15 +263,52 @@ impl Defaut {
     }
 }
 
+/// Ce qu'une opération qui MATÉRIALISE lit en mémoire : la boîte, et ce
+/// qu'une case en coûte. Une donnée et non un drapeau : l'annonce de la
+/// coque et la garde du moteur lisent le MÊME chiffre — un drapeau laissait
+/// la coque annoncer l'appétit de `//hollow` pour toute opération.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Materialise {
+    pub boite: BoiteLue,
+    /// Octets par case de la boîte lue.
+    pub octets: u64,
+}
+
+/// La boîte qu'une opération qui matérialise lit, depuis la sélection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BoiteLue {
+    /// La sélection, rien de plus.
+    Selection,
+    /// La sélection et une case de plus de chaque côté — celle qui dit si
+    /// une région fuit (`remplissage::boite_lue`).
+    AvecMarge,
+}
+
+impl Materialise {
+    /// La boîte lue pour cette sélection.
+    pub fn boite(&self, sel: &tf_world::coords::BBox) -> tf_world::coords::BBox {
+        match self.boite {
+            BoiteLue::Selection => *sel,
+            BoiteLue::AvecMarge => crate::remplissage::boite_lue(sel),
+        }
+    }
+
+    /// La garde du moteur sur cette boîte : le nombre de cases, quand ça
+    /// passe.
+    pub fn verifier(&self, sel: &tf_world::coords::BBox) -> Result<u64, crate::edition::Erreur> {
+        crate::edition::verifier_materialisable(&self.boite(sel), self.octets)
+    }
+}
+
 /// Ce qu'une opération lit autour d'elle, et ce qu'elle coûte à dire.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Cout {
     /// Accepte-t-elle une forme (`//sphere`, `//cyl`, `//walls`…) ?
     pub forme: bool,
-    /// **Matérialise-t-elle toute la sélection en mémoire ?** `//hollow` le
-    /// fait — c'est assumé, borné, et ça doit s'ANNONCER avant de commencer,
-    /// pas se découvrir quand l'éditeur disparaît.
-    pub materialise: bool,
+    /// **Matérialise-t-elle toute la sélection en mémoire ?** `//hollow` et
+    /// `//fill` le font — c'est assumé, borné, et ça doit s'ANNONCER avant
+    /// de commencer, pas se découvrir quand l'éditeur disparaît.
+    pub materialise: Option<Materialise>,
     /// Lit-elle hors de sa section ? Une opération qui lit une colonne ne peut
     /// pas atteindre l'étage palette.
     pub colonne: bool,
@@ -314,13 +351,13 @@ impl Descripteur {
 
 const PAS_DE_FORME: Cout = Cout {
     forme: false,
-    materialise: false,
+    materialise: None,
     colonne: false,
     pack: false,
 };
 const AVEC_FORME: Cout = Cout {
     forme: true,
-    materialise: false,
+    materialise: None,
     colonne: false,
     pack: false,
 };
@@ -360,10 +397,27 @@ pub const FORMES_DE_PENTE: [&str; 2] = [
 /// QUELLES colonnes bougent, une lecture par colonne — comme `//smooth`.
 const RELIEF: Cout = Cout {
     forme: true,
-    materialise: false,
+    materialise: None,
     colonne: true,
     pack: false,
 };
+/// Les étendues, les bords et les ressemblances du remplissage, tirés des
+/// `nom` de `remplissage.rs` — qui reprend ceux de la baguette pour « ce qui
+/// continue » —, et que `construire` relit.
+pub const ETENDUES: [&str; 4] = [
+    crate::remplissage::Etendue::TOUTES[0].nom(),
+    crate::remplissage::Etendue::TOUTES[1].nom(),
+    crate::remplissage::Etendue::TOUTES[2].nom(),
+    crate::remplissage::Etendue::TOUTES[3].nom(),
+];
+pub const BORDS: [&str; 2] = [
+    crate::remplissage::Bord::TOUS[0].nom(),
+    crate::remplissage::Bord::TOUS[1].nom(),
+];
+pub const CRITERES_DE_REMPLISSAGE: [&str; 2] = [
+    crate::remplissage::Ressemblance::TOUTES[0].nom(),
+    crate::remplissage::Ressemblance::TOUTES[1].nom(),
+];
 /// Les sens d'une rotation vus du dessus, tirés des `nom` d'`axe.rs` — la
 /// même table, que `construire` relit par `depuis_nom`.
 pub const SENS_DE_ROTATION: [&str; 2] = [
@@ -889,7 +943,7 @@ pub const OPS: &[Descripteur] = &[
         // décider, même si ses passes d'écriture peuvent y descendre.
         cout: Cout {
             forme: true,
-            materialise: false,
+            materialise: None,
             colonne: true,
             pack: false,
         },
@@ -928,7 +982,7 @@ pub const OPS: &[Descripteur] = &[
         ],
         cout: Cout {
             forme: false,
-            materialise: false,
+            materialise: None,
             colonne: true,
             pack: false,
         },
@@ -972,7 +1026,7 @@ pub const OPS: &[Descripteur] = &[
         ],
         cout: Cout {
             forme: true,
-            materialise: false,
+            materialise: None,
             colonne: true,
             pack: false,
         },
@@ -1111,7 +1165,72 @@ pub const OPS: &[Descripteur] = &[
         }],
         cout: Cout {
             forme: false,
-            materialise: true,
+            materialise: Some(Materialise {
+                boite: BoiteLue::Selection,
+                octets: crate::edition::OCTETS_CREUSAGE,
+            }),
+            colonne: false,
+            pack: false,
+        },
+    },
+    Descripteur {
+        id: "remplissage",
+        we: &["//fill", "//fillr"],
+        label: crate::remplissage::LIBELLE,
+        resume: "Remplit, depuis le DÉPART, ce qui lui est relié et lui ressemble — le \
+                 vide d'une salle, d'une cuve, d'une grotte, ou les blocs d'un même mur — \
+                 sans sortir de la sélection : son bord fait mur, ou, avec « refuser », une \
+                 région qui le touche est refusée et la case par où elle sort, nommée. À \
+                 plat, elle reste dans le plan d'une face ; sous le départ, elle ne monte \
+                 jamais plus haut que lui ; en bassin, elle monte comme l'eau jusqu'au bord \
+                 le plus bas. Les trois airs ne font qu'un vide. Matérialise la sélection, \
+                 et une case autour.",
+        params: &[
+            Param {
+                nom: "bloc",
+                label: "Bloc posé",
+                saisie: Saisie::Bloc,
+                defaut: Some(Defaut::Texte("minecraft:stone")),
+            },
+            // Sans défaut : aucun point n'a de sens partout, et un départ hors
+            // de la sélection serait refusé. La coque le propose d'un clic.
+            Param {
+                nom: "depart",
+                label: "Départ (x, y, z)",
+                saisie: Saisie::Point,
+                defaut: None,
+            },
+            Param {
+                nom: "etendue",
+                label: "Étendue",
+                saisie: Saisie::Choix(&ETENDUES),
+                defaut: Some(Defaut::Texte(ETENDUES[0])),
+            },
+            Param {
+                nom: "face",
+                label: "À plat : le plan de cette face",
+                saisie: Saisie::Direction,
+                defaut: Some(Defaut::Direction(Direction::PlusY)),
+            },
+            Param {
+                nom: "critere",
+                label: "Ce qui continue la région",
+                saisie: Saisie::Choix(&CRITERES_DE_REMPLISSAGE),
+                defaut: Some(Defaut::Texte(CRITERES_DE_REMPLISSAGE[0])),
+            },
+            Param {
+                nom: "bord",
+                label: "Si elle sort de la sélection",
+                saisie: Saisie::Choix(&BORDS),
+                defaut: Some(Defaut::Texte(BORDS[0])),
+            },
+        ],
+        cout: Cout {
+            forme: false,
+            materialise: Some(Materialise {
+                boite: BoiteLue::AvecMarge,
+                octets: crate::edition::OCTETS_REMPLISSAGE,
+            }),
             colonne: false,
             pack: false,
         },
@@ -1655,6 +1774,16 @@ pub enum Composee {
     /// L'identifiant se DÉDUIT de la cible : une seule variante pour trois
     /// opérations, qui partagent tout le reste.
     Relief(crate::terrassement::Terrassement),
+    /// Ce qui est relié au départ et lui ressemble prend le bloc
+    /// (`remplissage.rs`), sans sortir de la sélection.
+    Remplissage {
+        bloc: String,
+        depart: [i32; 3],
+        etendue: crate::remplissage::Etendue,
+        face: Direction,
+        critere: crate::remplissage::Ressemblance,
+        bord: crate::remplissage::Bord,
+    },
 }
 
 impl Travail {
@@ -1689,6 +1818,7 @@ impl Travail {
                     crate::terrassement::Cible::Niveau(_) => "aplanir",
                     crate::terrassement::Cible::Pente { .. } => "pente",
                 },
+                Composee::Remplissage { .. } => "remplissage",
             },
         }
     }
@@ -1950,6 +2080,21 @@ pub fn construire(
         }),
         "creuser" => Travail::Composee(Composee::Creuser {
             epaisseur: p.entier("epaisseur").max(0) as u32,
+        }),
+        // Les mots ont été serrés par le normaliseur : chacun est l'un des
+        // `nom` de sa table.
+        "remplissage" => Travail::Composee(Composee::Remplissage {
+            bloc: p.texte("bloc").to_string(),
+            depart: p.vecteur("depart"),
+            etendue: crate::remplissage::Etendue::depuis_nom(p.texte("etendue"))
+                .unwrap_or_default(),
+            face: match p.get("face") {
+                Some(Valeur::Direction(d)) => *d,
+                _ => Direction::PlusY,
+            },
+            critere: crate::remplissage::Ressemblance::depuis_nom(p.texte("critere"))
+                .unwrap_or_default(),
+            bord: crate::remplissage::Bord::depuis_nom(p.texte("bord")).unwrap_or_default(),
         }),
         "elever" | "aplanir" | "pente" => {
             use crate::terrassement::{Cible, FormePente, Profil, Sens, Terrassement};

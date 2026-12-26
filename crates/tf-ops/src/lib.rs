@@ -39,6 +39,7 @@ pub mod plan;
 pub mod poi;
 pub mod presse;
 pub mod relief;
+pub mod remplissage;
 pub mod renommer;
 pub mod symetrie;
 pub mod terrassement;

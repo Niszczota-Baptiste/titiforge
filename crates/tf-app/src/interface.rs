@@ -638,7 +638,9 @@ fn menus(ui: &mut Ui, e: &mut Etat) {
         );
         ui.separator();
         let f = format!("Remplir de « {} »", gestes::nom_court(&e.bloc_tirage));
-        entree_d_action(ui, e, sel, icone::PAINT_BUCKET, &f, Action::Remplir);
+        // Le ROULEAU : le pot, dans tous les logiciels de dessin, remplit ce
+        // qui est RELIÉ — c'est l'outil Pot de peinture.
+        entree_d_action(ui, e, sel, icone::PAINT_ROLLER, &f, Action::Remplir);
         entree_d_action(ui, e, sel, icone::ERASER, "Vider (de l'air)", Action::Vider);
         let d = e.selection.boite().is_some();
         entree_d_action(
@@ -1374,6 +1376,7 @@ pub fn icone_outil(o: Outil) -> &'static str {
         Outil::Peindre => icone::PAINT_BRUSH_BROAD,
         Outil::Degrade => icone::GRADIENT,
         Outil::Bruit => icone::WAVES,
+        Outil::PotDePeinture => icone::PAINT_BUCKET,
         Outil::Sculpter => icone::MOUNTAINS,
         Outil::Relief => icone::ARROWS_VERTICAL,
         Outil::Pente => icone::ANGLE,
@@ -2956,6 +2959,108 @@ pub fn icone_forme(g: gestes::GenreDeForme) -> &'static str {
     }
 }
 
+/// **La fiche du pot de peinture** — le *Floodfill* d'Axiom : jusqu'où la
+/// région s'étend, ce qui la continue, et ce qu'on fait d'une région qui
+/// sort de la portée. Les mots sont ceux du MOTEUR (`Etendue::nom`…) :
+/// rien n'est recopié ici qui puisse diverger de ce qu'il relit.
+fn fiche_pot(ui: &mut Ui, e: &mut Etat) {
+    use tf_ops::remplissage::{Bord, Etendue, Ressemblance};
+    let p = pal(ui);
+    {
+        let r = &mut e.reglage_remplissage;
+        ui.horizontal_wrapped(|ui| {
+            for x in Etendue::TOUTES {
+                ui.selectable_value(&mut r.etendue, x, x.nom())
+                    .on_hover_text(aide_etendue(x));
+            }
+        });
+        ui.label(
+            RichText::new(aide_etendue(r.etendue))
+                .small()
+                .color(p.texte_3),
+        );
+        ui.horizontal_wrapped(|ui| {
+            ui.label("continue par");
+            for x in Ressemblance::TOUTES {
+                ui.selectable_value(&mut r.ressemblance, x, x.nom());
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.label("hors de portée");
+            for x in Bord::TOUS {
+                ui.selectable_value(&mut r.bord, x, x.nom())
+                    .on_hover_text(match x {
+                        Bord::Refuser => {
+                            "Une région qui sort de la portée n'est pas fermée : rien \
+                         n'est écrit, et la case par où elle sort se marque en rouge."
+                        }
+                        Bord::Rogner => {
+                            "Le bord de la portée fait mur : la région s'arrête à lui, \
+                         fermée ou non."
+                        }
+                    });
+            }
+        });
+        ui.add(
+            egui::Slider::new(&mut r.portee, 1..=gestes::PORTEE_POT_MAX)
+                .logarithmic(true)
+                .text("portée"),
+        )
+        .on_hover_text(
+            "La demi-arête de la boîte autour du départ, en blocs. Elle se lit en \
+             entier : la plus grande pèse 226 Mo le temps du remplissage.",
+        );
+    }
+    match e.portee_du_pot() {
+        Some(b) => {
+            let (x, y, z) = b.size();
+            ui.label(RichText::new(format!("portée : {x} × {y} × {z} blocs")).color(p.ok));
+        }
+        None => {
+            ui.label(
+                RichText::new("viser une face : la portée s'y montre avant le clic")
+                    .small()
+                    .color(p.texte_3),
+            );
+        }
+    }
+    if let Some(f) = e.fuite {
+        ui.label(
+            RichText::new(format!(
+                "la dernière région sortait par {}, en ({}, {}, {}) — marquée en rouge ; \
+                 Échap efface la marque",
+                f.direction.avec_article(),
+                f.case.x,
+                f.case.y,
+                f.case.z
+            ))
+            .small()
+            .color(p.erreur),
+        );
+    }
+    bloc_en_main(ui, e);
+}
+
+/// Ce qu'une étendue veut dire, en une phrase.
+fn aide_etendue(x: tf_ops::remplissage::Etendue) -> &'static str {
+    use tf_ops::remplissage::Etendue;
+    match x {
+        Etendue::Volume => "Tout ce qui est relié, dans les six directions.",
+        Etendue::APlat => {
+            "Seulement le plan de la face visée : un sol sans les murs, un mur sans \
+             le plafond."
+        }
+        Etendue::SousLeDepart => {
+            "Rien au-dessus du départ — le //fillr de WorldEdit : une grotte jusqu'à \
+             mi-hauteur, une douve jusqu'au ras du sol."
+        }
+        Etendue::Bassin => {
+            "Comme l'eau : elle monte d'une couche tant qu'elle ne déborde pas, et garde \
+             la dernière qui tient — un bassin jusqu'à son bord le plus bas."
+        }
+    }
+}
+
 /// **L'outil Forme** — le *Shape* d'Axiom : la forme, sa taille (liée ou
 /// axe par axe), son creux, et où elle se pose.
 fn fiche_forme(ui: &mut Ui, e: &mut Etat) {
@@ -4468,6 +4573,10 @@ fn fiche_outil(ui: &mut Ui, e: &mut Etat) {
         }
         Outil::Bruit => {
             fiche_bruit(ui, e);
+            return;
+        }
+        Outil::PotDePeinture => {
+            fiche_pot(ui, e);
             return;
         }
         Outil::Sculpter => {

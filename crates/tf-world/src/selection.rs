@@ -73,6 +73,17 @@ impl Direction {
         }
     }
 
+    /// Son nom avec l'article, comme une phrase le dit : « par l'est »,
+    /// « par le haut ». Tiré de [`Direction::nom`], qui reste la seule table.
+    pub fn avec_article(self) -> String {
+        let n = self.nom();
+        if n.starts_with(['e', 'o']) {
+            format!("l'{n}")
+        } else {
+            format!("le {n}")
+        }
+    }
+
     /// L'inverse de `nom`, tolérant sur la casse et les espaces.
     pub fn depuis_nom(nom: &str) -> Option<Direction> {
         let n = nom.trim().to_lowercase();

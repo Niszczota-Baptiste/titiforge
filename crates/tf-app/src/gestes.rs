@@ -1037,6 +1037,86 @@ impl Pivot {
     }
 }
 
+/// **Les réglages du pot de peinture** — le *Floodfill* d'Axiom, le
+/// `//fill` et le `//fillr` de WorldEdit : jusqu'où la région s'étend, ce
+/// qui la continue, et ce qu'on fait d'une région qui sort de la PORTÉE.
+///
+/// Les trois premiers sont des types du MOTEUR (`tf_ops::remplissage`) : la
+/// fiche dessine leurs mots, le moteur les relit — aucune table ici qui
+/// puisse diverger de la sienne.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReglageRemplissage {
+    pub etendue: tf_ops::remplissage::Etendue,
+    pub ressemblance: tf_ops::remplissage::Ressemblance,
+    /// **« Refuser » par défaut, à l'inverse du catalogue.** Une sélection,
+    /// on l'a DESSINÉE : son bord est un mur voulu. La boîte de l'outil,
+    /// personne ne l'a vue — remplir jusqu'à son bord poserait un cube de
+    /// verre au milieu de la plaine, pour une porte restée ouverte.
+    pub bord: tf_ops::remplissage::Bord,
+    /// La demi-arête de la boîte autour du départ, en blocs.
+    pub portee: u32,
+}
+
+/// La plus grande portée du pot : une boîte de 257 blocs d'arête, que
+/// l'opération lit en entier, une case de marge comprise — 17,4 millions de
+/// cases, 226 Mo tenus d'un coup (`OCTETS_REMPLISSAGE`), loin de la garde du
+/// moteur. Au-delà, c'est une sélection qu'il faut dessiner.
+pub const PORTEE_POT_MAX: u32 = 128;
+
+impl Default for ReglageRemplissage {
+    fn default() -> Self {
+        ReglageRemplissage {
+            etendue: Default::default(),
+            ressemblance: Default::default(),
+            bord: tf_ops::remplissage::Bord::Refuser,
+            portee: 32,
+        }
+    }
+}
+
+impl ReglageRemplissage {
+    /// **La boîte du geste** : la portée autour du départ, en cube, bornée à
+    /// la hauteur du monde. `None` si le départ en sort — au-dessus du
+    /// plafond, il n'y a rien à remplir qu'on puisse poser.
+    pub fn boite(&self, depart: BlockPos, monde: tf_world::coords::Height) -> Option<BBox> {
+        if depart.y < monde.min_y || depart.y > monde.max_y {
+            return None;
+        }
+        let r = self.portee.clamp(1, PORTEE_POT_MAX) as i32;
+        Some(BBox::new(
+            BlockPos::new(
+                depart.x.saturating_sub(r),
+                depart.y.saturating_sub(r).max(monde.min_y),
+                depart.z.saturating_sub(r),
+            ),
+            BlockPos::new(
+                depart.x.saturating_add(r),
+                depart.y.saturating_add(r).min(monde.max_y),
+                depart.z.saturating_add(r),
+            ),
+        ))
+    }
+
+    /// Les paramètres de l'opération « remplissage » du catalogue, dans SES
+    /// mots : le normaliseur les relit comme ceux d'une fiche.
+    pub fn params(
+        &self,
+        bloc: &str,
+        depart: BlockPos,
+        face: tf_world::selection::Direction,
+    ) -> tf_ops::catalogue::Params {
+        use tf_ops::catalogue::{Params, Valeur};
+        let mut p = Params::new();
+        p.poser("bloc", Valeur::texte(bloc));
+        p.poser("depart", Valeur::Vecteur([depart.x, depart.y, depart.z]));
+        p.poser("etendue", Valeur::texte(self.etendue.nom()));
+        p.poser("face", Valeur::Direction(face));
+        p.poser("critere", Valeur::texte(self.ressemblance.nom()));
+        p.poser("bord", Valeur::texte(self.bord.nom()));
+        p
+    }
+}
+
 /// **Les réglages de l'outil Forme.**
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ReglageForme {
@@ -1451,7 +1531,7 @@ const fn r(touche: Touche, ctrl: bool, action: Action, texte: &'static str) -> R
 /// les deux claviers à la fois — un test le vérifie. Les lettres d'outils
 /// suivent SketchUp quand elles le peuvent (P pousser-tirer, E effacer,
 /// G composant, R rectangle), et le reste s'en déduit du nom.
-pub const RACCOURCIS: [Raccourci; 63] = [
+pub const RACCOURCIS: [Raccourci; 64] = [
     r(
         Touche::Lettre('f'),
         true,
@@ -1595,6 +1675,14 @@ pub const RACCOURCIS: [Raccourci; 63] = [
         true,
         Action::Outil(crate::etat::Outil::Bruit),
         "Conception · bruit : des blocs tirés par un champ, chacun sa part",
+    ),
+    // Le pot de peinture : Ctrl+G, le G du pot chez Photoshop — toutes les
+    // lettres seules sont prises, ou servent au vol.
+    r(
+        Touche::Lettre('g'),
+        true,
+        Action::Outil(crate::etat::Outil::PotDePeinture),
+        "Conception · pot de peinture : ce qui est relié au départ et lui ressemble",
     ),
     r(
         Touche::Lettre('k'),

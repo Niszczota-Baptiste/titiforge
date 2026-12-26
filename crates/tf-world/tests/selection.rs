@@ -384,6 +384,14 @@ fn les_noms_des_directions_font_l_aller_retour() {
     assert_eq!(Direction::depuis_nom("sud").unwrap().pas(), [0, 0, 1]);
     assert_eq!(Direction::depuis_nom("haut").unwrap().pas(), [0, 1, 0]);
     assert_eq!(Direction::depuis_nom("nulle part"), None);
+
+    // L'article suit la voyelle, pas une seconde table : « l'est »,
+    // « l'ouest », « le haut ».
+    let avec: Vec<String> = DIRECTIONS.iter().map(|d| d.avec_article()).collect();
+    assert_eq!(
+        avec,
+        ["l'ouest", "l'est", "le bas", "le haut", "le nord", "le sud"]
+    );
 }
 
 /// **Le geste de pousser-tirer se mesure sur la DROITE de l'axe**, pas sur un

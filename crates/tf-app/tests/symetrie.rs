@@ -441,6 +441,7 @@ fn geste(o: Outil, active: bool) -> Option<Option<Commande>> {
             assert!(e.cliquer_bruit(false), "{}", e.message);
             e.finir_trait(false)
         }
+        Outil::PotDePeinture => e.remplir_ici(false),
         Outil::Sculpter => {
             assert!(e.commencer_sculpture(false, false), "{}", e.message);
             e.finir_trait(false)

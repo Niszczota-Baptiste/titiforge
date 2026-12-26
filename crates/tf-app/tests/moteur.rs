@@ -2830,3 +2830,209 @@ fn la_fiche_de_l_element_et_le_moteur_ne_se_contredisent_pas() {
         r.texte()
     );
 }
+
+// ── le pot de peinture ──────────────────────────────────────────────────────
+
+/// Pose `bloc` dans la boîte, par le fil.
+fn poser_par_le_fil(m: &mut Moteur, b: BBox, bloc: &str) {
+    let mut params = Params::new();
+    params.poser("bloc", Valeur::texte(bloc));
+    let r = faire(
+        m,
+        Commande::Appliquer {
+            op: "poser",
+            params,
+            sel: b,
+            forme: Forme::Boite,
+            compter: false,
+            seed: 0,
+        },
+    );
+    assert!(!r.echoue(), "{}", r.texte());
+}
+
+/// **Le pot passe par le fil sous le nom de son GESTE** — de l'ÉTAT au
+/// monde, sans recomposer la commande : la salle murée prend le verre et
+/// RIEN d'autre, le compte rendu dit sa région, un Ctrl+Z la vide ; en
+/// bassin, l'eau dit jusqu'où elle est montée. Percée d'un couloir qui file
+/// hors de la portée, elle revient en FUITE — la case et le côté avec, que
+/// l'état marque —, rien n'est écrit ni journalisé ; « rogner » remplit
+/// jusqu'au bord de la portée.
+#[test]
+fn le_pot_remplit_une_salle_par_le_fil_et_une_fuite_revient_marquee() {
+    use tf_app::etat::{Etat, Outil};
+    use tf_ops::remplissage::{Bord, Etendue, Sortie};
+    use tf_world::selection::Direction;
+    let (mut m, _, st) = en_seance();
+    let mut i = tf_anvil::Interner::new();
+    let b = |a: [i32; 3], c: [i32; 3]| {
+        BBox::new(
+            BlockPos::new(a[0], a[1], a[2]),
+            BlockPos::new(c[0], c[1], c[2]),
+        )
+    };
+    let autour = b([36, 6, 36], [50, 18, 50]);
+    let salle = b([40, 10, 40], [45, 14, 46]);
+    poser_par_le_fil(&mut m, autour, "minecraft:stone");
+    poser_par_le_fil(&mut m, salle, "minecraft:air");
+    let verre = i.intern("minecraft:glass");
+
+    let mut e = Etat::cadre([0.0; 3], [64.0; 3], 1.0);
+    e.mode = tf_render::controles::Mode::Conception;
+    e.choisir_outil(Outil::PotDePeinture);
+    e.bloc_tirage = "minecraft:glass".into();
+    e.reglage_remplissage.portee = 8;
+    // Le plancher de la salle, visé d'au-dessus.
+    e.vise.case = Some(BlockPos::new(42, 9, 43));
+    e.vise.pose = Some(BlockPos::new(42, 10, 43));
+    e.vise.sur_le_plan = false;
+
+    let avant = contenu(&st, autour, &mut i);
+    let dans_la_salle = |k: usize| {
+        let (x, z, y) = (k % 15, (k / 15) % 15, k / 225);
+        salle.contains(BlockPos::new(36 + x as i32, 6 + y as i32, 36 + z as i32))
+    };
+    let c = e.remplir_ici(false).expect("un remplissage");
+    let r = faire(&mut m, c);
+    let Reponse::Fait { op, resume, .. } = &r else {
+        panic!("{r:?}")
+    };
+    assert_eq!(op, "Pot de peinture · volume");
+    let n = salle.volume();
+    assert!(
+        resume.contains(&format!("région de {n} case(s)")),
+        "{resume}"
+    );
+    assert!(!resume.contains("l'eau"), "{resume}");
+    let rempli = contenu(&st, autour, &mut i);
+    for k in 0..rempli.len() {
+        let attendu = if dans_la_salle(k) { verre } else { avant[k] };
+        assert_eq!(rempli[k], attendu, "case {k}");
+    }
+    e.suivre_fuite(&r);
+    assert_eq!(e.fuite, None);
+    let h = m.historique();
+    assert_eq!(h.entrees.last().unwrap().label, "Pot de peinture · volume");
+    faire(&mut m, Commande::Annuler);
+    assert_eq!(
+        contenu(&st, autour, &mut i),
+        avant,
+        "un Ctrl+Z vide la salle"
+    );
+
+    // En bassin, l'eau monte jusqu'au plafond de la salle fermée.
+    e.reglage_remplissage.etendue = Etendue::Bassin;
+    let r = faire(&mut m, e.remplir_ici(false).unwrap());
+    let Reponse::Fait { op, resume, .. } = &r else {
+        panic!("{r:?}")
+    };
+    assert_eq!(op, "Pot de peinture · bassin");
+    assert!(
+        resume.contains(&format!("région de {n} case(s), l'eau jusqu'en y = 14")),
+        "{resume}"
+    );
+    faire(&mut m, Commande::Annuler);
+    e.reglage_remplissage.etendue = Etendue::Volume;
+
+    // Percée d'un couloir qui file à l'est, au-delà de la portée (x ≤ 50).
+    poser_par_le_fil(&mut m, b([46, 11, 43], [60, 12, 43]), "minecraft:air");
+    let avant = contenu(&st, autour, &mut i);
+    let entrees = m.historique().entrees.len();
+    let r = faire(&mut m, e.remplir_ici(false).unwrap());
+    let Reponse::Fuite {
+        texte,
+        case,
+        sortie,
+    } = &r
+    else {
+        panic!("{r:?}")
+    };
+    assert_eq!((case.x, case.z, *sortie), (51, 43, Direction::PlusX));
+    assert!((11..=12).contains(&case.y), "{case:?}");
+    assert!(r.echoue());
+    assert!(
+        texte.starts_with("pot de peinture · volume : la région n'est pas fermée"),
+        "{texte}"
+    );
+    assert!(
+        texte.contains(&format!(
+            "sort de la portée par l'est, en (51, {}, 43), marquée en rouge",
+            case.y
+        )),
+        "{texte}"
+    );
+    // C'est `texte()` que la coque recopie dans la barre d'état : la phrase
+    // doit y arriver telle quelle, pas seulement voyager dans la réponse.
+    assert_eq!(r.texte(), *texte);
+    assert_eq!(contenu(&st, autour, &mut i), avant, "rien n'a été écrit");
+    assert_eq!(m.historique().entrees.len(), entrees, "ni journalisé");
+    e.suivre_fuite(&r);
+    assert_eq!(
+        e.fuite,
+        Some(Sortie {
+            case: *case,
+            direction: Direction::PlusX
+        })
+    );
+
+    // « Rogner » : le bord de la portée fait mur — la salle, et le couloir
+    // jusqu'à lui.
+    e.reglage_remplissage.bord = Bord::Rogner;
+    let c = e.remplir_ici(false).unwrap();
+    assert_eq!(e.fuite, None, "un autre remplissage part");
+    let r = faire(&mut m, c);
+    let Reponse::Fait { resume, .. } = &r else {
+        panic!("{r:?}")
+    };
+    let couloir = b([46, 11, 43], [50, 12, 43]).volume();
+    assert!(
+        resume.contains(&format!("région de {} case(s)", n + couloir)),
+        "{resume}"
+    );
+}
+
+/// **Une fuite d'une opération APPLIQUÉE garde la phrase du moteur** — c'est
+/// une sélection DESSINÉE, et « la portée » n'y voudrait rien dire —, mais
+/// voyage quand même avec sa case, pour être marquée.
+#[test]
+fn une_fuite_appliquee_garde_la_phrase_du_moteur() {
+    use tf_world::selection::Direction;
+    let (mut m, _, _) = en_seance();
+    let b = |a: [i32; 3], c: [i32; 3]| {
+        BBox::new(
+            BlockPos::new(a[0], a[1], a[2]),
+            BlockPos::new(c[0], c[1], c[2]),
+        )
+    };
+    poser_par_le_fil(&mut m, b([36, 6, 36], [50, 18, 50]), "minecraft:stone");
+    poser_par_le_fil(&mut m, b([40, 10, 40], [45, 14, 46]), "minecraft:air");
+    poser_par_le_fil(&mut m, b([46, 11, 43], [60, 12, 43]), "minecraft:air");
+    let mut params = Params::new();
+    params.poser("bloc", Valeur::texte("minecraft:glass"));
+    params.poser("depart", Valeur::Vecteur([42, 11, 42]));
+    params.poser("bord", Valeur::texte("refuser"));
+    let r = faire(
+        &mut m,
+        Commande::Appliquer {
+            op: "remplissage",
+            params,
+            sel: b([36, 6, 36], [50, 18, 50]),
+            forme: Forme::Boite,
+            compter: false,
+            seed: 0,
+        },
+    );
+    let Reponse::Fuite {
+        texte,
+        case,
+        sortie,
+    } = &r
+    else {
+        panic!("{r:?}")
+    };
+    assert_eq!((case.x, *sortie), (51, Direction::PlusX));
+    assert!(
+        texte.starts_with("« Remplir par diffusion » : la région n'est pas fermée — elle sort de la sélection par l'est"),
+        "{texte}"
+    );
+}

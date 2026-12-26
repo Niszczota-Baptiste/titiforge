@@ -2339,6 +2339,49 @@ pub fn contour_vise(case: Option<BlockPos>) -> Lignes {
     l
 }
 
+/// Le rouge d'une fuite — celui de l'extrusion qui recule : ce qui ne
+/// tiendra pas.
+pub const ROUGE_FUITE: (u8, u8, u8) = (255, 90, 90);
+
+/// **Le pot de peinture dans la vue** : la PORTÉE sous le curseur, pâle —
+/// ce que le clic lirait —, et la case par où le dernier remplissage est
+/// SORTI, en rouge, avec un trait qui part vers le dehors : c'est elle
+/// qu'on va boucher, et un message seul ne dit pas où elle est.
+pub fn portee_et_fuite(
+    portee: Option<tf_world::coords::BBox>,
+    fuite: Option<tf_ops::remplissage::Sortie>,
+) -> Lignes {
+    let mut l = Lignes::new();
+    if let Some(b) = portee {
+        let (min, max) = b.coins();
+        l.contour(min, max, tf_render::rgba(245, 245, 245, 70));
+    }
+    if let Some(f) = fuite {
+        let (r, g, bl) = ROUGE_FUITE;
+        let rouge = tf_render::rgba(r, g, bl, 255);
+        const MARGE: f32 = 0.06;
+        let c = f.case;
+        let min = [c.x as f32 - MARGE, c.y as f32 - MARGE, c.z as f32 - MARGE];
+        let max = [
+            c.x as f32 + 1.0 + MARGE,
+            c.y as f32 + 1.0 + MARGE,
+            c.z as f32 + 1.0 + MARGE,
+        ];
+        l.contour(min, max, rouge);
+        // Le trait part du centre de la case, d'un bloc et demi vers le
+        // dehors — le sens de la sortie, qu'une case seule ne dit pas.
+        let centre = [c.x as f32 + 0.5, c.y as f32 + 0.5, c.z as f32 + 0.5];
+        let v = f.direction.pas();
+        let bout = [
+            centre[0] + 1.5 * v[0] as f32,
+            centre[1] + 1.5 * v[1] as f32,
+            centre[2] + 1.5 * v[2] as f32,
+        ];
+        l.segment(centre, bout, rouge);
+    }
+    l
+}
+
 /// Le contour de la sélection, en vert.
 pub fn contour_selection(sel: &tf_world::Selection) -> Lignes {
     let mut l = Lignes::new();
@@ -2431,6 +2474,10 @@ pub fn calque(e: &crate::etat::Etat, camera: &tf_render::Camera, m: &Monde) -> C
     poser("dégradé", degrade);
     poser("pente", pente);
     poser("autour d'un axe", apercu_autour_d_un_axe(e));
+    poser(
+        "pot de peinture",
+        portee_et_fuite(e.portee_du_pot(), e.fuite),
+    );
     poser("mètre", trait_du_metre(e.metre.as_ref()));
     poser("bloc visé", vise);
     poser("symétrie", symetrie_dans_la_vue(e));

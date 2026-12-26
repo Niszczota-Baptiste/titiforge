@@ -1032,6 +1032,76 @@ fn la_fiche_de_la_pente_dit_ce_qu_elle_va_faire() {
     assert!(e.demande.is_none(), "dessiner n'envoie rien");
 }
 
+/// **La fiche du pot dit ce qu'il va remplir** : ses quatre étendues et la
+/// phrase de celle qui est prise, la portée sous le curseur — en blocs,
+/// celle que le clic lira — ou, sans face visée, où elle se montrera ; et la
+/// FUITE du dernier remplissage, avec son côté et sa case, tant que la
+/// marque est là. Une portée réglée au-delà du plafond s'y lit serrée,
+/// comme le moteur la lira.
+#[test]
+fn la_fiche_du_pot_dit_ce_qu_elle_va_remplir() {
+    use tf_app::etat::Outil;
+    use tf_ops::remplissage::{Etendue, Sortie};
+    use tf_world::selection::Direction;
+    let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
+    e.mode = tf_render::controles::Mode::Conception;
+    e.choisir_outil(Outil::PotDePeinture);
+    e.vise.case = None;
+    e.vise.pose = None;
+    let t = texte_affiche(&mut e);
+    for x in Etendue::TOUTES {
+        assert!(t.contains(x.nom()), "« {} » absent :\n{t}", x.nom());
+    }
+    assert!(
+        t.contains("Tout ce qui est relié, dans les six directions."),
+        "{t}"
+    );
+    assert!(t.contains("viser une face : la portée s'y montre"), "{t}");
+    assert!(
+        !t.contains("portée : "),
+        "rien de visé, aucune portée :\n{t}"
+    );
+    assert!(!t.contains("la dernière région sortait"), "{t}");
+
+    e.vise.case = Some(BlockPos::new(10, 64, 10));
+    e.vise.pose = Some(BlockPos::new(10, 65, 10));
+    e.vise.sur_le_plan = false;
+    e.reglage_remplissage.portee = 6;
+    e.reglage_remplissage.etendue = Etendue::Bassin;
+    let t = texte_affiche(&mut e);
+    assert!(t.contains("portée : 13 × 13 × 13 blocs"), "{t}");
+    assert!(!t.contains("viser une face"), "{t}");
+    assert!(t.contains("Comme l'eau : elle monte d'une couche"), "{t}");
+    assert!(
+        !t.contains("dans les six directions"),
+        "une phrase : celle de l'étendue prise :\n{t}"
+    );
+
+    // Au-delà du plafond, la portée se serre ; près du fond du monde, la
+    // boîte s'y arrête : sous y = −64, rien ne se pose.
+    e.reglage_remplissage.portee = 10_000;
+    e.vise.case = Some(BlockPos::new(10, -1, 10));
+    e.vise.pose = Some(BlockPos::new(10, 0, 10));
+    let t = texte_affiche(&mut e);
+    let c = 2 * tf_app::gestes::PORTEE_POT_MAX + 1;
+    let haut = tf_app::gestes::PORTEE_POT_MAX as i32 - -64 + 1;
+    assert!(
+        t.contains(&format!("portée : {c} × {haut} × {c} blocs")),
+        "{t}"
+    );
+
+    e.fuite = Some(Sortie {
+        case: BlockPos::new(51, 11, 43),
+        direction: Direction::PlusX,
+    });
+    let t = texte_affiche(&mut e);
+    assert!(
+        t.contains("la dernière région sortait par l'est, en (51, 11, 43) — marquée en rouge"),
+        "{t}"
+    );
+    assert!(e.demande.is_none(), "dessiner n'envoie rien");
+}
+
 /// **Ctrl+P amène la bibliothèque sous les yeux.** Sous l'historique et la
 /// fiche d'une opération, elle est sous le pli de l'écran, et un champ qui
 /// prend la main sans se montrer reçoit un nom tapé à l'aveugle. Le TÉMOIN —
@@ -2557,8 +2627,18 @@ fn le_navigateur_de_projet_se_dessine_et_un_clic_y_mene() {
         "aller quelque part n'envoie rien au moteur"
     );
 
+    // La section est la DERNIÈRE de l'inspecteur : chaque opération ajoutée
+    // au catalogue la pousse plus bas, et ce que la recherche trouve finit
+    // sous le pli de l'écran. On la ramène comme le menu la ramène — ce que
+    // la main fait en faisant défiler. Le défilement d'egui est ANIMÉ — un
+    // dixième de seconde au moins, et une image sans horloge en vaut 1/60 :
+    // on laisse passer une demi-seconde.
     e.recherche_du_projet = "ETAGE".into();
-    let v = textes_places(&ctx, &mut e, ecran());
+    e.montrer_projet = true;
+    let mut v = Vec::new();
+    for _ in 0..30 {
+        v = textes_places(&ctx, &mut e, ecran());
+    }
     assert!(
         place(&v, "Niveaux  ·  2").is_some(),
         "la recherche filtre : {v:?}"

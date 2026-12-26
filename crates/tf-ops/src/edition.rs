@@ -305,6 +305,17 @@ pub enum Erreur {
         operation: &'static str,
         pourquoi: &'static str,
     },
+    /// La région d'un REMPLISSAGE sort de la sélection : la remplir écrirait
+    /// jusqu'où elle s'ouvre — le ciel, une grotte voisine. Refusé avant
+    /// d'écrire, en nommant la case par où elle sort : c'est là qu'est le
+    /// trou à boucher, ou la sélection à élargir.
+    Fuite {
+        operation: &'static str,
+        /// La case du DEHORS qui continue la région.
+        case: BlockPos,
+        /// Le côté de la sélection par où l'on y passe.
+        sortie: tf_world::selection::Direction,
+    },
     /// L'arrivée sortirait des coordonnées qu'un bloc peut avoir (±2³¹).
     /// Bien au-delà de la bordure du jeu (±30 millions), donc jamais sur une
     /// vraie sélection — mais un nombre qui vient de la souris ne se suppose
@@ -415,6 +426,21 @@ impl std::fmt::Display for Erreur {
                 operation,
                 pourquoi,
             } => write!(f, "« {operation} » : {pourquoi}. Rien n'a été écrit"),
+            Erreur::Fuite {
+                operation,
+                case,
+                sortie,
+            } => write!(
+                f,
+                "« {operation} » : la région n'est pas fermée — elle sort de la \
+                 sélection par {}, en ({}, {}, {}). Rien n'a été écrit. Boucher \
+                 ce passage, élargir la sélection, ou choisir « rogner » pour \
+                 remplir jusqu'au bord",
+                sortie.avec_article(),
+                case.x,
+                case.y,
+                case.z
+            ),
             Erreur::SansPack {
                 operation,
                 pourquoi,
@@ -426,8 +452,8 @@ impl std::fmt::Display for Erreur {
             Erreur::TropGros { octets, plafond } => write!(
                 f,
                 "sélection trop grande à matérialiser : {:.1} Go demandés pour \
-                 un plafond de {:.1}. //copy, //paste et //hollow demandent une \
-                 case par bloc en mémoire — réduire la sélection, ou passer par \
+                 un plafond de {:.1}. //copy, //paste, //hollow et //fill demandent \
+                 une case par bloc en mémoire — réduire la sélection, ou passer par \
                  une opération qui ne paie que sa portée (//set, //replace, \
                  //naturalize…)",
                 *octets as f64 / 1e9,
@@ -467,6 +493,13 @@ pub const OCTETS_COPIE: u64 = 4;
 /// l'algorithme change, et un plafond calé sur l'ancien laisserait passer
 /// exactement ce qu'il existe pour refuser.
 pub const OCTETS_CREUSAGE: u64 = 12;
+
+/// Octets par case LUE que coûte `//fill` — la sélection et sa marge
+/// (`remplissage::boite_lue`) : la copie (4), la file des cases prises, qui
+/// est aussi leur liste (8, un `usize`), les cases vues (un bit), et
+/// l'ensemble rendu (au plus un bit par case de la boîte, ses sections
+/// comprises). Arrondi à l'octet au-dessus.
+pub const OCTETS_REMPLISSAGE: u64 = 13;
 
 /// Refuse une sélection qu'on ne pourrait pas matérialiser.
 ///

@@ -146,6 +146,11 @@ fn lancer() {
     // forme et sens facultatifs, sans accent, puis le départ et l'arrivée,
     // qui est TENUE.
     let mut pente: Option<PenteTape> = None;
+    // Le POT DE PEINTURE : `--pot "sous le depart 12 51,11,43 est"` —
+    // l'étendue (sans accent, en autant de mots qu'elle en a), la portée,
+    // puis une FUITE à marquer : sa case et le côté par où elle sort. Chacun
+    // facultatif, dans n'importe quel ordre ; un côté suit toujours sa case.
+    let mut pot: Option<PotTape> = None;
     // L'ASSISTANT DE DÉGRADÉ : `--gamme "12 deepslate calcite"` — un nombre
     // de cases facultatif, puis les blocs à épingler, répartis du premier au
     // dernier. Sans peintre en main, le dégradé est pris : l'assistant ne se
@@ -311,6 +316,41 @@ fn lancer() {
                     }
                     _ => eprintln!("--degrade attend deux cases : [forme] [passage] x,y,z x,y,z"),
                 }
+            }
+            "--pot" => {
+                let texte = args.next().unwrap_or_default();
+                let mut t = PotTape::default();
+                let mut phrase: Vec<&str> = Vec::new();
+                let mut mots = texte.split_whitespace();
+                while let Some(mot) = mots.next() {
+                    if let Ok(n) = mot.parse::<u32>() {
+                        t.portee = Some(n);
+                    } else if let Some(case) = point(mot) {
+                        let cote = mots.next().unwrap_or_default();
+                        match tf_world::selection::Direction::depuis_nom(&sans_accent(cote)) {
+                            Some(direction) => {
+                                t.fuite = Some(tf_ops::remplissage::Sortie { case, direction })
+                            }
+                            None => eprintln!(
+                                "--pot : après la case d'une fuite, son côté — est, ouest, \
+                                 nord, sud, haut ou bas —, pas « {cote} »"
+                            ),
+                        }
+                    } else {
+                        phrase.push(mot);
+                    }
+                }
+                if !phrase.is_empty() {
+                    let phrase = phrase.join(" ");
+                    match tf_ops::catalogue::choix(&tf_ops::catalogue::ETENDUES, &phrase) {
+                        Ok(nom) => t.etendue = tf_ops::remplissage::Etendue::depuis_nom(nom),
+                        Err(_) => eprintln!(
+                            "--pot : « {phrase} » n'est pas une étendue (volume, a plat, \
+                             sous le depart, bassin)"
+                        ),
+                    }
+                }
+                pot = Some(t);
             }
             "--pente" => {
                 let texte = args.next().unwrap_or_default();
@@ -516,7 +556,8 @@ fn lancer() {
              \x20                 [--ranger <nom>] [--texte <texte>] [--chemin \"[courbe] x,y,z x,y,z …\"]\n\
              \x20                 [--degrade \"[forme] [passage] x,y,z x,y,z\"]\n\
              \x20                 [--bruit \"[genre] [passage] [echelle] [motif]\"]\n\
-             \x20                 [--pente \"[forme] [sens] x,y,z x,y,z\"]\n\n\
+             \x20                 [--pente \"[forme] [sens] x,y,z x,y,z\"]\n\
+             \x20                 [--pot \"[etendue] [portee] [x,y,z cote]\"]\n\n\
              <assets> : un codex extrait, un pack, ou une INSTALLATION de launcher.\n\
              Le genre se reconnaît au CONTENU — demander de le choisir serait\n\
              demander de connaître nos formats.",
@@ -653,6 +694,7 @@ fn lancer() {
                     chemin,
                     degrade,
                     pente,
+                    pot,
                     bruit,
                     gamme,
                 },
@@ -753,6 +795,8 @@ struct AMontrer {
     /// Le peintre en dégradé en main, sur ces deux points.
     degrade: Option<DegradeTape>,
     pente: Option<PenteTape>,
+    /// Le pot de peinture en main, et la fuite qu'il montre.
+    pot: Option<PotTape>,
     /// Le peintre à bruit en main, ainsi réglé.
     bruit: Option<BruitTape>,
     /// La rangée de l'assistant de dégradé.
@@ -775,6 +819,27 @@ struct PenteTape {
     forme: Option<&'static str>,
     sens: Option<&'static str>,
     points: [tf_world::coords::BlockPos; 2],
+}
+
+/// Un pot tel qu'on le TAPE après `--pot` : l'étendue déjà lue par le mot du
+/// catalogue, la portée telle quelle — la fiche la serre comme une saisie.
+#[derive(Default)]
+struct PotTape {
+    etendue: Option<tf_ops::remplissage::Etendue>,
+    portee: Option<u32>,
+    fuite: Option<tf_ops::remplissage::Sortie>,
+}
+
+/// Une case tapée d'un seul mot, « x,y,z ». `None` pour tout autre mot.
+fn point(mot: &str) -> Option<tf_world::coords::BlockPos> {
+    let v: Vec<i32> = mot
+        .split(',')
+        .map(|s| s.trim().parse().ok())
+        .collect::<Option<_>>()?;
+    match v[..] {
+        [x, y, z] => Some(tf_world::coords::BlockPos::new(x, y, z)),
+        _ => None,
+    }
 }
 
 /// Un bruit tel qu'on le TAPE après `--bruit` : les mots sont déjà ceux du
@@ -930,6 +995,7 @@ fn capturer(
         chemin,
         degrade,
         pente,
+        pot,
         bruit,
         gamme,
         couleurs,
@@ -1117,6 +1183,17 @@ fn capturer(
         etat.pente.depart = Some(a);
         etat.pente.arrivee = Some(b);
         etat.pente.tenue = true;
+    }
+    if let Some(p) = pot {
+        etat.mode = tf_render::controles::Mode::Conception;
+        etat.outil = tf_app::etat::Outil::PotDePeinture;
+        if let Some(x) = p.etendue {
+            etat.reglage_remplissage.etendue = x;
+        }
+        if let Some(n) = p.portee {
+            etat.reglage_remplissage.portee = n.clamp(1, tf_app::gestes::PORTEE_POT_MAX);
+        }
+        etat.fuite = p.fuite;
     }
     if let Some(b) = bruit {
         use tf_ops::catalogue::Valeur;

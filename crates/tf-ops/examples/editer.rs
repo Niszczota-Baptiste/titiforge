@@ -108,6 +108,13 @@ fn usage() -> ! {
   --revolution <x,y,z> <a>   la sélection est le PROFIL, balayé sur a degrés
   --torsion <a>              le haut tourne de a degrés, le bas reste
   Le sens, vu du dessus : --choix sens=antihoraire (défaut : horaire)
+ Le REMPLISSAGE (//fill, //fillr) — ce qui est relié au départ et lui ressemble,
+ dans la sélection, qui le BORNE :
+  --remplissage <bloc> <x,y,z>
+                             --choix \"etendue=sous le depart\" (ou a plat,
+                             bassin), \"critere=meme etat exact\", bord=refuser
+                             pour refuser une région qui touche le bord — la
+                             case par où elle sort est nommée
  Gestes de SÉLECTION, appliqués dans l'ordre tapé, AVANT l'opération :
   --pousser <dir> <n>        //expand : pousse UNE face de n blocs. n négatif la
                              ramène (//contract), sans jamais traverser la face
@@ -431,6 +438,12 @@ fn lire_args() -> Args {
                 args.op = Some("torsion");
                 args.params
                     .poser("angle", Valeur::Entier(nombre(a.next()) as i64));
+            }
+            // Pas `--remplir` : c'est déjà ce que `//move` laisse derrière lui.
+            "--remplissage" => {
+                args.op = Some("remplissage");
+                args.params.poser("bloc", texte(a.next()));
+                args.params.poser("depart", trois(a.next()));
             }
             // Le repère Minecraft en toutes lettres, comme `--empiler` :
             // +X = Est, +Z = Sud, +Y = Haut.
@@ -881,14 +894,20 @@ fn main() {
             cr.entites_copiees, cr.mobiles_copies
         );
     }
-    if cr.cases_materialisees > 0 {
+    if cr.octets_materialises > 0 {
         println!(
-            "matérialisé : {:.1} Mo — la seule opération qui paie tout le volume",
-            cr.cases_materialisees as f64 / 1e6
+            "matérialisé : {:.1} Mo, tenus en mémoire d'un coup",
+            cr.octets_materialises as f64 / 1e6
         );
     }
     if let Some([dx, dy, dz]) = cr.pas {
         println!("pas : {dx},{dy},{dz}");
+    }
+    if let Some(r) = cr.rempli {
+        match r.niveau {
+            Some(y) => println!("rempli : {} cases, l'eau jusqu'en y = {y}", r.cases),
+            None => println!("rempli : {} cases", r.cases),
+        }
     }
     if cr.colonnes_relevees > 0 {
         println!("relief : {} colonnes relevées", cr.colonnes_relevees);
