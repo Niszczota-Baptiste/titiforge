@@ -13,6 +13,7 @@
 //! .\editer.exe D:\monde-essai --remplacer minecraft:stone minecraft:dirt --sel "0,-64,0,511,320,511" --compter
 //! .\editer.exe D:\monde-essai --poser minecraft:air --sel "0,60,0,15,70,15" --ecrire
 //! .\editer.exe D:\monde-essai --sel "0,60,0,31,90,31" --copier-vers "100,0,0" --tourner 90 --pack %APPDATA%\.minefield_1_18
+//! .\editer.exe D:\monde-essai --sel "0,60,0,31,90,31" --nomenclature
 //! ```
 //!
 //! Les guillemets autour de `--sel` ne sont pas décoratifs sous PowerShell :
@@ -52,6 +53,9 @@ struct Args {
     sel: Option<BBox>,
     ecrire: bool,
     compter: bool,
+    /// `--nomenclature` : LIRE ce que la sélection demande d'objets, sans
+    /// rien écrire. Elle tient la place d'une opération — une par commande.
+    nomenclature: bool,
     seed: u64,
     /// Le pack d'où DÉRIVER les règles de rotation. Sans lui, un quart de
     /// tour déplace les cases sans réécrire les états : les escaliers
@@ -115,6 +119,9 @@ fn usage() -> ! {
                              bassin), \"critere=meme etat exact\", bord=refuser
                              pour refuser une région qui touche le bord — la
                              case par où elle sort est nommée
+ La NOMENCLATURE — ce que la sélection (sous sa forme) demande d'OBJETS pour
+ être bâtie, rangés en boîtes de shulker et en piles. Lue, rien n'est écrit :
+  --nomenclature             à la place d'une opération
  Gestes de SÉLECTION, appliqués dans l'ordre tapé, AVANT l'opération :
   --pousser <dir> <n>        //expand : pousse UNE face de n blocs. n négatif la
                              ramène (//contract), sans jamais traverser la face
@@ -251,6 +258,7 @@ fn lire_args() -> Args {
         sel: None,
         ecrire: false,
         compter: false,
+        nomenclature: false,
         seed: 0,
         pack: None,
         avec_air: false,
@@ -524,6 +532,7 @@ fn lire_args() -> Args {
             }
             "--seed" => args.seed = a.next().unwrap_or_else(|| usage()).parse().unwrap_or(0),
             "--compter" => args.compter = true,
+            "--nomenclature" => args.nomenclature = true,
             "--ecrire" => args.ecrire = true,
             // **Le repli du catalogue** : toute opération dont les paramètres
             // sont des BLOCS ou des BIOMES se lance par `--<id>` suivi de ses
@@ -651,6 +660,68 @@ fn regles(pack: Option<&Path>) -> Option<tf_blocks::Table> {
 // sauvegardes qui divergent d'un hôte à l'autre sont deux sauvegardes qu'on
 // découvre incomplètes le jour où on en a besoin.
 
+/// **La nomenclature de la sélection**, sous sa forme : ce qu'il faut
+/// réunir pour la bâtir, et ce que le relevé a coûté — en SECTIONS, comptées
+/// comme le moteur les a comptées : d'un seul bloc (O(1)), entières (un
+/// histogramme), en bordure (case par case).
+fn dire_la_nomenclature<S: RegionSource, O: tf_world::staging::RegionStore>(
+    staging: &Staging<S, O>,
+    dim: &Dimension,
+    sel: &BBox,
+    forme: &tf_ops::Forme,
+    interner: &mut Interner,
+) {
+    use tf_ops::nomenclature::{nomenclature, ranger, taille_de_pile};
+    let t0 = std::time::Instant::now();
+    let r = match tf_ops::recensement::recenser(staging, dim, sel, forme, interner) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("nomenclature impossible : {e}");
+            std::process::exit(1);
+        }
+    };
+    let ms = t0.elapsed().as_secs_f64() * 1000.0;
+    let n = nomenclature(r.etats.iter().map(|(cle, k)| (cle.as_str(), *k)));
+    println!(
+        "\nnomenclature : {} objet(s) en {} ligne(s)",
+        n.total(),
+        n.lignes.len()
+    );
+    if n.lignes.is_empty() {
+        println!("  rien à réunir : que de l'air");
+    } else {
+        let large = n
+            .lignes
+            .iter()
+            .map(|l| l.objet.chars().count())
+            .max()
+            .unwrap_or(0);
+        println!("  {:large$}  {:>12}  rangement", "objet", "quantité");
+        for l in &n.lignes {
+            let rang = ranger(l.quantite, taille_de_pile(&l.objet)).texte();
+            println!("  {:large$}  {:>12}  {rang}", l.objet, l.quantite);
+        }
+    }
+    if !n.sans_objet.is_empty() {
+        println!("sans objet — aucun objet ne les pose :");
+        for b in &n.sans_objet {
+            println!("  {} · {} case(s)", b.bloc, b.cases);
+        }
+    }
+    let [homogenes, entieres, bordees] = r.sections;
+    println!(
+        "\n{ms:.0} ms · {} cases recensées · sections : {homogenes} d'un seul bloc, \
+         {entieres} entières, {bordees} en bordure",
+        r.cases()
+    );
+    if r.chunks_absents > 0 {
+        println!(
+            "{} chunk(s) jamais générés, comptés comme de l'air",
+            r.chunks_absents
+        );
+    }
+}
+
 fn main() {
     let args = lire_args();
     let src: FsSource = match FsSource::open(&args.monde) {
@@ -726,7 +797,14 @@ fn main() {
         }
     );
 
-    let (Some(nom_op), Some(sel)) = (args.op, args.sel) else {
+    if args.nomenclature && args.op.is_some() {
+        eprintln!(
+            "--nomenclature LIT sans rien écrire : elle tient la place d'une opération, \
+             pas avec elle — une commande pour chacune"
+        );
+        std::process::exit(2);
+    }
+    let (Some(sel), true) = (args.sel, args.op.is_some() || args.nomenclature) else {
         // La liste vient du CATALOGUE, pas d'une phrase écrite à la main :
         // celle-ci a déjà vieilli une fois, et rien ne l'aurait dit.
         let noms: Vec<&str> = OPS.iter().flat_map(|d| d.we.iter().copied()).collect();
@@ -833,6 +911,12 @@ fn main() {
         }
     };
     let staging = Staging::new(src, overlay);
+
+    if args.nomenclature {
+        dire_la_nomenclature(&staging, &args.dim, &sel, &forme, &mut interner);
+        return;
+    }
+    let nom_op = args.op.expect("une opération, ou la nomenclature");
 
     // ── L'EXÉCUTION.
     //

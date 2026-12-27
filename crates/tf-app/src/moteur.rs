@@ -341,6 +341,15 @@ pub enum Commande {
         hauteur: Height,
         combinaison: crate::gestes::Combinaison,
     },
+    /// **La nomenclature** : ce que `quoi` porte, état par état, puis en
+    /// OBJETS à réunir (`tf_ops::nomenclature`). Rien n'est écrit — ni le
+    /// monde, ni le journal, ni le presse-papiers. `numero` revient avec la
+    /// réponse : deux demandes peuvent être en vol, et la coque ne montre
+    /// que la DERNIÈRE.
+    Recenser {
+        numero: u64,
+        quoi: ARecenser,
+    },
     /// **Remonte l'historique** jusqu'à se trouver juste APRÈS l'entrée
     /// `apres` — avant la toute première quand `None`. Une suite
     /// d'annulations ou de rétablissements, et UNE réponse.
@@ -382,6 +391,7 @@ impl Commande {
             Commande::ChargerPlans { .. } => "lire les plans du tampon".into(),
             Commande::Tamponner { .. } => "tamponner".into(),
             Commande::Baguette { .. } => "baguette magique".into(),
+            Commande::Recenser { .. } => "nomenclature".into(),
             Commande::Remonter { .. } => "remonter l'historique".into(),
             Commande::Arreter => "arrêter".into(),
         }
@@ -401,6 +411,7 @@ impl Commande {
                     | Commande::Copier { .. }
                     | Commande::ChargerPlans { .. }
                     | Commande::Baguette { .. }
+                    | Commande::Recenser { .. }
                     | Commande::Arreter
             ),
         }
@@ -701,12 +712,89 @@ pub enum Reponse {
     /// **Les plans du tampon, lus par le fil**, dans l'ordre demandé : la
     /// taille de chacun, ou la phrase qui dit pourquoi il ne se lit pas.
     Plans(Vec<PlanLu>),
+    /// **Une nomenclature**, pour la demande `numero` — ou ce qui l'a
+    /// empêchée. Rien n'a été écrit. Un relevé raté revient SOUS SON NUMÉRO,
+    /// pas en `Echec` : la coque attend cette réponse-là, et un échec
+    /// anonyme laisserait la demande pendante — « relevé en cours » à jamais.
+    Nomenclature {
+        numero: u64,
+        releve: Result<Box<Releve>, String>,
+    },
     Echec(String),
 }
 
 /// Un plan du tampon tel que le fil l'a lu : son chemin, et sa taille — ou
 /// ce qui l'empêche.
 pub type PlanLu = (PathBuf, Result<[u32; 3], String>);
+
+/// **Ce qu'une nomenclature recense.**
+#[derive(Debug, Clone, PartialEq)]
+pub enum ARecenser {
+    /// La sélection, restreinte à sa forme : lue sur la copie de travail
+    /// section par section, sans être matérialisée — une sélection qu'un
+    /// `//copy` refuserait pour sa taille se recense quand même.
+    Selection { sel: BBox, forme: Forme },
+    /// Le presse-papiers, un plan remis en main compris : ses cases, sans
+    /// l'air que la BOÎTE d'une forme y porte hors de la forme.
+    PressePapiers,
+}
+
+/// **Une nomenclature telle que le fil la rend** : de quoi on l'a tirée, ce
+/// qu'on y a compté, et ce que ça demande d'objets.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Releve {
+    /// « la sélection », « le presse-papiers « porte » ».
+    pub source: String,
+    pub recensement: tf_ops::recensement::Recensement,
+    pub nomenclature: tf_ops::nomenclature::Nomenclature,
+    /// La version PUBLIÉE du presse-papiers recensé
+    /// ([`PressePapiers::version`]) : la coque voit qu'il a changé depuis.
+    /// `None` pour une sélection.
+    pub presse: Option<u64>,
+}
+
+impl Releve {
+    /// Le relevé d'un recensement : la conversion en objets se fait ICI, une
+    /// seule fois, et la coque comme la capture passent par elle.
+    pub fn depuis(
+        source: String,
+        recensement: tf_ops::recensement::Recensement,
+        presse: Option<u64>,
+    ) -> Releve {
+        let nomenclature = tf_ops::nomenclature::nomenclature(
+            recensement.etats.iter().map(|(cle, n)| (cle.as_str(), *n)),
+        );
+        Releve {
+            source,
+            recensement,
+            nomenclature,
+            presse,
+        }
+    }
+
+    /// Ce que la ligne d'état en dit.
+    pub fn texte(&self) -> String {
+        let n = &self.nomenclature;
+        let mut s = format!(
+            "nomenclature de {} : {} objet(s) en {} ligne(s), sur {} case(s)",
+            self.source,
+            n.total(),
+            n.lignes.len(),
+            self.recensement.cases()
+        );
+        if !n.sans_objet.is_empty() {
+            let cases: u64 = n.sans_objet.iter().map(|b| b.cases).sum();
+            s.push_str(&format!(" · {cases} case(s) sans objet"));
+        }
+        if self.recensement.chunks_absents > 0 {
+            s.push_str(&format!(
+                " · {} chunk(s) jamais générés, comptés comme de l'air",
+                self.recensement.chunks_absents
+            ));
+        }
+        s
+    }
+}
 
 impl Reponse {
     /// Les bornes de ce qui a bougé, quand il y en a. Ce que le remaillage
@@ -745,6 +833,10 @@ impl Reponse {
             Reponse::Note(s) | Reponse::Echec(s) => s.clone(),
             Reponse::Selection { texte, .. } => format!("baguette : {texte}"),
             Reponse::Fuite { texte, .. } => texte.clone(),
+            Reponse::Nomenclature { releve, .. } => match releve {
+                Ok(r) => r.texte(),
+                Err(raison) => raison.clone(),
+            },
             Reponse::Plans(plans) => {
                 let mauvais: Vec<&str> = plans
                     .iter()
@@ -763,6 +855,7 @@ impl Reponse {
         match self {
             Reponse::Echec(_) | Reponse::Fuite { .. } => true,
             Reponse::Plans(plans) => plans.iter().any(|(_, t)| t.is_err()),
+            Reponse::Nomenclature { releve, .. } => releve.is_err(),
             _ => false,
         }
     }
@@ -1351,6 +1444,8 @@ impl<S: RegionSource, O: RegionStore> Chantier<S, O> {
                 },
             },
             Commande::Baguette { .. } => "Baguette magique".into(),
+            // N'écrit rien : ce libellé n'entre dans aucun carnet.
+            Commande::Recenser { .. } => "Nomenclature".into(),
             Commande::Remonter { .. } => "Remonter l'historique".into(),
             Commande::Arreter => "Arrêter".into(),
         }
@@ -1525,6 +1620,7 @@ impl<S: RegionSource, O: RegionStore> Chantier<S, O> {
                 hauteur,
                 combinaison,
             } => self.baguette(depart, &reglage, hauteur, combinaison),
+            Commande::Recenser { numero, quoi } => self.recenser(numero, quoi),
             Commande::Remonter { apres } => self.remonter(apres),
             Commande::Arreter => Reponse::Rien("arrêt".into()),
         }
@@ -1557,6 +1653,51 @@ impl<S: RegionSource, O: RegionStore> Chantier<S, O> {
             }
             Err(e) => Reponse::Echec(format!("baguette : {e}")),
         }
+    }
+
+    /// Voir `Commande::Recenser`. La sélection se lit sur la copie de travail
+    /// (`tf_ops::recensement::recenser`) ; le presse-papiers, ce qu'il porte
+    /// déjà, dans l'interner du fil — le seul où ses états ont un nom.
+    fn recenser(&mut self, numero: u64, quoi: ARecenser) -> Reponse {
+        Reponse::Nomenclature {
+            numero,
+            releve: self.relever(quoi).map(Box::new),
+        }
+    }
+
+    fn relever(&mut self, quoi: ARecenser) -> Result<Releve, String> {
+        Ok(match quoi {
+            ARecenser::Selection { sel, forme } => match tf_ops::recensement::recenser(
+                self.staging.as_ref(),
+                &self.dim,
+                &sel,
+                &forme,
+                &mut self.interner,
+            ) {
+                Ok(r) => Releve::depuis("la sélection".into(), r, None),
+                Err(e) => return Err(format!("nomenclature : {e}")),
+            },
+            ARecenser::PressePapiers => {
+                let Some(x) = &self.presse else {
+                    return Err("nomenclature : le presse-papiers est vide — copier une \
+                                sélection (Ctrl+C) ou prendre un plan d'abord"
+                        .into());
+                };
+                // Hors de la forme, la boîte porte de l'air que personne
+                // n'a pris : ce ne sont pas des cases de l'extrait.
+                let hors = x.hors_forme.as_deref();
+                let cases = x
+                    .presse
+                    .blocs
+                    .iter()
+                    .enumerate()
+                    .filter(|&(i, _)| !hors.is_some_and(|h| h.get(i).copied().unwrap_or(false)))
+                    .map(|(_, &id)| id);
+                let r = tf_ops::recensement::Recensement::des_cases(cases, &self.interner);
+                let version = self.presse_publiee.lock().map(|g| g.version).ok();
+                Releve::depuis(format!("le presse-papiers « {} »", x.source), r, version)
+            }
+        })
     }
 
     /// **Publie l'historique** s'il a bougé depuis la dernière fois.

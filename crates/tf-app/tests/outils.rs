@@ -4799,3 +4799,294 @@ fn le_repere_du_tampon_se_dessine_sur_sa_pose() {
         "pas le tampon en main"
     );
 }
+
+// ── la nomenclature ─────────────────────────────────────────────────────────
+
+/// Un relevé tel que le fil le rendrait.
+fn releve(etats: &[(&str, u64)], presse: Option<u64>) -> tf_app::moteur::Releve {
+    tf_app::moteur::Releve::depuis(
+        "la sélection".into(),
+        tf_ops::recensement::Recensement {
+            etats: etats.iter().map(|&(k, n)| (k.to_string(), n)).collect(),
+            sections: [1, 0, 0],
+            chunks_absents: 0,
+        },
+        presse,
+    )
+}
+
+/// Le numéro d'une demande de nomenclature.
+fn numero_de(c: Option<Commande>) -> u64 {
+    match c {
+        Some(Commande::Recenser { numero, .. }) => numero,
+        c => panic!("une demande de nomenclature, pas {c:?}"),
+    }
+}
+
+/// Demande la nomenclature de la sélection, et la reçoit.
+fn recenser_la_selection(e: &mut Etat) {
+    let n = numero_de(e.demande_nomenclature_de_la_selection());
+    e.recevoir_nomenclature(n, Ok(releve(&[("minecraft:stone", 3)], None)));
+}
+
+/// **Une nomenclature ne part que s'il y a de quoi recenser**, et sinon le
+/// DIT ; chaque demande porte un numéro neuf, et ce qu'elle recense : la
+/// sélection sous sa FORME — des cases restent des cases —, ou le
+/// presse-papiers.
+#[test]
+fn une_nomenclature_ne_part_que_s_il_y_a_de_quoi_recenser() {
+    use tf_app::moteur::ARecenser;
+    let mut e = etat();
+    assert!(e.demande_nomenclature_de_la_selection().is_none());
+    assert_eq!(e.message, "rien à recenser : aucune sélection");
+    assert!(e.demande_nomenclature_du_presse_papiers().is_none());
+    assert!(
+        e.message
+            .starts_with("rien à recenser : le presse-papiers est vide"),
+        "{}",
+        e.message
+    );
+    assert_eq!(e.nomenclature.numero, 0, "rien n'est parti");
+
+    e.poser_cases(Some(en_l()));
+    let c = e.demande_nomenclature_de_la_selection();
+    let Some(Commande::Recenser {
+        numero: 1,
+        quoi:
+            ARecenser::Selection {
+                sel,
+                forme: Forme::Cases(cases),
+            },
+    }) = c
+    else {
+        panic!("la sélection en cases, n° 1 : {c:?}")
+    };
+    assert_eq!(sel, b([0, 0, 0], [1, 0, 1]));
+    assert!(*cases == en_l(), "les trois cases, pas leur boîte");
+    e.suivre_presse(presse([2, 1, 2], 5));
+    let c = e.demande_nomenclature_du_presse_papiers();
+    assert!(
+        matches!(
+            c,
+            Some(Commande::Recenser {
+                numero: 2,
+                quoi: ARecenser::PressePapiers
+            })
+        ),
+        "{c:?}"
+    );
+}
+
+/// **Seule la DERNIÈRE nomenclature demandée se montre, et une fois.** Deux
+/// demandes peuvent être en vol : la plus ancienne, arrivée après — avant ou
+/// après la plus récente —, décrirait une sélection qu'on a quittée ; une
+/// seconde réponse au même numéro ne recense plus rien de demandé.
+#[test]
+fn seule_la_derniere_nomenclature_demandee_se_montre() {
+    let mut e = etat();
+    e.poser_cases(Some(en_l()));
+    let un = numero_de(e.demande_nomenclature_de_la_selection());
+    let deux = numero_de(e.demande_nomenclature_de_la_selection());
+    assert_eq!((un, deux), (1, 2));
+    e.message = "avant".into();
+    let ancien = releve(&[("minecraft:stone", 3)], None);
+    e.recevoir_nomenclature(un, Ok(ancien.clone()));
+    assert!(
+        e.nomenclature.releve.is_none(),
+        "la première arrive trop tard"
+    );
+    assert_eq!(e.message, "avant");
+    assert!(
+        !e.nomenclature.montrer,
+        "ce qui ne se montre pas ne fait pas défiler"
+    );
+
+    let r = releve(&[("minecraft:dirt", 2), ("minecraft:air", 1)], None);
+    e.recevoir_nomenclature(deux, Ok(r.clone()));
+    assert_eq!(e.nomenclature.releve.as_deref(), Some(&r));
+    assert_eq!(e.message, r.texte());
+    assert!(
+        e.nomenclature.montrer,
+        "la liste qui arrive allonge la section : l'inspecteur l'y ramène"
+    );
+    e.nomenclature.montrer = false;
+    e.recevoir_nomenclature(un, Ok(ancien.clone()));
+    e.recevoir_nomenclature(deux, Ok(ancien.clone()));
+    assert_eq!(
+        e.nomenclature.releve.as_deref(),
+        Some(&r),
+        "ni l'ancienne, ni une seconde réponse"
+    );
+    assert!(
+        !e.nomenclature.montrer,
+        "ni l'une ni l'autre ne fait défiler"
+    );
+
+    // **Un relevé raté revient sous son numéro** : il le DIT, la demande
+    // retombe — plus rien n'est « en cours » —, et la liste d'avant reste à
+    // l'écran avec ce qu'elle recensait.
+    let trois = numero_de(e.demande_nomenclature_de_la_selection());
+    e.occupe = true;
+    assert!(e.nomenclature_en_cours(), "demandé, le fil au travail");
+    e.recevoir_nomenclature(deux, Ok(r.clone()));
+    assert!(
+        e.nomenclature_en_cours(),
+        "une ancienne réponse ne la sert pas"
+    );
+    e.recevoir_nomenclature(trois, Err("nomenclature : région illisible".into()));
+    assert!(!e.nomenclature_en_cours(), "servie, même ratée");
+    assert_eq!(e.message, "nomenclature : région illisible");
+    assert_eq!(
+        e.nomenclature.releve.as_deref(),
+        Some(&r),
+        "celle d'avant reste"
+    );
+    assert!(!e.nomenclature.montrer, "rien de neuf à montrer");
+    assert_eq!(
+        e.nomenclature_perimee(),
+        None,
+        "elle recense toujours la même"
+    );
+    e.recevoir_nomenclature(trois, Ok(ancien.clone()));
+    assert_eq!(
+        e.nomenclature.releve.as_deref(),
+        Some(&r),
+        "une seconde réponse au numéro raté ne sert plus rien"
+    );
+    // Une commande qui PANIQUE rend un échec anonyme, jamais sous le
+    // numéro : sans travail en cours, rien ne se dit « en cours ».
+    let quatre = numero_de(e.demande_nomenclature_de_la_selection());
+    assert!(e.nomenclature_en_cours());
+    e.occupe = false;
+    assert!(
+        !e.nomenclature_en_cours(),
+        "{quatre} : le fil ne travaille plus"
+    );
+}
+
+/// **Changer de monde oublie la nomenclature** — et une réponse encore en
+/// vol pour l'ancien monde ne se montre JAMAIS : ni tout de suite, ni après
+/// une demande neuve, qui prend un numéro qu'aucune demande de l'ancien
+/// monde n'a porté.
+#[test]
+fn changer_de_monde_oublie_la_nomenclature() {
+    let mut e = etat();
+    e.poser_cases(Some(en_l()));
+    recenser_la_selection(&mut e);
+    assert!(e.nomenclature.releve.is_some());
+    let en_vol = numero_de(e.demande_nomenclature_de_la_selection());
+    e.recadrer([0.0; 3], [16.0; 3], 1.0);
+    assert!(e.nomenclature.releve.is_none(), "l'ancien relevé s'efface");
+    assert_eq!(e.nomenclature_perimee(), None);
+    let ancienne = releve(&[("minecraft:stone", 3)], None);
+    e.recevoir_nomenclature(en_vol, Ok(ancienne.clone()));
+    assert!(e.nomenclature.releve.is_none(), "arrivée tout de suite");
+
+    e.poser_cases(Some(en_l()));
+    let neuf = numero_de(e.demande_nomenclature_de_la_selection());
+    assert!(
+        neuf > en_vol,
+        "un numéro jamais porté : {neuf} après {en_vol}"
+    );
+    e.recevoir_nomenclature(en_vol, Ok(ancienne));
+    assert!(
+        e.nomenclature.releve.is_none(),
+        "arrivée après la demande neuve"
+    );
+    let r = releve(&[("minecraft:dirt", 1)], None);
+    e.recevoir_nomenclature(neuf, Ok(r.clone()));
+    assert_eq!(e.nomenclature.releve.as_deref(), Some(&r));
+}
+
+/// **Une nomenclature dit quand elle ne décrit plus ce qu'elle recense** —
+/// sans disparaître : la sélection a changé (sa boîte OU sa forme, ou il n'y
+/// en a plus), le monde a été écrit, le presse-papiers n'est plus le même.
+/// Revenue à la même sélection, elle redevient juste ; un nouveau relevé
+/// efface la marque. Le presse-papiers garde sa propre copie : écrire le
+/// monde ne le change pas.
+#[test]
+fn une_nomenclature_dit_quand_elle_est_perimee() {
+    use tf_app::moteur::Reponse;
+    let mut e = etat();
+    assert_eq!(e.nomenclature_perimee(), None, "rien d'affiché");
+    e.poser_cases(Some(en_l()));
+    let n = numero_de(e.demande_nomenclature_de_la_selection());
+    assert_eq!(e.nomenclature_perimee(), None, "rien de reçu");
+    e.recevoir_nomenclature(n, Ok(releve(&[("minecraft:stone", 3)], None)));
+    assert_eq!(e.nomenclature_perimee(), None);
+
+    let change = Some("la sélection a changé depuis");
+    let boite = e.selection.boite().unwrap();
+    e.poser_cases(Some(Ensemble::depuis_boite(&boite)));
+    assert_eq!(e.selection.boite(), Some(boite), "la même boîte…");
+    assert_eq!(e.nomenclature_perimee(), change, "… une autre forme");
+    e.poser_cases(Some(en_l()));
+    assert_eq!(e.nomenclature_perimee(), None, "revenue à la même");
+    viser(&mut e, 9, 9, 9);
+    assert!(e.poser_coin(true));
+    assert_eq!(e.nomenclature_perimee(), change, "une autre boîte");
+    e.poser_cases(None);
+    assert_eq!(e.nomenclature_perimee(), change, "plus de sélection");
+    e.poser_cases(Some(en_l()));
+
+    let zone = b([0, 0, 0], [1, 1, 1]);
+    for r in [
+        Reponse::Note("lu".into()),
+        Reponse::Rien("rien à faire".into()),
+        Reponse::Echec("non".into()),
+    ] {
+        e.suivre_nomenclature(&r);
+        assert_eq!(e.nomenclature_perimee(), None, "{r:?} n'écrit rien");
+    }
+    let ecrit = Some("le monde a changé depuis");
+    for r in [
+        Reponse::Fait {
+            op: "poser".into(),
+            resume: String::new(),
+            bornes: Some(zone),
+            zones: vec![zone],
+        },
+        Reponse::Defait {
+            label: "Poser".into(),
+            bornes: Some(zone),
+            zones: vec![zone],
+        },
+        Reponse::Refait {
+            label: "Poser".into(),
+            bornes: Some(zone),
+            zones: vec![zone],
+        },
+    ] {
+        recenser_la_selection(&mut e);
+        assert_eq!(e.nomenclature_perimee(), None);
+        e.suivre_nomenclature(&r);
+        assert_eq!(e.nomenclature_perimee(), ecrit, "{r:?}");
+    }
+    viser(&mut e, 9, 9, 9);
+    assert!(e.poser_coin(true));
+    assert_eq!(e.nomenclature_perimee(), change, "la sélection d'abord");
+    recenser_la_selection(&mut e);
+    assert_eq!(e.nomenclature_perimee(), None, "un nouveau relevé efface");
+
+    e.suivre_presse(presse([2, 1, 2], 5));
+    let n = numero_de(e.demande_nomenclature_du_presse_papiers());
+    e.recevoir_nomenclature(n, Ok(releve(&[("minecraft:oak_door", 2)], Some(5))));
+    assert_eq!(e.nomenclature_perimee(), None);
+    e.suivre_nomenclature(&Reponse::Fait {
+        op: "poser".into(),
+        resume: String::new(),
+        bornes: Some(zone),
+        zones: vec![zone],
+    });
+    e.poser_cases(None);
+    assert_eq!(
+        e.nomenclature_perimee(),
+        None,
+        "ni le monde, ni la sélection ne changent le presse-papiers"
+    );
+    e.suivre_presse(presse([2, 1, 2], 6));
+    assert_eq!(
+        e.nomenclature_perimee(),
+        Some("le presse-papiers a changé depuis")
+    );
+}

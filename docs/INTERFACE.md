@@ -396,10 +396,12 @@ TYPÉS, posés sur des NIVEAUX. Dans l'ordre :
    d'un clic contre la face visée, tourné et retourné au hasard ; le tirage
    est un numéro, donc l'aperçu est le clic, et le clic droit tire autre
    chose.
-26. La **nomenclature** (les *nomenclatures* de Revit, la liste de
-   matériaux de Litematica) — le prochain : ce que la sélection demande de
-   RÉUNIR, objet par objet — une porte compte une fois, une dalle double
-   deux, une torche murale une torche —, en piles et en boîtes, copiable.
+26. ~~La **nomenclature**~~ ✅ (les *nomenclatures* de Revit, la liste de
+   matériaux de Litematica) — ce que la sélection, sous sa forme, ou le
+   presse-papiers demande de RÉUNIR, objet par objet — une porte compte une
+   fois, une dalle double deux, une torche murale une torche —, en boîtes de
+   shulker et en piles, copiable vers un tableur ; périmée quand ce qu'elle
+   recense change, et relevée par section, sans copier la sélection.
 
 Les phases du rendu (`docs/ROADMAP.md`, phase 8) continuent à côté : elles ne
 touchent pas à la coque.

@@ -209,7 +209,7 @@ contre 11 718 ms pour le moteur JS. Voir `docs/RESULTATS.md`.
 ## Commandes
 
 ```bash
-cargo test            # tous les crates (2284 tests aujourd’hui)
+cargo test            # tous les crates (2325 tests aujourd’hui)
 cargo clippy --all-targets
 cargo fmt
 
@@ -324,6 +324,11 @@ cargo run --release -p tf-ops --example editer -- D:\monde-essai --sel "10,-60,1
 # région qui touche le bord — la case par où elle sort est nommée
 cargo run --release -p tf-ops --example editer -- D:\monde-essai --sel "36,6,36,50,18,50" --remplissage minecraft:glass "42,11,42" --choix bord=refuser
 cargo run --release -p tf-ops --example editer -- D:\monde-essai --sel "36,6,36,50,18,50" --remplissage minecraft:glass "42,10,42" --choix etendue=bassin
+# la NOMENCLATURE : ce que la sélection, sous sa forme, demande d'OBJETS —
+# en boîtes de shulker et en piles. Lue : rien n'est écrit
+cargo run --release -p tf-ops --example editer -- D:\monde-essai --sel "0,60,0,31,90,31" --nomenclature
+# ce qu'elle coûte, alignée, décalée d'un bloc, en sphère — croisée à la copie
+cargo run --release -p tf-ops --example recensement
 # //hollow : TOPOLOGIQUE. Ce qu'aucun chemin de vide ne relie au dehors s'en va.
 # C'est la seule opération qui matérialise toute la sélection — elle l'annonce.
 cargo run --release -p tf-ops --example editer -- D:\monde-essai --sel "0,-40,0,20,-20,20" --creuser
@@ -406,6 +411,8 @@ cargo run --release -p tf-app -- ../titisite/public/codex --capture fuite.png --
 # sans accent), puis ses plans après des « ; » — sans plan, le presse-papiers
 cargo run --release -p tf-app -- ../titisite/public/codex --capture tampon.png --importer porte.litematic --tampon "tourner 3" --curseur 720,250
 cargo run --release -p tf-app -- ../titisite/public/codex --capture tampon.png --tampon "tourner retourner; plans\arbres\chene.schem; plans\arbres\bouleau.schem" --curseur 720,250
+# la NOMENCLATURE de ce qui est ouvert, reçue et dépliée (il faut un monde)
+cargo run --release -p tf-app -- ../titisite/public/codex --capture nomenclature.png --monde D:\monde-essai --nomenclature
 # la SYMÉTRIE : le nœud en blocs (demi-blocs compris), puis ses miroirs (x, z)
 # et sa rotation (2, 4) ; avec un autre outil, ses aperçus se dédoublent
 cargo run --release -p tf-app -- ../titisite/public/codex --capture sym.png --symetrie "0.5,-10,0.5 x z" --forme "sphere 9" --curseur 720,250
@@ -634,6 +641,21 @@ crates/
                son bord fait mur (« rogner », le défaut), ou une région qui
                le touche est REFUSÉE et la case par où elle sort NOMMÉE
                (`Erreur::Fuite`) — c'est là qu'est le trou
+               RECENSEMENT ✅ (`recensement.rs`) : ce que la sélection PORTE,
+               sous sa forme, compté par SECTION — d'un seul bloc en O(1),
+               entière par son histogramme, la bordure seule case par case ;
+               ce qui n'existe pas (région, chunk jamais généré) compté à
+               part, une charge illisible en ERREUR, rien d'écrit. Croisé à
+               la copie : mêmes états, au bloc près, 3 à 7 × plus vite et
+               une section en mémoire au lieu de toute la sélection
+               NOMENCLATURE ✅ (`nomenclature.rs`) : des CASES aux OBJETS,
+               pur — une porte compte une fois, une dalle double deux, une
+               torche murale une torche, trois bougies trois, un pot fleuri
+               le pot ET la plante ; les règles se lisent sur les PROPRIÉTÉS
+               (`half`, `part`, `type`) quand le jeu les y met, donc valent
+               pour `minefield:*`, qui est son propre objet ; ce qu'aucun
+               objet ne pose (feu, portail) compté à part et NOMMÉ ; rangé
+               en boîtes de shulker et en piles (`taille_de_pile`)
   tf-formats/  .schem (Sponge v1–v3) ✅ · .litematic (v4–v7) ✅ · .nbt de
                structure ✅ — entre un fichier et le presse-papiers ; le
                .schematic d'avant 1.13 est refusé et NOMMÉ
@@ -981,6 +1003,18 @@ crates/
                  où tombe la case (0, 0) du plan et dans quel sens courent
                  ses deux axes — rouge son x, bleu son z, comme les axes
                  d'un composant SketchUp. Pas encore en symétrie
+               · NOMENCLATURE ✅ : les *nomenclatures* de Revit — la section
+                 « Nomenclature » de l'inspecteur (*Affichage › Nomenclature
+                 de la sélection*) dit ce que la sélection, sous sa forme, ou
+                 le presse-papiers demande de RÉUNIR, objet par objet, en
+                 boîtes et en piles ; « Copier » la donne à un tableur. Relevée
+                 dans le fil (`Commande::Recenser`) et NUMÉROTÉE — seule la
+                 dernière demandée se montre ; ratée, elle revient SOUS SON
+                 NUMÉRO et le dit, la liste d'avant reste —, « relevé en
+                 cours… » tant qu'elle court, marquée PÉRIMÉE quand ce
+                 qu'elle recense change, oubliée avec le monde. Reçue, elle
+                 revient à l'écran, et la demande tient jusqu'à ce que sa
+                 place n'ait plus bougé de deux images (`amener_jusqu_ici`)
                · ÉCHAP N'EST JAMAIS « QUITTER » ✅ : il abandonne le geste en
                  cours ; sur rien, il DIT où l'on ferme (Fichier › Quitter,
                  Alt+F4). Aucune touche ne ferme la fenêtre
@@ -1086,6 +1120,8 @@ couvriront le même terrain.
 | Une RUBRIQUE du navigateur de projet (les vues en plan, les biomes…) | `Rubrique` (`tf-app/src/navigateur.rs`) — sa variante, sa place dans `toutes`, son `titre` —, ses lignes dans `entrees_de` (une `Entree` : texte, détail, `courante` quand elle est EN SERVICE, et ses enfants), sa `Destination` et son bras dans `aller_a`, qui passe par le chemin qui existe déjà — jamais une copie — et dit quand l'objet n'existe plus ; son icône dans `interface::icone_de_rubrique`. Ce qui se MONTRE passe par `montrer` (une boîte, et la face d'où la regarder) : vol, plan et élévation y sont tenus, et `tests/navigateur.rs` croise chaque cas à la caméra |
 | Un FILTRE de l'assistant de dégradé (*Solid*, une famille de blocs…) | son drapeau dans `CouleurDeBloc` (`tf-assets/src/couleur.rs`), calculé dans `couleur_du_modele` depuis ce que le pack DIT — jamais une liste de noms —, son champ dans `Filtres` et son terme dans `Filtres::admet` (`tf-app/src/gamme.rs`), sa case dans `interface::assistant_de_degrade`. Un test qui croise le drapeau à ce qu'il veut dire (`tests/couleur.rs`), un qui le voit trier (`les_filtres_ne_trient_que_ce_qui_est_propose`) |
 | Ce que pèse la COULEUR d'un bloc (une face, une teinte, un autre espace de comparaison) | `couleur_du_modele` (`tf-assets/src/couleur.rs`) : en LINÉAIRE, chaque face pesée par son aire et ce que sa texture couvre — jamais une moyenne d'octets sRGB. Un espace de comparaison se croise à une voie INDÉPENDANTE (`la_voie_par_xyz_rend_la_table_d_ottosson`), jamais à ses propres constantes recopiées |
+| Un bloc dont l'OBJET n'est pas lui-même (une graine, un seau, un support mural) | `demande` (`tf-ops/src/nomenclature.rs`), pur : une règle sur les PROPRIÉTÉS si le jeu les y met (`half`, `part`, `type`, `candles`…) — elle vaudra pour `minefield:*` —, sinon une ligne des tables `minecraft:` (`AUTRE_OBJET`, `SANS_OBJET`…) ; un `minefield:*` reste son propre objet. La taille d'une pile : `taille_de_pile`. Ses cas dans `tests/nomenclature.rs`, qui disent ce qu'un JOUEUR réunirait |
+| Une section de l'inspecteur qu'il faut AMENER à l'écran | sa demande passe par `amener_jusqu_ici` (elle TIENT jusqu'à deux images immobiles) ou `place_depuis` (d'un coup), dans le `amener` différé d'`interface::inspecteur` — jamais un `scroll_to_rect` sur place : egui donne la demande à la première aire défilante qui se FERME, et une liste dessinée plus bas la volerait. Son test attend la demande SERVIE (une boucle bornée), jamais un nombre d'images |
 | Un piège rencontré | ici, en disant ce qu'il a COÛTÉ et comment on l'a mesuré |
 
 ## Pièges déjà rencontrés
@@ -3767,3 +3803,76 @@ propres à ce dépôt.
   normal, et le message accusait le terrain. Trouvé par un test qui tamponnait
   un plan identique à sa destination. Le compte rendu sait trancher
   (`RapportRegion::chunks_absents`) : il suffisait de le lire.
+- **Une aire défilante imbriquée se TASSE quand l'inspecteur défile.** egui
+  ne lui laisse que ce qui reste de la vue au-dessus d'elle — dans un
+  inspecteur plus haut que l'écran, rien — et elle tombe à son plancher de
+  64 points. La première capture de la nomenclature montrait DEUX lignes sur
+  neuf ; l'historique avait le même défaut depuis toujours, et personne ne
+  l'avait vu parce qu'on le regardait inspecteur en haut. Plancher et
+  plafond égaux (`min_scrolled_height` = `max_height`), et un test qui
+  compte les lignes à l'écran, l'inspecteur défilé jusqu'à chaque liste.
+- **Une demande de défilement va à la première aire qui se FERME après
+  elle.** egui la donne à la première `ScrollArea` qui se termine, « pour
+  qu'elle ne fuie pas vers une autre ». L'assistant de dégradé, demandé
+  au-dessus de l'historique, faisait défiler la LISTE de l'historique, et
+  l'inspecteur ne bougeait pas ; la fiche d'un élément et le navigateur de
+  projet, pareil — un défaut latent depuis leur écriture, invisible tant que
+  l'historique était vide. L'inspecteur ne demande plus qu'à la FIN
+  (`amener`), quand plus rien ne peut se fermer avant lui.
+- **egui défile une image EN RETARD.** La cible demandée à la fin d'une image
+  se pose au début de la suivante, APRÈS que son contenu a été placé : cette
+  image-là montre encore l'ancienne place. « La place n'a pas bougé depuis
+  l'image d'avant » se croyait donc servi juste avant que la liste arrive —
+  mesuré : la demande retombait, et la section n'apparaissait qu'à l'image
+  d'après, sauvée par la cible qu'egui gardait encore. Servie = DEUX images
+  immobiles. Et une passe REJOUÉE (une grille qui se mesure) n'est pas une
+  image : elle se compare à ce que l'image d'avant a laissé, jamais à la
+  passe jetée — un test rejoue chaque image exprès.
+- **La molette a de l'ÉLAN, et l'élan annule les demandes.** Un cran de souris
+  (8 points ou plus) s'étale sur une vingtaine d'images, et tant qu'il roule,
+  egui annule toute cible de défilement. Il roule même en BUTÉE : l'inspecteur
+  ne bouge plus, l'élan continue — le test qui attendait « la position ne
+  bouge plus » repartait trop tôt, et l'élan restant emportait la demande
+  suivante dès que le contenu grandissait. La demande tient tant que sa place
+  bouge, et le test GARDE l'élan au lieu de l'attendre : c'est ce que fait une
+  main qui roule puis clique.
+- **Une souris téléportée dans l'image du clic fait GLISSER ce qui est
+  dessous.** egui donne le clic au bouton et le glisser à l'aire défilante
+  sous lui ; arrivée de loin dans l'image même de la pression, la souris
+  fait lire son saut comme un glisser : l'inspecteur défilait de 302,5
+  points — exactement le saut —, et le test suivant cherchait ses lignes
+  ailleurs. Une vraie souris ARRIVE, puis presse, puis relâche
+  (`cliquer_a_la_souris`).
+- **Un texte dessiné n'est pas un texte à l'écran.** Une liste défilante et
+  le bas de l'inspecteur ROGNENT : egui émet encore la forme de la ligne
+  coupée, et « la ligne est dans la sortie » passait pour une ligne que
+  personne ne voyait. `textes_visibles` ne garde que ce qui tient ENTIER
+  dans son rognage.
+- **Une demande NUMÉROTÉE qui échoue doit répondre à SON numéro.** Une
+  nomenclature ratée — presse-papiers vide, chunk illisible — revenait en
+  `Reponse::Echec` anonyme : sans indicateur, rien ne se voyait. Le jour où
+  la section a dit « relevé en cours… », la demande serait restée pendante
+  pour toujours, et l'indicateur aurait menti. Le relevé rend un `Result`
+  sous son numéro ; l'indicateur exige AUSSI le fil au travail, parce
+  qu'une panique, elle, revient anonyme (`plantage`), et que la fixture n'a
+  pas de fil du tout.
+- **Une absence se vérifie là où une présence se VERRAIT.** Le test
+  « l'invite disparaît quand la liste arrive » passait sous une mutation qui
+  la laissait à l'écran : la ligne ajoutée au-dessus l'avait poussée sous la
+  ligne de flottaison, et `vu` ne voit que ce qui est entièrement visible.
+  L'assertion était vraie et ne prouvait rien. Avant d'affirmer qu'un texte
+  n'est PAS là, on amène son emplacement à l'écran — c'est la mutation qui
+  l'a montré, pas la relecture.
+- **Un bouton éteint se teste à ce qu'il ne DIT pas.** « La sélection »
+  devait être grisé sans sélection ; la mutation qui l'allumait survivait,
+  parce que l'état refusait de lui-même la demande. Le clic ne changeait
+  rien de visible — sauf le message, qui disait le refus. Le test pose un
+  message témoin avant de cliquer et exige qu'il reste : un bouton éteint ne
+  fait rien, et ne dit rien non plus.
+- **Un pli qui s'ouvre SANS défilement sert la demande trop tôt.** Une
+  section dépliée en bas d'un écran assez haut ne fait pas défiler : son
+  TITRE ne bouge pas pendant les cinq images de l'animation, donc « deux
+  images immobiles » était acquis au milieu du dépliement, et la fin de la
+  liste restait sous le bord. La place suivie est la SECTION ENTIÈRE, dont
+  le bas bouge tant qu'elle s'ouvre — et le test ne compte pas des images,
+  il attend la demande servie.

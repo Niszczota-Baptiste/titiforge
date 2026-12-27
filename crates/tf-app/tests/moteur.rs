@@ -3476,3 +3476,226 @@ fn ce_que_le_tampon_ne_peut_pas_poser_revient_en_echec() {
     );
     assert!(m.historique().entrees.is_empty());
 }
+
+// ── la nomenclature ─────────────────────────────────────────────────────────
+
+/// **La nomenclature passe par le fil, et n'écrit rien.** Ce que le fil rend
+/// est le relevé que `recenser` donne sur la même copie de travail —
+/// conversion en objets comprise —, sous le NUMÉRO de la demande ; la forme
+/// de la sélection passe le fil avec elle. Le journal ne bouge pas, et le
+/// carnet de séance n'en reçoit aucune ligne.
+#[test]
+fn la_nomenclature_passe_par_le_fil_sans_rien_ecrire() {
+    use tf_app::moteur::{ARecenser, Releve};
+    let (mut m, t, st) = en_seance();
+    let s = sel();
+    let mut cases = Vec::new();
+    for (numero, forme) in [(7, Forme::Boite), (8, Forme::sphere([15, -40, 15], 6.0))] {
+        let r = faire(
+            &mut m,
+            Commande::Recenser {
+                numero,
+                quoi: ARecenser::Selection {
+                    sel: s,
+                    forme: forme.clone(),
+                },
+            },
+        );
+        let Reponse::Nomenclature {
+            numero: n,
+            releve: Ok(releve),
+        } = r
+        else {
+            panic!("une nomenclature, pas {r:?}")
+        };
+        assert_eq!(n, numero, "la réponse porte le numéro de sa demande");
+        let direct = tf_ops::recensement::recenser(
+            st.as_ref(),
+            &SURFACE,
+            &s,
+            &forme,
+            &mut tf_anvil::Interner::new(),
+        )
+        .unwrap();
+        assert_eq!(*releve, Releve::depuis("la sélection".into(), direct, None));
+        assert!(
+            !releve.nomenclature.lignes.is_empty(),
+            "le terrain a des objets"
+        );
+        cases.push(releve.recensement.cases());
+    }
+    assert_eq!(
+        cases[0],
+        u64::try_from(s.volume()).unwrap(),
+        "la boîte entière"
+    );
+    assert!(cases[1] < cases[0], "la sphère, pas sa boîte : {cases:?}");
+    assert!(m.historique().entrees.is_empty(), "rien au journal");
+    m.arreter();
+    let lignes = t.lignes();
+    assert!(
+        !lignes.iter().any(|l| l.starts_with("commencer")),
+        "{lignes:?}"
+    );
+}
+
+/// **La ligne d'état d'une nomenclature dit ce qu'elle compte** : d'où,
+/// combien d'objets en combien de lignes, sur combien de cases — puis les
+/// cases sans objet et les chunks jamais générés, seulement s'il y en a.
+#[test]
+fn la_ligne_d_etat_d_une_nomenclature_dit_ce_qu_elle_compte() {
+    use tf_app::moteur::Releve;
+    use tf_ops::recensement::Recensement;
+    let texte = |etats: &[(&str, u64)], chunks_absents| {
+        Releve::depuis(
+            "la sélection".into(),
+            Recensement {
+                etats: etats.iter().map(|&(k, n)| (k.to_string(), n)).collect(),
+                sections: [0; 3],
+                chunks_absents,
+            },
+            None,
+        )
+        .texte()
+    };
+    // Sept pierres et deux dalles doubles : onze objets en deux lignes, sur
+    // neuf cases — trois nombres distincts, qu'on ne peut pas intervertir
+    // sans que ça se voie.
+    let etats = [
+        ("minecraft:stone", 7),
+        ("minecraft:stone_slab|type=double,waterlogged=false", 2),
+    ];
+    assert_eq!(
+        texte(&etats, 0),
+        "nomenclature de la sélection : 11 objet(s) en 2 ligne(s), sur 9 case(s)"
+    );
+    let avec_du_feu = [("minecraft:stone", 7), ("minecraft:fire|age=0", 3)];
+    assert_eq!(
+        texte(&avec_du_feu, 4),
+        "nomenclature de la sélection : 7 objet(s) en 1 ligne(s), sur 10 case(s) · \
+         3 case(s) sans objet · 4 chunk(s) jamais générés, comptés comme de l'air"
+    );
+}
+
+/// **Un relevé qui ne se lit pas revient SOUS SON NUMÉRO, et le dit.** Un
+/// échec anonyme laisserait la demande pendante dans la coque — « relevé en
+/// cours » pour toujours —, et de l'air compté à la place d'un chunk abîmé
+/// donnerait une liste fausse.
+#[test]
+fn une_nomenclature_illisible_revient_sous_son_numero() {
+    use tf_app::moteur::ARecenser;
+    let mut octets = region(&Terrain::petite());
+    // Le cinquième octet du chunk (0, 0) est sa compression : 99 n'en est
+    // aucune.
+    let secteur = u32::from_be_bytes([0, octets[0], octets[1], octets[2]]) as usize;
+    octets[secteur * 4096 + 4] = 99;
+    let src = MemorySource::new();
+    src.put_region(SURFACE, Folder::Region, ZERO, octets);
+    let st = Arc::new(Staging::new(src, MemorySource::new()));
+    let mut m = Moteur::lancer(st, SURFACE, Journal::new(), None);
+    let r = faire(
+        &mut m,
+        Commande::Recenser {
+            numero: 4,
+            quoi: ARecenser::Selection {
+                sel: sel(),
+                forme: Forme::Boite,
+            },
+        },
+    );
+    let Reponse::Nomenclature {
+        numero: 4,
+        releve: Err(e),
+    } = &r
+    else {
+        panic!("une nomenclature ratée, sous son numéro, pas {r:?}")
+    };
+    assert!(e.starts_with("nomenclature : "), "{e}");
+    assert!(
+        e.len() > "nomenclature : ".len(),
+        "et ce qui l'a empêchée : {e}"
+    );
+    assert!(r.echoue());
+    assert!(m.vivant(), "une erreur rendue, pas une panique");
+}
+
+/// **La nomenclature du presse-papiers est celle de ce qu'on a copié** —
+/// sous sa FORME : l'air que la boîte porte autour d'une sphère n'est pas
+/// dans l'extrait, il n'est pas dans la liste. Elle porte la VERSION du
+/// presse-papiers qu'elle a lue, pour qu'on sache quand elle ne le décrit
+/// plus ; vide, il le dit.
+#[test]
+fn la_nomenclature_du_presse_papiers_est_celle_de_ce_qu_on_a_copie() {
+    use tf_app::moteur::ARecenser;
+    let (mut m, _) = moteur();
+    let r = faire(
+        &mut m,
+        Commande::Recenser {
+            numero: 1,
+            quoi: ARecenser::PressePapiers,
+        },
+    );
+    // Raté, il revient SOUS SON NUMÉRO : la coque attend cette réponse-là.
+    let Reponse::Nomenclature {
+        numero: 1,
+        releve: Err(e),
+    } = &r
+    else {
+        panic!("une nomenclature ratée, pas {r:?}")
+    };
+    assert!(e.contains("le presse-papiers est vide"), "{e}");
+    assert!(r.echoue(), "ratée, elle échoue");
+    assert_eq!(r.texte(), *e);
+
+    let s = sel();
+    let forme = Forme::sphere([15, -40, 15], 6.0);
+    let r = faire(
+        &mut m,
+        Commande::Recenser {
+            numero: 2,
+            quoi: ARecenser::Selection {
+                sel: s,
+                forme: forme.clone(),
+            },
+        },
+    );
+    let Reponse::Nomenclature {
+        releve: Ok(de_la_selection),
+        ..
+    } = r
+    else {
+        panic!("une nomenclature, pas {r:?}")
+    };
+    let r = faire(&mut m, Commande::Copier { sel: s, forme });
+    assert!(matches!(r, Reponse::Note(_)), "{r:?}");
+    let r = faire(
+        &mut m,
+        Commande::Recenser {
+            numero: 3,
+            quoi: ARecenser::PressePapiers,
+        },
+    );
+    assert!(!r.echoue());
+    let Reponse::Nomenclature {
+        numero: 3,
+        releve: Ok(releve),
+    } = r
+    else {
+        panic!("une nomenclature, pas {r:?}")
+    };
+    assert_eq!(
+        releve.recensement.etats, de_la_selection.recensement.etats,
+        "les cases de la forme, ni plus ni moins"
+    );
+    assert_eq!(releve.nomenclature, de_la_selection.nomenclature);
+    assert!(
+        releve.recensement.cases() < u64::try_from(s.volume()).unwrap(),
+        "l'air hors de la sphère ne compte pas"
+    );
+    assert_eq!(releve.presse, Some(m.presse_papiers().version));
+    assert!(
+        releve.source.starts_with("le presse-papiers « "),
+        "{}",
+        releve.source
+    );
+}

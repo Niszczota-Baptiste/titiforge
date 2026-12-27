@@ -122,6 +122,9 @@ fn lancer() {
     // Le NAVIGATEUR DE PROJET déplié (`--projet`), et sa recherche si un
     // texte suit (`--projet "etage"`).
     let mut projet: Option<String> = None;
+    // La NOMENCLATURE de ce qui est ouvert (`--nomenclature`) : la sélection
+    // couvre tout le contenu, et la section montre ce qu'il demande.
+    let mut nomenclature = false;
     // L'ÉLÉMENT CHOISI et des champs qui attendent : `--choisir "3 x=4
     // base=70"` — son numéro, puis `type=`, `base=` (le dessus d'une dalle),
     // `x=`, `z=` (un décalage), `case=` (la place d'une ouverture).
@@ -248,6 +251,7 @@ fn lancer() {
             "--importer" => a_importer = args.next(),
             "--plans" => plans = true,
             "--choisir" => choisir = args.next(),
+            "--nomenclature" => nomenclature = true,
             "--projet" => {
                 let recherche = match args.peek() {
                     Some(a) if !a.starts_with("--") => args.next(),
@@ -595,6 +599,7 @@ fn lancer() {
              \x20       titiforge [<assets>] --capture sortie.png [--taille 1400x900]\n\
              \x20                 [--curseur x,y] [--accueil] [--bloc <texte>] [--mode conception] [--theme graphite]\n\
              \x20                 [--outil composant] [--importer <fichier>] [--plans] [--projet [recherche]]\n\
+             \x20                 [--nomenclature]\n\
              \x20                 [--choisir \"<n°> [type=<n°>] [base=<y>] [x=<dx>] [z=<dz>] [case=<n>]\"]\n\
              \x20                 [--ranger <nom>] [--texte <texte>] [--chemin \"[courbe] x,y,z x,y,z …\"]\n\
              \x20                 [--degrade \"[forme] [passage] x,y,z x,y,z\"]\n\
@@ -702,6 +707,47 @@ fn lancer() {
                 },
                 None => tf_app::moteur::Elements::default(),
             };
+            // La nomenclature de ce qui est ouvert, par la fonction même que
+            // le fil appelle : la capture montre ce que le moteur rendrait.
+            let nomenclature = nomenclature.then(|| {
+                let Some(st) = ouvert.staging.as_deref() else {
+                    fatal(
+                        2,
+                        "--nomenclature : il faut un monde (--monde) — la fixture n'a pas de \
+                         save derrière elle",
+                    );
+                };
+                let (a, b) = ouvert
+                    .monde
+                    .bornes_d_ouverture()
+                    .unwrap_or((ouvert.monde.min, ouvert.monde.max));
+                let sel = tf_world::BBox::new(
+                    tf_world::coords::BlockPos::new(
+                        a[0].floor() as i32,
+                        a[1].floor() as i32,
+                        a[2].floor() as i32,
+                    ),
+                    tf_world::coords::BlockPos::new(
+                        b[0].ceil() as i32 - 1,
+                        b[1].ceil() as i32 - 1,
+                        b[2].ceil() as i32 - 1,
+                    ),
+                );
+                let mut interner = tf_anvil::Interner::new();
+                match tf_ops::recensement::recenser(
+                    st,
+                    &tf_world::Dimension::Overworld,
+                    &sel,
+                    &tf_ops::Forme::Boite,
+                    &mut interner,
+                ) {
+                    Ok(r) => (
+                        sel,
+                        tf_app::moteur::Releve::depuis("la sélection".into(), r, None),
+                    ),
+                    Err(e) => fatal(1, &format!("--nomenclature : {e}")),
+                }
+            });
             capturer(
                 &ouvert.monde,
                 &png,
@@ -732,6 +778,7 @@ fn lancer() {
                     forme,
                     plans,
                     projet,
+                    nomenclature,
                     choisir,
                     ranger,
                     texte,
@@ -826,6 +873,8 @@ struct AMontrer {
     plans: bool,
     /// Le navigateur de projet déplié, sur cette recherche.
     projet: Option<String>,
+    /// La nomenclature reçue, et la sélection qu'elle recense.
+    nomenclature: Option<(tf_world::BBox, tf_app::moteur::Releve)>,
     /// L'élément choisi, et ses champs en attente (`--choisir`).
     choisir: Option<String>,
     /// Le rangement ouvert (Ctrl+P), sur ce nom.
@@ -1047,6 +1096,7 @@ fn capturer(
         forme,
         plans,
         projet,
+        nomenclature,
         choisir,
         ranger,
         texte,
@@ -1339,6 +1389,16 @@ fn capturer(
     if let Some(r) = projet {
         etat.montrer_projet = true;
         etat.recherche_du_projet = r;
+    }
+    // La nomenclature arrive comme du fil : demandée pour la sélection,
+    // reçue sous le numéro de la demande.
+    if let Some((sel, releve)) = nomenclature {
+        etat.selection.poser_coin1(sel.min);
+        etat.selection.poser_coin2(sel.max);
+        if etat.demande_nomenclature_de_la_selection().is_some() {
+            let numero = etat.nomenclature.numero;
+            etat.recevoir_nomenclature(numero, Ok(releve));
+        }
     }
     if let Some(texte) = choisir {
         if let Err(m) = choisir_pour_la_capture(&mut etat, &texte) {

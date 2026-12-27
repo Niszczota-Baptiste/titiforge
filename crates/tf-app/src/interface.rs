@@ -1597,6 +1597,12 @@ fn chevron(ui: &Ui, place: egui::Rect, ouverture: f32, couleur: Color32) {
 /// chaque geste.
 fn inspecteur(ui: &mut Ui, e: &mut Etat) {
     ui.spacing_mut().item_spacing.y = 8.0;
+    // Ce qu'une section demande d'amener à l'écran ne se demande à egui
+    // qu'À LA FIN (`amener_jusqu_ici`) : il donne la demande à la première
+    // aire de défilement qui se FERME, et l'historique, la bibliothèque ou
+    // les échanges, dessinés plus bas, la prenaient pour eux — l'inspecteur
+    // ne bougeait pas, et leur liste sautait.
+    let mut amener: Option<egui::Rect> = None;
     let ic = icone::CROSSHAIR;
     section(ui, "sous-le-curseur", ic, "Sous le curseur", true, |ui| {
         sous_le_curseur(ui, e)
@@ -1611,8 +1617,8 @@ fn inspecteur(ui: &mut Ui, e: &mut Etat) {
     // demandé pour l'image suivante.
     if let Some(ch) = &e.element_choisi {
         let titre = format!("Élément · {} n° {}", ch.categorie().nom(), ch.id());
-        let amener = std::mem::take(&mut e.montrer_element);
-        if amener {
+        let montrer = std::mem::take(&mut e.montrer_element);
+        if montrer {
             let id = ui.make_persistent_id("element");
             let mut pli = egui::collapsing_header::CollapsingState::load_with_default_open(
                 ui.ctx(),
@@ -1631,10 +1637,8 @@ fn inspecteur(ui: &mut Ui, e: &mut Etat) {
             true,
             |ui| fiche_element(ui, e),
         );
-        if amener {
-            let place =
-                egui::Rect::from_x_y_ranges(ui.max_rect().x_range(), haut..=ui.cursor().top());
-            ui.scroll_to_rect(place, Some(egui::Align::TOP));
+        if montrer {
+            amener = Some(place_depuis(ui, haut));
         }
     }
     // Le pousser-tirer n'a de sens qu'en Conception : l'afficher en Édition
@@ -1661,8 +1665,8 @@ fn inspecteur(ui: &mut Ui, e: &mut Etat) {
                 // « Choisir par la couleur » le demande : il se déplie, et
                 // l'inspecteur défile jusqu'à lui — sous la fiche du
                 // peintre, il est presque toujours sous le pli.
-                let amener = e.montrer_gamme;
-                if amener {
+                let montrer = e.montrer_gamme;
+                if montrer {
                     let id = ui.make_persistent_id("gamme");
                     let mut pli = egui::collapsing_header::CollapsingState::load_with_default_open(
                         ui.ctx(),
@@ -1677,20 +1681,13 @@ fn inspecteur(ui: &mut Ui, e: &mut Etat) {
                 section(ui, "gamme", ic, "Assistant de dégradé", true, |ui| {
                     assistant_de_degrade(ui, e)
                 });
-                if amener {
-                    let place = egui::Rect::from_x_y_ranges(
-                        ui.max_rect().x_range(),
-                        haut..=ui.cursor().top(),
-                    );
-                    ui.scroll_to_rect(place, Some(egui::Align::TOP));
-                    // La demande tient jusqu'à ce que le titre soit À
-                    // L'ÉCRAN : à la première image, ce qui est au-dessus
-                    // n'a pas toujours sa hauteur finale, et une cible
-                    // prise alors dépasse — egui met la cible à jour sans
-                    // relancer l'animation.
-                    if ui.clip_rect().y_range().contains(haut) {
-                        e.montrer_gamme = false;
-                    }
+                // La demande TIENT (`amener_jusqu_ici`) : à la première
+                // image, ce qui est au-dessus n'a pas toujours sa hauteur
+                // finale, et une cible prise alors dépasse — egui met la
+                // cible à jour sans relancer l'animation.
+                if montrer {
+                    let m = &mut e.montrer_gamme;
+                    amener = Some(amener_jusqu_ici(ui, "gamme", haut, m));
                 }
             }
             if let Some(c) = e.categorie_de_l_outil() {
@@ -1724,11 +1721,11 @@ fn inspecteur(ui: &mut Ui, e: &mut Etat) {
     });
     // *Affichage › Navigateur de projet* : la section se déplie, et
     // l'inspecteur défile jusqu'à elle — sous l'historique, elle est souvent
-    // sous le pli de l'écran. La demande tient jusqu'à ce que son titre soit
-    // À L'ÉCRAN, comme celle de l'assistant de dégradé : une image peut se
-    // jouer deux fois, et une cible prise dans la passe jetée serait fausse.
-    let amener = e.montrer_projet;
-    if amener {
+    // sous le pli de l'écran. La demande TIENT, comme celle de l'assistant
+    // de dégradé : une image peut se jouer deux fois, et une cible prise
+    // dans la passe jetée serait fausse.
+    let montrer = e.montrer_projet;
+    if montrer {
         let id = ui.make_persistent_id("projet");
         let mut pli =
             egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false);
@@ -1739,18 +1736,14 @@ fn inspecteur(ui: &mut Ui, e: &mut Etat) {
     section(ui, "projet", icone::TREE_VIEW, "Projet", false, |ui| {
         navigateur(ui, e)
     });
-    if amener {
-        let place = egui::Rect::from_x_y_ranges(ui.max_rect().x_range(), haut..=ui.cursor().top());
-        ui.scroll_to_rect(place, Some(egui::Align::TOP));
-        if ui.clip_rect().y_range().contains(haut) {
-            e.montrer_projet = false;
-        }
+    if montrer {
+        amener = Some(amener_jusqu_ici(ui, "projet", haut, &mut e.montrer_projet));
     }
     // Ctrl+P ouvre la bibliothèque sur son rangement : la section se déplie
     // d'elle-même, sinon le champ du nom attendrait dans un pli fermé — et
     // le champ prend la main, pour qu'on tape le nom sans viser.
-    let amener = std::mem::take(&mut e.plans.montrer);
-    if amener {
+    let montrer = std::mem::take(&mut e.plans.montrer);
+    if montrer {
         let id = ui.make_persistent_id("plans");
         let mut pli =
             egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false);
@@ -1767,12 +1760,34 @@ fn inspecteur(ui: &mut Ui, e: &mut Etat) {
     // fiche d'une opération, elle est presque toujours SOUS le pli de
     // l'écran, et un champ qui a la main sans se montrer reçoit un nom
     // qu'on tape à l'aveugle.
-    if amener {
-        let place = egui::Rect::from_x_y_ranges(ui.max_rect().x_range(), haut..=ui.cursor().top());
-        ui.scroll_to_rect(place, Some(egui::Align::TOP));
+    if montrer {
+        amener = Some(place_depuis(ui, haut));
     }
     let ic = icone::EXPORT;
     section(ui, "echanges", ic, "Échanges", false, |ui| echanges(ui, e));
+    // La NOMENCLATURE, en dernier : un rapport qu'on lit, pas un outil qu'on
+    // tient. *Affichage › Nomenclature de la sélection* la déplie, et
+    // l'inspecteur défile jusqu'à elle comme jusqu'au navigateur.
+    let montrer = e.nomenclature.montrer;
+    if montrer {
+        let id = ui.make_persistent_id("nomenclature");
+        let mut pli =
+            egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false);
+        pli.set_open(true);
+        pli.store(ui.ctx());
+    }
+    let haut = ui.cursor().top();
+    let ic = icone::LIST_CHECKS;
+    section(ui, "nomenclature", ic, "Nomenclature", false, |ui| {
+        nomenclature(ui, e)
+    });
+    if montrer {
+        let m = &mut e.nomenclature.montrer;
+        amener = Some(amener_jusqu_ici(ui, "nomenclature", haut, m));
+    }
+    if let Some(place) = amener {
+        ui.scroll_to_rect(place, Some(egui::Align::TOP));
+    }
 }
 
 // ── le navigateur de projet ─────────────────────────────────────────────────
@@ -3563,9 +3578,14 @@ fn historique(ui: &mut Ui, e: &mut Etat) {
     }
     let hauteur = ui.text_style_height(&egui::TextStyle::Body) + 4.0;
     let mut vise: Option<Option<u64>> = None;
+    // Le plancher égale le plafond : dans un inspecteur DÉFILÉ, egui ne
+    // laisse à une aire imbriquée que ce qui reste de la vue au-dessus d'elle
+    // — rien, donc son plancher de 64 points, deux lignes. Une liste plus
+    // courte se resserre quand même sur ce qu'elle porte.
     egui::ScrollArea::vertical()
         .id_salt("historique")
         .max_height(190.0)
+        .min_scrolled_height(190.0)
         .stick_to_bottom(true)
         .show_rows(ui, hauteur, h.entrees.len() + 1, |ui, rangs| {
             for k in rangs {
@@ -3611,6 +3631,227 @@ fn historique(ui: &mut Ui, e: &mut Etat) {
             .small()
             .color(p.texte_3),
     );
+}
+
+/// La place d'une section qu'on vient de dessiner : de `haut` (son titre)
+/// jusqu'au curseur.
+fn place_depuis(ui: &Ui, haut: f32) -> egui::Rect {
+    egui::Rect::from_x_y_ranges(ui.max_rect().x_range(), haut..=ui.cursor().top())
+}
+
+/// **Une section qu'on a demandé de MONTRER** : sa place, que l'inspecteur
+/// demandera d'amener à l'écran, et la demande ne retombe qu'une fois
+/// SERVIE — quand la place n'a plus bougé de DEUX images : le défilement a
+/// fait ce qu'il pouvait, et le pli a fini de s'ouvrir (tant qu'il s'anime,
+/// le bas de la section descend). « Son titre se voit » ne suffisait pas :
+/// une section dont le titre se voyait déjà s'ouvrait à moitié sous le pli,
+/// et n'en sortait plus.
+///
+/// Deux, parce qu'egui défile une image EN RETARD : la cible demandée à la
+/// fin d'une image se pose au début de la suivante, APRÈS que son contenu a
+/// été placé — cette image-là montre encore l'ancienne place. Une seule image
+/// immobile retombait donc juste avant que la liste arrive à l'écran.
+///
+/// D'une IMAGE à l'autre, pas d'une passe : egui rejoue l'image dont une
+/// grille se mesure, sans avoir défilé entre les deux passes. Une passe
+/// rejouée se compare donc à ce que l'image d'AVANT a laissé, comme la
+/// première passe — jamais à la passe jetée.
+fn amener_jusqu_ici(ui: &mut Ui, cle: &str, haut: f32, montrer: &mut bool) -> egui::Rect {
+    /// La place vue à une image, et depuis combien d'images elle tient ;
+    /// `avant`, ce que l'image précédente avait laissé.
+    #[derive(Clone, Copy)]
+    struct Suivi {
+        image: u64,
+        place: egui::Rect,
+        immobile: u8,
+        avant: Option<(egui::Rect, u8)>,
+    }
+    let place = place_depuis(ui, haut);
+    let ctx = ui.ctx().clone();
+    let image = ctx.cumulative_pass_nr() - ctx.output(|o| o.num_completed_passes) as u64;
+    let memo = ui.make_persistent_id(cle).with("place-amenee");
+    let avant = match ctx.data(|d| d.get_temp::<Suivi>(memo)) {
+        Some(s) if s.image == image => s.avant,
+        Some(s) => Some((s.place, s.immobile)),
+        None => None,
+    };
+    let immobile = match avant {
+        Some((p, n)) if p == place => n + 1,
+        _ => 0,
+    };
+    if immobile >= 2 {
+        *montrer = false;
+        ctx.data_mut(|d| d.remove::<Suivi>(memo));
+    } else {
+        let s = Suivi {
+            image,
+            place,
+            immobile,
+            avant,
+        };
+        ctx.data_mut(|d| d.insert_temp(memo, s));
+    }
+    place
+}
+
+/// **La nomenclature** — les *nomenclatures* de Revit : ce que la sélection
+/// ou le presse-papiers demande d'OBJETS, rangés en piles et en boîtes de
+/// shulker ; « Copier » la donne à un tableur. Le relevé se fait dans le fil
+/// (`Commande::Recenser`) ; ici, on le dessine, marqué quand ce qu'il
+/// recense a changé depuis (`Etat::nomenclature_perimee`).
+fn nomenclature(ui: &mut Ui, e: &mut Etat) {
+    let p = pal(ui);
+    let actif = e.editable && !e.occupe;
+    ui.horizontal_wrapped(|ui| {
+        let sel = actif && e.selection.boite().is_some();
+        if ui
+            .add_enabled(
+                sel,
+                egui::Button::new(format!("{}  La sélection", icone::BOUNDING_BOX)),
+            )
+            .on_hover_text("ce que la sélection porte, sous sa forme — lu sans rien écrire")
+            .clicked()
+        {
+            e.demande = e.demande_nomenclature_de_la_selection();
+        }
+        let presse = actif && e.presse.taille.is_some();
+        if ui
+            .add_enabled(
+                presse,
+                egui::Button::new(format!("{}  Le presse-papiers", icone::CLIPBOARD_TEXT)),
+            )
+            .on_hover_text(
+                "ce que le presse-papiers porte — un plan pris dans la bibliothèque compris",
+            )
+            .clicked()
+        {
+            e.demande = e.demande_nomenclature_du_presse_papiers();
+        }
+    });
+    let en_cours = e.nomenclature_en_cours();
+    if en_cours {
+        ui.label(
+            RichText::new(format!("{}  relevé en cours…", icone::HOURGLASS))
+                .small()
+                .color(p.texte_2),
+        );
+    }
+    let Some(r) = e.nomenclature.releve.clone() else {
+        if !en_cours {
+            ui.label(
+                RichText::new(
+                    "ce qu'il faut réunir pour bâtir : chaque objet, sa quantité, en piles et \
+                     en boîtes de shulker",
+                )
+                .small()
+                .color(p.texte_3),
+            );
+        }
+        return;
+    };
+    let n = &r.nomenclature;
+    ui.label(RichText::new(format!("{} : {} objets", r.source, n.total())).color(p.texte));
+    if let Some(pourquoi) = e.nomenclature_perimee() {
+        ui.label(
+            RichText::new(format!(
+                "{}  {pourquoi} — recenser à nouveau",
+                icone::WARNING
+            ))
+            .small()
+            .color(p.attention),
+        );
+    }
+    if n.lignes.is_empty() {
+        // Du feu seul n'est pas « que de l'air » : il se nomme plus bas.
+        let rien = if n.sans_objet.is_empty() {
+            "rien à réunir : que de l'air"
+        } else {
+            "aucun objet à réunir"
+        };
+        ui.label(RichText::new(rien).color(p.texte_3));
+    } else {
+        // Plancher et plafond égaux, comme l'historique : sinon, l'inspecteur
+        // défilé jusqu'ici, la liste se tasse sur deux lignes.
+        egui::ScrollArea::vertical()
+            .id_salt("nomenclature")
+            .max_height(260.0)
+            .min_scrolled_height(260.0)
+            .show(ui, |ui| {
+                egui::Grid::new("nomenclature-lignes")
+                    .num_columns(3)
+                    .spacing([10.0, 3.0])
+                    .striped(true)
+                    .show(ui, |ui| {
+                        for titre in ["Objet", "Quantité", "Rangement"] {
+                            ui.label(RichText::new(titre).small().color(p.texte_3));
+                        }
+                        ui.end_row();
+                        for l in &n.lignes {
+                            ui.label(gestes::nom_court(&l.objet))
+                                .on_hover_text(&l.objet);
+                            ui.label(RichText::new(l.quantite.to_string()).monospace());
+                            let pile = tf_ops::nomenclature::taille_de_pile(&l.objet);
+                            let rang = tf_ops::nomenclature::ranger(l.quantite, pile);
+                            ui.label(RichText::new(rang.texte()).color(p.texte_2));
+                            ui.end_row();
+                        }
+                    });
+            });
+    }
+    // Hors de la liste qui défile : il n'y en a jamais plus de six (le feu,
+    // les portails, la glace givrée — `SANS_OBJET`).
+    if !n.sans_objet.is_empty() {
+        ui.label(
+            RichText::new("sans objet — aucun objet ne les pose :")
+                .small()
+                .color(p.texte_3),
+        );
+        for s in &n.sans_objet {
+            ui.label(
+                RichText::new(format!(
+                    "{} · {} case(s)",
+                    gestes::nom_court(&s.bloc),
+                    s.cases
+                ))
+                .small()
+                .color(p.texte_3),
+            )
+            .on_hover_text(&s.bloc);
+        }
+    }
+    let a_copier = !n.lignes.is_empty() || !n.sans_objet.is_empty();
+    if ui
+        .add_enabled(
+            a_copier,
+            egui::Button::new(format!("{}  Copier", icone::COPY)),
+        )
+        .on_hover_text(
+            "en texte tabulé — objet, quantité, boîtes, piles, reste — à coller dans un tableur",
+        )
+        .clicked()
+    {
+        ui.ctx().copy_text(tf_ops::nomenclature::en_texte(n));
+        e.message = format!(
+            "nomenclature copiée : {} ligne(s), à coller dans un tableur",
+            n.lignes.len()
+        );
+    }
+    // Ce qu'a coûté le relevé : COMPTÉ, pas chronométré.
+    let c = &r.recensement;
+    let [homogenes, entieres, bordees] = c.sections;
+    let mut pied = format!("{} cases recensées", c.cases());
+    if homogenes + entieres + bordees > 0 {
+        pied.push_str(&format!(
+            " · sections : {homogenes} d'un seul bloc, {entieres} entières, {bordees} en bordure"
+        ));
+    }
+    if c.chunks_absents > 0 {
+        pied.push_str(&format!(
+            " · {} chunk(s) jamais générés, de l'air",
+            c.chunks_absents
+        ));
+    }
+    ui.label(RichText::new(pied).small().color(p.texte_3));
 }
 
 /// **La barre de blocs**, en bas de la vue comme celle du jeu : neuf blocs
@@ -4135,6 +4376,25 @@ fn affichage(ui: &mut Ui, e: &mut Etat) {
         .clicked()
     {
         e.montrer_projet = true;
+        ui.close_menu();
+    }
+    // Les *nomenclatures* de Revit sont au menu Vue : on y va voir ce qu'un
+    // projet demande, on n'y édite rien.
+    if ui
+        .add_enabled(
+            e.editable && !e.occupe && e.selection.boite().is_some(),
+            egui::Button::new(format!(
+                "{}  Nomenclature de la sélection",
+                icone::LIST_CHECKS
+            )),
+        )
+        .on_hover_text(
+            "les objets qu'il faut réunir pour bâtir la sélection, en piles et en boîtes",
+        )
+        .clicked()
+    {
+        e.demande = e.demande_nomenclature_de_la_selection();
+        e.nomenclature.montrer = true;
         ui.close_menu();
     }
 

@@ -1165,8 +1165,15 @@ fn ramasser(m: &mut Option<Moteur>, e: &mut Etat) -> Vec<tf_world::BBox> {
             e.recevoir_plans(plans);
             continue;
         }
-        // Une fuite se MONTRE ; une écriture efface la marque d'avant.
+        // Une nomenclature : la dernière demandée se montre, et le dit.
+        if let tf_app::moteur::Reponse::Nomenclature { numero, releve } = r {
+            e.recevoir_nomenclature(numero, releve.map(|r| *r));
+            continue;
+        }
+        // Une fuite se MONTRE ; une écriture efface la marque d'avant — et
+        // rend périmée la nomenclature de la sélection.
         e.suivre_fuite(&r);
+        e.suivre_nomenclature(&r);
         e.message = r.texte();
         // Un export vient peut-être d'écrire dans un dossier que la liste
         // d'import montre, un rangement dans la bibliothèque : elles se

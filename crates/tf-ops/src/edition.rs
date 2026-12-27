@@ -1087,30 +1087,14 @@ pub(crate) fn copier_blocs<S: RegionSource, O: RegionStore>(
             Err(SourceError::NotFound) => continue,
             Err(e) => return Err(e.into()),
         };
-        let mut region = read(&octets, pos.x, pos.z)?;
+        let region = read(&octets, pos.x, pos.z)?;
         for cpos in chunks_de(sel, pos) {
-            let (lx, lz) = (cpos.x.rem_euclid(32), cpos.z.rem_euclid(32));
-            let Some(brut) = region.get_mut(lx, lz) else {
-                continue; // chunk jamais généré
+            // Absent, vide ou pas fini de générer : de l'air — c'est ce que
+            // le jeu y a vraiment, tant qu'il n'y est pas revenu. La charge
+            // déportée se lit dans son `.mcc` (`chunk_lu`).
+            let Some((avant, balayage)) = chunk_lu(staging, dim, folder, &region, cpos)? else {
+                continue;
             };
-            // Une charge déportée arrive VIDE — le crate Anvil ne lit pas de
-            // fichiers. L'oublier ferait copier de l'air à la place du plus
-            // gros chunk de la sélection, en silence.
-            if brut.needs_external() {
-                let nom = external_file_name(cpos.x, cpos.z);
-                let charge = staging.read_external(dim, folder, &nom)?;
-                brut.resolve_external(charge);
-            }
-            if brut.payload.is_empty() {
-                continue;
-            }
-            let avant = inflate(&brut.payload, brut.compression)?;
-            let balayage = scan(&avant)?;
-            // Pas fini de générer : de l'air, comme un chunk absent — c'est
-            // ce que le jeu y a vraiment, tant qu'il n'y est pas revenu.
-            if balayage.incomplet {
-                continue;
-            }
 
             // Les coffres de ce chunk qui tombent DANS la sélection. Sans eux,
             // un build copié puis reposé ailleurs arrive vide — le piège
@@ -2040,8 +2024,28 @@ pub(crate) fn chunk_genere<S: RegionSource, O: RegionStore>(
     region: &tf_anvil::Region<'_>,
     c: ChunkPos,
 ) -> Result<bool, Erreur> {
+    Ok(chunk_lu(staging, dim, folder, region, c)?.is_some())
+}
+
+/// **Ce qu'un chunk PORTE** : sa charge décompressée et son balayage — ou
+/// `None` quand il n'y a rien à lire : absent, vide, ou laissé à
+/// mi-génération par le jeu, qui n'y a que de l'air tant qu'il n'y est pas
+/// revenu. Ce que `//copy` copie, ce que la garde du `//move` attend, ce que
+/// le recensement compte : UNE lecture, parce que trois copies finiraient
+/// par diverger sur le chunk que seule l'une connaît.
+///
+/// **Une charge déportée arrive VIDE** — le crate Anvil ne lit pas de
+/// fichiers : elle se lit dans son `.mcc`. L'oublier ferait lire de l'air à
+/// la place du plus gros chunk de la sélection, en silence.
+pub(crate) fn chunk_lu<S: RegionSource, O: RegionStore>(
+    staging: &Staging<S, O>,
+    dim: &Dimension,
+    folder: Folder,
+    region: &tf_anvil::Region<'_>,
+    c: ChunkPos,
+) -> Result<Option<(Vec<u8>, tf_anvil::chunk::ChunkScan)>, Erreur> {
     let Some(b) = region.get(c.x.rem_euclid(32), c.z.rem_euclid(32)) else {
-        return Ok(false);
+        return Ok(None);
     };
     let deporte;
     let charge: &[u8] = if b.needs_external() {
@@ -2051,10 +2055,14 @@ pub(crate) fn chunk_genere<S: RegionSource, O: RegionStore>(
         &b.payload
     };
     if charge.is_empty() {
-        return Ok(false);
+        return Ok(None);
     }
     let inflated = inflate(charge, b.compression)?;
-    Ok(!scan(&inflated)?.incomplet)
+    let balayage = scan(&inflated)?;
+    if balayage.incomplet {
+        return Ok(None);
+    }
+    Ok(Some((inflated, balayage)))
 }
 
 /// `//stack` : répéter le contenu d'une sélection `fois` fois.

@@ -2004,7 +2004,7 @@ fn l_assistant_de_degrade_se_dessine_et_repond() {
     );
     assert!(
         !e.montrer_gamme,
-        "la demande retombe une fois le titre à l'écran — sinon elle disputerait la molette"
+        "la demande retombe une fois servie — sinon elle disputerait la molette"
     );
     let boite = ctx
         .data(|d| d.get_temp::<egui::Rect>(egui::Id::new(ID_RANGEE_DE_GAMME)))
@@ -2605,8 +2605,15 @@ fn le_navigateur_de_projet_se_dessine_et_un_clic_y_mene() {
     );
     let entree = place(&menu, "Navigateur de projet").expect("son entrée au menu");
     cliquer_en(&ctx, &mut e, entree.center(), egui::PointerButton::Primary);
-    textes_places(&ctx, &mut e, ecran());
-    let v = textes_places(&ctx, &mut e, ecran());
+    // Servie quand sa place n'a plus bougé de deux images : egui défile une
+    // image en retard.
+    let mut v = Vec::new();
+    for _ in 0..10 {
+        v = textes_places(&ctx, &mut e, ecran());
+        if !e.montrer_projet {
+            break;
+        }
+    }
     assert!(!e.montrer_projet, "la demande est servie");
     for compte in ["Niveaux  ·  3", "Vues  ·  1", "Notes  ·  1"] {
         assert!(place(&v, compte).is_some(), "« {compte} » manque : {v:?}");
@@ -3137,4 +3144,780 @@ fn la_fiche_du_tampon_dit_ce_qu_il_posera() {
         e.demande.is_some(),
         "prendre un plan demande sa lecture au fil"
     );
+}
+
+// ── la nomenclature ─────────────────────────────────────────────────────────
+
+/// Un relevé de `n` objets — des blocs aux quantités croissantes, et une
+/// porte en deux moitiés —, d'un bloc sans objet et d'air, sur trois chunks
+/// jamais générés : ce que le fil rendrait.
+fn releve_de(n: usize) -> tf_app::moteur::Releve {
+    let mut etats: Vec<(String, u64)> = (0..n.saturating_sub(1))
+        .map(|i| (format!("minecraft:bloc_{i:02}"), 1000 + 10 * i as u64))
+        .collect();
+    for moitie in ["lower", "upper"] {
+        etats.push((
+            format!(
+                "minecraft:oak_door|facing=north,half={moitie},hinge=left,open=false,powered=false"
+            ),
+            2,
+        ));
+    }
+    etats.push(("minecraft:fire".into(), 3));
+    etats.push(("minecraft:air".into(), 500));
+    tf_app::moteur::Releve::depuis(
+        "la sélection".into(),
+        tf_ops::recensement::Recensement {
+            etats,
+            sections: [2, 1, 4],
+            chunks_absents: 3,
+        },
+        None,
+    )
+}
+
+/// Ce que l'image montre VRAIMENT : chaque texte qui tient ENTIER dans son
+/// rognage. Une ligne qu'une liste défilante ou le bas de l'inspecteur coupe
+/// n'est pas à l'écran, même quand egui la dessine.
+fn textes_visibles(
+    ctx: &egui::Context,
+    e: &mut Etat,
+    entree: egui::RawInput,
+) -> Vec<(String, egui::Rect)> {
+    fn recueillir(s: &egui::Shape, rogne: egui::Rect, v: &mut Vec<(String, egui::Rect)>) {
+        match s {
+            egui::Shape::Text(x) => {
+                let r = s.visual_bounding_rect();
+                if rogne.contains_rect(r) {
+                    v.push((x.galley.text().to_string(), r));
+                }
+            }
+            egui::Shape::Vec(l) => l.iter().for_each(|s| recueillir(s, rogne, v)),
+            _ => {}
+        }
+    }
+    let sortie = ctx.run(entree, |ctx| tf_app::interface::dessiner(ctx, e));
+    let mut v = Vec::new();
+    for s in &sortie.shapes {
+        recueillir(&s.shape, s.clip_rect, &mut v);
+    }
+    v
+}
+
+fn vu(v: &[(String, egui::Rect)], texte: &str) -> bool {
+    v.iter().any(|(t, _)| t == texte)
+}
+
+/// Des images jusqu'à ce que la demande d'amener la nomenclature soit
+/// servie — au plus dix ; rend la dernière.
+fn jusqu_a_la_nomenclature(
+    ctx: &egui::Context,
+    e: &mut Etat,
+    ecran: impl Fn() -> egui::RawInput,
+) -> Vec<(String, egui::Rect)> {
+    for _ in 0..10 {
+        let v = textes_visibles(ctx, e, ecran());
+        if !e.nomenclature.montrer {
+            return v;
+        }
+    }
+    panic!("la nomenclature n'arrive pas à l'écran");
+}
+
+/// Un clic comme le fait une VRAIE souris : elle arrive, puis presse, puis
+/// relâche — rend le texte que le clic a mis dans le presse-papiers du
+/// SYSTÈME, s'il en a mis un. Téléportée dans l'image même de la pression,
+/// egui prendrait son saut pour un GLISSER de l'inspecteur, qui défilerait
+/// d'autant (302 points mesurés) : rien qu'une main ne fasse.
+fn cliquer_a_la_souris(ctx: &egui::Context, e: &mut Etat, pos: egui::Pos2) -> String {
+    let mut copie = String::new();
+    let evenements = [
+        egui::Event::PointerMoved(pos),
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        },
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ];
+    for ev in evenements {
+        let entree = egui::RawInput {
+            events: vec![ev],
+            ..Default::default()
+        };
+        let sortie = ctx.run(entree, |ctx| tf_app::interface::dessiner(ctx, e));
+        if !sortie.platform_output.copied_text.is_empty() {
+            copie = sortie.platform_output.copied_text;
+        }
+    }
+    copie
+}
+
+fn sans_animation(ctx: &egui::Context) {
+    ctx.style_mut(|s| {
+        s.animation_time = 0.0;
+        s.scroll_animation = egui::style::ScrollAnimation::none();
+    });
+}
+
+fn ecran_de(haut: f32) -> impl Fn() -> egui::RawInput {
+    move || egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1400.0, haut),
+        )),
+        ..Default::default()
+    }
+}
+
+/// **La nomenclature se dessine et dit ce qu'elle recense.** Repliée
+/// d'abord ; *Affichage › Nomenclature de la sélection* la DEMANDE au fil,
+/// la déplie et fait défiler l'inspecteur jusqu'à elle — sans sélection,
+/// l'entrée est éteinte. Reçue, elle revient à l'écran — sa liste allonge la
+/// section, et la demande tient tant que la liste est sous le pli —, puis
+/// dit sa source et son total, chaque objet avec son rangement, ce qui n'a
+/// pas d'objet, ce que le relevé a coûté ; « Copier » donne au système le
+/// texte tabulé. Quand la sélection change, la liste reste et le DIT. Ses
+/// deux boutons demandent ce qu'ils disent, et celui du presse-papiers est
+/// éteint quand il est vide.
+#[test]
+fn la_nomenclature_se_dessine_et_dit_ce_qu_elle_recense() {
+    use egui_phosphor::regular as icone;
+    use tf_app::moteur::{ARecenser, Commande, PressePapiers};
+    use tf_ops::nomenclature::{en_texte, ranger, taille_de_pile};
+    let ctx = egui::Context::default();
+    sans_animation(&ctx);
+    let ecran = ecran_de(700.0);
+    let entree_du_menu = |ctx: &egui::Context, e: &mut Etat| {
+        let v = textes_places(ctx, e, ecran());
+        let affichage = place(&v, "Affichage").expect("le menu Affichage");
+        let menu = cliquer_en(ctx, e, affichage.center(), egui::PointerButton::Primary);
+        place(&menu, "Nomenclature de la sélection").expect("son entrée au menu")
+    };
+    let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
+    e.editable = true;
+
+    let entree = entree_du_menu(&ctx, &mut e);
+    cliquer_en(&ctx, &mut e, entree.center(), egui::PointerButton::Primary);
+    assert!(
+        e.demande.is_none() && !e.nomenclature.montrer,
+        "sans sélection, rien ne part"
+    );
+    // Le menu se referme d'un clic dans la vue, loin de lui : à (500, 400),
+    // le clic tombait encore dans le menu, sur le choix du thème.
+    cliquer_en(
+        &ctx,
+        &mut e,
+        egui::pos2(900.0, 600.0),
+        egui::PointerButton::Primary,
+    );
+
+    e.selection.poser_coin1(BlockPos::new(0, 0, 0));
+    e.selection.poser_coin2(BlockPos::new(9, 4, 9));
+    let v = textes_places(&ctx, &mut e, ecran());
+    assert!(place(&v, "Le presse-papiers").is_none(), "repliée d'abord");
+    let entree = entree_du_menu(&ctx, &mut e);
+    cliquer_en(&ctx, &mut e, entree.center(), egui::PointerButton::Primary);
+    let numero = match e.demande.take() {
+        Some(Commande::Recenser {
+            numero,
+            quoi: ARecenser::Selection { .. },
+        }) => numero,
+        c => panic!("la nomenclature de la sélection, pas {c:?}"),
+    };
+    let v = jusqu_a_la_nomenclature(&ctx, &mut e, &ecran);
+    assert!(
+        place(&v, "en piles et en boîtes de shulker").is_some(),
+        "l'invite, à l'écran tant que le fil n'a rien pris : {v:?}"
+    );
+    // Le fil au travail : la section le DIT, et l'invite s'efface. Ramenée
+    // ENTIÈRE à l'écran d'abord : la ligne de plus pousse le bas de la
+    // section sous le pli, et une invite poussée hors de l'image passerait
+    // pour effacée.
+    e.occupe = true;
+    e.nomenclature.montrer = true;
+    let v = jusqu_a_la_nomenclature(&ctx, &mut e, &ecran);
+    assert!(
+        vu(&v, &format!("{}  relevé en cours…", icone::HOURGLASS)),
+        "le relevé en cours, à l'écran : {v:?}"
+    );
+    assert!(place(&v, "en piles et en boîtes de shulker").is_none());
+
+    let r = releve_de(7);
+    let noms: Vec<String> = (r.nomenclature.lignes.iter())
+        .map(|l| tf_app::gestes::nom_court(&l.objet))
+        .collect();
+    e.recevoir_nomenclature(numero, Ok(r.clone()));
+    assert!(e.nomenclature.montrer, "le relevé reçu se montre");
+    let v = textes_visibles(&ctx, &mut e, ecran());
+    assert!(
+        !v.iter().any(|(t, _)| t.contains("relevé en cours")),
+        "reçu, il n'est plus en cours — même le fil encore au travail : {v:?}"
+    );
+    e.occupe = false;
+    let v = jusqu_a_la_nomenclature(&ctx, &mut e, &ecran);
+    assert!(
+        vu(
+            &v,
+            &format!("la sélection : {} objets", r.nomenclature.total())
+        ),
+        "{v:?}"
+    );
+    assert_eq!(r.nomenclature.lignes.len(), 7);
+    for (l, nom) in r.nomenclature.lignes.iter().zip(&noms) {
+        assert!(vu(&v, nom), "« {nom} » n'est pas à l'écran : {v:?}");
+        assert!(vu(&v, &l.quantite.to_string()), "la quantité de {nom}");
+        let rang = ranger(l.quantite, taille_de_pile(&l.objet)).texte();
+        assert!(vu(&v, &rang), "le rangement de {nom}, « {rang} »");
+    }
+    assert!(vu(&v, "sans objet — aucun objet ne les pose :"));
+    assert!(vu(&v, "fire · 3 case(s)"));
+    assert!(
+        vu(
+            &v,
+            &format!(
+                "{} cases recensées · sections : 2 d'un seul bloc, 1 entières, 4 en bordure · \
+                 3 chunk(s) jamais générés, de l'air",
+                r.recensement.cases()
+            )
+        ),
+        "{v:?}"
+    );
+
+    let copier = place(&v, &format!("{}  Copier", icone::COPY)).expect("le bouton Copier");
+    let copie = cliquer_a_la_souris(&ctx, &mut e, copier.center());
+    assert_eq!(copie, en_texte(&r.nomenclature));
+    assert_eq!(
+        e.message,
+        "nomenclature copiée : 7 ligne(s), à coller dans un tableur"
+    );
+
+    e.selection.poser_coin2(BlockPos::new(12, 4, 9));
+    let v = textes_visibles(&ctx, &mut e, ecran());
+    assert!(
+        vu(
+            &v,
+            &format!(
+                "{}  la sélection a changé depuis — recenser à nouveau",
+                icone::WARNING
+            )
+        ),
+        "{v:?}"
+    );
+    assert!(
+        vu(
+            &v,
+            &format!("la sélection : {} objets", r.nomenclature.total())
+        ),
+        "la liste reste"
+    );
+
+    // Que de l'air : rien à réunir, rien à copier, et rien à dire des
+    // chunks absents quand il n'y en a pas.
+    let n = match e.demande_nomenclature_de_la_selection() {
+        Some(Commande::Recenser { numero, .. }) => numero,
+        c => panic!("{c:?}"),
+    };
+    e.recevoir_nomenclature(
+        n,
+        Ok(tf_app::moteur::Releve::depuis(
+            "la sélection".into(),
+            tf_ops::recensement::Recensement {
+                etats: vec![("minecraft:air".into(), 1000)],
+                sections: [1, 0, 0],
+                chunks_absents: 0,
+            },
+            None,
+        )),
+    );
+    let v = jusqu_a_la_nomenclature(&ctx, &mut e, &ecran);
+    assert!(vu(&v, "rien à réunir : que de l'air"), "{v:?}");
+    assert!(!vu(&v, "sans objet — aucun objet ne les pose :"), "{v:?}");
+    assert!(vu(
+        &v,
+        "1000 cases recensées · sections : 1 d'un seul bloc, 0 entières, 0 en bordure"
+    ));
+    let copier = place(&v, &format!("{}  Copier", icone::COPY)).expect("le bouton Copier");
+    e.message = "avant".into();
+    assert_eq!(cliquer_a_la_souris(&ctx, &mut e, copier.center()), "");
+    assert_eq!(e.message, "avant", "rien à copier : le bouton est éteint");
+
+    // Du feu seul : aucun objet à réunir, mais pas « que de l'air » — ce
+    // qu'aucun objet ne pose se NOMME.
+    let recu = |e: &mut Etat, etats: Vec<(String, u64)>, sections, chunks_absents| {
+        let n = match e.demande_nomenclature_de_la_selection() {
+            Some(Commande::Recenser { numero, .. }) => numero,
+            c => panic!("{c:?}"),
+        };
+        e.recevoir_nomenclature(
+            n,
+            Ok(tf_app::moteur::Releve::depuis(
+                "la sélection".into(),
+                tf_ops::recensement::Recensement {
+                    etats,
+                    sections,
+                    chunks_absents,
+                },
+                None,
+            )),
+        );
+    };
+    let du_feu = vec![
+        ("minecraft:fire".to_string(), 3),
+        ("minecraft:air".to_string(), 997),
+    ];
+    recu(&mut e, du_feu, [0, 1, 0], 0);
+    let v = jusqu_a_la_nomenclature(&ctx, &mut e, &ecran);
+    assert!(vu(&v, "aucun objet à réunir"), "{v:?}");
+    assert!(!vu(&v, "rien à réunir : que de l'air"), "{v:?}");
+    assert!(vu(&v, "sans objet — aucun objet ne les pose :"), "{v:?}");
+    assert!(vu(&v, "fire · 3 case(s)"), "{v:?}");
+    // Rien que des chunks jamais générés : rien n'a été LU, donc aucune
+    // section à compter — le pied ne parle que d'eux.
+    recu(&mut e, Vec::new(), [0, 0, 0], 4);
+    let v = jusqu_a_la_nomenclature(&ctx, &mut e, &ecran);
+    assert!(vu(&v, "rien à réunir : que de l'air"), "{v:?}");
+    assert!(
+        vu(
+            &v,
+            "0 cases recensées · 4 chunk(s) jamais générés, de l'air"
+        ),
+        "{v:?}"
+    );
+
+    // Les deux boutons de la section.
+    let v = jusqu_a_la_nomenclature(&ctx, &mut e, &ecran);
+    let bouton = place(&v, "Le presse-papiers").expect("son bouton");
+    e.message = "avant".into();
+    cliquer_a_la_souris(&ctx, &mut e, bouton.center());
+    assert!(e.demande.is_none(), "presse-papiers vide : bouton éteint");
+    assert_eq!(e.message, "avant", "éteint : le clic ne dit rien non plus");
+    e.suivre_presse(PressePapiers {
+        taille: Some([5, 4, 3]),
+        source: "porte.litematic".into(),
+        version: 1,
+        ..Default::default()
+    });
+    e.nomenclature.montrer = true;
+    let v = jusqu_a_la_nomenclature(&ctx, &mut e, &ecran);
+    let bouton = place(&v, "Le presse-papiers").expect("son bouton");
+    cliquer_a_la_souris(&ctx, &mut e, bouton.center());
+    assert!(
+        matches!(
+            e.demande.take(),
+            Some(Commande::Recenser {
+                quoi: ARecenser::PressePapiers,
+                ..
+            })
+        ),
+        "le presse-papiers"
+    );
+    e.nomenclature.montrer = true;
+    let v = jusqu_a_la_nomenclature(&ctx, &mut e, &ecran);
+    let bouton = place(&v, "La sélection").expect("son bouton");
+    cliquer_a_la_souris(&ctx, &mut e, bouton.center());
+    assert!(
+        matches!(
+            e.demande.take(),
+            Some(Commande::Recenser {
+                quoi: ARecenser::Selection { .. },
+                ..
+            })
+        ),
+        "la sélection"
+    );
+    // Sans sélection, le sien s'éteint à son tour.
+    e.selection.vider();
+    e.nomenclature.montrer = true;
+    let v = jusqu_a_la_nomenclature(&ctx, &mut e, &ecran);
+    let bouton = place(&v, "La sélection").expect("son bouton");
+    e.message = "avant".into();
+    cliquer_a_la_souris(&ctx, &mut e, bouton.center());
+    assert!(e.demande.is_none(), "sans sélection : bouton éteint");
+    assert_eq!(e.message, "avant", "éteint : le clic ne dit rien non plus");
+}
+
+/// **Une liste de l'inspecteur garde sa hauteur quand il défile.** egui ne
+/// laisse à une aire défilante imbriquée que ce qui reste de la VUE
+/// au-dessus d'elle — dans un inspecteur plus haut que l'écran, rien —, et
+/// elle tombait à son plancher de 64 points : deux lignes. C'est ce que la
+/// capture de la nomenclature a montré, et l'historique avait le même défaut
+/// depuis toujours. Mesuré sur les deux listes, sur un écran de 520 points,
+/// l'inspecteur défilé jusqu'à chacune — à la molette pour l'historique, par
+/// la demande d'amener pour la nomenclature.
+#[test]
+fn les_listes_de_l_inspecteur_gardent_leur_hauteur_quand_il_defile() {
+    use tf_app::moteur::{Commande, Historique, LigneHistorique};
+    let ctx = egui::Context::default();
+    sans_animation(&ctx);
+    let ecran = ecran_de(520.0);
+    let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
+    e.editable = true;
+    e.historique = Historique {
+        entrees: (1..=30)
+            .map(|k| LigneHistorique {
+                id: k,
+                label: format!("Action {k}"),
+                reprise: false,
+            })
+            .collect(),
+        curseur: 30,
+        version: 1,
+    };
+    let mut v = textes_visibles(&ctx, &mut e, ecran());
+    let mut tours = 0;
+    while place(&v, "Historique").is_none_or(|r| r.min.y > 110.0) {
+        tours += 1;
+        assert!(tours < 400, "l'historique ne vient pas en haut : {v:?}");
+        let pos = egui::pos2(1250.0, 80.0);
+        let entree = egui::RawInput {
+            events: vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, -20.0),
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            ..ecran()
+        };
+        v = textes_visibles(&ctx, &mut e, entree);
+    }
+    let lignes = v.iter().filter(|(t, _)| t.contains("Action ")).count();
+    assert!(
+        lignes >= 6,
+        "{lignes} lignes d'historique à l'écran : {v:?}"
+    );
+
+    e.selection.poser_coin1(BlockPos::new(0, 0, 0));
+    e.selection.poser_coin2(BlockPos::new(9, 4, 9));
+    let numero = match e.demande_nomenclature_de_la_selection() {
+        Some(Commande::Recenser { numero, .. }) => numero,
+        c => panic!("{c:?}"),
+    };
+    let r = releve_de(20);
+    e.recevoir_nomenclature(numero, Ok(r.clone()));
+    let objets = |v: &[(String, egui::Rect)]| {
+        (r.nomenclature.lignes.iter())
+            .filter(|l| vu(v, &tf_app::gestes::nom_court(&l.objet)))
+            .count()
+    };
+    // La section est tout en bas : l'inspecteur doit défiler jusqu'à elle,
+    // et la demande TIENT tant que sa liste n'est pas à l'écran — y compris
+    // pendant que la molette ROULE encore : egui étale un cran sur plusieurs
+    // images, et tant qu'il roule, il annule toute demande de défilement.
+    let mut images = 0;
+    let v = loop {
+        let v = textes_visibles(&ctx, &mut e, ecran());
+        images += 1;
+        if objets(&v) < 8 {
+            assert!(
+                e.nomenclature.montrer,
+                "image {images} : la demande est retombée, la liste sous le pli"
+            );
+        }
+        if !e.nomenclature.montrer {
+            break v;
+        }
+        assert!(images < 120, "la nomenclature n'arrive pas à l'écran");
+    };
+    assert!(images > 4, "la molette roulait encore : {images} images");
+    let n = objets(&v);
+    assert!(n >= 8, "{n} objets à l'écran sur 20 : {v:?}");
+}
+
+/// **Avec les animations, une section demandée finit ENTIÈRE à l'écran —
+/// et la demande ne retombe qu'à ce moment-là.** Son pli s'ouvre en
+/// plusieurs images, son bas descend à chacune, et le défilement d'egui
+/// s'étale sur un dixième de seconde au moins : une demande qui retomberait
+/// sur un COMPTE d'images, et non sur une place immobile, se dirait servie
+/// au milieu du chemin. À la vitesse d'egui, une horloge qui avance d'un
+/// soixantième par image.
+#[test]
+fn avec_les_animations_une_section_demandee_finit_entiere_a_l_ecran() {
+    use tf_app::moteur::Commande;
+    let ctx = egui::Context::default();
+    let style = ctx.style();
+    assert!(style.animation_time > 0.0, "le pli s'anime");
+    assert!(
+        style.scroll_animation.duration.max > 0.0,
+        "le défilement aussi"
+    );
+    let mut heure = 0.0;
+    let mut image = |ctx: &egui::Context, e: &mut Etat| {
+        heure += 1.0 / 60.0;
+        textes_visibles(
+            ctx,
+            e,
+            egui::RawInput {
+                time: Some(heure),
+                predicted_dt: 1.0 / 60.0,
+                ..ecran_de(700.0)()
+            },
+        )
+    };
+    let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
+    e.editable = true;
+    e.selection.poser_coin1(BlockPos::new(0, 0, 0));
+    e.selection.poser_coin2(BlockPos::new(9, 4, 9));
+    image(&ctx, &mut e);
+    let numero = match e.demande_nomenclature_de_la_selection() {
+        Some(Commande::Recenser { numero, .. }) => numero,
+        c => panic!("{c:?}"),
+    };
+    let r = releve_de(7);
+    e.recevoir_nomenclature(numero, Ok(r.clone()));
+    let mut v = Vec::new();
+    for _ in 0..120 {
+        v = image(&ctx, &mut e);
+        if !e.nomenclature.montrer {
+            break;
+        }
+    }
+    assert!(!e.nomenclature.montrer, "la demande est servie");
+    for l in &r.nomenclature.lignes {
+        let nom = tf_app::gestes::nom_court(&l.objet);
+        assert!(vu(&v, &nom), "« {nom} » n'est pas à l'écran : {v:?}");
+    }
+    assert!(
+        v.iter()
+            .any(|(t, _)| t.ends_with("de l'air") && t.contains("cases recensées")),
+        "le pied de la section : {v:?}"
+    );
+}
+
+/// **Une demande d'amener n'est pas volée par une liste plus bas.** egui
+/// donne une demande de défilement à la première aire défilante qui se
+/// FERME : l'assistant de dégradé, demandé au-dessus de l'historique, faisait
+/// défiler la LISTE de l'historique, et l'inspecteur ne bougeait pas — la
+/// fiche d'un élément choisi aussi. L'inspecteur ne demande donc qu'à la
+/// fin, quand plus rien ne peut se fermer avant lui. Vérifié pour chaque
+/// section qui se fait amener, depuis le bas de l'inspecteur — où la
+/// nomenclature, plus haute que l'écran, ne laisse rien voir au-dessus
+/// d'elle : l'assistant et la fiche d'élément, au-dessus de la liste de
+/// l'historique ; le navigateur de projet et la bibliothèque, au-dessus de
+/// celle de la nomenclature.
+#[test]
+fn une_demande_d_amener_n_est_pas_volee_par_une_liste_plus_bas() {
+    use tf_app::moteur::{Commande, Historique, LigneHistorique};
+    use tf_ops::elements::{Document, Element, Gabarit, GabaritMur, Implantation, TypeElement};
+    let ctx = egui::Context::default();
+    sans_animation(&ctx);
+    let ecran = ecran_de(420.0);
+    let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
+    e.editable = true;
+    e.mode = tf_render::controles::Mode::Conception;
+    e.outil = tf_app::etat::Outil::Degrade;
+    e.historique = Historique {
+        entrees: (1..=30)
+            .map(|k| LigneHistorique {
+                id: k,
+                label: format!("Action {k}"),
+                reprise: false,
+            })
+            .collect(),
+        curseur: 30,
+        version: 1,
+    };
+    let mur = Gabarit::Mur(GabaritMur {
+        remplissage: "minecraft:oak_planks".into(),
+        cadre: None,
+        entraxe: 0,
+        epaisseur: 1,
+        hauteur: 4,
+    });
+    e.suivre_elements(tf_app::moteur::Elements {
+        doc: std::sync::Arc::new(Document {
+            prochain: 3,
+            types: vec![TypeElement {
+                id: 1,
+                nom: "Colombage".into(),
+                gabarit: mur.normaliser().unwrap(),
+            }],
+            elements: vec![Element {
+                id: 2,
+                type_id: 1,
+                dim: tf_world::source::Dimension::Overworld,
+                monde: tf_world::coords::Height::MODERNE,
+                implantation: Implantation::Mur {
+                    points: vec![[0, 0], [10, 0]],
+                    ferme: false,
+                    base: 64,
+                },
+            }],
+        }),
+        erreur: None,
+        version: 1,
+    });
+    e.selection.poser_coin1(BlockPos::new(0, 0, 0));
+    e.selection.poser_coin2(BlockPos::new(9, 4, 9));
+    // La nomenclature est la dernière section : vingt lignes, sa liste à
+    // son plafond, et elle dépasse l'écran.
+    let numero = match e.demande_nomenclature_de_la_selection() {
+        Some(Commande::Recenser { numero, .. }) => numero,
+        c => panic!("{c:?}"),
+    };
+    e.recevoir_nomenclature(numero, Ok(releve_de(20)));
+    // Le titre de la section, ce qui la demande, et à quoi l'on voit la
+    // demande servie.
+    type Cas = (&'static str, fn(&mut Etat), fn(&Etat) -> bool);
+    let sections: [Cas; 4] = [
+        (
+            "Assistant de dégradé",
+            |e| e.montrer_gamme = true,
+            |e| !e.montrer_gamme,
+        ),
+        (
+            "Élément · mur n° 2",
+            |e| assert!(e.choisir_element(2)),
+            |e| !e.montrer_element,
+        ),
+        ("Projet", |e| e.montrer_projet = true, |e| !e.montrer_projet),
+        (
+            "Bibliothèque",
+            |e| e.plans.montrer = true,
+            |e| !e.plans.montrer,
+        ),
+    ];
+    for (titre, demander, servie) in sections {
+        e.nomenclature.montrer = true;
+        let v = jusqu_a_la_nomenclature(&ctx, &mut e, &ecran);
+        assert!(
+            !vu(&v, titre),
+            "« {titre} » est au-dessus de l'écran : {v:?}"
+        );
+        demander(&mut e);
+        let mut v = Vec::new();
+        for _ in 0..10 {
+            v = textes_visibles(&ctx, &mut e, ecran());
+            if servie(&e) && vu(&v, titre) {
+                break;
+            }
+        }
+        assert!(servie(&e), "« {titre} » : la demande est servie");
+        assert!(
+            vu(&v, titre),
+            "« {titre} » n'est pas venue à l'écran : {v:?}"
+        );
+    }
+}
+
+/// **Une section qui n'a pas à défiler attend que son pli soit OUVERT.**
+/// Sur un écran où tout l'inspecteur tient, rien ne défile : seul le pli
+/// s'anime, et le bas de la section descend à chaque image. Une demande qui
+/// ne suivrait que son TITRE — immobile dès la première image — retomberait
+/// au milieu de l'ouverture, sa liste encore rognée : la place suivie est
+/// celle de la section entière.
+#[test]
+fn une_section_a_amener_attend_que_son_pli_soit_ouvert() {
+    use tf_app::moteur::Commande;
+    let ctx = egui::Context::default();
+    assert!(ctx.style().animation_time > 0.0, "le pli s'anime");
+    let mut heure = 0.0;
+    let mut image = |ctx: &egui::Context, e: &mut Etat| {
+        heure += 1.0 / 60.0;
+        textes_visibles(
+            ctx,
+            e,
+            egui::RawInput {
+                time: Some(heure),
+                predicted_dt: 1.0 / 60.0,
+                ..ecran_de(2000.0)()
+            },
+        )
+    };
+    let titre =
+        |v: &[(String, egui::Rect)]| v.iter().find(|(t, _)| t == "Nomenclature").map(|(_, r)| *r);
+    let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
+    e.editable = true;
+    e.selection.poser_coin1(BlockPos::new(0, 0, 0));
+    e.selection.poser_coin2(BlockPos::new(9, 4, 9));
+    // Les premières images d'un contexte se mesurent encore.
+    for _ in 0..3 {
+        image(&ctx, &mut e);
+    }
+    let replie = titre(&image(&ctx, &mut e)).expect("repliée, déjà à l'écran");
+    let numero = match e.demande_nomenclature_de_la_selection() {
+        Some(Commande::Recenser { numero, .. }) => numero,
+        c => panic!("{c:?}"),
+    };
+    let r = releve_de(7);
+    e.recevoir_nomenclature(numero, Ok(r.clone()));
+    let mut v = Vec::new();
+    for _ in 0..120 {
+        v = image(&ctx, &mut e);
+        if !e.nomenclature.montrer {
+            break;
+        }
+    }
+    assert!(!e.nomenclature.montrer, "la demande est servie");
+    assert_eq!(
+        titre(&v),
+        Some(replie),
+        "rien n'a défilé : seul le pli s'est ouvert"
+    );
+    for l in &r.nomenclature.lignes {
+        let nom = tf_app::gestes::nom_court(&l.objet);
+        assert!(vu(&v, &nom), "« {nom} » n'est pas à l'écran : {v:?}");
+    }
+    assert!(
+        v.iter()
+            .any(|(t, _)| t.ends_with("de l'air") && t.contains("cases recensées")),
+        "le pied de la section : {v:?}"
+    );
+}
+
+/// **Une demande d'amener retombe à la DEUXIÈME image où rien n'a bougé.**
+/// egui défile une image en retard : la cible demandée à la fin d'une image
+/// se pose au début de la suivante, après que son contenu a été placé. Une
+/// seule image immobile ne prouve donc rien — la demande retombait juste
+/// avant que la section arrive. Mesuré sur une section qui est DÉJÀ à sa
+/// place, sur un écran où tout tient : deux fois de suite (la seconde ne
+/// doit rien hériter de la première), puis en images rejouées — egui refait
+/// une image dont une grille se mesure, et une passe rejouée n'est pas une
+/// image de plus.
+#[test]
+fn une_demande_d_amener_retombe_a_la_deuxieme_image_immobile() {
+    let ctx = egui::Context::default();
+    sans_animation(&ctx);
+    let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
+    e.editable = true;
+    let grand = ecran_de(1400.0);
+    for _ in 0..3 {
+        textes_visibles(&ctx, &mut e, grand());
+    }
+    // Deux passes par image : la première est jetée, comme celle d'une
+    // grille qui se mesure.
+    let rejouee = |ctx: &egui::Context, e: &mut Etat| {
+        let mut passe = 0;
+        let _ = ctx.run(grand(), |ctx| {
+            tf_app::interface::dessiner(ctx, e);
+            if passe == 0 {
+                ctx.request_discard("une image rejouée");
+            }
+            passe += 1;
+        });
+        assert_eq!(passe, 2, "l'image a été rejouée");
+    };
+    for (tour, rejouer) in [(1, false), (2, false), (3, true)] {
+        e.nomenclature.montrer = true;
+        for image in 1..=3 {
+            if rejouer {
+                rejouee(&ctx, &mut e);
+            } else {
+                textes_visibles(&ctx, &mut e, grand());
+            }
+            assert_eq!(
+                e.nomenclature.montrer,
+                image < 3,
+                "demande {tour}, image {image} : la demande tient deux images, pas plus"
+            );
+        }
+    }
 }

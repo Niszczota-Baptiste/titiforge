@@ -1784,6 +1784,30 @@ pub const fn nom_orientation(t: Option<tf_blocks::Transfo>) -> &'static str {
     }
 }
 
+/// **La nomenclature de l'inspecteur** : la dernière demandée, et ce que le
+/// fil en a rendu.
+///
+/// Une réponse se rattache à sa demande par son NUMÉRO : deux demandes
+/// peuvent être en vol, et seule la dernière se montre — une plus ancienne
+/// arrivée après décrirait une sélection qu'on a quittée.
+#[derive(Debug, Clone, Default)]
+pub struct NomenclatureEnCours {
+    /// Le numéro de la dernière demande.
+    pub numero: u64,
+    /// Ce qu'elle recense : la sélection D'ALORS, pour dire qu'elle a changé.
+    demandee: Option<crate::moteur::ARecenser>,
+    /// Le dernier relevé reçu…
+    pub releve: Option<Arc<crate::moteur::Releve>>,
+    /// … et ce qu'il recense.
+    de: Option<crate::moteur::ARecenser>,
+    /// Le monde a été écrit depuis le relevé : une liste de la sélection
+    /// décrit le monde d'avant.
+    monde_change: bool,
+    /// *Affichage › Nomenclature de la sélection* : la section se déplie, et
+    /// l'inspecteur défile jusqu'à elle.
+    pub montrer: bool,
+}
+
 /// **Les réglages de l'outil Extruder** : ce qui fait partie d'une face, et
 /// jusqu'où elle se lit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2108,6 +2132,9 @@ pub struct Etat {
     /// Demande de montrer le navigateur — *Affichage › Navigateur de projet* :
     /// sa section se déplie, et l'inspecteur défile jusqu'à elle.
     pub montrer_projet: bool,
+    /// La nomenclature : ce que la sélection ou le presse-papiers demande
+    /// d'objets (`crate::moteur::Releve`).
+    pub nomenclature: NomenclatureEnCours,
     /// Le rapport largeur / hauteur de la dernière image relevée
     /// (`relever_vise`). Un cadrage demandé HORS de l'image — un clic du
     /// navigateur — en a besoin pour que ce qu'il montre tienne en largeur.
@@ -2837,6 +2864,7 @@ impl Etat {
             reperes_de_notes: Vec::new(),
             recherche_du_projet: String::new(),
             montrer_projet: false,
+            nomenclature: NomenclatureEnCours::default(),
             aspect_de_l_image: 16.0 / 9.0,
             reglage_forme: gestes::ReglageForme::default(),
             reglage_remplissage: gestes::ReglageRemplissage::default(),
@@ -2927,6 +2955,14 @@ impl Etat {
         self.note_choisie = None;
         self.saisie_de_note.clear();
         self.reperes_de_notes.clear();
+        // Sa nomenclature aussi. Une réponse encore en vol pour l'ancien
+        // monde ne trouve plus de demande ; le NUMÉRO, lui, se garde : une
+        // demande neuve en prendra un qu'aucune demande de l'ancien monde n'a
+        // porté — reparti de zéro, il retomberait sur celui qui est en vol.
+        self.nomenclature = NomenclatureEnCours {
+            numero: self.nomenclature.numero,
+            ..NomenclatureEnCours::default()
+        };
         self.selection = Selection::nouvelle();
         self.tirage = None;
         self.extrusion = None;
@@ -3678,6 +3714,118 @@ impl Etat {
                 .iter()
                 .map(|p| p.chemin.clone())
                 .collect(),
+        }
+    }
+
+    // ── la nomenclature ─────────────────────────────────────────────────────
+
+    /// **Demande la nomenclature de la sélection**, sous sa forme — celle
+    /// d'une baguette ou d'un lasso comprise. Sans sélection, le message le
+    /// dit et rien ne part.
+    pub fn demande_nomenclature_de_la_selection(&mut self) -> Option<crate::moteur::Commande> {
+        let Some(sel) = self.selection.boite() else {
+            self.message = "rien à recenser : aucune sélection".into();
+            return None;
+        };
+        let forme = self.forme_de_la_selection(&sel, true);
+        Some(self.demander_releve(crate::moteur::ARecenser::Selection { sel, forme }))
+    }
+
+    /// **Demande la nomenclature du presse-papiers** — un plan remis en main
+    /// compris.
+    pub fn demande_nomenclature_du_presse_papiers(&mut self) -> Option<crate::moteur::Commande> {
+        if self.presse.taille.is_none() {
+            self.message =
+                "rien à recenser : le presse-papiers est vide — Ctrl+C copie la sélection".into();
+            return None;
+        }
+        Some(self.demander_releve(crate::moteur::ARecenser::PressePapiers))
+    }
+
+    fn demander_releve(&mut self, quoi: crate::moteur::ARecenser) -> crate::moteur::Commande {
+        let n = &mut self.nomenclature;
+        n.numero += 1;
+        n.demandee = Some(quoi.clone());
+        crate::moteur::Commande::Recenser {
+            numero: n.numero,
+            quoi,
+        }
+    }
+
+    /// **Le fil a rendu une nomenclature** — ou ce qui l'a empêchée. Seule la
+    /// DERNIÈRE demandée compte, et une seule fois : servie, sa demande ne dit
+    /// plus ce qu'une seconde réponse recenserait. Un relevé raté le DIT, et
+    /// laisse à l'écran celui d'avant, avec ce qu'il recensait.
+    pub fn recevoir_nomenclature(
+        &mut self,
+        numero: u64,
+        releve: Result<crate::moteur::Releve, String>,
+    ) {
+        let n = &mut self.nomenclature;
+        if numero != n.numero {
+            return;
+        }
+        let Some(quoi) = n.demandee.take() else {
+            return;
+        };
+        match releve {
+            Ok(r) => {
+                self.message = r.texte();
+                n.de = Some(quoi);
+                n.releve = Some(Arc::new(r));
+                n.monde_change = false;
+                // La liste qui arrive allonge la section, souvent sous le
+                // pli : on l'y ramène — c'est ce qu'on attendait.
+                n.montrer = true;
+            }
+            Err(raison) => self.message = raison,
+        }
+    }
+
+    /// **Un relevé est-il en cours ?** — demandé, et le fil au travail. Un
+    /// relevé d'un build entier lit chaque région : la section le dit pendant
+    /// ce temps, plutôt que de laisser l'ancienne liste passer pour la neuve.
+    /// Le fil au travail, parce qu'une commande qui PANIQUE revient en échec
+    /// anonyme : sa demande n'aurait jamais de réponse.
+    pub fn nomenclature_en_cours(&self) -> bool {
+        self.occupe && self.nomenclature.demandee.is_some()
+    }
+
+    /// **Ce qu'une réponse du fil fait de la nomenclature** : une écriture la
+    /// rend PÉRIMÉE — elle décrit le monde d'avant.
+    pub fn suivre_nomenclature(&mut self, r: &crate::moteur::Reponse) {
+        use crate::moteur::Reponse;
+        if matches!(
+            r,
+            Reponse::Fait { .. } | Reponse::Defait { .. } | Reponse::Refait { .. }
+        ) {
+            self.nomenclature.monde_change = true;
+        }
+    }
+
+    /// **Pourquoi la nomenclature affichée ne dit plus ce qu'elle recense**
+    /// — `None` tant qu'elle le dit. Une liste périmée reste à l'écran,
+    /// marquée : la jeter ferait perdre ce qu'on était en train de lire.
+    pub fn nomenclature_perimee(&self) -> Option<&'static str> {
+        use crate::moteur::ARecenser;
+        let n = &self.nomenclature;
+        let releve = n.releve.as_ref()?;
+        match n.de.as_ref()? {
+            ARecenser::Selection { sel, forme } => {
+                let pareille = self
+                    .selection
+                    .boite()
+                    .is_some_and(|b| b == *sel && self.forme_de_la_selection(&b, true) == *forme);
+                if !pareille {
+                    Some("la sélection a changé depuis")
+                } else if n.monde_change {
+                    Some("le monde a changé depuis")
+                } else {
+                    None
+                }
+            }
+            ARecenser::PressePapiers => (releve.presse != Some(self.presse.version))
+                .then_some("le presse-papiers a changé depuis"),
         }
     }
 
