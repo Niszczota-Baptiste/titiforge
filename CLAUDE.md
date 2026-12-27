@@ -209,7 +209,7 @@ contre 11 718 ms pour le moteur JS. Voir `docs/RESULTATS.md`.
 ## Commandes
 
 ```bash
-cargo test            # tous les crates (2368 tests aujourd’hui)
+cargo test            # tous les crates (2402 tests aujourd’hui)
 cargo clippy --all-targets
 cargo fmt
 
@@ -417,6 +417,12 @@ cargo run --release -p tf-app -- ../titisite/public/codex --capture nomenclature
 # frontière, ses points dans son plan, puis ses couches — sans elles, la face
 # reste ouverte ; positives elle est tirée, négatives poussée
 cargo run --release -p tf-app -- ../titisite/public/codex --capture volume.png --volume "haut -9 0,0 20,0 20,12 0,12 8"
+# … ou tracé par une FIGURE (rectangle, ellipse, cercle, polygone, sans
+# accent ; `cotes=N`) : son premier point, puis le second, comme deux clics
+cargo run --release -p tf-app -- ../titisite/public/codex --capture tour.png --volume "haut -9 polygone cotes=6 0,0 9,0 12"
+# une FIGURE en cours de tracé — le mur, ou l'outil de `--outil` (dalle,
+# toit) : le mode, `cotes=N`, puis le point posé ; le second suit --curseur
+cargo run --release -p tf-app -- ../titisite/public/codex --capture cercle.png --trace "cercle 0,0" --curseur 720,250
 # la SYMÉTRIE : le nœud en blocs (demi-blocs compris), puis ses miroirs (x, z)
 # et sa rotation (2, 4) ; avec un autre outil, ses aperçus se dédoublent
 cargo run --release -p tf-app -- ../titisite/public/codex --capture sym.png --symetrie "0.5,-10,0.5 x z" --forme "sphere 9" --curseur 720,250
@@ -665,6 +671,16 @@ crates/
                contour — étirée sur des couches le long de sa normale ;
                rognée à la hauteur du monde quel que soit l'axe, et son
                coût dit AVANT de construire (`Refus`), comme le mur
+               FIGURES ✅ (`figure.rs`) : cercle, ellipse, polygone
+               régulier, rendus en POLYGONE RECTILIGNE — le contour exact
+               de leurs cases, marche par marche : la dalle en redonne
+               exactement les cases, l'anneau fermé du mur exactement le
+               bord en 8-voisinage. Le cercle est celui de WorldEdit
+               (d² ≤ r² + r), l'ellipse celle de sa boîte, le polygone
+               tourne par pas de 90/n degrés avec la trigonométrie FIGÉE
+               d'`axe.rs` et se coupe en rationnels exacts ; plus de 1 001
+               blocs de large, la figure est REFUSÉE et nommée
+               (`Refus::FigureTropGrande`)
   tf-formats/  .schem (Sponge v1–v3) ✅ · .litematic (v4–v7) ✅ · .nbt de
                structure ✅ — entre un fichier et le presse-papiers ; le
                .schematic d'avant 1.13 est refusé et NOMMÉ
@@ -761,6 +777,19 @@ crates/
                  coins, ou « 5,3 » puis Entrée) sur le plan, saisie
                  chiffrée pendant un tracé ET pendant un tirage, une
                  LETTRE par outil qui passe dans son mode
+               · FIGURES ✅ (R, `ModeDeTrace`) : mur, dalle, toit et volume
+                 se tracent aussi en ELLIPSE (deux coins de sa boîte, ou
+                 « 21,15 »), en CERCLE (le centre puis un point de
+                 l'anneau, ou un rayon tapé) et en POLYGONE régulier (le
+                 centre puis un sommet, 3 à 64 côtés, tourné vers la souris
+                 parmi ses orientations symétriques — sans elle, un côté
+                 face au nord). Ce qui part est le polygone du générateur
+                 (`gestes::figure`) : un mur en cercle est une tour ronde,
+                 une dalle en ellipse le sol d'une arène. La fiche mesure
+                 (`gestes::mesure_de_figure`) et dit le refus AVANT le clic
+                 (`Etat::figure_en_cours`) ; Entrée vaut le clic ; une face
+                 de volume rouverte revient à son PREMIER point, pas à des
+                 sommets qu'on n'a pas cliqués
                · TYPE DE MUR ✅ : la fiche « Type de mur » / « Type de dalle »
                  — un type EN MAIN (`TypeEnMain` : du monde, ou un modèle que
                  le premier tracé crée), des champs qui ne partent qu'à
@@ -1029,7 +1058,7 @@ crates/
                  visée, ou le plan de référence. Le premier point FIXE le
                  plan (`PlanDeVolume`) et les suivants s'y visent, même
                  derrière ce qui le cache (`viser_frontiere`) ; polyligne ou
-                 rectangle (R), longueurs tapées. Reprendre le premier ou le
+                 figure (R), longueurs tapées. Reprendre le premier ou le
                  dernier point FERME la face, que la fiche compte aussitôt
                  par la règle du générateur. La souris la TIRE (un volume du
                  bloc en main, « garder ce qui est bâti » ne remplit que
@@ -1149,6 +1178,7 @@ couvriront le même terrain.
 | Ce que pèse la COULEUR d'un bloc (une face, une teinte, un autre espace de comparaison) | `couleur_du_modele` (`tf-assets/src/couleur.rs`) : en LINÉAIRE, chaque face pesée par son aire et ce que sa texture couvre — jamais une moyenne d'octets sRGB. Un espace de comparaison se croise à une voie INDÉPENDANTE (`la_voie_par_xyz_rend_la_table_d_ottosson`), jamais à ses propres constantes recopiées |
 | Un bloc dont l'OBJET n'est pas lui-même (une graine, un seau, un support mural) | `demande` (`tf-ops/src/nomenclature.rs`), pur : une règle sur les PROPRIÉTÉS si le jeu les y met (`half`, `part`, `type`, `candles`…) — elle vaudra pour `minefield:*` —, sinon une ligne des tables `minecraft:` (`AUTRE_OBJET`, `SANS_OBJET`…) ; un `minefield:*` reste son propre objet. La taille d'une pile : `taille_de_pile`. Ses cas dans `tests/nomenclature.rs`, qui disent ce qu'un JOUEUR réunirait |
 | Une section de l'inspecteur qu'il faut AMENER à l'écran | sa demande passe par `amener_jusqu_ici` (elle TIENT jusqu'à deux images immobiles) ou `place_depuis` (d'un coup), dans le `amener` différé d'`interface::inspecteur` — jamais un `scroll_to_rect` sur place : egui donne la demande à la première aire défilante qui se FERME, et une liste dessinée plus bas la volerait. Son test attend la demande SERVIE (une boucle bornée), jamais un nombre d'images |
+| Une FIGURE de tracé (un arc, une étoile…) | son générateur dans `tf-ops/src/figure.rs` : des RANGÉES exactes, puis `polygone_des_rangees`, qui en fait le contour que la dalle et le mur relisent — jamais des sommets posés sur la courbe (voir les pièges). `verifier` (`tests/figure.rs`) exige la face exacte, l'anneau égal au bord en 8-voisinage et au plus quatre sommets par rangée ; un plafond de largeur qui tienne dans `POINTS_MAX`. Puis sa variante de `ModeDeTrace` (`tf-app/src/gestes.rs`) : sa place dans `TOUS` — l'ordre de R —, `nom`, `depuis_le_centre`, `grandeur`, ses bras dans `figure` et `mesure_de_figure` ; son aide dans `interface::bascule_de_trace` et son conseil dans `interface::conseil_de_saisie`, que le compilateur exige. L'état, l'aperçu et le volume n'ont rien à écrire |
 | Un outil qui TRACE sur une face quelconque (pas seulement sur le niveau) | `PlanDeVolume` (`tf-app/src/volume.rs`) : `dans_le_plan`, `coin` et `noms` prennent le repère de `tf_ops::trace::du_plan` — celui du générateur, sur les trois axes ; une seconde convention enverrait l'aperçu dans le mur d'à côté, et `le_repere_du_dessin_est_celui_du_generateur` les croise. La case visée vient de `SousLeCurseur::pour_le_volume` (`viser_frontiere` sur un plan fixé), et `Etat::vise_du_trace` la donne au tracé, longueurs tapées comprises |
 | Un piège rencontré | ici, en disant ce qu'il a COÛTÉ et comment on l'a mesuré |
 
@@ -3904,3 +3934,15 @@ propres à ce dépôt.
   liste restait sous le bord. La place suivie est la SECTION ENTIÈRE, dont
   le bas bouge tant qu'elle s'ouvre — et le test ne compte pas des images,
   il attend la demande servie.
+- **Un cercle n'est pas un polygone posé sur sa courbe.** Soixante-quatre
+  sommets arrondis sur l'anneau, rendus par la règle de la dalle, ne donnent
+  pas le disque de WorldEdit : mesuré sur un portage des générateurs, de
+  r = 2 à 48, **1 360 cases** d'écart sur les faces (12 sur 349 à r = 10, 84
+  à r = 46), et le double sur l'anneau du mur — des cases en trop d'un côté
+  de la courbe, des trous de l'autre : une tour ronde qui ne l'est nulle
+  part. La figure se calcule en RANGÉES exactes, puis devient le polygone
+  RECTILIGNE de son contour, marche par marche (`polygone_des_rangees`) :
+  la dalle en redonne exactement les cases, le mur fermé exactement le
+  bord, et `verifier` (`tests/figure.rs`) le tient à chaque rayon. Le prix
+  est de quatre sommets au plus par rangée, d'où le plafond de 1 001 blocs
+  de large — `POINTS_MAX` les tient tous.

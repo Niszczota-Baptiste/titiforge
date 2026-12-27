@@ -2245,8 +2245,12 @@ pub struct Etat {
     /// Le VOLUME en main : le plan de sa face et son pousser-tirer. Ses
     /// points sont ceux de [`Etat::polyligne`], en coordonnées du plan.
     pub volume_en_main: crate::volume::Volume,
-    /// Comment le mur et la dalle se tracent : par points, ou par deux coins.
+    /// Comment le mur, la dalle, le toit et le volume se tracent : par
+    /// points, par deux coins, ou par une figure (`ModeDeTrace`).
     pub mode_de_trace: ModeDeTrace,
+    /// Les côtés du polygone régulier, ramenés par `tf_ops::figure` entre
+    /// `COTES_MIN` et `COTES_MAX`.
+    pub cotes_du_polygone: u32,
     /// Le document des murs et dalles typés, tel que le fil l'a PUBLIÉ.
     pub elements: crate::moteur::Elements,
     /// Le type de mur en main, et celui de dalle — un par outil, comme le
@@ -2938,6 +2942,7 @@ impl Etat {
             polyligne: Polyligne::default(),
             volume_en_main: Default::default(),
             mode_de_trace: ModeDeTrace::default(),
+            cotes_du_polygone: gestes::COTES_PAR_DEFAUT,
             elements: crate::moteur::Elements::default(),
             type_mur: TypeEnMain::modele(Categorie::Mur, 0),
             type_dalle: TypeEnMain::modele(Categorie::Dalle, 0),
@@ -7352,42 +7357,101 @@ impl Etat {
     /// Le point qu'un clic de tracé poserait : la colonne visée SUR le plan,
     /// couchée sur un axe si elle en est assez proche.
     ///
-    /// **Le second coin d'un rectangle ne se couche pas.** Coucher sa
-    /// diagonale sur un axe l'aplatirait — un rectangle de 10 × 3 visé de
-    /// loin tomberait dans les 22,5° et sortirait en segment.
+    /// **Le second point d'une figure ne se couche pas.** Coucher la
+    /// diagonale d'un rectangle l'aplatirait — un rectangle de 10 × 3 visé de
+    /// loin tomberait dans les 22,5° et sortirait en segment —, et le rayon
+    /// d'un cercle n'a pas d'axe.
     pub fn point_de_trace(&self) -> Option<[i32; 2]> {
         let v = self.vise_du_trace()?;
         Some(match self.mode_de_trace {
             ModeDeTrace::Polyligne => self.polyligne.suivant(v),
-            ModeDeTrace::Rectangle => v,
+            _ => v,
         })
     }
 
-    /// Le rectangle que le prochain clic poserait, depuis le premier coin.
-    pub fn rectangle_en_cours(&self) -> Option<Vec<[i32; 2]>> {
-        if self.mode_de_trace != ModeDeTrace::Rectangle {
-            return None;
+    /// **Ce que font les boutons**, pour la barre d'état : la légende de
+    /// l'outil — sauf pour un tracé en figure, dont les deux clics ne sont
+    /// pas les « sommets » d'une polyligne : la barre dit ceux de la figure.
+    pub fn legende(&self) -> std::borrow::Cow<'static, str> {
+        let legende = match self.mode {
+            Mode::Edition => self.outil_selection.legende(),
+            Mode::Conception => self.outil.legende(),
+        };
+        let figure = self.mode_de_trace.deux_clics();
+        match (self.mode, self.outil, figure) {
+            (Mode::Conception, Outil::Volume, Some(clics)) => format!(
+                "gauche : {clics} sur la face visée, puis tirer ou pousser et cliquer · droit : \
+                 rouvrir la face, puis retirer le premier point"
+            )
+            .into(),
+            (Mode::Conception, o, Some(clics)) if o.trace() => format!(
+                "gauche : {clics} · droit : retirer le premier point · Ctrl + gauche : choisir \
+                 l'élément visé"
+            )
+            .into(),
+            _ => legende.into(),
         }
-        let &a = self.polyligne.points.first()?;
-        Some(gestes::rectangle(a, self.point_de_trace()?))
     }
 
-    /// **Bascule le tracé** entre points et rectangle. Refusée au milieu
-    /// d'une polyligne de plus d'un point : un rectangle n'a qu'un premier
-    /// coin, et jeter les autres en silence serait perdre ce qu'on vient de
-    /// cliquer.
+    /// **La figure que le prochain clic poserait**, depuis le premier point
+    /// — ou pourquoi elle serait refusée. `None` en polyligne, avant le
+    /// premier point, ou sans case visée.
+    pub fn figure_en_cours(&self) -> Option<Result<Vec<[i32; 2]>, tf_ops::trace::Refus>> {
+        let a = self.premier_point_de_figure()?;
+        gestes::figure(
+            self.mode_de_trace,
+            a,
+            self.point_de_trace()?,
+            self.cotes_du_polygone,
+        )
+    }
+
+    /// Le premier point d'une figure en cours : le SEUL point posé — le
+    /// second la finit. `None` sans point, ou avec plusieurs : une
+    /// polyligne, ou la face d'un volume déjà fermée, que le pousser-tirer
+    /// tient.
+    fn premier_point_de_figure(&self) -> Option<[i32; 2]> {
+        match *self.polyligne.points.as_slice() {
+            [a] => Some(a),
+            _ => None,
+        }
+    }
+
+    /// **Passe au mode de tracé suivant** (R) : polyligne, rectangle,
+    /// ellipse, cercle, polygone.
     pub fn basculer_trace(&mut self) -> bool {
+        self.choisir_mode_de_trace(self.mode_de_trace.suivant())
+    }
+
+    /// **Prend le mode de tracé `m`.** Refusé au milieu d'une polyligne de
+    /// plus d'un point : une figure n'a qu'un premier point, et jeter les
+    /// autres en silence serait perdre ce qu'on vient de cliquer. Un point
+    /// seul reste, et devient le coin ou le centre de la figure.
+    pub fn choisir_mode_de_trace(&mut self, m: ModeDeTrace) -> bool {
         if self.mode_de_trace == ModeDeTrace::Polyligne && self.polyligne.points.len() > 1 {
-            self.message = "finir ou abandonner la polyligne avant de passer au rectangle".into();
+            self.message = "finir ou abandonner la polyligne avant de tracer une figure — une \
+                            figure n'a qu'un premier point"
+                .into();
             return false;
         }
-        self.mode_de_trace = self.mode_de_trace.autre();
+        self.mode_de_trace = m;
         self.saisie = gestes::Saisie::default();
-        self.message = match self.mode_de_trace {
+        self.message = match m {
             ModeDeTrace::Polyligne => "tracé par points".into(),
             ModeDeTrace::Rectangle => {
                 "tracé en rectangle : deux coins opposés, ou « 5,3 » puis Entrée".into()
             }
+            ModeDeTrace::Ellipse => "tracé en ellipse : deux coins de sa boîte — un carré donne \
+                                     un cercle —, ou « 21,15 » puis Entrée"
+                .into(),
+            ModeDeTrace::Cercle => "tracé en cercle : le centre, puis un point de l'anneau — ou \
+                                    un rayon tapé, puis Entrée"
+                .into(),
+            ModeDeTrace::Polygone => format!(
+                "tracé en polygone à {} côtés : le centre, puis un sommet — ou un rayon tapé, \
+                 puis Entrée",
+                self.cotes_du_polygone
+            ),
         };
         true
     }
@@ -7407,8 +7471,35 @@ impl Etat {
     }
 
     fn poser_point(&mut self, p: [i32; 2]) -> Option<Commande> {
-        if self.mode_de_trace == ModeDeTrace::Rectangle {
-            return self.poser_coin_du_rectangle(p);
+        if let Some(&a) = self.polyligne.points.first() {
+            if let Some(f) = gestes::figure(self.mode_de_trace, a, p, self.cotes_du_polygone) {
+                return self.finir_figure(a, f);
+            }
+        } else if self.mode_de_trace != ModeDeTrace::Polyligne {
+            self.polyligne.points.push(p);
+            let [u, v] = self.noms_du_trace();
+            let suite = match self.mode_de_trace {
+                ModeDeTrace::Rectangle => {
+                    "le coin opposé pose le rectangle, ou « 5,3 » puis Entrée".to_string()
+                }
+                ModeDeTrace::Ellipse => {
+                    "le coin opposé pose l'ellipse inscrite, ou « 21,15 » puis Entrée".into()
+                }
+                ModeDeTrace::Cercle => {
+                    "un point de l'anneau pose le cercle, ou un rayon puis Entrée".into()
+                }
+                _ => format!(
+                    "un sommet pose le polygone à {} côtés, ou un rayon puis Entrée",
+                    self.cotes_du_polygone
+                ),
+            };
+            let nom = if self.mode_de_trace.depuis_le_centre() {
+                "centre"
+            } else {
+                "coin 1"
+            };
+            self.message = format!("{nom} : {u} {}, {v} {} — {suite}", p[0], p[1]);
+            return None;
         }
         match self.polyligne.cliquer(p) {
             Clic::Ajoute => {
@@ -7424,7 +7515,7 @@ impl Etat {
             // Une face de volume est toujours FERMÉE, comme une dalle : le
             // premier point et le dernier la ferment tous les deux.
             Clic::Ferme | Clic::Finit if self.outil == Outil::Volume => {
-                self.fermer_volume();
+                self.fermer_volume(None);
                 None
             }
             Clic::Ferme => self.finir_trace(true),
@@ -7432,31 +7523,27 @@ impl Etat {
         }
     }
 
-    /// Un coin de rectangle : le premier se pose, le second FINIT.
-    fn poser_coin_du_rectangle(&mut self, p: [i32; 2]) -> Option<Commande> {
-        let Some(&a) = self.polyligne.points.first() else {
-            self.polyligne.points.push(p);
-            let [u, v] = self.noms_du_trace();
-            self.message = format!(
-                "coin 1 : {u} {}, {v} {} — le coin opposé pose le rectangle, ou « 5,3 » puis \
-                 Entrée",
-                p[0], p[1]
-            );
-            return None;
+    /// **La figure de premier point `a` part.** Refusée — par sa taille, par
+    /// le générateur, par le moteur —, elle RESTE sur son premier point : le
+    /// clic suivant en repose une autre, comme une polyligne refusée garde
+    /// ses points.
+    fn finir_figure(
+        &mut self,
+        a: [i32; 2],
+        figure: Result<Vec<[i32; 2]>, tf_ops::trace::Refus>,
+    ) -> Option<Commande> {
+        let points = match figure {
+            Ok(p) => p,
+            Err(e) => {
+                self.message = e.to_string();
+                return None;
+            }
         };
-        self.finir_rectangle(a, p)
-    }
-
-    /// **Le rectangle de coins `a` et `b` part.** Refusé, il RESTE sur son
-    /// premier coin : le clic suivant en repose un autre, comme une
-    /// polyligne refusée garde ses points.
-    fn finir_rectangle(&mut self, a: [i32; 2], b: [i32; 2]) -> Option<Commande> {
-        let points = gestes::rectangle(a, b);
-        let ferme = points.len() == 4;
+        let ferme = points.len() > 2;
         self.polyligne.points = points;
-        // Le rectangle d'un volume ne part pas au moteur : il FERME la face.
+        // La figure d'un volume ne part pas au moteur : elle FERME la face.
         if self.outil == Outil::Volume {
-            if !self.fermer_volume() {
+            if !self.fermer_volume(Some(a)) {
                 self.polyligne.points = vec![a];
             }
             return None;
@@ -7472,8 +7559,10 @@ impl Etat {
     /// dans la direction que montre la souris. En rectangle : ses deux
     /// dimensions, depuis le premier coin.
     pub fn appliquer_longueur(&mut self) -> Option<Commande> {
-        if self.mode_de_trace == ModeDeTrace::Rectangle {
-            return self.appliquer_dimensions();
+        match self.mode_de_trace.grandeur() {
+            gestes::Grandeur::Dimensions => return self.appliquer_dimensions(),
+            gestes::Grandeur::Rayon => return self.appliquer_rayon(),
+            gestes::Grandeur::Longueur => {}
         }
         let Some(l) = self.saisie.valeur() else {
             if self.saisie.dimensions().is_some() {
@@ -7509,18 +7598,35 @@ impl Etat {
     /// **Les dimensions tapées d'un rectangle** : « 5,3 » pose une pièce de 5
     /// sur 3 depuis le premier coin, du côté que montre la souris — « 5 » un
     /// carré. Sans souris sur le plan, vers l'est et le sud : un rectangle
-    /// tapé n'a pas BESOIN de direction pour exister.
+    /// tapé n'a pas BESOIN de direction pour exister. Une ellipse tapée est
+    /// celle de cette boîte.
     fn appliquer_dimensions(&mut self) -> Option<Commande> {
         let Some((lx, lz)) = self.saisie.dimensions() else {
             self.message = "des dimensions se comptent en blocs, à partir de 1 : « 5,3 »".into();
             self.saisie = gestes::Saisie::default();
             return None;
         };
-        let &a = self.polyligne.points.first()?;
+        let a = self.premier_point_de_figure()?;
         let vers = self.vise_du_trace().unwrap_or(a);
         let b = gestes::coin_tape(a, vers, lx, lz)?;
         self.saisie = gestes::Saisie::default();
-        self.finir_rectangle(a, b)
+        let f = gestes::figure(self.mode_de_trace, a, b, self.cotes_du_polygone)?;
+        self.finir_figure(a, f)
+    }
+
+    /// **Le rayon tapé d'un cercle ou d'un polygone**, depuis le centre — le
+    /// polygone tourné vers la souris, un côté face au nord sans elle.
+    fn appliquer_rayon(&mut self) -> Option<Commande> {
+        let Some(r) = self.saisie.valeur() else {
+            self.message = "un rayon se compte en blocs, à partir de 1 — un seul nombre".into();
+            self.saisie = gestes::Saisie::default();
+            return None;
+        };
+        let a = self.premier_point_de_figure()?;
+        let vers = self.vise_du_trace().unwrap_or(a);
+        self.saisie = gestes::Saisie::default();
+        let f = gestes::figure_de_rayon(self.mode_de_trace, a, vers, r, self.cotes_du_polygone)?;
+        self.finir_figure(a, f)
     }
 
     /// La case que vise un TRACÉ : la colonne sur le niveau pour le mur, la
@@ -7571,7 +7677,8 @@ impl Etat {
     /// et le pousser-tirer commence, à zéro couche. Son coût se juge ICI,
     /// par la règle du générateur : une face qu'il refuserait ne se ferme
     /// pas, le tracé reste en main et le message dit pourquoi — rend faux.
-    fn fermer_volume(&mut self) -> bool {
+    /// `premier_point` : celui d'une figure, où la face rouverte reviendra.
+    fn fermer_volume(&mut self, premier_point: Option<[i32; 2]>) -> bool {
         let Some(plan) = self.volume_en_main.plan else {
             return false;
         };
@@ -7607,6 +7714,7 @@ impl Etat {
             couches: 0,
             contour: Arc::new(crate::volume::contour(face.rangees())),
             cases: face.cases(),
+            premier_point,
         });
         true
     }
@@ -7666,7 +7774,12 @@ impl Etat {
             self.message = "rien à fermer : poser des points sur une face".into();
             return None;
         }
-        self.fermer_volume();
+        // Une figure n'a que son premier point : Entrée fait ce que ferait
+        // le clic, vers la souris.
+        if self.mode_de_trace != ModeDeTrace::Polyligne {
+            return self.cliquer_volume();
+        }
+        self.fermer_volume(None);
         None
     }
 
@@ -8532,10 +8645,17 @@ impl Etat {
             return self.retirer_noeud();
         }
         // Une face de volume fermée se ROUVRE d'abord : ses points restent,
-        // et le suivant en retirera un.
-        if self.volume_en_main.poussee.take().is_some() {
+        // et le suivant en retirera un. Celle d'une figure revient à son
+        // premier point — ses sommets ne sont pas ce qu'on a cliqué.
+        if let Some(x) = self.volume_en_main.poussee.take() {
             self.saisie = gestes::Saisie::default();
-            self.message = "face rouverte : un point de plus, ou en retirer encore".into();
+            self.message = match x.premier_point {
+                Some(a) => {
+                    self.polyligne.points = vec![a];
+                    "face rouverte : un autre second point refait la figure".into()
+                }
+                None => "face rouverte : un point de plus, ou en retirer encore".into(),
+            };
             return true;
         }
         if self.polyligne.points.pop().is_none() {
@@ -8871,11 +8991,13 @@ impl Etat {
                     return Reaction::Prise;
                 }
                 Touche::Virgule => {
-                    // Le pousser-tirer d'une face n'a qu'une longueur.
-                    let rectangle = trace
-                        && self.volume_en_main.poussee.is_none()
-                        && self.mode_de_trace == ModeDeTrace::Rectangle;
-                    if !rectangle {
+                    // Le pousser-tirer d'une face n'a qu'une longueur, un
+                    // cercle qu'un rayon.
+                    let grandeur = (trace && self.volume_en_main.poussee.is_none())
+                        .then_some(self.mode_de_trace.grandeur());
+                    if grandeur == Some(gestes::Grandeur::Rayon) {
+                        self.message = "un seul nombre ici : le rayon".into();
+                    } else if grandeur != Some(gestes::Grandeur::Dimensions) {
                         self.message = "une seule longueur ici — deux, c'est un rectangle".into();
                     } else if !self.saisie.separer() {
                         self.message = "« 5,3 » : la première dimension, puis la virgule".into();
@@ -8955,10 +9077,16 @@ impl Etat {
                     // En Édition, les nœuds en main ne se montrent pas :
                     // Entrée ne pose pas un chemin qu'on ne voit pas.
                     self.poser_chemin()
-                } else if self.saisie.vide() {
-                    self.finir_trace(false)
-                } else {
+                } else if !self.saisie.vide() {
                     self.appliquer_longueur()
+                } else if self.mode_de_trace != ModeDeTrace::Polyligne
+                    && !self.polyligne.points.is_empty()
+                {
+                    // Une figure n'a que son premier point : Entrée fait ce
+                    // que ferait le clic, vers la souris.
+                    self.cliquer_trace()
+                } else {
+                    self.finir_trace(false)
                 };
             }
             Action::RetirerPoint => {

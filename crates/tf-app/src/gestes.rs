@@ -406,34 +406,187 @@ pub fn a_distance(depuis: [i32; 2], vers: [i32; 2], longueur: u32) -> Option<[i3
     })
 }
 
-// ── le rectangle ────────────────────────────────────────────────────────────
+// ── le rectangle et les figures ─────────────────────────────────────────────
 
-/// **Comment un mur ou une dalle se trace** : point par point, ou par deux
-/// coins opposés — le rectangle de SketchUp, et la pièce de Revit. Une pièce
-/// rectangulaire est le cas de TOUS les jours ; la cliquer en cinq points
-/// (le cinquième pour fermer) est cinq occasions de rater un coin.
+/// **Comment un mur, une dalle, un toit ou une face se trace** : point par
+/// point, par deux coins opposés — le rectangle de SketchUp, la pièce de
+/// Revit —, ou par une FIGURE : l'ellipse inscrite dans sa boîte, le cercle
+/// et le polygone régulier depuis leur centre. Une pièce rectangulaire est le
+/// cas de TOUS les jours, une tour ronde ou octogonale celui de tout château ;
+/// les cliquer point par point, c'est rater un coin, et la symétrie à coup
+/// sûr. Les figures viennent de `tf_ops::figure` : les générateurs les
+/// reçoivent comme un tracé cliqué.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ModeDeTrace {
     #[default]
     Polyligne,
     Rectangle,
+    Ellipse,
+    Cercle,
+    Polygone,
 }
 
 impl ModeDeTrace {
-    pub const TOUS: [ModeDeTrace; 2] = [ModeDeTrace::Polyligne, ModeDeTrace::Rectangle];
+    /// Dans l'ordre de la touche R : les deux figures par COINS, puis les
+    /// deux par CENTRE — passer de l'une à sa voisine garde au premier point
+    /// le sens qu'il avait.
+    pub const TOUS: [ModeDeTrace; 5] = [
+        ModeDeTrace::Polyligne,
+        ModeDeTrace::Rectangle,
+        ModeDeTrace::Ellipse,
+        ModeDeTrace::Cercle,
+        ModeDeTrace::Polygone,
+    ];
 
     pub const fn nom(self) -> &'static str {
         match self {
             ModeDeTrace::Polyligne => "Polyligne",
             ModeDeTrace::Rectangle => "Rectangle",
+            ModeDeTrace::Ellipse => "Ellipse",
+            ModeDeTrace::Cercle => "Cercle",
+            ModeDeTrace::Polygone => "Polygone",
         }
     }
 
-    pub const fn autre(self) -> ModeDeTrace {
+    /// Le suivant dans l'ordre de R ; après le dernier, le premier.
+    pub const fn suivant(self) -> ModeDeTrace {
         match self {
             ModeDeTrace::Polyligne => ModeDeTrace::Rectangle,
-            ModeDeTrace::Rectangle => ModeDeTrace::Polyligne,
+            ModeDeTrace::Rectangle => ModeDeTrace::Ellipse,
+            ModeDeTrace::Ellipse => ModeDeTrace::Cercle,
+            ModeDeTrace::Cercle => ModeDeTrace::Polygone,
+            ModeDeTrace::Polygone => ModeDeTrace::Polyligne,
         }
+    }
+
+    /// Le premier point est un CENTRE — le cercle et le polygone —, et non
+    /// un coin ou le début d'une polyligne.
+    pub const fn depuis_le_centre(self) -> bool {
+        matches!(self, ModeDeTrace::Cercle | ModeDeTrace::Polygone)
+    }
+
+    /// **Ce qu'on tape après le premier point** : la longueur du segment
+    /// suivant, les dimensions d'une boîte (« 5,3 », ou « 5 » pour un carré),
+    /// ou un rayon.
+    pub const fn grandeur(self) -> Grandeur {
+        match self {
+            ModeDeTrace::Polyligne => Grandeur::Longueur,
+            ModeDeTrace::Rectangle | ModeDeTrace::Ellipse => Grandeur::Dimensions,
+            ModeDeTrace::Cercle | ModeDeTrace::Polygone => Grandeur::Rayon,
+        }
+    }
+
+    /// **Les deux clics d'une figure**, pour la barre d'état — `None` en
+    /// polyligne, dont les points n'ont pas de nombre.
+    pub const fn deux_clics(self) -> Option<&'static str> {
+        match self {
+            ModeDeTrace::Polyligne => None,
+            ModeDeTrace::Rectangle => Some("un coin, puis le coin opposé"),
+            ModeDeTrace::Ellipse => Some("un coin de sa boîte, puis l'opposé"),
+            ModeDeTrace::Cercle => Some("le centre, puis un point de l'anneau"),
+            ModeDeTrace::Polygone => Some("le centre, puis un sommet"),
+        }
+    }
+}
+
+/// Ce qu'une saisie chiffrée veut dire pendant un tracé.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Grandeur {
+    Longueur,
+    Dimensions,
+    Rayon,
+}
+
+impl Grandeur {
+    pub const fn nom(self) -> &'static str {
+        match self {
+            Grandeur::Longueur => "longueur",
+            Grandeur::Dimensions => "dimensions",
+            Grandeur::Rayon => "rayon",
+        }
+    }
+}
+
+/// Le nombre de côtés d'un polygone neuf : l'octogone, la tour de tous les
+/// châteaux de Minecraft.
+pub const COTES_PAR_DEFAUT: u32 = 8;
+
+/// **La figure de premier point `a` et de second point `b`**, en points de
+/// tracé : le rectangle de coins `a` et `b`, l'ellipse inscrite dans leur
+/// boîte, le cercle de centre `a` qui passe par `b`, le polygone à `cotes`
+/// côtés de centre `a` dont un sommet vise `b` (`pas_le_plus_proche` le range
+/// sur une orientation symétrique). `None` en polyligne : deux points n'y
+/// font pas une figure, mais un segment de plus.
+///
+/// Le rayon est la distance de `a` à `b` ARRONDIE au bloc (`rayon_arrondi`) :
+/// la case visée tombe dans l'anneau.
+pub fn figure(
+    mode: ModeDeTrace,
+    a: [i32; 2],
+    b: [i32; 2],
+    cotes: u32,
+) -> Option<Result<Vec<[i32; 2]>, tf_ops::trace::Refus>> {
+    use tf_ops::figure;
+    let (dx, dz) = (
+        i64::from(b[0]) - i64::from(a[0]),
+        i64::from(b[1]) - i64::from(a[1]),
+    );
+    let rayon = u32::try_from(tf_ops::axe::rayon_arrondi(dx, dz)).unwrap_or(u32::MAX);
+    match mode {
+        ModeDeTrace::Polyligne => None,
+        ModeDeTrace::Rectangle => Some(Ok(rectangle(a, b))),
+        ModeDeTrace::Ellipse => Some(figure::ellipse(a, b)),
+        ModeDeTrace::Cercle | ModeDeTrace::Polygone => figure_de_rayon(mode, a, b, rayon, cotes),
+    }
+}
+
+/// **Ce que mesure la figure de premier point `a` et de second point `b`**,
+/// tel que la fiche l'écrit — « rectangle : 5 × 3 blocs », « cercle : rayon
+/// 8 · 17 blocs de diamètre » —, les longueurs comptant les deux bouts.
+/// `None` en polyligne.
+pub fn mesure_de_figure(mode: ModeDeTrace, a: [i32; 2], b: [i32; 2], cotes: u32) -> Option<String> {
+    let l = |k: usize| (i64::from(b[k]) - i64::from(a[k])).unsigned_abs() + 1;
+    let r = tf_ops::axe::rayon_arrondi(
+        i64::from(b[0]) - i64::from(a[0]),
+        i64::from(b[1]) - i64::from(a[1]),
+    );
+    let cotes = cotes.clamp(tf_ops::figure::COTES_MIN, tf_ops::figure::COTES_MAX);
+    match mode {
+        ModeDeTrace::Polyligne => None,
+        ModeDeTrace::Rectangle => Some(format!("rectangle : {} × {} blocs", l(0), l(1))),
+        ModeDeTrace::Ellipse => Some(format!("ellipse : {} × {} blocs", l(0), l(1))),
+        ModeDeTrace::Cercle => Some(format!(
+            "cercle : rayon {r} · {} blocs de diamètre",
+            2 * r + 1
+        )),
+        ModeDeTrace::Polygone => Some(format!("polygone à {cotes} côtés : rayon {r}")),
+    }
+}
+
+/// **La figure d'un RAYON tapé** depuis le centre `a` : le cercle, ou le
+/// polygone dont un sommet vise la souris (`vers`) — la souris sur le
+/// centre, un côté face au nord. `None` hors de ces deux modes.
+pub fn figure_de_rayon(
+    mode: ModeDeTrace,
+    a: [i32; 2],
+    vers: [i32; 2],
+    rayon: u32,
+    cotes: u32,
+) -> Option<Result<Vec<[i32; 2]>, tf_ops::trace::Refus>> {
+    use tf_ops::figure;
+    let (dx, dz) = (
+        i64::from(vers[0]) - i64::from(a[0]),
+        i64::from(vers[1]) - i64::from(a[1]),
+    );
+    match mode {
+        ModeDeTrace::Cercle => Some(figure::cercle(a, rayon)),
+        ModeDeTrace::Polygone => Some(figure::polygone(
+            a,
+            rayon,
+            cotes,
+            figure::pas_le_plus_proche(cotes, dx, dz),
+        )),
+        _ => None,
     }
 }
 
@@ -1462,7 +1615,8 @@ pub enum Action {
     Outil(crate::etat::Outil),
     /// Prendre un outil de SÉLECTION — et passer en Édition.
     Selection(OutilSelection),
-    /// Tracer par points ou par rectangle.
+    /// Passer au mode de tracé suivant : points, rectangle, ellipse,
+    /// cercle, polygone.
     BasculerTrace,
     /// **Entrer dans la vue en plan, ou en sortir** — F5, la touche qui
     /// change de vue dans le jeu.
@@ -1804,7 +1958,7 @@ pub const RACCOURCIS: [Raccourci; 66] = [
         Touche::Lettre('r'),
         false,
         Action::BasculerTrace,
-        "Tracer par points ou en rectangle",
+        "Tracer par points, en rectangle, en ellipse, en cercle ou en polygone",
     ),
     r(
         Touche::Chiffre(1),

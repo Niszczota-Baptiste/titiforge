@@ -246,6 +246,10 @@ pub struct Poussee {
     pub contour: std::sync::Arc<Vec<Segment>>,
     /// Ses cases dans UNE couche : la fiche les multiplie par les couches.
     pub cases: u64,
+    /// Le premier point d'une FIGURE — son coin ou son centre : rouverte,
+    /// la face y revient, ses sommets n'étant pas ce qu'on a cliqué. `None`
+    /// pour une face tracée point par point.
+    pub premier_point: Option<[i32; 2]>,
 }
 
 /// **Le volume en main** : le plan de sa face, fixé au premier point, et son

@@ -955,6 +955,86 @@ fn en_rectangle_deux_coins_ferment_la_face() {
     assert!(e.message.contains("une seule longueur"), "{}", e.message);
 }
 
+/// **Une figure ferme la face au second point** — un cercle sur le sol, un
+/// polygone sur un mur — et la face compte les cases du générateur ;
+/// rouverte, elle revient à son PREMIER point, pas à ses sommets : on n'a
+/// cliqué que deux fois.
+#[test]
+fn une_figure_ferme_la_face_et_rouverte_revient_a_son_premier_point() {
+    use tf_ops::figure;
+    let mut e = volume();
+    e.choisir_mode_de_trace(ModeDeTrace::Cercle);
+    cliquer(&mut e, [0, 0], SOL);
+    assert!(e.message.contains("centre : x 0, z 0"), "{}", e.message);
+    cliquer(&mut e, [7, 0], SOL);
+    let disque = figure::cercle([0, 0], 7).unwrap();
+    assert_eq!(e.polyligne.points, disque);
+    let x = e.volume_en_main.poussee.clone().expect("fermée");
+    assert_eq!(x.premier_point, Some([0, 0]));
+    assert_eq!(
+        e.figure_en_cours(),
+        None,
+        "la face fermée n'est plus une figure en cours"
+    );
+    let cases = (-7i32..=7)
+        .flat_map(|a| (-7i32..=7).map(move |b| a * a + b * b))
+        .filter(|&d| d <= 7 * 7 + 7)
+        .count() as u64;
+    assert_eq!(x.cases, cases, "le disque de WorldEdit, d² ≤ r² + r");
+
+    assert!(e.retirer_point());
+    assert!(e.volume_en_main.poussee.is_none());
+    assert_eq!(e.polyligne.points, vec![[0, 0]]);
+    assert!(e.message.contains("refait la figure"), "{}", e.message);
+    // Un autre second point refait la figure ; Entrée vaut le clic.
+    montrer(&mut e, [0, 3], SOL);
+    assert_eq!(e.touche(Touche::Entree, false, false), Reaction::Prise);
+    assert_eq!(e.polyligne.points, figure::cercle([0, 0], 3).unwrap());
+    assert!(e.volume_en_main.poussee.is_some(), "{}", e.message);
+
+    // Sur un mur, le polygone se trace dans SON plan : en z et en y.
+    let mut e = volume();
+    e.choisir_mode_de_trace(ModeDeTrace::Polygone);
+    e.cotes_du_polygone = 5;
+    cliquer(&mut e, [4, 70], MUR_EST);
+    cliquer(&mut e, [4, 79], MUR_EST);
+    let attendu = figure::polygone([4, 70], 9, 5, figure::pas_le_plus_proche(5, 0, 9)).unwrap();
+    assert_eq!(e.polyligne.points, attendu);
+    let x = e.volume_en_main.poussee.as_mut().expect("fermée");
+    x.couches = 2;
+    let (op, _, b, n) = ce_qui_part(&e.poser_volume().unwrap());
+    assert_eq!(op, "poser");
+    assert_eq!(
+        (b.min.x, b.max.x),
+        (11, 12),
+        "tiré vers l'est, depuis x = 11"
+    );
+    let face = tf_ops::trace::dalle(&attendu, 0, 1).unwrap().cases();
+    assert_eq!(n, 2 * face, "deux couches de la face");
+}
+
+/// **Une face de figure refusée reste ouverte sur son premier point** —
+/// trop grande, ou hors du monde.
+#[test]
+fn une_face_de_figure_refusee_garde_son_premier_point() {
+    let mut e = volume();
+    e.choisir_mode_de_trace(ModeDeTrace::Cercle);
+    cliquer(&mut e, [0, 0], SOL);
+    cliquer(&mut e, [0, 900], SOL);
+    assert!(e.message.contains("trop grande"), "{}", e.message);
+    assert_eq!(e.polyligne.points, vec![[0, 0]]);
+    assert!(e.volume_en_main.poussee.is_none());
+
+    let haut = e.hauteur_du_monde().max_y + 20;
+    let mut e = volume();
+    e.choisir_mode_de_trace(ModeDeTrace::Ellipse);
+    cliquer(&mut e, [0, haut], MUR_EST);
+    cliquer(&mut e, [9, haut + 6], MUR_EST);
+    assert!(e.message.contains("hors du monde"), "{}", e.message);
+    assert_eq!(e.polyligne.points, vec![[0, haut]]);
+    assert!(e.volume_en_main.poussee.is_none());
+}
+
 /// « Garder ce qui est bâti » : tiré, le volume ne remplit que l'AIR ;
 /// poussé, il creuse quand même — creuser n'a rien à garder. Et c'est le
 /// bloc EN MAIN qui part.
@@ -1287,6 +1367,107 @@ fn en_rectangle_l_elastique_est_le_rectangle() {
         attendu.extend(carre(SOL, souris, AMBRE));
         assert_eq!(traits(&geste_en_cours(&e)), tries(attendu), "{souris:?}");
     }
+}
+
+/// **En figure, l'élastique EST la figure**, fermée : un cercle et un
+/// polygone y ajoutent leur rayon, du centre à la souris ; une ellipse sa
+/// BOÎTE, pâle — c'est elle que les deux coins désignent. Trop grande, la
+/// figure ne se dessine pas, et le rayon seul dit jusqu'où l'on est allé.
+#[test]
+fn en_figure_l_elastique_est_la_figure() {
+    use tf_ops::figure;
+    let c = |q| centre(SOL, q);
+    let tour = |coins: &[[i32; 2]], couleur: u32| -> Vec<Trait> {
+        let n = coins.len();
+        (0..n)
+            .map(|i| trait_de(c(coins[i]), c(coins[(i + 1) % n]), couleur))
+            .collect()
+    };
+    let pale = tf_render::rgba(255, 220, 140, 80);
+    let cas = [
+        (
+            ModeDeTrace::Cercle,
+            [4, 3],
+            figure::cercle([0, 0], 5).unwrap(),
+            vec![trait_de(c([0, 0]), c([4, 3]), ELASTIQUE)],
+        ),
+        (
+            ModeDeTrace::Polygone,
+            [0, -6],
+            figure::polygone([0, 0], 6, 8, figure::pas_le_plus_proche(8, 0, -6)).unwrap(),
+            vec![trait_de(c([0, 0]), c([0, -6]), ELASTIQUE)],
+        ),
+        (
+            ModeDeTrace::Ellipse,
+            [9, 5],
+            figure::ellipse([0, 0], [9, 5]).unwrap(),
+            tour(&[[0, 0], [9, 0], [9, 5], [0, 5]], pale),
+        ),
+    ];
+    // Aplatie, l'ellipse est un segment, tracé UNE fois, et sans boîte — la
+    // figure est sa boîte ; sur le premier coin, rien que la case visée.
+    for (souris, attendu) in [
+        ([9, 0], vec![trait_de(c([0, 0]), c([9, 0]), ELASTIQUE)]),
+        ([0, 0], Vec::new()),
+    ] {
+        let mut e = volume();
+        e.choisir_mode_de_trace(ModeDeTrace::Ellipse);
+        cliquer(&mut e, [0, 0], SOL);
+        montrer(&mut e, souris, SOL);
+        let mut attendu = attendu;
+        attendu.extend(carre(SOL, souris, AMBRE));
+        assert_eq!(traits(&geste_en_cours(&e)), tries(attendu), "{souris:?}");
+    }
+    for (m, souris, f, extra) in cas {
+        let mut e = volume();
+        e.choisir_mode_de_trace(m);
+        cliquer(&mut e, [0, 0], SOL);
+        montrer(&mut e, souris, SOL);
+        let mut attendu = tour(&f, ELASTIQUE);
+        attendu.extend(extra);
+        attendu.extend(carre(SOL, souris, AMBRE));
+        assert_eq!(traits(&geste_en_cours(&e)), tries(attendu), "{m:?}");
+    }
+    let mut e = volume();
+    e.choisir_mode_de_trace(ModeDeTrace::Cercle);
+    cliquer(&mut e, [0, 0], SOL);
+    montrer(&mut e, [700, 0], SOL);
+    let mut attendu = vec![trait_de(c([0, 0]), c([700, 0]), ELASTIQUE)];
+    attendu.extend(carre(SOL, [700, 0], AMBRE));
+    assert_eq!(traits(&geste_en_cours(&e)), tries(attendu));
+}
+
+/// **R pendant le pousser-tirer d'une face de figure** prépare déjà la
+/// figure suivante : la face reste en main, et rouverte elle revient à son
+/// premier point, qui sert la nouvelle. Une face de POLYLIGNE rouverte rend
+/// tous ses points — R y est refusé, comme au milieu d'une polyligne.
+#[test]
+fn r_pendant_le_pousser_tirer_prepare_la_figure_suivante() {
+    use tf_ops::figure;
+    let mut e = volume();
+    e.choisir_mode_de_trace(ModeDeTrace::Cercle);
+    cliquer(&mut e, [0, 0], SOL);
+    cliquer(&mut e, [7, 0], SOL);
+    assert!(e.volume_en_main.poussee.is_some());
+    assert!(
+        e.choisir_mode_de_trace(ModeDeTrace::Polygone),
+        "{}",
+        e.message
+    );
+    assert!(e.volume_en_main.poussee.is_some(), "la face reste en main");
+    assert!(e.retirer_point());
+    assert_eq!(e.polyligne.points, vec![[0, 0]]);
+    cliquer(&mut e, [0, 6], SOL);
+    let n = e.cotes_du_polygone;
+    let attendu = figure::polygone([0, 0], 6, n, figure::pas_le_plus_proche(n, 0, 6)).unwrap();
+    assert_eq!(e.polyligne.points, attendu);
+    assert!(e.volume_en_main.poussee.is_some(), "{}", e.message);
+
+    let mut e = fermee(SOL, &[[0, 0], [5, 0], [5, 5]]);
+    assert!(!e.choisir_mode_de_trace(ModeDeTrace::Cercle));
+    assert_eq!(e.mode_de_trace, ModeDeTrace::Polyligne);
+    assert!(e.retirer_point());
+    assert_eq!(e.polyligne.points.len(), 3, "rouverte, ses trois points");
 }
 
 /// **Avant le premier point, la face sous la souris s'annonce** : le carré

@@ -28,6 +28,7 @@ pub mod elements;
 pub mod ensemble;
 pub mod executer;
 pub mod extrusion;
+pub mod figure;
 pub mod forme;
 pub mod hash;
 pub mod masque;

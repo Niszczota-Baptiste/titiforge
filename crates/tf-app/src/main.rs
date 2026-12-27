@@ -169,7 +169,15 @@ fn lancer() {
     // accent : haut, bas, nord, sud, est, ouest), sa frontière, les points
     // de la face dans son plan (`u,v`), puis, facultatives, les couches du
     // pousser-tirer : la face est alors FERMÉE, tirée (positif) ou poussée.
-    let mut volume: Option<(tf_app::volume::PlanDeVolume, Vec<[i32; 2]>, Option<i32>)> = None;
+    // Le mode de la figure (sans accent : rectangle, ellipse, cercle,
+    // polygone) et `cotes=N` peuvent précéder les points : les deux premiers
+    // sont alors le premier point et le second — la souris d'un clic.
+    let mut volume: Option<VolumeTape> = None;
+    // Le TRACÉ en cours d'un mur, d'une dalle ou d'un toit (`--outil`, le
+    // mur sinon) : `--trace "cercle 0,0"` — le mode (sans accent), `cotes=N`
+    // pour un polygone, puis les points posés. Le point suivant est sous
+    // `--curseur`, comme à la souris.
+    let mut trace: Option<(Vec<[i32; 2]>, TraceTape)> = None;
     while let Some(o) = args.next() {
         match o.as_str() {
             "--monde" => monde = args.next(),
@@ -306,7 +314,11 @@ fn lancer() {
                 let mut points = Vec::new();
                 let mut couches = None;
                 let mut lisible = true;
+                let mut figure = TraceTape::default();
                 for mot in mots {
+                    if figure.lire(mot) {
+                        continue;
+                    }
                     match mot.split_once(',') {
                         Some((u, v)) => match (u.trim().parse(), v.trim().parse()) {
                             (Ok(u), Ok(v)) => points.push([u, v]),
@@ -321,13 +333,34 @@ fn lancer() {
                 match (face, frontiere) {
                     (Some(face), Some(frontiere)) if lisible && !points.is_empty() => {
                         let plan = tf_app::volume::PlanDeVolume { face, frontiere };
-                        volume = Some((plan, points, couches));
+                        volume = Some((plan, points, couches, figure));
                     }
                     _ => eprintln!(
-                        "--volume attend : face frontière u,v u,v … [couches] — par exemple \
-                         « haut 65 0,0 20,0 20,12 0,12 8 »"
+                        "--volume attend : face frontière [figure] u,v u,v … [couches] — par \
+                         exemple « haut 65 0,0 20,0 20,12 0,12 8 » ou « haut 65 cercle 0,0 9,0 8 »"
                     ),
                 }
+            }
+            "--trace" => {
+                let texte = args.next().unwrap_or_default();
+                let mut t = TraceTape::default();
+                let mut points = Vec::new();
+                for mot in texte.split_whitespace() {
+                    if t.lire(mot) {
+                        continue;
+                    }
+                    match mot
+                        .split_once(',')
+                        .and_then(|(x, z)| Some([x.trim().parse().ok()?, z.trim().parse().ok()?]))
+                    {
+                        Some(p) => points.push(p),
+                        None => eprintln!(
+                            "--trace : « {mot} » n'est ni un mode (polyligne, rectangle, ellipse, \
+                             cercle, polygone), ni cotes=N, ni une colonne x,z"
+                        ),
+                    }
+                }
+                trace = Some((points, t));
             }
             "--degrade" => {
                 let texte = args.next().unwrap_or_default();
@@ -645,7 +678,8 @@ fn lancer() {
              \x20                 [--pente \"[forme] [sens] x,y,z x,y,z\"]\n\
              \x20                 [--pot \"[etendue] [portee] [x,y,z cote]\"]\n\
              \x20                 [--tampon \"[tourner] [retourner] [air] [n°]; [plan]; …\"]\n\
-             \x20                 [--volume \"<face> <frontiere> u,v u,v … [couches]\"]\n\n\
+             \x20                 [--volume \"<face> <frontiere> [figure] u,v u,v … [couches]\"]\n\
+             \x20                 [--trace \"[figure] [cotes=N] x,z …\"]\n\n\
              <assets> : un codex extrait, un pack, ou une INSTALLATION de launcher.\n\
              Le genre se reconnaît au CONTENU — demander de le choisir serait\n\
              demander de connaître nos formats.",
@@ -823,6 +857,7 @@ fn lancer() {
                     texte,
                     chemin,
                     volume,
+                    trace,
                     degrade,
                     pente,
                     pot,
@@ -927,8 +962,11 @@ struct AMontrer {
         Vec<tf_world::coords::BlockPos>,
     )>,
     /// Le volume en main : sa face, ses points, et ses couches s'il est
-    /// fermé.
-    volume: Option<(tf_app::volume::PlanDeVolume, Vec<[i32; 2]>, Option<i32>)>,
+    /// fermé — tracé par une figure, s'il en nomme une.
+    volume: Option<VolumeTape>,
+    /// Le tracé en cours d'un mur, d'une dalle ou d'un toit : ses points
+    /// posés, son mode et ses côtés.
+    trace: Option<(Vec<[i32; 2]>, TraceTape)>,
     /// Le peintre en dégradé en main, sur ces deux points.
     degrade: Option<DegradeTape>,
     pente: Option<PenteTape>,
@@ -944,6 +982,46 @@ struct AMontrer {
 
 /// Un dégradé tel qu'on le TAPE après `--degrade` : les mots sont déjà
 /// ceux du catalogue (`catalogue::choix`), accents compris.
+/// Le volume tapé en capture : sa face, ses points, ses couches, sa figure.
+type VolumeTape = (
+    tf_app::volume::PlanDeVolume,
+    Vec<[i32; 2]>,
+    Option<i32>,
+    TraceTape,
+);
+
+/// Le mode d'une figure tapé en capture, et ses côtés : `cercle`,
+/// `polygone cotes=6`…
+#[derive(Default)]
+struct TraceTape {
+    mode: Option<tf_app::gestes::ModeDeTrace>,
+    cotes: Option<u32>,
+}
+
+impl TraceTape {
+    /// Lit un mot s'il est à elle : un mode (sans accent) ou `cotes=N`.
+    fn lire(&mut self, mot: &str) -> bool {
+        if let Some(n) = mot.strip_prefix("cotes=").and_then(|n| n.parse().ok()) {
+            self.cotes = Some(n);
+            return true;
+        }
+        let m = tf_app::gestes::ModeDeTrace::TOUS
+            .into_iter()
+            .find(|m| sans_accent(m.nom()) == sans_accent(mot));
+        self.mode = m.or(self.mode);
+        m.is_some()
+    }
+
+    fn appliquer(&self, etat: &mut tf_app::etat::Etat) {
+        if let Some(m) = self.mode {
+            etat.mode_de_trace = m;
+        }
+        if let Some(n) = self.cotes {
+            etat.cotes_du_polygone = n;
+        }
+    }
+}
+
 #[derive(Default)]
 struct DegradeTape {
     forme: Option<&'static str>,
@@ -1145,6 +1223,7 @@ fn capturer(
         texte,
         chemin,
         volume,
+        trace,
         degrade,
         pente,
         pot,
@@ -1299,19 +1378,42 @@ fn capturer(
         etat.outil = tf_app::etat::Outil::Texte;
         etat.reglage_texte.texte = t.replace("\\n", "\n");
     }
-    if let Some((plan, points, couches)) = volume {
+    if let Some((plan, points, couches, figure_du_volume)) = volume {
         etat.mode = tf_render::controles::Mode::Conception;
         etat.outil = tf_app::etat::Outil::Volume;
         etat.volume_en_main.plan = Some(plan);
-        etat.polyligne.points = points;
-        // Fermée par le chemin d'Entrée, comme à la main ; puis tirée.
-        if let Some(n) = couches {
-            etat.agir(tf_app::gestes::Action::Finir);
-            if let Some(x) = &mut etat.volume_en_main.poussee {
-                x.couches = n;
+        figure_du_volume.appliquer(&mut etat);
+        let figure = etat.mode_de_trace != tf_app::gestes::ModeDeTrace::Polyligne;
+        match (figure, &points[..]) {
+            // Une figure : son premier point, puis le second par le chemin
+            // du CLIC — celui qui la ferme à la main.
+            (true, &[a, b, ..]) => {
+                etat.polyligne.points = vec![a];
+                etat.vise.pour_le_volume = Some((b, plan));
+                etat.cliquer_volume();
             }
+            _ => {
+                etat.polyligne.points = points;
+                // Fermée par le chemin d'Entrée, comme à la main.
+                if couches.is_some() {
+                    etat.agir(tf_app::gestes::Action::Finir);
+                }
+            }
+        }
+        // Puis tirée.
+        if let (Some(n), Some(x)) = (couches, &mut etat.volume_en_main.poussee) {
+            x.couches = n;
             etat.message = etat.texte_du_volume().unwrap_or_default();
         }
+    }
+    if let Some((points, t)) = trace {
+        etat.mode = tf_render::controles::Mode::Conception;
+        let o = outil
+            .filter(|o| o.trace())
+            .unwrap_or(tf_app::etat::Outil::Mur);
+        etat.choisir_outil(o);
+        t.appliquer(&mut etat);
+        etat.polyligne.points = points;
     }
     if let Some((courbe, noeuds)) = chemin {
         etat.mode = tf_render::controles::Mode::Conception;

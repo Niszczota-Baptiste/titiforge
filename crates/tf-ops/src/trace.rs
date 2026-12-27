@@ -45,6 +45,9 @@ pub enum Refus {
     /// Un TOIT dont la boîte passerait le plafond de colonnes : sa grille de
     /// rangs se réserve avant tout le reste (`toit.rs`).
     TropLarge { colonnes: u64, plafond: u64 },
+    /// Une FIGURE — cercle, ellipse, polygone — plus large que ce qu'un
+    /// élément typé sait garder de sommets (`figure.rs`).
+    FigureTropGrande { largeur: u64, plafond: u64 },
 }
 
 impl std::fmt::Display for Refus {
@@ -67,6 +70,11 @@ impl std::fmt::Display for Refus {
                 f,
                 "toit trop large : {colonnes} colonnes dans sa boîte pour un plafond \
                  de {plafond} — un toit couvre un bâtiment ; pour un sol, une dalle"
+            ),
+            Refus::FigureTropGrande { largeur, plafond } => write!(
+                f,
+                "figure trop grande : {largeur} blocs de large pour un plafond de \
+                 {plafond} — une arène de mille blocs, c'est déjà la plus grande"
             ),
         }
     }

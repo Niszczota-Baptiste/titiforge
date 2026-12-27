@@ -956,13 +956,13 @@ fn le_second_coin_ne_se_couche_pas() {
     e.vise.au_niveau = Some([40, 3]);
     assert_eq!(e.point_de_trace(), Some([40, 3]));
     assert_eq!(
-        e.rectangle_en_cours(),
-        Some(vec![[0, 0], [40, 0], [40, 3], [0, 3]])
+        e.figure_en_cours(),
+        Some(Ok(vec![[0, 0], [40, 0], [40, 3], [0, 3]]))
     );
     // En polyligne, le même point se couche — c'est bien le mode qui décide.
     e.mode_de_trace = ModeDeTrace::Polyligne;
     assert_eq!(e.point_de_trace(), Some([40, 0]));
-    assert!(e.rectangle_en_cours().is_none());
+    assert!(e.figure_en_cours().is_none());
 }
 
 /// Un rectangle d'une case de large est un SEGMENT ouvert, d'une case en
@@ -1053,6 +1053,288 @@ fn la_bascule_refuse_de_jeter_une_polyligne() {
     assert_eq!(e.polyligne.points, vec![[0, 0]]);
     let c = cliquer(&mut e, 3, 3).unwrap();
     assert_eq!(points_du_trace(&c).0.len(), 4);
+}
+
+// ── les figures ─────────────────────────────────────────────────────────────
+
+/// Les colonnes d'une figure, telles que la face du générateur les couvre.
+fn colonnes_de(points: &[[i32; 2]]) -> std::collections::BTreeSet<[i32; 2]> {
+    tf_ops::trace::dalle(points, 0, 1)
+        .unwrap()
+        .rangees()
+        .iter()
+        .flat_map(|&(z, x0, x1)| (x0..=x1).map(move |x| [x, z]))
+        .collect()
+}
+
+/// **Deux points, la figure du générateur** — pour le mur, la dalle et le
+/// toit, et dans chacun des trois modes : ce qui part est EXACTEMENT ce que
+/// `tf_ops::figure` rend, fermé, et ce que la dalle couvre est la figure.
+#[test]
+fn chaque_figure_part_au_second_point_telle_que_le_generateur_la_rend() {
+    use tf_ops::figure;
+    let centre = [3, -2];
+    let cas = [
+        (
+            ModeDeTrace::Ellipse,
+            [-14, 9],
+            figure::ellipse(centre, [-14, 9]),
+        ),
+        (ModeDeTrace::Cercle, [10, 4], figure::cercle(centre, 9)),
+        (
+            ModeDeTrace::Polygone,
+            [3, -13],
+            figure::polygone(centre, 11, 8, figure::pas_le_plus_proche(8, 0, -11)),
+        ),
+    ];
+    for o in [Outil::Mur, Outil::Dalle, Outil::Toit] {
+        for (m, second, attendu) in &cas {
+            let attendu = attendu.clone().unwrap();
+            assert!(attendu.len() > 4, "{m:?} : une vraie figure");
+            let mut e = conception(o);
+            assert!(e.choisir_mode_de_trace(*m));
+            assert!(cliquer(&mut e, centre[0], centre[1]).is_none());
+            assert_eq!(e.polyligne.points, vec![centre]);
+            let nom = if m.depuis_le_centre() {
+                "centre"
+            } else {
+                "coin 1"
+            };
+            assert!(
+                e.message.starts_with(&format!("{nom} : x 3, z -2")),
+                "{o:?} {m:?} : {}",
+                e.message
+            );
+            e.vise.au_niveau = Some(*second);
+            assert_eq!(
+                e.figure_en_cours(),
+                Some(Ok(attendu.clone())),
+                "{o:?} {m:?}"
+            );
+            let c = cliquer(&mut e, second[0], second[1])
+                .unwrap_or_else(|| panic!("{o:?} {m:?} : {}", e.message));
+            let (points, ferme) = points_du_trace(&c);
+            assert_eq!(points, attendu, "{o:?} {m:?}");
+            if o == Outil::Mur {
+                assert_eq!(ferme, Some(true), "{m:?} : une figure est une pièce");
+            }
+            assert!(e.polyligne.points.is_empty(), "le tracé est parti");
+            // Ce que le monde recevra, par le rendu du MOTEUR : la dalle est
+            // la figure colonne pour colonne, le mur (d'épaisseur 1) son bord
+            // en 8-voisinage, et le toit la couvre, débord compris.
+            let (_, r) = rendu_du_trace(&e, &c);
+            let couvertes: std::collections::BTreeSet<[i32; 2]> =
+                r.tout().cases().map(|q| [q.x, q.z]).collect();
+            let figure = colonnes_de(&attendu);
+            match o {
+                Outil::Dalle => assert_eq!(couvertes, figure, "{m:?}"),
+                Outil::Mur => {
+                    let bord: std::collections::BTreeSet<[i32; 2]> = figure
+                        .iter()
+                        .copied()
+                        .filter(|&[x, z]| {
+                            (-1..=1)
+                                .any(|dx| (-1..=1).any(|dz| !figure.contains(&[x + dx, z + dz])))
+                        })
+                        .collect();
+                    assert_eq!(couvertes, bord, "{m:?}");
+                }
+                _ => assert!(couvertes.is_superset(&figure), "{m:?}"),
+            }
+        }
+    }
+}
+
+/// **Un rayon tapé, puis Entrée** : le cercle ne regarde pas la souris ; le
+/// polygone se tourne vers elle, et sans elle met un côté face au nord.
+#[test]
+fn un_rayon_se_tape_pour_un_cercle_et_un_polygone() {
+    use tf_ops::figure;
+    let mut e = conception(Outil::Mur);
+    e.choisir_mode_de_trace(ModeDeTrace::Cercle);
+    cliquer(&mut e, 0, 0);
+    e.vise.au_niveau = Some([3, 40]);
+    for t in [Touche::Chiffre(1), Touche::Chiffre(2)] {
+        assert_eq!(e.touche(t, false, false), Reaction::Prise);
+    }
+    assert_eq!(e.touche(Touche::Entree, false, false), Reaction::Prise);
+    let c = e.demande.take().expect("Entrée pose le cercle");
+    assert_eq!(points_du_trace(&c).0, figure::cercle([0, 0], 12).unwrap());
+    assert!(e.saisie.vide());
+
+    e.choisir_mode_de_trace(ModeDeTrace::Polygone);
+    e.cotes_du_polygone = 6;
+    for (vers, pas) in [
+        (None, figure::pas_le_plus_proche(6, 0, 0)),
+        (Some([10, -30]), figure::pas_le_plus_proche(6, 0, -40)),
+    ] {
+        cliquer(&mut e, 10, 10);
+        e.vise.au_niveau = vers;
+        e.touche(Touche::Chiffre(9), false, false);
+        e.touche(Touche::Entree, false, false);
+        let c = e.demande.take().unwrap_or_else(|| panic!("{}", e.message));
+        assert_eq!(
+            points_du_trace(&c).0,
+            figure::polygone([10, 10], 9, 6, pas).unwrap(),
+            "{vers:?}"
+        );
+    }
+    // Zéro n'est pas un rayon : refusé, en le disant, sans perdre le centre.
+    cliquer(&mut e, 0, 0);
+    e.touche(Touche::Chiffre(0), false, false);
+    e.touche(Touche::Entree, false, false);
+    assert!(e.demande.is_none());
+    assert!(e.message.contains("un rayon"), "{}", e.message);
+    assert_eq!(e.polyligne.points, vec![[0, 0]]);
+    assert!(e.saisie.vide(), "le zéro refusé est oublié");
+}
+
+/// **Une ellipse se tape comme un rectangle** : « 21,15 », depuis le premier
+/// coin et du côté de la souris — l'ellipse inscrite dans CETTE boîte.
+#[test]
+fn une_ellipse_se_tape_en_deux_dimensions() {
+    let mut e = conception(Outil::Dalle);
+    e.choisir_mode_de_trace(ModeDeTrace::Ellipse);
+    cliquer(&mut e, 10, 10);
+    e.vise.au_niveau = Some([0, 20]);
+    for t in [
+        Touche::Chiffre(2),
+        Touche::Chiffre(1),
+        Touche::Virgule,
+        Touche::Chiffre(1),
+        Touche::Chiffre(5),
+        Touche::Entree,
+    ] {
+        assert_eq!(e.touche(t, false, false), Reaction::Prise);
+    }
+    let c = e.demande.take().expect("Entrée pose l'ellipse");
+    let coin = tf_app::gestes::coin_tape([10, 10], [0, 20], 21, 15).unwrap();
+    assert_eq!(coin, [-10, 24]);
+    assert_eq!(
+        points_du_trace(&c).0,
+        tf_ops::figure::ellipse([10, 10], coin).unwrap()
+    );
+}
+
+/// **Un seul nombre pour un rayon** : la virgule est prise — sinon elle
+/// tomberait sur un raccourci — et dit pourquoi elle ne sépare rien.
+#[test]
+fn une_virgule_en_cercle_ne_separe_rien() {
+    for m in [ModeDeTrace::Cercle, ModeDeTrace::Polygone] {
+        let mut e = conception(Outil::Mur);
+        e.choisir_mode_de_trace(m);
+        cliquer(&mut e, 0, 0);
+        e.touche(Touche::Chiffre(5), false, false);
+        assert_eq!(e.touche(Touche::Virgule, false, false), Reaction::Prise);
+        assert_eq!(e.saisie.texte, "5");
+        assert!(e.message.contains("le rayon"), "{m:?} : {}", e.message);
+    }
+}
+
+/// **Entrée sans chiffre fait le clic** vers la souris : une figure n'a que
+/// son premier point, il n'y a rien d'autre à « finir ».
+#[test]
+fn entree_pose_la_figure_vers_la_souris() {
+    let mut e = conception(Outil::Mur);
+    e.choisir_mode_de_trace(ModeDeTrace::Cercle);
+    cliquer(&mut e, 0, 0);
+    e.vise.au_niveau = Some([5, 0]);
+    assert_eq!(e.touche(Touche::Entree, false, false), Reaction::Prise);
+    let c = e.demande.take().expect("Entrée pose le cercle");
+    assert_eq!(
+        points_du_trace(&c).0,
+        tf_ops::figure::cercle([0, 0], 5).unwrap()
+    );
+}
+
+/// **Trop grande, la figure se refuse AVANT de partir** — la fiche le dit
+/// dès la souris (`figure_en_cours`), le clic le redit — et garde son
+/// centre : le clic suivant en repose une autre.
+#[test]
+fn une_figure_trop_grande_garde_son_premier_point() {
+    let mut e = conception(Outil::Mur);
+    e.choisir_mode_de_trace(ModeDeTrace::Cercle);
+    cliquer(&mut e, 0, 0);
+    e.vise.au_niveau = Some([600, 0]);
+    assert!(matches!(e.figure_en_cours(), Some(Err(_))));
+    assert!(cliquer(&mut e, 600, 0).is_none());
+    assert!(e.message.contains("trop grande"), "{}", e.message);
+    assert_eq!(e.polyligne.points, vec![[0, 0]]);
+    assert!(cliquer(&mut e, 20, 0).is_some(), "{}", e.message);
+    // Un rayon TAPÉ trop grand : refusé de même, et oublié — sinon le
+    // chiffre suivant s'y ajouterait, « 600 » puis « 6005 ».
+    cliquer(&mut e, 0, 0);
+    for t in [Touche::Chiffre(6), Touche::Chiffre(0), Touche::Chiffre(0)] {
+        e.touche(t, false, false);
+    }
+    e.touche(Touche::Entree, false, false);
+    assert!(e.demande.is_none());
+    assert!(e.message.contains("trop grande"), "{}", e.message);
+    assert_eq!(e.polyligne.points, vec![[0, 0]]);
+    assert!(e.saisie.vide(), "le rayon refusé est oublié");
+}
+
+/// **La barre d'état dit les deux clics de la figure** — pas les « sommets »
+/// d'une polyligne —, pour le mur, la dalle, le toit et le volume ; en
+/// polyligne, et pour tout autre outil, la légende de l'outil.
+#[test]
+fn la_barre_dit_les_deux_clics_de_la_figure() {
+    for o in [Outil::Mur, Outil::Dalle, Outil::Toit, Outil::Volume] {
+        let mut e = conception(o);
+        assert_eq!(e.legende(), o.legende(), "{o:?} en polyligne");
+        let mut vues = std::collections::BTreeSet::new();
+        for m in ModeDeTrace::TOUS.into_iter().skip(1) {
+            e.choisir_mode_de_trace(m);
+            let l = e.legende().into_owned();
+            let clics = m.deux_clics().expect("une figure a deux clics");
+            assert!(l.contains(clics), "{o:?} {m:?} : {l}");
+            assert!(l.contains("gauche") && l.contains("droit"), "{l}");
+            assert_eq!(l.contains("tirer ou pousser"), o == Outil::Volume, "{l}");
+            assert_eq!(l.contains("choisir l'élément"), o != Outil::Volume, "{l}");
+            assert!(vues.insert(l), "{o:?} : deux figures, une légende");
+        }
+    }
+    // Un autre outil garde la sienne, quel que soit le mode de tracé ; et en
+    // Édition, c'est l'outil de SÉLECTION qui parle, même quand l'outil de
+    // Conception resté en main trace une figure.
+    let mut e = conception(Outil::Forme);
+    e.mode_de_trace = ModeDeTrace::Cercle;
+    assert_eq!(e.legende(), Outil::Forme.legende());
+    for o in [Outil::Forme, Outil::Mur, Outil::Volume] {
+        let mut e = conception(o);
+        e.mode_de_trace = ModeDeTrace::Cercle;
+        e.mode = Mode::Edition;
+        assert_eq!(e.legende(), e.outil_selection.legende(), "{o:?}");
+    }
+    assert_eq!(ModeDeTrace::Polyligne.deux_clics(), None);
+}
+
+/// **R fait le tour des modes** en gardant le point posé — il devient le
+/// coin ou le centre —, et chacun dit comment il se trace ; au milieu d'une
+/// polyligne, il refuse.
+#[test]
+fn r_fait_le_tour_des_modes_et_garde_le_point_pose() {
+    let mut e = conception(Outil::Dalle);
+    cliquer(&mut e, 0, 0);
+    e.touche(Touche::Chiffre(4), false, false);
+    for (m, mot) in [
+        (ModeDeTrace::Rectangle, "rectangle"),
+        (ModeDeTrace::Ellipse, "ellipse"),
+        (ModeDeTrace::Cercle, "le centre"),
+        (ModeDeTrace::Polygone, "polygone à 8 côtés"),
+        (ModeDeTrace::Polyligne, "par points"),
+    ] {
+        assert_eq!(e.touche(Touche::Lettre('r'), false, false), Reaction::Prise);
+        assert_eq!(e.mode_de_trace, m);
+        assert!(e.message.contains(mot), "{m:?} : {}", e.message);
+        assert_eq!(e.polyligne.points, vec![[0, 0]]);
+        assert!(e.saisie.vide(), "{m:?} : une saisie ne change pas de sens");
+    }
+    cliquer(&mut e, 5, 0);
+    assert!(!e.choisir_mode_de_trace(ModeDeTrace::Cercle));
+    assert_eq!(e.mode_de_trace, ModeDeTrace::Polyligne);
+    assert!(e.message.contains("finir ou abandonner"), "{}", e.message);
+    assert_eq!(e.polyligne.points.len(), 2);
 }
 
 // ── les lettres d'outils ────────────────────────────────────────────────────
@@ -2339,6 +2621,206 @@ fn le_filaire_du_toit_se_montre_pendant_le_trace() {
     e.vise.au_niveau = Some([9, 5]);
     let v = segments_de(&tf_app::scene::geste_en_cours(&e));
     assert!(v.iter().all(|&(p, q)| p[1] < 65.0 && q[1] < 65.0));
+}
+
+/// **Un mur en cercle se voit debout** : son anneau au pied ET au sommet,
+/// sans montant à chaque marche — des dizaines de sommets feraient une
+/// forêt. Un toit tracé en cercle ne montre pas le filaire d'un rectangle.
+#[test]
+fn un_mur_en_cercle_se_voit_en_deux_anneaux() {
+    let mut e = conception(Outil::Mur);
+    e.choisir_mode_de_trace(ModeDeTrace::Cercle);
+    cliquer(&mut e, 0, 0);
+    e.vise.au_niveau = Some([6, 0]);
+    let f = tf_ops::figure::cercle([0, 0], 6).unwrap();
+    let v = segments_de(&tf_app::scene::geste_en_cours(&e));
+    let h = 64.0 + e.type_mur.hauteur().expect("un mur a sa hauteur") as f32;
+    let y = 64.0_f32 + 0.03;
+    for i in 0..f.len() {
+        let (a, b) = (f[i], f[(i + 1) % f.len()]);
+        let p = |q: [i32; 2], y: f32| [q[0] as f32 + 0.5, y, q[1] as f32 + 0.5];
+        assert!(segment_present(&v, p(a, y), p(b, y)), "pied {a:?}");
+        assert!(segment_present(&v, p(a, h), p(b, h)), "sommet {a:?}");
+    }
+    let montants = v
+        .iter()
+        .filter(|(p, q)| p[0] == q[0] && p[2] == q[2] && p[1] != q[1])
+        .count();
+    assert_eq!(montants, 0, "{v:?}");
+
+    let mut e = conception(Outil::Toit);
+    e.choisir_mode_de_trace(ModeDeTrace::Cercle);
+    cliquer(&mut e, 0, 0);
+    e.vise.au_niveau = Some([6, 0]);
+    let v = segments_de(&tf_app::scene::geste_en_cours(&e));
+    assert!(v.iter().all(|&(p, q)| p[1] < 65.0 && q[1] < 65.0), "{v:?}");
+}
+
+/// **L'aperçu d'une figure EST la figure** — fermée, d'un trait d'élastique —,
+/// plus ce qui explique les deux clics : le rayon d'un cercle, du centre à la
+/// souris ; la boîte d'une ellipse, pâle ; et la case visée, en ambre. Une
+/// ellipse aplatie est un segment, tracé une fois et sans boîte ; un point
+/// ne trace rien que sa case.
+#[test]
+fn l_apercu_d_une_figure_de_dalle_est_la_figure() {
+    use tf_ops::figure;
+    let c = centre_plat;
+    let cas: [(ModeDeTrace, [i32; 2], Vec<TraitPlat>); 5] = [
+        (ModeDeTrace::Cercle, [4, 3], {
+            let mut v = tour_plat(&figure::cercle([0, 0], 5).unwrap(), ELASTIQUE_PLAT);
+            v.push(trait_plat(c([0, 0]), c([4, 3]), ELASTIQUE_PLAT));
+            v
+        }),
+        (ModeDeTrace::Polygone, [0, -6], {
+            let p = figure::polygone([0, 0], 6, 8, figure::pas_le_plus_proche(8, 0, -6));
+            let mut v = tour_plat(&p.unwrap(), ELASTIQUE_PLAT);
+            v.push(trait_plat(c([0, 0]), c([0, -6]), ELASTIQUE_PLAT));
+            v
+        }),
+        (ModeDeTrace::Ellipse, [9, 5], {
+            let mut v = tour_plat(&figure::ellipse([0, 0], [9, 5]).unwrap(), ELASTIQUE_PLAT);
+            v.extend(tour_plat(&[[0, 0], [9, 0], [9, 5], [0, 5]], PALE_PLAT));
+            v
+        }),
+        (
+            ModeDeTrace::Ellipse,
+            [9, 0],
+            vec![trait_plat(c([0, 0]), c([9, 0]), ELASTIQUE_PLAT)],
+        ),
+        (ModeDeTrace::Ellipse, [0, 0], Vec::new()),
+    ];
+    for (m, souris, mut attendu) in cas {
+        let mut e = conception(Outil::Dalle);
+        e.choisir_mode_de_trace(m);
+        cliquer(&mut e, 0, 0);
+        e.vise.au_niveau = Some(souris);
+        attendu.extend(carre_plat(souris));
+        attendu.sort_unstable();
+        assert_eq!(
+            traits_plats(&tf_app::scene::geste_en_cours(&e)),
+            attendu,
+            "{m:?} vers {souris:?}"
+        );
+    }
+}
+
+/// **L'aperçu d'une polyligne de dalle** : ses côtés en ambre, l'élastique
+/// jusqu'à la case visée — s'il y a une distance à couvrir —, la fermeture
+/// légère dès trois points, et le carré de la case que le prochain clic
+/// prendrait. Trait pour trait : rien de plus, rien de moins.
+#[test]
+fn l_apercu_d_une_polyligne_de_dalle_montre_la_case_visee() {
+    let c = centre_plat;
+    // Les points cliqués, la case visée, et les traits en plus du carré.
+    type Cas = (&'static [[i32; 2]], [i32; 2], Vec<TraitPlat>);
+    let cas: [Cas; 3] = [
+        (
+            &[[0, 0], [5, 0]],
+            [5, 4],
+            vec![
+                trait_plat(c([0, 0]), c([5, 0]), AMBRE_PLAT),
+                trait_plat(c([5, 0]), c([5, 4]), ELASTIQUE_PLAT),
+            ],
+        ),
+        // Sur le dernier point, pas d'élastique : il n'y a rien à couvrir.
+        (
+            &[[0, 0], [5, 0]],
+            [5, 0],
+            vec![trait_plat(c([0, 0]), c([5, 0]), AMBRE_PLAT)],
+        ),
+        (
+            &[[0, 0], [5, 0], [5, 4]],
+            [0, 4],
+            vec![
+                trait_plat(c([0, 0]), c([5, 0]), AMBRE_PLAT),
+                trait_plat(c([5, 0]), c([5, 4]), AMBRE_PLAT),
+                trait_plat(c([5, 4]), c([0, 4]), ELASTIQUE_PLAT),
+                trait_plat(c([5, 4]), c([0, 0]), ELASTIQUE_PLAT),
+            ],
+        ),
+    ];
+    for (points, souris, mut attendu) in cas {
+        let mut e = conception(Outil::Dalle);
+        for p in points {
+            cliquer(&mut e, p[0], p[1]);
+        }
+        assert_eq!(e.polyligne.points, points, "{}", e.message);
+        e.vise.au_niveau = Some(souris);
+        attendu.extend(carre_plat(souris));
+        attendu.sort_unstable();
+        assert_eq!(
+            traits_plats(&tf_app::scene::geste_en_cours(&e)),
+            attendu,
+            "{points:?} vers {souris:?}"
+        );
+    }
+}
+
+/// Un trait d'aperçu à plat, comparable au bit près quel que soit son sens :
+/// ses deux bouts triés, et sa couleur.
+type TraitPlat = ([u32; 3], [u32; 3], u32);
+
+/// La hauteur des traits d'un tracé sur le niveau 64 : un cheveu au-dessus.
+const Y_PLAT: f32 = 64.0 + 0.03;
+/// Les trois couleurs d'un tracé : ce qui est posé, ce qui suit la souris,
+/// et la boîte d'une ellipse.
+const AMBRE_PLAT: u32 = 0xff40_c4ff;
+const ELASTIQUE_PLAT: u32 = 0xaa8c_dcff;
+const PALE_PLAT: u32 = 0x508c_dcff;
+
+/// Les couleurs sont celles de la scène, écrites en clair ici : un test qui
+/// les recalculerait par `rgba` ne verrait pas qu'on les a changées.
+#[test]
+fn les_couleurs_du_trace_sont_celles_de_la_scene() {
+    assert_eq!(AMBRE_PLAT, tf_render::rgba(255, 196, 64, 255));
+    assert_eq!(ELASTIQUE_PLAT, tf_render::rgba(255, 220, 140, 170));
+    assert_eq!(PALE_PLAT, tf_render::rgba(255, 220, 140, 80));
+}
+
+fn trait_plat(a: [f32; 3], b: [f32; 3], k: u32) -> TraitPlat {
+    let (a, b) = (a.map(f32::to_bits), b.map(f32::to_bits));
+    (a.min(b), a.max(b), k)
+}
+
+/// Le centre de la case `q`, là où le tracé la prend.
+fn centre_plat(q: [i32; 2]) -> [f32; 3] {
+    [q[0] as f32 + 0.5, Y_PLAT, q[1] as f32 + 0.5]
+}
+
+/// Le tour fermé de `coins`, d'une couleur.
+fn tour_plat(coins: &[[i32; 2]], k: u32) -> Vec<TraitPlat> {
+    let n = coins.len();
+    (0..n)
+        .map(|i| trait_plat(centre_plat(coins[i]), centre_plat(coins[(i + 1) % n]), k))
+        .collect()
+}
+
+/// Le carré ambre de la case `q`, à plat.
+fn carre_plat(q: [i32; 2]) -> Vec<TraitPlat> {
+    let (x, z, y) = (q[0] as f32, q[1] as f32, Y_PLAT);
+    let k = [
+        [x, y, z],
+        [x + 1.0, y, z],
+        [x + 1.0, y, z + 1.0],
+        [x, y, z + 1.0],
+    ];
+    (0..4)
+        .map(|i| trait_plat(k[i], k[(i + 1) % 4], AMBRE_PLAT))
+        .collect()
+}
+
+/// Les traits d'un calque, triés — chacun d'UNE couleur.
+fn traits_plats(l: &tf_render::Lignes) -> Vec<TraitPlat> {
+    let mut v: Vec<TraitPlat> = l
+        .sommets
+        .chunks(2)
+        .map(|s| {
+            assert_eq!(s[0].couleur, s[1].couleur, "un segment a UNE couleur");
+            trait_plat(s[0].position, s[1].position, s[0].couleur)
+        })
+        .collect();
+    v.sort_unstable();
+    v
 }
 
 /// **L'emprise d'un toit est fermée, comme une dalle** : sa fermeture se

@@ -3573,14 +3573,32 @@ fn volume_en_cours(e: &crate::etat::Etat, l: &mut Lignes) {
     let centre = |p: [i32; 2]| plan.coin(p[0] as f32 + 0.5, p[1] as f32 + 0.5, w0);
     let pts = &e.polyligne.points;
     let suivant = e.point_de_trace();
-    if let Some(r) = e.rectangle_en_cours() {
-        // Quatre coins : le rectangle, fermé ; deux : un segment, pas un
+    if e.mode_de_trace != crate::gestes::ModeDeTrace::Polyligne {
+        // Une figure : son tour, fermé ; deux points : un segment, pas un
         // aller-retour ; un seul — la souris sur le premier coin — : rien.
-        for w in r.windows(2) {
-            l.segment(centre(w[0]), centre(w[1]), elastique);
+        if let Some(Ok(r)) = e.figure_en_cours() {
+            for w in r.windows(2) {
+                l.segment(centre(w[0]), centre(w[1]), elastique);
+            }
+            if r.len() > 2 {
+                l.segment(centre(r[r.len() - 1]), centre(r[0]), elastique);
+            }
         }
-        if r.len() > 2 {
-            l.segment(centre(r[r.len() - 1]), centre(r[0]), elastique);
+        // Le rayon d'un cercle ou d'un polygone, du centre à la souris —
+        // refusée, la figure le garde : il dit pourquoi elle est trop grande.
+        // La boîte d'une ellipse, pâle : c'est elle que les coins désignent.
+        if let (Some(&c), Some(q)) = (pts.first(), suivant) {
+            if e.mode_de_trace.depuis_le_centre() {
+                l.segment(centre(c), centre(q), elastique);
+            } else if e.mode_de_trace == crate::gestes::ModeDeTrace::Ellipse {
+                // Aplatie, la boîte est la figure elle-même : rien à ajouter.
+                let r = crate::gestes::rectangle(c, q);
+                if r.len() > 2 {
+                    for i in 0..r.len() {
+                        l.segment(centre(r[i]), centre(r[(i + 1) % r.len()]), boite_pale());
+                    }
+                }
+            }
         }
     } else {
         for w in pts.windows(2) {
@@ -3682,6 +3700,12 @@ fn ouverture_en_cours(e: &crate::etat::Etat, l: &mut Lignes) {
     }
 }
 
+/// La boîte d'une ellipse pendant son tracé : l'élastique, en plus pâle —
+/// elle explique les deux clics, elle ne sera pas construite.
+fn boite_pale() -> u32 {
+    tf_render::rgba(255, 220, 140, 80)
+}
+
 /// Le tracé d'un mur ou d'une dalle : les points sur le plan, reliés par le
 /// CENTRE des cases — c'est là que le générateur les prend —, et l'élastique
 /// jusqu'au point que le prochain clic poserait. Un mur montre aussi son
@@ -3705,35 +3729,58 @@ fn trace_en_cours(e: &crate::etat::Etat, l: &mut Lignes) {
             l.segment(centre(a, h), centre(b, h), couleur);
         }
     };
-    // **Le rectangle en cours** : ses quatre côtés jusqu'à la souris, d'un
-    // trait d'élastique — et ses montants, pour qu'une pièce se voie debout
-    // avant d'être construite.
-    if let Some(r) = e.rectangle_en_cours() {
-        let n = r.len();
-        for i in 0..n {
-            if n == 2 && i == 1 {
-                break;
+    // **La figure en cours** : son tour jusqu'à la souris, d'un trait
+    // d'élastique — et, pour un rectangle, ses montants : une pièce se voit
+    // debout avant d'être construite. Une figure courbe a des dizaines de
+    // sommets, autant de montants seraient une forêt : son sommet suffit.
+    if e.mode_de_trace != crate::gestes::ModeDeTrace::Polyligne {
+        if let Some(Ok(r)) = e.figure_en_cours() {
+            let n = r.len();
+            for w in r.windows(2) {
+                relier(w[0], w[1], elastique);
             }
-            relier(r[i], r[(i + 1) % n], elastique);
-        }
-        // Un toit se montre DEBOUT : ses égouts, son faîtage, ses arêtiers
-        // ou ses pignons, à la hauteur où il montera.
-        if let (Outil::Toit, Some(&a), Some(&b)) = (e.outil, r.first(), r.get(2).or(r.get(1))) {
-            if let Ok(elements::Gabarit::Toit(g)) = e.type_toit.gabarit.normaliser() {
-                let o = e.orientation_du_toit(&r);
-                for (p, q) in filaire_toit(a, b, g.forme, o, g.debord, e.plan.y) {
-                    l.segment(p, q, elastique);
+            if n > 2 {
+                relier(r[n - 1], r[0], elastique);
+            }
+            // Un toit se montre DEBOUT : ses égouts, son faîtage, ses
+            // arêtiers ou ses pignons, à la hauteur où il montera. Le filaire
+            // ne sait dessiner que celui d'un rectangle.
+            if let (Outil::Toit, crate::gestes::ModeDeTrace::Rectangle, Some(&a), Some(&b)) =
+                (e.outil, e.mode_de_trace, r.first(), r.get(2).or(r.get(1)))
+            {
+                if let Ok(elements::Gabarit::Toit(g)) = e.type_toit.gabarit.normaliser() {
+                    let o = e.orientation_du_toit(&r);
+                    for (p, q) in filaire_toit(a, b, g.forme, o, g.debord, e.plan.y) {
+                        l.segment(p, q, elastique);
+                    }
+                }
+            }
+            if let (Some(h), true) = (haut, n <= 4) {
+                for &p in &r {
+                    l.segment(centre(p, y0), centre(p, h), elastique);
                 }
             }
         }
-        if let Some(h) = haut {
-            for &p in &r {
-                l.segment(centre(p, y0), centre(p, h), elastique);
+        // Le rayon d'un cercle ou d'un polygone, du centre à la souris ; la
+        // boîte d'une ellipse, pâle, à plat sur le plan.
+        if let (Some(&c), Some(q)) = (pts.first(), e.point_de_trace()) {
+            if e.mode_de_trace.depuis_le_centre() {
+                l.segment(centre(c, y0), centre(q, y0), elastique);
+            } else if e.mode_de_trace == crate::gestes::ModeDeTrace::Ellipse {
+                let r = crate::gestes::rectangle(c, q);
+                if r.len() > 2 {
+                    for i in 0..r.len() {
+                        l.segment(
+                            centre(r[i], y0),
+                            centre(r[(i + 1) % r.len()], y0),
+                            boite_pale(),
+                        );
+                    }
+                }
             }
         }
         if let Some(q) = e.point_de_trace() {
-            let (x, z) = (q[0] as f32, q[1] as f32);
-            l.contour([x, y0, z], [x + 1.0, y0, z + 1.0], ambre);
+            carre_a_plat(l, q, y0, ambre);
         }
         return;
     }
@@ -3758,8 +3805,23 @@ fn trace_en_cours(e: &crate::etat::Etat, l: &mut Lignes) {
     }
     // La case que le prochain clic prendrait, à plat sur le plan.
     if let Some(q) = suivant {
-        let (x, z) = (q[0] as f32, q[1] as f32);
-        l.contour([x, y0, z], [x + 1.0, y0, z + 1.0], ambre);
+        carre_a_plat(l, q, y0, ambre);
+    }
+}
+
+/// Le carré de la case `q` à plat sur le plan horizontal `y` : quatre côtés
+/// — une boîte aplatie (`Lignes::contour`) tracerait chacun deux fois, et
+/// quatre montants de longueur nulle.
+fn carre_a_plat(l: &mut Lignes, q: [i32; 2], y: f32, couleur: u32) {
+    let (x, z) = (q[0] as f32, q[1] as f32);
+    let c = [
+        [x, y, z],
+        [x + 1.0, y, z],
+        [x + 1.0, y, z + 1.0],
+        [x, y, z + 1.0],
+    ];
+    for i in 0..4 {
+        l.segment(c[i], c[(i + 1) % 4], couleur);
     }
 }
 

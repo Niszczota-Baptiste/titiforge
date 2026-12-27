@@ -422,6 +422,17 @@ TYPÉS, posés sur des NIVEAUX. Dans l'ordre :
    clavier, en une entrée de journal ; la fiche compte ses cases, la vue
    borde exactement celles qu'elle occupera, et ce que le générateur
    refuserait se refuse avant d'envoyer.
+28. ~~Les **figures**~~ ✅ (le cercle, l'arc… de SketchUp, les esquisses de
+   Revit) — R fait le tour de cinq modes de tracé pour le mur, la dalle, le
+   toit et le volume : par points, en rectangle, en ellipse (deux coins de
+   sa boîte), en cercle (le centre, puis un point de l'anneau) et en
+   polygone régulier de 3 à 64 côtés (le centre, puis un sommet, tourné vers
+   la souris). Un nombre tapé est un rayon, ou les deux côtés d'une boîte ;
+   la fiche mesure la figure et dit son refus avant le clic, la barre d'état
+   dit ses deux clics. Ce qui part est le contour exact des cases de la
+   figure : un mur en cercle est une tour ronde, une dalle en ellipse le sol
+   d'une arène. Le cran suivant : l'ARC, et un mur à ossature qui suive une
+   courbe (aujourd'hui, un poteau à chaque marche).
 
 Les phases du rendu (`docs/ROADMAP.md`, phase 8) continuent à côté : elles ne
 touchent pas à la coque.

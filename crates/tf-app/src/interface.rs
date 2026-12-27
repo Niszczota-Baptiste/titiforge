@@ -856,10 +856,7 @@ fn barre_d_etat(ui: &mut Ui, e: &mut Etat) {
         // La légende vient de l'OUTIL, pas d'une phrase écrite à côté : deux
         // constantes indépendantes finissent par diverger, et une barre qui
         // annonce le mauvais bouton est pire qu'une barre muette.
-        let legende = match e.mode {
-            Mode::Edition => e.outil_selection.legende(),
-            Mode::Conception => e.outil.legende(),
-        };
+        let legende = e.legende();
         ui.label(RichText::new(icone::MOUSE).color(p.texte_3));
         ui.label(RichText::new(legende).small().color(p.texte_2));
         // Ce qu'on est en train de faire, en NOMBRES : SketchUp affiche la
@@ -867,12 +864,10 @@ fn barre_d_etat(ui: &mut Ui, e: &mut Etat) {
         if !e.saisie.vide() {
             let quoi = if e.tirage.is_some() {
                 "distance"
-            } else if e.extrusion.is_some() {
+            } else if e.extrusion.is_some() || e.volume_en_main.poussee.is_some() {
                 "couches"
-            } else if e.mode_de_trace == gestes::ModeDeTrace::Rectangle {
-                "dimensions"
             } else {
-                "longueur"
+                e.mode_de_trace.grandeur().nom()
             };
             pastille(ui, &p, &format!("{quoi} {} — Entrée", e.saisie.lisible()));
         }
@@ -5084,12 +5079,15 @@ fn fiche_trace(ui: &mut Ui, e: &mut Etat) {
 
     ui.add_space(4.0);
     bascule_de_trace(ui, e);
-    let rectangle = e.mode_de_trace == gestes::ModeDeTrace::Rectangle;
+    let mode = e.mode_de_trace;
+    let figure = mode != gestes::ModeDeTrace::Polyligne;
     let n = e.polyligne.points.len();
     match e.polyligne.points.last().copied() {
         None => {
             ui.label(
-                RichText::new(if rectangle {
+                RichText::new(if mode.depuis_le_centre() {
+                    "gauche pose le centre sur le plan"
+                } else if figure {
                     "gauche pose le premier coin sur le plan"
                 } else {
                     "gauche pose le premier point sur le plan"
@@ -5098,19 +5096,14 @@ fn fiche_trace(ui: &mut Ui, e: &mut Etat) {
             );
         }
         Some(d) => {
-            if rectangle {
-                ui.label(format!("coin 1 : x {}, z {}", d[0], d[1]));
-                if let Some(q) = e.point_de_trace() {
-                    let (lx, lz) = (
-                        (q[0] - d[0]).unsigned_abs() + 1,
-                        (q[1] - d[1]).unsigned_abs() + 1,
-                    );
-                    ui.label(
-                        RichText::new(format!("rectangle : {lx} × {lz} blocs"))
-                            .monospace()
-                            .color(p.accent),
-                    );
-                }
+            if figure {
+                let nom = if mode.depuis_le_centre() {
+                    "centre"
+                } else {
+                    "coin 1"
+                };
+                ui.label(format!("{nom} : x {}, z {}", d[0], d[1]));
+                mesure_de_figure(ui, e, d);
             } else {
                 ui.label(format!("{n} point(s) — dernier : x {}, z {}", d[0], d[1]));
                 if let Some(q) = e.point_de_trace() {
@@ -5123,32 +5116,23 @@ fn fiche_trace(ui: &mut Ui, e: &mut Etat) {
                     );
                 }
             }
-            if e.saisie.vide() {
-                ui.label(
-                    RichText::new(if rectangle {
-                        "taper « 5,3 » (ou « 5 » pour un carré), puis Entrée"
-                    } else {
-                        "taper une longueur au clavier, puis Entrée"
-                    })
+            ui.label(if e.saisie.vide() {
+                RichText::new(conseil_de_saisie(mode))
                     .small()
-                    .color(p.texte_3),
-                );
+                    .color(p.texte_3)
             } else {
-                ui.label(
-                    RichText::new(if rectangle {
-                        format!(
-                            "dimensions tapées : {} — Entrée pose la pièce vers la souris",
-                            e.saisie.lisible()
-                        )
-                    } else {
-                        format!(
-                            "longueur tapée : {} — Entrée la pose vers la souris",
-                            e.saisie.lisible()
-                        )
-                    })
-                    .color(p.ok),
-                );
-            }
+                RichText::new(format!(
+                    "{} tapé(e)s : {} — Entrée pose {} vers la souris",
+                    mode.grandeur().nom(),
+                    e.saisie.lisible(),
+                    match mode {
+                        gestes::ModeDeTrace::Polyligne => "le point",
+                        gestes::ModeDeTrace::Rectangle => "la pièce",
+                        _ => "la figure",
+                    }
+                ))
+                .color(p.ok)
+            });
             let actif = e.editable && !e.occupe;
             ui.horizontal_wrapped(|ui| {
                 if ui
@@ -5159,7 +5143,7 @@ fn fiche_trace(ui: &mut Ui, e: &mut Etat) {
                     e.agir(Action::Finir);
                 }
                 if mur
-                    && !rectangle
+                    && !figure
                     && ui
                         .add_enabled(actif && n >= 3, egui::Button::new("Fermer"))
                         .on_hover_text("Relier le dernier point au premier : une pièce")
@@ -5189,18 +5173,28 @@ fn fiche_trace(ui: &mut Ui, e: &mut Etat) {
     }
 }
 
-/// **Par points ou par deux coins** : le choix se voit et se bascule ici,
-/// et sa touche est écrite à côté — une bascule qu'on ne trouve qu'au
-/// clavier est une bascule que personne ne trouve. Le mur, la dalle, le toit
-/// et le volume la partagent, comme ils partagent la polyligne.
+/// **Par points, par deux coins ou par une figure** : le choix se voit et
+/// se prend ici, et sa touche est écrite à côté — une bascule qu'on ne
+/// trouve qu'au clavier est une bascule que personne ne trouve. Le mur, la
+/// dalle, le toit et le volume la partagent, comme ils partagent la
+/// polyligne. Le polygone y règle ses côtés.
 fn bascule_de_trace(ui: &mut Ui, e: &mut Etat) {
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         for m in gestes::ModeDeTrace::TOUS {
             let choisi = e.mode_de_trace == m;
             let aide = aide_d_action(
                 match m {
                     gestes::ModeDeTrace::Polyligne => "Un point par clic",
                     gestes::ModeDeTrace::Rectangle => "Deux coins opposés : une pièce",
+                    gestes::ModeDeTrace::Ellipse => {
+                        "Deux coins de sa boîte : une arène — un carré donne un cercle"
+                    }
+                    gestes::ModeDeTrace::Cercle => {
+                        "Le centre, puis un point de l'anneau : une tour ronde"
+                    }
+                    gestes::ModeDeTrace::Polygone => {
+                        "Le centre, puis un sommet : une tour à pans, tournée vers la souris"
+                    }
                 },
                 Action::BasculerTrace,
             );
@@ -5210,10 +5204,51 @@ fn bascule_de_trace(ui: &mut Ui, e: &mut Etat) {
                 .clicked()
                 && !choisi
             {
-                e.basculer_trace();
+                e.choisir_mode_de_trace(m);
             }
         }
     });
+    if e.mode_de_trace == gestes::ModeDeTrace::Polygone {
+        ui.horizontal(|ui| {
+            ui.label("côtés");
+            ui.add(
+                egui::DragValue::new(&mut e.cotes_du_polygone)
+                    .range(tf_ops::figure::COTES_MIN..=tf_ops::figure::COTES_MAX),
+            )
+            .on_hover_text(
+                "Un nombre pair met un côté face à chaque axe, ou un sommet ; impair, un côté \
+                 face à la souris et un sommet à l'opposé",
+            );
+        });
+    }
+}
+
+/// **Ce que mesure la figure en cours**, en accent — ou pourquoi elle serait
+/// refusée, en couleur d'attention : une figure trop grande ne part pas, et
+/// la fiche le dit avant le clic.
+fn mesure_de_figure(ui: &mut Ui, e: &Etat, depart: [i32; 2]) {
+    let p = pal(ui);
+    if let Some(m) = e
+        .point_de_trace()
+        .and_then(|q| gestes::mesure_de_figure(e.mode_de_trace, depart, q, e.cotes_du_polygone))
+    {
+        ui.label(RichText::new(m).monospace().color(p.accent));
+    }
+    if let Some(Err(refus)) = e.figure_en_cours() {
+        ui.label(RichText::new(refus.to_string()).small().color(p.attention));
+    }
+}
+
+/// Ce qu'on peut taper après le premier point, selon le mode.
+fn conseil_de_saisie(mode: gestes::ModeDeTrace) -> &'static str {
+    match mode {
+        gestes::ModeDeTrace::Polyligne => "taper une longueur au clavier, puis Entrée",
+        gestes::ModeDeTrace::Rectangle => "taper « 5,3 » (ou « 5 » pour un carré), puis Entrée",
+        gestes::ModeDeTrace::Ellipse => "taper « 21,15 » (ou « 21 » pour un cercle), puis Entrée",
+        gestes::ModeDeTrace::Cercle | gestes::ModeDeTrace::Polygone => {
+            "taper un rayon, puis Entrée"
+        }
+    }
 }
 
 /// **La fiche du Volume** : où en est la face — à commencer, en traçage,
@@ -5228,7 +5263,8 @@ fn fiche_volume(ui: &mut Ui, e: &mut Etat) {
                 RichText::new(
                     "Viser une face — un mur, un sol, un plafond, ou le plan de référence — et \
                      y poser des points ; le premier ou le dernier la ferme. Puis tirer pour un \
-                     volume du bloc en main, ou pousser pour creuser. R : par deux coins.",
+                     volume du bloc en main, ou pousser pour creuser. R : un rectangle, une \
+                     ellipse, un cercle ou un polygone.",
                 )
                 .small()
                 .color(p.texte_3),
@@ -5247,25 +5283,33 @@ fn fiche_volume(ui: &mut Ui, e: &mut Etat) {
                 .color(p.ok),
             );
             bascule_de_trace(ui, e);
-            let rectangle = e.mode_de_trace == gestes::ModeDeTrace::Rectangle;
+            let mode = e.mode_de_trace;
             if let Some(&d) = e.polyligne.points.last() {
                 let n = e.polyligne.points.len();
-                ui.label(if rectangle {
-                    format!("coin 1 : {u} {}, {v} {}", d[0], d[1])
+                if mode == gestes::ModeDeTrace::Polyligne {
+                    ui.label(format!(
+                        "{n} point(s) — dernier : {u} {}, {v} {}",
+                        d[0], d[1]
+                    ));
+                    if let Some(q) = e.point_de_trace() {
+                        let l = (q[0] - d[0])
+                            .unsigned_abs()
+                            .max((q[1] - d[1]).unsigned_abs())
+                            + 1;
+                        ui.label(
+                            RichText::new(format!("segment : {l} blocs"))
+                                .monospace()
+                                .color(p.accent),
+                        );
+                    }
                 } else {
-                    format!("{n} point(s) — dernier : {u} {}, {v} {}", d[0], d[1])
-                });
-                if let Some(q) = e.point_de_trace() {
-                    let (lu, lv) = (
-                        (q[0] - d[0]).unsigned_abs() + 1,
-                        (q[1] - d[1]).unsigned_abs() + 1,
-                    );
-                    let texte = if rectangle {
-                        format!("rectangle : {lu} × {lv} blocs")
+                    let nom = if mode.depuis_le_centre() {
+                        "centre"
                     } else {
-                        format!("segment : {} blocs", lu.max(lv))
+                        "coin 1"
                     };
-                    ui.label(RichText::new(texte).monospace().color(p.accent));
+                    ui.label(format!("{nom} : {u} {}, {v} {}", d[0], d[1]));
+                    mesure_de_figure(ui, e, d);
                 }
             }
             if !e.saisie.vide() {
