@@ -634,6 +634,145 @@ fn une_face_immobile_reste_en_main() {
     assert_eq!(couches(&e), 0);
 }
 
+/// **Une face qui n'a pas bougé refait la DERNIÈRE distance** — le
+/// double-clic de SketchUp : un clic, ou Entrée, envoie EXACTEMENT ce
+/// qu'enverrait la même distance, le long de la normale de SA face ; tirée
+/// elle tire, poussée elle creuse. Le relâchement du clic qui ferme la face
+/// ne la refait jamais ; un refus ne devient pas la dernière, une distance
+/// tapée la remplace, et elle survit au volume lâché.
+#[test]
+fn une_face_immobile_refait_la_derniere_distance() {
+    // La même face, la même distance, envoyées par le geste lui-même.
+    let reference = |plan: PlanDeVolume, face: &[[i32; 2]], n: i32| {
+        let mut e = fermee(plan, face);
+        e.volume_en_main.poussee.as_mut().unwrap().couches = n;
+        e.poser_volume().expect("la référence part")
+    };
+    // Rien encore à refaire : la face fermée ne propose rien.
+    let mut e = fermee(SOL, &RECT);
+    assert_eq!(e.couches_du_volume(), None);
+    assert_eq!(e.bouton_de_pose(), ("Poser", false), "rien à poser");
+    assert!(!e.message.contains("dernière"), "{}", e.message);
+    e.tirer_volume(&sur_le_sol(), 1.0, CENTRE);
+    e.tirer_volume(&de_cote(13.2), 1.0, CENTRE);
+    assert_eq!(e.couches_du_volume(), Some(3), "le geste d'abord");
+    assert_eq!(e.bouton_de_pose(), ("Poser", true));
+    assert!(e.relacher_volume().is_some());
+    assert_eq!(e.volume_en_main.derniere, Some(3));
+    assert!(
+        e.volume_en_main.vide(),
+        "lâché, il ne garde que ses réglages"
+    );
+
+    // Sur un mur, un clic sans bouger : trois couches vers l'est.
+    let face = [[0, 0], [3, 0], [3, 2], [0, 2]];
+    for &q in &face {
+        assert!(cliquer(&mut e, q, MUR_EST).is_none());
+    }
+    assert!(cliquer(&mut e, face[0], MUR_EST).is_none(), "fermée");
+    assert!(
+        e.message
+            .ends_with("la dernière distance, tirée de 3 couche(s)"),
+        "{}",
+        e.message
+    );
+    assert!(
+        e.relacher_volume().is_none(),
+        "le relâchement du clic qui la ferme ne refait rien"
+    );
+    assert_eq!(e.couches_du_volume(), Some(3));
+    assert_eq!(e.bouton_de_pose(), ("Refaire la dernière distance", true));
+    assert_eq!(couches(&e), 0, "la face, elle, n'a pas bougé");
+    assert!(
+        e.texte_du_volume()
+            .unwrap()
+            .ends_with("la dernière distance, tirée de 3 couche(s)"),
+        "{:?}",
+        e.texte_du_volume()
+    );
+    let c = e.cliquer_volume().expect("un clic sans bouger la refait");
+    assert_eq!(ce_qui_part(&c), ce_qui_part(&reference(MUR_EST, &face, 3)));
+    assert_eq!(
+        e.message,
+        "Poser un volume : 3 couche(s) — la dernière distance"
+    );
+
+    // Creusée de deux, elle creuse de deux — par Entrée, cette fois.
+    let mut e = fermee(SOL, &RECT);
+    e.tirer_volume(&sur_le_sol(), 1.0, CENTRE);
+    e.tirer_volume(&de_cote(7.8), 1.0, CENTRE);
+    assert!(e.relacher_volume().is_some());
+    assert_eq!(e.volume_en_main.derniere, Some(-2));
+    let ailleurs = [[20, 20], [24, 20], [24, 22], [20, 22]];
+    for &q in &ailleurs {
+        cliquer(&mut e, q, SOL);
+    }
+    cliquer(&mut e, ailleurs[0], SOL);
+    assert!(
+        e.message.ends_with("poussée de 2 couche(s)"),
+        "{}",
+        e.message
+    );
+    assert_eq!(e.touche(Touche::Entree, false, false), Reaction::Prise);
+    let c = e.demande.take().expect("Entrée la refait aussi");
+    assert_eq!(ce_qui_part(&c), ce_qui_part(&reference(SOL, &ailleurs, -2)));
+    assert_eq!(ce_qui_part(&c).0, "peindre");
+
+    // Une distance TAPÉE la remplace…
+    let mut e = fermee(SOL, &RECT);
+    e.volume_en_main.derniere = Some(-2);
+    e.touche(Touche::Chiffre(5), false, false);
+    e.touche(Touche::Entree, false, false);
+    let c = e.demande.take().expect("cinq couches");
+    assert_eq!(ce_qui_part(&c), ce_qui_part(&reference(SOL, &RECT, 5)));
+    assert_eq!(e.volume_en_main.derniere, Some(5));
+
+    // … un refus, non : le volume reste en main, la dernière aussi.
+    let toit = PlanDeVolume {
+        face: Direction::PlusY,
+        frontiere: volume().hauteur_du_monde().max_y + 1,
+    };
+    let mut e = fermee(toit, &RECT);
+    e.volume_en_main.derniere = Some(2);
+    assert!(e.cliquer_volume().is_none());
+    assert!(e.message.contains("sort du monde"), "{}", e.message);
+    assert!(e.volume_en_main.poussee.is_some());
+    assert_eq!(e.volume_en_main.derniere, Some(2));
+
+    // Un réglage de symétrie qui refuse le geste — le quart de tour autour
+    // du milieu d'une arête, que `--symetrie` peut poser — ne fait rien
+    // partir : la distance ne devient pas la dernière.
+    let mut e = fermee(SOL, &RECT);
+    e.volume_en_main.derniere = Some(2);
+    e.symetrie = tf_app::gestes::ReglageSymetrie {
+        centre: Some([0, 20, 1]),
+        active: true,
+        miroir_x: false,
+        miroir_z: false,
+        ordre: 4,
+    };
+    assert!(
+        matches!(e.symetrie.symetrie(), Some(Err(_))),
+        "un réglage refusé"
+    );
+    e.volume_en_main.poussee.as_mut().unwrap().couches = 3;
+    assert!(e.poser_volume().is_none());
+    assert!(e.message.starts_with("symétrie : "), "{}", e.message);
+    assert_eq!(e.volume_en_main.derniere, Some(2));
+
+    // Elle survit à l'Édition, à Échap et au changement d'outil, comme le
+    // réglage.
+    let mut e = fermee(SOL, &RECT);
+    e.volume_en_main.derniere = Some(4);
+    e.choisir_mode(Mode::Edition);
+    e.choisir_mode(Mode::Conception);
+    assert_eq!(e.volume_en_main.derniere, Some(4));
+    assert!(e.abandonner());
+    e.choisir_outil(Outil::Mur);
+    e.choisir_outil(Outil::Volume);
+    assert_eq!(e.volume_en_main.derniere, Some(4));
+}
+
 /// **Les chiffres décident à la place de la souris** et gardent son SENS :
 /// sans geste, « 4 » puis Entrée tire de quatre ; poussée de deux, « 5 »
 /// pousse de cinq — et le relâchement attend Entrée, ou le clic.

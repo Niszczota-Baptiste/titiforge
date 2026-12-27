@@ -173,9 +173,10 @@ TYPÉS, posés sur des NIVEAUX. Dans l'ordre :
    clic droit la rouvre, puis retire ses points ; Échap l'abandonne. La vue
    borde les cases qu'elle occupera, à la face et à l'arrivée, en ambre
    pour tirer et en rouge pour creuser. Une face déjà BÂTIE se pousse et
-   se tire avec « Extruder ». Reste : le cercle, l'arc et le polygone
-   régulier de SketchUp pour tracer la face, et le double-clic qui répète
-   la dernière distance.
+   se tire avec « Extruder ». ✅ les FIGURES pour tracer la face (point
+   28), et le double-clic de SketchUp (point 29) : une face qui n'a pas
+   encore bougé refait la DERNIÈRE distance d'un clic sans bouger, ou
+   d'Entrée. Reste : l'ARC.
 5. **Propriétés de TYPE et d'INSTANCE**, et un **navigateur de projet** (les
    niveaux, les vues, les composants — les *familles* de Revit) — ✅ le
    NAVIGATEUR : la section « Projet » de l'inspecteur (*Affichage ›
@@ -433,6 +434,13 @@ TYPÉS, posés sur des NIVEAUX. Dans l'ordre :
    figure : un mur en cercle est une tour ronde, une dalle en ellipse le sol
    d'une arène. Le cran suivant : l'ARC, et un mur à ossature qui suive une
    courbe (aujourd'hui, un poteau à chaque marche).
+29. ~~La **dernière distance**~~ ✅ (le double-clic du *Push/Pull* de
+   SketchUp) — une face de volume fermée qui n'a pas encore bougé : un clic
+   sans bouger, ou Entrée, la tire ou la pousse de la distance envoyée
+   juste avant, dans son sens, le long de sa propre normale. La fiche le
+   dit avant le clic, et son bouton devient « Refaire la dernière
+   distance ». Un refus ne devient pas la dernière ; une distance tapée la
+   remplace.
 
 Les phases du rendu (`docs/ROADMAP.md`, phase 8) continuent à côté : elles ne
 touchent pas à la coque.

@@ -21,7 +21,7 @@ n'y valent rien, **les comptes si**.
 
 | | |
 |---|---:|
-| Tests | **2402**, zéro échec |
+| Tests | **2403**, zéro échec |
 | `cargo clippy --all-targets` | propre |
 | Crates finis | tf-nbt · tf-anvil · tf-world · tf-blocks · tf-ops · tf-formats · tf-mesh · tf-assets · tf-render |
 | Crates commencés | **tf-app** — la coque : fenêtre `winit`, interface `egui`, et le même rendu hors écran |
@@ -41,7 +41,7 @@ n'y valent rien, **les comptes si**.
 cargo test --workspace
 ```
 
-2402 tests, répartis par ce qu’ils PROUVENT :
+2403 tests, répartis par ce qu’ils PROUVENT :
 
 | Famille | Tests | Ce qu'elle tient |
 |---|---:|---|
@@ -136,7 +136,7 @@ cargo test --workspace
 | `tf-app` relief | 17 | le RELIEF dans la coque : chaque bouton part par son geste — gauche élève, droit abaisse de la hauteur de la fiche, Ctrl + gauche aplanit à la hauteur PRESSÉE, que la fiche retient —, une hauteur nulle ne commence rien, et le plan de référence ni le ciel ne commencent un trait, en le disant ; la fiche part des défauts des DEUX opérations, et ses nombres se lisent comme le moteur les lira — serrés aux bornes, un `i64` démesuré compris ; « Élever, Abaisser, Aplanir la sélection », comme « Appliquer à la sélection » de la pente, prennent la sélection et sa forme ; la PENTE pose le départ puis met en pente depuis l'arrivée, ses points FIGÉS à la pression ; l'arrivée tenue ne bouge plus ; droit et Échap oublient ; une pente impossible se refuse AVANT le trait, avec les mots du moteur ; l'aperçu suit le curseur, pâle, puis se fige, et montre pendant un trait les points du trait ; la brosse se montre là où le trait commencerait ; et la couleur du trait est celle du pinceau de sculpture qui fait la même chose |
 | `tf-app` axe | 8 | AUTOUR D'UN AXE dans la coque : l'aperçu ne paraît qu'avec son opération ET une sélection, lu par le catalogue ; chaque copie du réseau a sa boîte — exactement ses douze arêtes, tournées comme `Rot90` —, et moins d'un tour finit au bout de l'angle ; la révolution balaie le rayon de la case la plus proche et de la plus loin, d'où qu'on regarde le profil, part de sa direction, tourne dans le sens horaire, et pose ses bouts en bas ET en haut ; un arc ne fait jamais plus de quatre degrés par trait, sans un trait nul ni doublé ; la torsion montre sa couche du haut et l'hélice de chaque coin |
 | `tf-app` tampon | 10 | le TAMPON, pur : un numéro de tirage se rejoue à l'identique et deux numéros tirent autre chose ; un plan tombe selon son POIDS, jamais s'il ne pèse rien ; les orientations tombent à parts égales parmi celles que le réglage demande, et sans hasard c'est celle qu'on a choisie ; plan et orientation ne se tirent pas l'un l'autre (huit couples à un huitième) ; la taille d'un plan tourné est la boîte de ses cases tournées ; il se pose CONTRE la face visée, centré sur elle, et ce qui ne tient pas ne se pose pas ; le repère en L distingue deux orientations qui n'envoient pas les cases au même endroit, bras égaux compris ; un doublon et le seizième plan de trop sont refusés en disant pourquoi ; et la suite des tirages est FIGÉE d'une version à l'autre |
-| `tf-app` volume | 38 | le VOLUME, le pousser-tirer de SketchUp sur une face tracée : tirer d'une couche est la case voisine et pousser d'une couche la case qui porte la face, sur les six faces ; N couches sont N cases collées à la frontière, serrées sans déborder au bout des entiers ; le repère du dessin est celui du générateur sur les trois axes, et la case visée est celle où le rayon COUPE le plan, croisée à l'ancre sur 1 800 rayons ; le CONTOUR est le bord de l'union des cases, recalculé arête par arête sur 700 faces — trous, morceaux, contacts par un coin, faces tracées par la règle du générateur —, un côté droit en UN segment, même au bout des entiers ; et le geste : le premier point fixe le plan, le premier ou le dernier repris ferme la face et la compte ; la souris la tire ou la pousse — l'ancre posée SUR le plan, le glissement mesuré le long de la normale —, relâchée elle part, immobile elle reste en main et un clic le DIT ; les chiffres tapés gardent le sens de la souris, et ni la souris ni un nombre ne passent le plafond ; sur un mur elle se trace en (z, y) ; ce qui sort du monde se rogne, s'y refuse ou reste en main, et un refus est celui du générateur, phrase comprise ; le droit rouvre puis retire, Échap abandonne, l'Édition rouvre, un autre outil lâche — le réglage reste ; en rectangle deux coins ou « 5,3 » la ferment ; « garder » ne remplit que l'air ; le plan fixé se vise derrière ce qui le cache, et dans le vide le plan de référence ; l'aperçu borde les cases que le fil rangera, et le fil range le prisme par la même règle ; l'aperçu DIT ce que le geste fera — la face blanche, appuyée tant qu'elle n'a pas bougé, l'arrivée et une arête droite par coin en ambre pour tirer, en rouge pour creuser — et, en traçant, montre exactement ses traits : les côtés posés, l'élastique et la fermeture, plus pâles, jamais un trait de longueur nulle ni une fermeture avant trois points, le rectangle comme quatre côtés, un seul aplati, aucun sur le premier coin ; avant le premier point, le carré de la case visée sur la face, du côté où elle regarde ; un clic sans rien dessous et Entrée sans point le disent ; le nom au journal, le compte et la graine partent avec la commande ; une FIGURE ferme la face d'un clic — un cercle de rayon 7 sur le sol compte les cases du disque, rouvert il revient à son PREMIER point et Entrée vaut le clic ; un polygone de cinq côtés sur un mur, poussé de deux couches, est exactement deux fois sa face —, refusée elle garde son premier point, au-dessus du monde comme trop grande ; et en figure, l'élastique EST la figure : le rayon pour un cercle ou un polygone, la boîte pâle d'une ellipse, et trop grande, seuls le rayon et le carré visé ; R pendant le pousser-tirer d'une face de figure prépare la figure suivante — rouverte, la face revient à son premier point, qui la sert —, refusé sur une face de polyligne, qui rouverte rend tous ses points ; la face fermée n'est plus une figure en cours |
+| `tf-app` volume | 39 | le VOLUME, le pousser-tirer de SketchUp sur une face tracée : tirer d'une couche est la case voisine et pousser d'une couche la case qui porte la face, sur les six faces ; N couches sont N cases collées à la frontière, serrées sans déborder au bout des entiers ; le repère du dessin est celui du générateur sur les trois axes, et la case visée est celle où le rayon COUPE le plan, croisée à l'ancre sur 1 800 rayons ; le CONTOUR est le bord de l'union des cases, recalculé arête par arête sur 700 faces — trous, morceaux, contacts par un coin, faces tracées par la règle du générateur —, un côté droit en UN segment, même au bout des entiers ; et le geste : le premier point fixe le plan, le premier ou le dernier repris ferme la face et la compte ; la souris la tire ou la pousse — l'ancre posée SUR le plan, le glissement mesuré le long de la normale —, relâchée elle part, immobile elle reste en main et un clic le DIT ; les chiffres tapés gardent le sens de la souris, et ni la souris ni un nombre ne passent le plafond ; sur un mur elle se trace en (z, y) ; ce qui sort du monde se rogne, s'y refuse ou reste en main, et un refus est celui du générateur, phrase comprise ; le droit rouvre puis retire, Échap abandonne, l'Édition rouvre, un autre outil lâche — le réglage reste ; en rectangle deux coins ou « 5,3 » la ferment ; « garder » ne remplit que l'air ; le plan fixé se vise derrière ce qui le cache, et dans le vide le plan de référence ; l'aperçu borde les cases que le fil rangera, et le fil range le prisme par la même règle ; l'aperçu DIT ce que le geste fera — la face blanche, appuyée tant qu'elle n'a pas bougé, l'arrivée et une arête droite par coin en ambre pour tirer, en rouge pour creuser — et, en traçant, montre exactement ses traits : les côtés posés, l'élastique et la fermeture, plus pâles, jamais un trait de longueur nulle ni une fermeture avant trois points, le rectangle comme quatre côtés, un seul aplati, aucun sur le premier coin ; avant le premier point, le carré de la case visée sur la face, du côté où elle regarde ; un clic sans rien dessous et Entrée sans point le disent ; le nom au journal, le compte et la graine partent avec la commande ; une FIGURE ferme la face d'un clic — un cercle de rayon 7 sur le sol compte les cases du disque, rouvert il revient à son PREMIER point et Entrée vaut le clic ; un polygone de cinq côtés sur un mur, poussé de deux couches, est exactement deux fois sa face —, refusée elle garde son premier point, au-dessus du monde comme trop grande ; et en figure, l'élastique EST la figure : le rayon pour un cercle ou un polygone, la boîte pâle d'une ellipse, et trop grande, seuls le rayon et le carré visé ; R pendant le pousser-tirer d'une face de figure prépare la figure suivante — rouverte, la face revient à son premier point, qui la sert —, refusé sur une face de polyligne, qui rouverte rend tous ses points ; la face fermée n'est plus une figure en cours ; une face qui n'a pas bougé refait la DERNIÈRE distance d'un clic ou d'Entrée — exactement ce qu'enverrait la même distance, le long de SA normale : tirée elle tire, poussée elle creuse —, jamais au relâchement du clic qui la ferme ; un refus ne devient pas la dernière, symétrie comprise, une distance tapée la remplace, Échap et un autre outil la gardent ; le bouton de la fiche attend sans elle et dit « Refaire la dernière distance » avec |
 | `tf-ops` executer | 15 | la boucle complète depuis un NOM : chaque opération du catalogue s'exécute vraiment, la source reste intacte, annuler rend le monde d'avant OCTET pour octet — et un `//move` qui se chevauche s'annule dans le bon ORDRE ; et peindre ne touche que ce qui est BÂTI — une poche d'air reste de l'air, tout le reste prend le bloc, case par case contre la lecture d'avant ; et « ajouter » en est le contraire exact : les TROIS airs se remplissent, rien de bâti ne bouge, et le compte annoncé est le compte réel ; et que deux passes rendent UN compte rendu — comptes additionnés, une case approchée deux fois comptée une, l'extrait et le pas de la première, le bilan d'une passe tardive gardé |
 | `tf-ops` symetrie | 20 | la SYMÉTRIE : le groupe qu'engendrent les réglages se FERME — deux miroirs font le demi-tour, un miroir et le quart les huit — et chaque image est une bijection des cases, son inverse dans le groupe ; un nœud au milieu d'une arête refuse le quart de tour en le NOMMANT, au milieu d'un bloc et sur un coin non ; l'image d'une case par un miroir est la réflexion exacte autour de son plan, des deux côtés de l'origine et aux bords de `CENTRE_MAX` ; un COIN suit sa case ; une boîte a pour image la boîte de ses images, une forme libre l'ensemble de ses cases ; chaque genre de paramètre suit selon ce qu'il EST — un point comme une case, un vecteur par sa partie linéaire, une direction, une transformation conjuguée, un bloc par la règle du pack (un escalier tapé au clavier normalisé PUIS réfléchi), ce que la règle ne sait pas réécrire laissé tel quel et COMPTÉ, un bloc sans état sans rien demander à la règle ; les images aux mêmes paramètres font UNE passe sur l'union de leurs formes, bornes comprises ; et sur un vrai monde, une seule entrée de journal qu'un Ctrl+Z défait entière, la graine et le compte passés à chaque passe, le dégradé d'une image exactement le dégradé réfléchi — et une passe qui échoue à la seconde défait la première |
 | `tf-ops` axe | 60 + 6 unitaires | le *Modify* d'Axiom : une trigonométrie FIGÉE au bit près, croisée à la bibliothèque à une unité près ; la rangée tirée pas à pas croisée au calcul direct ; la préimage EXACTE croisée sur 2 400 tirages, l'axe jusqu'à un milliard de blocs ; à 45° rien d'inventé ; les coffres poussés — aucun perdu, aucun doublé, un coffre sur de l'air jamais semé ; chaque refus AVANT la première lecture, et une passe qui échoue défait les autres sans laisser une écriture ; réseau, révolution et torsion annulés puis refaits sur un monde |
@@ -3855,6 +3855,49 @@ filaire du toit seulement pour un rectangle.
   qu'il en est une, donc une version de plus du document ; le filaire du
   toit ne se montre que pour un rectangle ; l'orientation du polygone est
   arrondie aux orientations symétriques, par choix.
+
+### La dernière distance : le double-clic de SketchUp
+
+```bash
+cargo test -p tf-app --test volume -- derniere
+```
+
+Le double-clic du pousser-tirer de SketchUp : la face suivante reçoit la
+distance de la précédente sans qu'on la mesure de nouveau. Ici, sur une face
+FERMÉE qui n'a pas encore bougé, un clic sans bouger, ou Entrée, envoie
+exactement ce qu'enverrait la même distance — croisé, commande pour
+commande, à une face neuve poussée de la même valeur (`ce_qui_part`) —, le
+long de la normale de SA face : trois couches tirées sur le sol en tirent
+trois vers l'est sur un mur, deux poussées en creusent deux ailleurs. Le
+sens est celui de la distance retenue : une souris qui n'a pas bougé n'en
+a donné aucun.
+
+- **Ce qui la retient.** `Volume::derniere`, posée par `poser_volume` quand
+  une commande PART, symétrie comprise. Un refus du générateur (« sort du
+  monde ») laisse la face en main et la dernière telle quelle ; un réglage
+  de symétrie qui ne tient pas — que seul `--symetrie` peut poser, la fiche
+  les refuse — ne fait rien partir non plus. Une distance tapée la
+  remplace ; Échap, l'Édition et un autre outil la gardent, comme le
+  réglage.
+- **Ce qui ne la refait pas.** Le relâchement du clic qui FERME la face :
+  sans cette garde, fermer une face l'enverrait aussitôt. `relacher_volume`
+  ne part qu'avec des couches que la souris a tirées.
+- **Ce qui le dit.** La phrase de la face fermée et le texte de la fiche
+  finissent par « un clic sans bouger, ou Entrée : la dernière distance,
+  tirée de 3 couche(s) » ; le message de pose ajoute « — la dernière
+  distance ». Le bouton de la fiche devient « Refaire la dernière
+  distance », et s'éteint quand il n'y a rien à refaire — décidé dans
+  l'état (`Etat::bouton_de_pose`), testé sans écran : l'interface ne fait
+  que l'afficher.
+- **Mutations : 17, toutes tuées** — jamais refaite, la dernière qui
+  l'emporterait sur le geste, rien retenu, retenu malgré la symétrie qui
+  refuse, retenu sans son signe, le rappel sans dernière, son sens
+  inversé, sa distance signée, le rappel absent de la fermeture ou de la
+  fiche, le relâchement qui refait, le bouton (l'immobilité inversée,
+  refaire même tirée, toujours allumé), le message sans sa fin. La
+  symétrie qui refuse a son cas à elle : c'est le seul refus qui tombe
+  APRÈS la construction de la commande, donc le seul qui distingue « la
+  distance qui part » de « la distance qu'on allait envoyer ».
 
 ---
 

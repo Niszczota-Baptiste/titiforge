@@ -7706,8 +7706,9 @@ impl Etat {
         self.saisie = gestes::Saisie::default();
         self.message = format!(
             "face fermée — {} case(s) · tirer pour un volume, pousser pour creuser, ou taper \
-             des couches puis Entrée",
-            face.cases()
+             des couches puis Entrée{}",
+            face.cases(),
+            self.rappel_de_la_derniere()
         );
         self.volume_en_main.poussee = Some(crate::volume::Poussee {
             ancre: None,
@@ -7813,8 +7814,11 @@ impl Etat {
         ) else {
             return None;
         };
-        let n = x.couches;
-        let Some(couches) = plan.couches(n) else {
+        let refaite = x.couches == 0;
+        let Some((n, couches)) = self
+            .couches_du_volume()
+            .and_then(|n| Some((n, plan.couches(n)?)))
+        else {
             self.message = "rien à poser : la face n'a pas bougé — tirer ou pousser, ou taper \
                             des couches puis Entrée"
                 .into();
@@ -7854,12 +7858,20 @@ impl Etat {
         } else {
             "Poser un volume"
         };
-        self.message = format!("{libelle} : {} couche(s)", n.unsigned_abs());
+        self.message = format!(
+            "{libelle} : {} couche(s){}",
+            n.unsigned_abs(),
+            if refaite {
+                " — la dernière distance"
+            } else {
+                ""
+            }
+        );
         // La saisie est déjà vide : les couches tapées la vident avant de
         // venir ici, et le relâchement comme le clic n'y viennent que sans.
         self.volume_en_main.lacher();
         self.polyligne = Polyligne::default();
-        self.symetriser(Some(Commande::Geste {
+        let c = self.symetriser(Some(Commande::Geste {
             libelle: libelle.into(),
             op,
             params,
@@ -7871,7 +7883,51 @@ impl Etat {
             },
             compter: self.compter,
             seed: self.seed,
-        }))
+        }));
+        // Seule une distance qui PART devient la dernière.
+        if c.is_some() {
+            self.volume_en_main.derniere = Some(n);
+        }
+        c
+    }
+
+    /// **Les couches que le pousser-tirer enverrait maintenant** : celles du
+    /// geste ou de la saisie, sinon — la face n'a pas bougé — la dernière
+    /// distance envoyée, le double-clic de SketchUp. `None` sans face fermée,
+    /// ou quand il n'y a rien à refaire : le bouton « Poser » s'éteint.
+    pub fn couches_du_volume(&self) -> Option<i32> {
+        match self.volume_en_main.poussee.as_ref()?.couches {
+            0 => self.volume_en_main.derniere,
+            n => Some(n),
+        }
+    }
+
+    /// **Le bouton qui pose le volume** : son texte, et s'il agit. Une face
+    /// qui n'a pas bougé le propose pour REFAIRE la dernière distance ; sans
+    /// elle, il attend le geste — ou des couches tapées.
+    pub fn bouton_de_pose(&self) -> (&'static str, bool) {
+        let immobile = self
+            .volume_en_main
+            .poussee
+            .as_ref()
+            .is_some_and(|x| x.couches == 0);
+        match (immobile, self.couches_du_volume()) {
+            (true, Some(_)) => ("Refaire la dernière distance", true),
+            (_, envoi) => ("Poser", envoi.is_some()),
+        }
+    }
+
+    /// Ce qu'un clic sans bouger refera, en mots, à la suite d'un message —
+    /// vide quand il n'y a pas encore de dernière distance.
+    fn rappel_de_la_derniere(&self) -> String {
+        match self.volume_en_main.derniere {
+            None => String::new(),
+            Some(d) => format!(
+                " · un clic sans bouger, ou Entrée : la dernière distance, {} de {} couche(s)",
+                if d > 0 { "tirée" } else { "poussée" },
+                d.unsigned_abs()
+            ),
+        }
     }
 
     /// Ce que le pousser-tirer en main vaut, en mots — `None` sans face
@@ -7883,9 +7939,10 @@ impl Etat {
         let total = x.cases.saturating_mul(n.unsigned_abs() as u64);
         Some(match n {
             0 => format!(
-                "face fermée, {} case(s) — tirer vers {} pour un volume, pousser pour creuser",
+                "face fermée, {} case(s) — tirer vers {} pour un volume, pousser pour creuser{}",
                 x.cases,
-                plan.face.avec_article()
+                plan.face.avec_article(),
+                self.rappel_de_la_derniere()
             ),
             n if n > 0 => format!(
                 "tirée de {n} couche(s) vers {} : {total} case(s) à poser",

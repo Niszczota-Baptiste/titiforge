@@ -5356,8 +5356,9 @@ fn fiche_volume(ui: &mut Ui, e: &mut Etat) {
                 );
             }
             ui.horizontal_wrapped(|ui| {
+                let (poser, allume) = e.bouton_de_pose();
                 if ui
-                    .add_enabled(actif && n != 0, egui::Button::new("Poser"))
+                    .add_enabled(actif && allume, egui::Button::new(poser))
                     .on_hover_text(aide_d_action("Poser le volume", Action::Finir))
                     .clicked()
                 {

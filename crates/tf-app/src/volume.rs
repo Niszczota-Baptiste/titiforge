@@ -266,6 +266,13 @@ pub struct Volume {
     pub poussee: Option<Poussee>,
     /// Ne poser QUE dans l'air : un volume tiré contre un mur garde le mur.
     pub garder: bool,
+    /// La DERNIÈRE distance envoyée, en couches — tirée au-dessus de zéro,
+    /// poussée en dessous : une face fermée qui n'a pas bougé la refait d'un
+    /// clic ou d'Entrée, le double-clic de SketchUp. Elle se compte le long
+    /// de la normale de SA face : une fenêtre creusée de deux dans un mur en
+    /// creuse une autre de deux dans le mur d'en face. Elle survit au volume
+    /// lâché, comme le réglage.
+    pub derniere: Option<i32>,
 }
 
 impl Volume {

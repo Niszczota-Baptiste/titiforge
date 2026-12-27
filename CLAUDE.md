@@ -209,7 +209,7 @@ contre 11 718 ms pour le moteur JS. Voir `docs/RESULTATS.md`.
 ## Commandes
 
 ```bash
-cargo test            # tous les crates (2402 tests aujourd’hui)
+cargo test            # tous les crates (2403 tests aujourd’hui)
 cargo clippy --all-targets
 cargo fmt
 
@@ -1065,12 +1065,18 @@ crates/
                  l'air) ou la POUSSE (creuser) ; des couches tapées gardent
                  le SENS du geste. Relâchée bouton enfoncé elle part, sinon
                  au clic suivant ou à Entrée ; le droit la rouvre, puis
-                 retire ses points. L'aperçu borde l'UNION des cases
-                 (`volume::contour`, croisé à un bord recalculé case par
-                 case), pas le polygone cliqué ; ce qui sortirait du monde
-                 ou passerait le plafond se refuse AVANT d'envoyer, avec les
-                 mots du générateur. Une seule opération, rangée dans le fil
-                 (`Trace::Prisme`), et répétée en symétrie
+                 retire ses points. Une face qui n'a pas BOUGÉ refait la
+                 DERNIÈRE distance d'un clic ou d'Entrée — le double-clic
+                 de SketchUp (`Volume::derniere`, retenue quand une
+                 commande PART : un refus ne la change pas) —, jamais au
+                 relâchement du clic qui la ferme ; le bouton de la fiche
+                 le dit (`Etat::bouton_de_pose`). L'aperçu borde l'UNION
+                 des cases (`volume::contour`, croisé à un bord recalculé
+                 case par case), pas le polygone cliqué ; ce qui sortirait
+                 du monde ou passerait le plafond se refuse AVANT
+                 d'envoyer, avec les mots du générateur. Une seule
+                 opération, rangée dans le fil (`Trace::Prisme`), et
+                 répétée en symétrie
                · ÉCHAP N'EST JAMAIS « QUITTER » ✅ : il abandonne le geste en
                  cours ; sur rien, il DIT où l'on ferme (Fichier › Quitter,
                  Alt+F4). Aucune touche ne ferme la fenêtre
