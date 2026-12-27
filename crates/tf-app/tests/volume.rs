@@ -1152,6 +1152,36 @@ fn une_figure_ferme_la_face_et_rouverte_revient_a_son_premier_point() {
     assert_eq!(n, 2 * face, "deux couches de la face");
 }
 
+/// **En arc, la face d'un volume est le SECTEUR** : une face est une
+/// surface, toujours fermée — la part de tarte, et c'est elle que le
+/// pousser-tirer étire. Un quart de tour en diagonale : le quart de disque
+/// d'un coin arrondi.
+#[test]
+fn en_arc_la_face_d_un_volume_est_le_secteur() {
+    use tf_ops::figure;
+    let mut e = volume();
+    e.angle_de_l_arc = 90;
+    e.choisir_mode_de_trace(ModeDeTrace::Arc);
+    assert!(e.message.contains("secteur de 90°"), "{}", e.message);
+    assert!(e.figure_fermee());
+    cliquer(&mut e, [0, 0], SOL);
+    cliquer(&mut e, [6, 6], SOL);
+    assert_eq!(
+        e.polyligne.points,
+        figure::secteur([0, 0], 8, 1, 90).unwrap()
+    );
+    let quart = (0i32..=8)
+        .flat_map(|a| (0i32..=8).map(move |b| a * a + b * b))
+        .filter(|&d| d <= 8 * 8 + 8)
+        .count() as u64;
+    let x = e.volume_en_main.poussee.as_mut().expect("fermée");
+    assert_eq!(x.cases, quart, "le quart du disque de WorldEdit");
+    x.couches = 3;
+    let (op, _, _, n) = ce_qui_part(&e.poser_volume().unwrap());
+    assert_eq!(op, "poser");
+    assert_eq!(n, 3 * quart, "trois couches du quart de disque");
+}
+
 /// **Une face de figure refusée reste ouverte sur son premier point** —
 /// trop grande, ou hors du monde.
 #[test]
@@ -1508,10 +1538,11 @@ fn en_rectangle_l_elastique_est_le_rectangle() {
     }
 }
 
-/// **En figure, l'élastique EST la figure**, fermée : un cercle et un
-/// polygone y ajoutent leur rayon, du centre à la souris ; une ellipse sa
-/// BOÎTE, pâle — c'est elle que les deux coins désignent. Trop grande, la
-/// figure ne se dessine pas, et le rayon seul dit jusqu'où l'on est allé.
+/// **En figure, l'élastique EST la figure**, fermée : un cercle, un polygone
+/// et un secteur y ajoutent leur rayon, du centre à la souris ; une ellipse
+/// sa BOÎTE, pâle — c'est elle que les deux coins désignent. Trop grande,
+/// la figure ne se dessine pas, et le rayon seul dit jusqu'où l'on est
+/// allé.
 #[test]
 fn en_figure_l_elastique_est_la_figure() {
     use tf_ops::figure;
@@ -1541,6 +1572,12 @@ fn en_figure_l_elastique_est_la_figure() {
             [9, 5],
             figure::ellipse([0, 0], [9, 5]).unwrap(),
             tour(&[[0, 0], [9, 0], [9, 5], [0, 5]], pale),
+        ),
+        (
+            ModeDeTrace::Arc,
+            [-5, -5],
+            figure::secteur([0, 0], 7, 5, 180).unwrap(),
+            vec![trait_de(c([0, 0]), c([-5, -5]), ELASTIQUE)],
         ),
     ];
     // Aplatie, l'ellipse est un segment, tracé UNE fois, et sans boîte — la

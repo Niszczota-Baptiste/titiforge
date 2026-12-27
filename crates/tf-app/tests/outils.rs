@@ -1145,6 +1145,83 @@ fn chaque_figure_part_au_second_point_telle_que_le_generateur_la_rend() {
     }
 }
 
+/// Les cases du disque de rayon `r` autour de `centre` dont le centre est à
+/// moins de `demi` degrés du NORD — calculé autrement que le générateur :
+/// en flottants, par l'angle de chaque case.
+fn vers_le_nord(centre: [i32; 2], demi: f64) -> impl Fn(&[i32; 2]) -> bool {
+    move |&[x, z]| {
+        let (dx, dz) = (f64::from(x - centre[0]), f64::from(z - centre[1]));
+        let ecart = (dz.atan2(dx).to_degrees() + 90.0).rem_euclid(360.0);
+        [x, z] == centre || ecart.min(360.0 - ecart) <= demi + 1e-9
+    }
+}
+
+/// **L'arc : un mur courbe OUVERT, une surface en part de tarte.** Le mur
+/// part comme une polyligne finie sur son dernier point — sa corde n'est
+/// pas posée — et le monde reçoit l'anneau du cercle dans l'angle, rien
+/// d'autre ; la dalle reçoit le disque dans l'angle, et le toit le couvre.
+/// La fiche et la barre disent lequel des deux part.
+#[test]
+fn l_arc_part_ouvert_pour_un_mur_et_en_secteur_pour_une_surface() {
+    use std::collections::BTreeSet;
+    use tf_ops::figure;
+    let centre = [3, -2];
+    let second = [3, -12];
+    let disque = colonnes_de(&figure::cercle(centre, 10).unwrap());
+    let anneau: BTreeSet<[i32; 2]> = disque
+        .iter()
+        .copied()
+        .filter(|&[x, z]| (-1..=1).any(|dx| (-1..=1).any(|dz| !disque.contains(&[x + dx, z + dz]))))
+        .collect();
+    let dans_l_angle = vers_le_nord(centre, 60.0);
+    for o in [Outil::Mur, Outil::Dalle, Outil::Toit] {
+        let mut e = conception(o);
+        e.angle_de_l_arc = 120;
+        assert!(e.choisir_mode_de_trace(ModeDeTrace::Arc));
+        let nom = if o == Outil::Mur { "arc" } else { "secteur" };
+        assert!(
+            e.message.contains(&format!("tracé en {nom} de 120°")),
+            "{o:?} : {}",
+            e.message
+        );
+        assert_eq!(e.figure_fermee(), o != Outil::Mur, "{o:?}");
+        assert!(cliquer(&mut e, centre[0], centre[1]).is_none());
+        assert!(
+            e.message.starts_with("centre : x 3, z -2")
+                && e.message.contains(&format!("le {nom} de 120°")),
+            "{o:?} : {}",
+            e.message
+        );
+        let attendu = if o == Outil::Mur {
+            figure::arc(centre, 10, 6, 120)
+        } else {
+            figure::secteur(centre, 10, 6, 120)
+        }
+        .unwrap();
+        e.vise.au_niveau = Some(second);
+        assert_eq!(e.figure_en_cours(), Some(Ok(attendu.clone())), "{o:?}");
+        let c = cliquer(&mut e, second[0], second[1])
+            .unwrap_or_else(|| panic!("{o:?} : {}", e.message));
+        let (points, ferme) = points_du_trace(&c);
+        assert_eq!(points, attendu, "{o:?}");
+        let (_, r) = rendu_du_trace(&e, &c);
+        let couvertes: BTreeSet<[i32; 2]> = r.tout().cases().map(|q| [q.x, q.z]).collect();
+        let secteur: BTreeSet<[i32; 2]> = disque.iter().copied().filter(&dans_l_angle).collect();
+        match o {
+            Outil::Mur => {
+                assert_eq!(ferme, Some(false), "un mur en arc n'a pas de corde");
+                let arc: BTreeSet<[i32; 2]> =
+                    anneau.iter().copied().filter(&dans_l_angle).collect();
+                assert_eq!(couvertes, arc);
+                // La corde passerait par le milieu des deux bouts.
+                assert!(!couvertes.contains(&[3, -7]));
+            }
+            Outil::Dalle => assert_eq!(couvertes, secteur),
+            _ => assert!(couvertes.is_superset(&secteur)),
+        }
+    }
+}
+
 /// **Un rayon tapé, puis Entrée** : le cercle ne regarde pas la souris ; le
 /// polygone se tourne vers elle, et sans elle met un côté face au nord.
 #[test]
@@ -1187,6 +1264,32 @@ fn un_rayon_se_tape_pour_un_cercle_et_un_polygone() {
     assert!(e.message.contains("un rayon"), "{}", e.message);
     assert_eq!(e.polyligne.points, vec![[0, 0]]);
     assert!(e.saisie.vide(), "le zéro refusé est oublié");
+}
+
+/// **Un rayon tapé tourne l'arc vers la souris** — au nord sans elle —, et
+/// le mur part ouvert ; la dalle, elle, reçoit le secteur.
+#[test]
+fn un_rayon_se_tape_pour_un_arc() {
+    use tf_ops::figure;
+    for o in [Outil::Mur, Outil::Dalle] {
+        let mut e = conception(o);
+        e.choisir_mode_de_trace(ModeDeTrace::Arc);
+        for (vers, huitieme) in [(None, 6), (Some([30, 31]), 1)] {
+            cliquer(&mut e, 10, 10);
+            e.vise.au_niveau = vers;
+            e.touche(Touche::Chiffre(9), false, false);
+            e.touche(Touche::Entree, false, false);
+            let c = e.demande.take().unwrap_or_else(|| panic!("{}", e.message));
+            let (points, ferme) = points_du_trace(&c);
+            let attendu = if o == Outil::Mur {
+                figure::arc([10, 10], 9, huitieme, 180)
+            } else {
+                figure::secteur([10, 10], 9, huitieme, 180)
+            };
+            assert_eq!(points, attendu.unwrap(), "{o:?} {vers:?}");
+            assert_eq!(ferme, (o == Outil::Mur).then_some(false), "{o:?}");
+        }
+    }
 }
 
 /// **Une ellipse se tape comme un rectangle** : « 21,15 », depuis le premier
@@ -1322,6 +1425,7 @@ fn r_fait_le_tour_des_modes_et_garde_le_point_pose() {
         (ModeDeTrace::Ellipse, "ellipse"),
         (ModeDeTrace::Cercle, "le centre"),
         (ModeDeTrace::Polygone, "polygone à 8 côtés"),
+        (ModeDeTrace::Arc, "secteur de 180°"),
         (ModeDeTrace::Polyligne, "par points"),
     ] {
         assert_eq!(e.touche(Touche::Lettre('r'), false, false), Reaction::Prise);
@@ -2623,6 +2727,40 @@ fn le_filaire_du_toit_se_montre_pendant_le_trace() {
     assert!(v.iter().all(|&(p, q)| p[1] < 65.0 && q[1] < 65.0));
 }
 
+/// **Un mur en arc se voit OUVERT** : ses marches au pied et au sommet,
+/// mais pas sa corde — le mur ne la posera pas.
+#[test]
+fn un_mur_en_arc_se_voit_sans_sa_corde() {
+    let mut e = conception(Outil::Mur);
+    e.choisir_mode_de_trace(ModeDeTrace::Arc);
+    cliquer(&mut e, 0, 0);
+    e.vise.au_niveau = Some([0, 8]);
+    let f = tf_ops::figure::arc([0, 0], 8, 2, 180).unwrap();
+    let v = segments_de(&tf_app::scene::geste_en_cours(&e));
+    let h = 64.0 + e.type_mur.hauteur().expect("un mur a sa hauteur") as f32;
+    let y = 64.0_f32 + 0.03;
+    let p = |q: [i32; 2], y: f32| [q[0] as f32 + 0.5, y, q[1] as f32 + 0.5];
+    for w in f.windows(2) {
+        assert!(segment_present(&v, p(w[0], y), p(w[1], y)), "pied {w:?}");
+        assert!(segment_present(&v, p(w[0], h), p(w[1], h)), "sommet {w:?}");
+    }
+    let (premier, dernier) = (f[0], f[f.len() - 1]);
+    for y in [y, h] {
+        assert!(
+            !segment_present(&v, p(dernier, y), p(premier, y)),
+            "corde à {y} : {v:?}"
+        );
+    }
+    // La même figure fermée l'aurait : c'est bien le mode qui la retire.
+    let mut e = conception(Outil::Dalle);
+    e.choisir_mode_de_trace(ModeDeTrace::Arc);
+    cliquer(&mut e, 0, 0);
+    e.vise.au_niveau = Some([0, 8]);
+    let s = tf_ops::figure::secteur([0, 0], 8, 2, 180).unwrap();
+    let v = segments_de(&tf_app::scene::geste_en_cours(&e));
+    assert!(segment_present(&v, p(s[s.len() - 1], y), p(s[0], y)));
+}
+
 /// **Un mur en cercle se voit debout** : son anneau au pied ET au sommet,
 /// sans montant à chaque marche — des dizaines de sommets feraient une
 /// forêt. Un toit tracé en cercle ne montre pas le filaire d'un rectangle.
@@ -2657,15 +2795,20 @@ fn un_mur_en_cercle_se_voit_en_deux_anneaux() {
 }
 
 /// **L'aperçu d'une figure EST la figure** — fermée, d'un trait d'élastique —,
-/// plus ce qui explique les deux clics : le rayon d'un cercle, du centre à la
-/// souris ; la boîte d'une ellipse, pâle ; et la case visée, en ambre. Une
-/// ellipse aplatie est un segment, tracé une fois et sans boîte ; un point
-/// ne trace rien que sa case.
+/// plus ce qui explique les deux clics : le rayon d'un cercle, d'un polygone
+/// ou d'un secteur, du centre à la souris ; la boîte d'une ellipse, pâle ; et
+/// la case visée, en ambre. Une ellipse aplatie est un segment, tracé une
+/// fois et sans boîte ; un point ne trace rien que sa case.
 #[test]
 fn l_apercu_d_une_figure_de_dalle_est_la_figure() {
     use tf_ops::figure;
     let c = centre_plat;
-    let cas: [(ModeDeTrace, [i32; 2], Vec<TraitPlat>); 5] = [
+    let cas: [(ModeDeTrace, [i32; 2], Vec<TraitPlat>); 6] = [
+        (ModeDeTrace::Arc, [-5, -5], {
+            let mut v = tour_plat(&figure::secteur([0, 0], 7, 5, 180).unwrap(), ELASTIQUE_PLAT);
+            v.push(trait_plat(c([0, 0]), c([-5, -5]), ELASTIQUE_PLAT));
+            v
+        }),
         (ModeDeTrace::Cercle, [4, 3], {
             let mut v = tour_plat(&figure::cercle([0, 0], 5).unwrap(), ELASTIQUE_PLAT);
             v.push(trait_plat(c([0, 0]), c([4, 3]), ELASTIQUE_PLAT));

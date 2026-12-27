@@ -2251,6 +2251,9 @@ pub struct Etat {
     /// Les côtés du polygone régulier, ramenés par `tf_ops::figure` entre
     /// `COTES_MIN` et `COTES_MAX`.
     pub cotes_du_polygone: u32,
+    /// L'angle de l'arc, en degrés, ramené par `tf_ops::figure` entre
+    /// `ANGLE_MIN` et `ANGLE_MAX`.
+    pub angle_de_l_arc: u32,
     /// Le document des murs et dalles typés, tel que le fil l'a PUBLIÉ.
     pub elements: crate::moteur::Elements,
     /// Le type de mur en main, et celui de dalle — un par outil, comme le
@@ -2943,6 +2946,7 @@ impl Etat {
             volume_en_main: Default::default(),
             mode_de_trace: ModeDeTrace::default(),
             cotes_du_polygone: gestes::COTES_PAR_DEFAUT,
+            angle_de_l_arc: gestes::ANGLE_PAR_DEFAUT,
             elements: crate::moteur::Elements::default(),
             type_mur: TypeEnMain::modele(Categorie::Mur, 0),
             type_dalle: TypeEnMain::modele(Categorie::Dalle, 0),
@@ -7402,8 +7406,25 @@ impl Etat {
             self.mode_de_trace,
             a,
             self.point_de_trace()?,
-            self.cotes_du_polygone,
+            self.reglage_de_figure(),
         )
+    }
+
+    /// **Ce que la figure règle sans un clic** : les côtés du polygone,
+    /// l'angle de l'arc, et si l'outil trace une LIGNE — le mur, le seul qui
+    /// suive un arc au lieu de prendre sa part de tarte.
+    pub fn reglage_de_figure(&self) -> gestes::ReglageFigure {
+        gestes::ReglageFigure {
+            cotes: self.cotes_du_polygone,
+            angle: self.angle_de_l_arc,
+            ligne: self.outil == Outil::Mur,
+        }
+    }
+
+    /// **La figure en cours se ferme-t-elle ?** Toutes, sauf l'arc d'un
+    /// mur : le mur part OUVERT, et l'aperçu ne trace pas de corde.
+    pub fn figure_fermee(&self) -> bool {
+        self.mode_de_trace.fermee(self.reglage_de_figure().ligne)
     }
 
     /// Le premier point d'une figure en cours : le SEUL point posé — le
@@ -7418,7 +7439,7 @@ impl Etat {
     }
 
     /// **Passe au mode de tracé suivant** (R) : polyligne, rectangle,
-    /// ellipse, cercle, polygone.
+    /// ellipse, cercle, polygone, arc.
     pub fn basculer_trace(&mut self) -> bool {
         self.choisir_mode_de_trace(self.mode_de_trace.suivant())
     }
@@ -7452,8 +7473,24 @@ impl Etat {
                  puis Entrée",
                 self.cotes_du_polygone
             ),
+            ModeDeTrace::Arc => format!(
+                "tracé en {} de {}° : le centre, puis le milieu de l'arc — ou un rayon tapé, puis \
+                 Entrée",
+                self.nom_de_l_arc(),
+                self.angle_de_l_arc
+            ),
         };
         true
+    }
+
+    /// Ce que l'arc trace avec l'outil en main : l'arc d'un mur, le secteur
+    /// d'une surface.
+    fn nom_de_l_arc(&self) -> &'static str {
+        if self.reglage_de_figure().ligne {
+            "arc"
+        } else {
+            "secteur"
+        }
     }
 
     /// **Un clic de tracé.** Rend la commande quand le clic FINIT le tracé —
@@ -7472,7 +7509,7 @@ impl Etat {
 
     fn poser_point(&mut self, p: [i32; 2]) -> Option<Commande> {
         if let Some(&a) = self.polyligne.points.first() {
-            if let Some(f) = gestes::figure(self.mode_de_trace, a, p, self.cotes_du_polygone) {
+            if let Some(f) = gestes::figure(self.mode_de_trace, a, p, self.reglage_de_figure()) {
                 return self.finir_figure(a, f);
             }
         } else if self.mode_de_trace != ModeDeTrace::Polyligne {
@@ -7488,6 +7525,11 @@ impl Etat {
                 ModeDeTrace::Cercle => {
                     "un point de l'anneau pose le cercle, ou un rayon puis Entrée".into()
                 }
+                ModeDeTrace::Arc => format!(
+                    "le milieu de l'arc pose le {} de {}°, ou un rayon puis Entrée",
+                    self.nom_de_l_arc(),
+                    self.angle_de_l_arc
+                ),
                 _ => format!(
                     "un sommet pose le polygone à {} côtés, ou un rayon puis Entrée",
                     self.cotes_du_polygone
@@ -7539,7 +7581,9 @@ impl Etat {
                 return None;
             }
         };
-        let ferme = points.len() > 2;
+        // L'arc d'un mur part OUVERT, comme une polyligne finie sur son
+        // dernier point : le refermer ajouterait sa corde.
+        let ferme = points.len() > 2 && self.figure_fermee();
         self.polyligne.points = points;
         // La figure d'un volume ne part pas au moteur : elle FERME la face.
         if self.outil == Outil::Volume {
@@ -7610,12 +7654,13 @@ impl Etat {
         let vers = self.vise_du_trace().unwrap_or(a);
         let b = gestes::coin_tape(a, vers, lx, lz)?;
         self.saisie = gestes::Saisie::default();
-        let f = gestes::figure(self.mode_de_trace, a, b, self.cotes_du_polygone)?;
+        let f = gestes::figure(self.mode_de_trace, a, b, self.reglage_de_figure())?;
         self.finir_figure(a, f)
     }
 
-    /// **Le rayon tapé d'un cercle ou d'un polygone**, depuis le centre — le
-    /// polygone tourné vers la souris, un côté face au nord sans elle.
+    /// **Le rayon tapé d'un cercle, d'un polygone ou d'un arc**, depuis le
+    /// centre — le polygone et l'arc tournés vers la souris ; sans elle, un
+    /// côté du polygone face au nord, l'arc au nord.
     fn appliquer_rayon(&mut self) -> Option<Commande> {
         let Some(r) = self.saisie.valeur() else {
             self.message = "un rayon se compte en blocs, à partir de 1 — un seul nombre".into();
@@ -7625,7 +7670,7 @@ impl Etat {
         let a = self.premier_point_de_figure()?;
         let vers = self.vise_du_trace().unwrap_or(a);
         self.saisie = gestes::Saisie::default();
-        let f = gestes::figure_de_rayon(self.mode_de_trace, a, vers, r, self.cotes_du_polygone)?;
+        let f = gestes::figure_de_rayon(self.mode_de_trace, a, vers, r, self.reglage_de_figure())?;
         self.finir_figure(a, f)
     }
 

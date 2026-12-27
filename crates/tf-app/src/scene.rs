@@ -3584,8 +3584,9 @@ fn volume_en_cours(e: &crate::etat::Etat, l: &mut Lignes) {
                 l.segment(centre(r[r.len() - 1]), centre(r[0]), elastique);
             }
         }
-        // Le rayon d'un cercle ou d'un polygone, du centre à la souris —
-        // refusée, la figure le garde : il dit pourquoi elle est trop grande.
+        // Le rayon d'un cercle, d'un polygone ou d'un secteur, du centre à la
+        // souris — refusée, la figure le garde : il dit pourquoi elle est
+        // trop grande.
         // La boîte d'une ellipse, pâle : c'est elle que les coins désignent.
         if let (Some(&c), Some(q)) = (pts.first(), suivant) {
             if e.mode_de_trace.depuis_le_centre() {
@@ -3733,13 +3734,14 @@ fn trace_en_cours(e: &crate::etat::Etat, l: &mut Lignes) {
     // d'élastique — et, pour un rectangle, ses montants : une pièce se voit
     // debout avant d'être construite. Une figure courbe a des dizaines de
     // sommets, autant de montants seraient une forêt : son sommet suffit.
+    // L'arc d'un mur reste OUVERT : le mur ne posera pas sa corde.
     if e.mode_de_trace != crate::gestes::ModeDeTrace::Polyligne {
         if let Some(Ok(r)) = e.figure_en_cours() {
             let n = r.len();
             for w in r.windows(2) {
                 relier(w[0], w[1], elastique);
             }
-            if n > 2 {
+            if n > 2 && e.figure_fermee() {
                 relier(r[n - 1], r[0], elastique);
             }
             // Un toit se montre DEBOUT : ses égouts, son faîtage, ses
@@ -3761,8 +3763,8 @@ fn trace_en_cours(e: &crate::etat::Etat, l: &mut Lignes) {
                 }
             }
         }
-        // Le rayon d'un cercle ou d'un polygone, du centre à la souris ; la
-        // boîte d'une ellipse, pâle, à plat sur le plan.
+        // Le rayon d'un cercle, d'un polygone ou d'un arc, du centre à la
+        // souris ; la boîte d'une ellipse, pâle, à plat sur le plan.
         if let (Some(&c), Some(q)) = (pts.first(), e.point_de_trace()) {
             if e.mode_de_trace.depuis_le_centre() {
                 l.segment(centre(c, y0), centre(q, y0), elastique);

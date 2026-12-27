@@ -209,7 +209,7 @@ contre 11 718 ms pour le moteur JS. Voir `docs/RESULTATS.md`.
 ## Commandes
 
 ```bash
-cargo test            # tous les crates (2403 tests aujourd’hui)
+cargo test            # tous les crates (2421 tests aujourd’hui)
 cargo clippy --all-targets
 cargo fmt
 
@@ -417,12 +417,15 @@ cargo run --release -p tf-app -- ../titisite/public/codex --capture nomenclature
 # frontière, ses points dans son plan, puis ses couches — sans elles, la face
 # reste ouverte ; positives elle est tirée, négatives poussée
 cargo run --release -p tf-app -- ../titisite/public/codex --capture volume.png --volume "haut -9 0,0 20,0 20,12 0,12 8"
-# … ou tracé par une FIGURE (rectangle, ellipse, cercle, polygone, sans
-# accent ; `cotes=N`) : son premier point, puis le second, comme deux clics
+# … ou tracé par une FIGURE (rectangle, ellipse, cercle, polygone, arc, sans
+# accent ; `cotes=N`, `angle=N`) : son premier point, puis le second, comme
+# deux clics — en arc, la face est le SECTEUR
 cargo run --release -p tf-app -- ../titisite/public/codex --capture tour.png --volume "haut -9 polygone cotes=6 0,0 9,0 12"
 # une FIGURE en cours de tracé — le mur, ou l'outil de `--outil` (dalle,
-# toit) : le mode, `cotes=N`, puis le point posé ; le second suit --curseur
+# toit) : le mode, `cotes=N`, `angle=N`, puis le point posé ; le second suit
+# --curseur. Le mur en arc reste OUVERT, la dalle en prend le secteur
 cargo run --release -p tf-app -- ../titisite/public/codex --capture cercle.png --trace "cercle 0,0" --curseur 720,250
+cargo run --release -p tf-app -- ../titisite/public/codex --capture arc.png --trace "arc angle=120 0,0" --curseur 720,250
 # la SYMÉTRIE : le nœud en blocs (demi-blocs compris), puis ses miroirs (x, z)
 # et sa rotation (2, 4) ; avec un autre outil, ses aperçus se dédoublent
 cargo run --release -p tf-app -- ../titisite/public/codex --capture sym.png --symetrie "0.5,-10,0.5 x z" --forme "sphere 9" --curseur 720,250
@@ -680,7 +683,14 @@ crates/
                tourne par pas de 90/n degrés avec la trigonométrie FIGÉE
                d'`axe.rs` et se coupe en rationnels exacts ; plus de 1 001
                blocs de large, la figure est REFUSÉE et nommée
-               (`Refus::FigureTropGrande`)
+               (`Refus::FigureTropGrande`). L'ARC est la seule figure
+               OUVERTE : l'anneau du cercle dans l'angle, en polyligne
+               qu'un mur d'une case couvre exactement, tourné vers l'un
+               des huit axes et diagonales — les seules directions où il
+               est symétrique ; son SECTEUR le ferme par le centre, exact
+               sur un axe, ses deux rayons départagés vers l'INTÉRIEUR sur
+               une diagonale. La direction la plus proche de la souris se
+               choisit sans un sinus (`huitieme_le_plus_proche`)
   tf-formats/  .schem (Sponge v1–v3) ✅ · .litematic (v4–v7) ✅ · .nbt de
                structure ✅ — entre un fichier et le presse-papiers ; le
                .schematic d'avant 1.13 est refusé et NOMMÉ
@@ -780,10 +790,14 @@ crates/
                · FIGURES ✅ (R, `ModeDeTrace`) : mur, dalle, toit et volume
                  se tracent aussi en ELLIPSE (deux coins de sa boîte, ou
                  « 21,15 »), en CERCLE (le centre puis un point de
-                 l'anneau, ou un rayon tapé) et en POLYGONE régulier (le
+                 l'anneau, ou un rayon tapé), en POLYGONE régulier (le
                  centre puis un sommet, 3 à 64 côtés, tourné vers la souris
                  parmi ses orientations symétriques — sans elle, un côté
-                 face au nord). Ce qui part est le polygone du générateur
+                 face au nord) et en ARC (le centre puis le milieu de
+                 l'arc, 1 à 359°, tourné vers l'axe ou la diagonale la
+                 plus proche — au nord sans souris) : un mur le suit
+                 OUVERT (`ModeDeTrace::fermee`), une surface en prend la
+                 part de tarte. Ce qui part est le polygone du générateur
                  (`gestes::figure`) : un mur en cercle est une tour ronde,
                  une dalle en ellipse le sol d'une arène. La fiche mesure
                  (`gestes::mesure_de_figure`) et dit le refus AVANT le clic
@@ -1184,7 +1198,7 @@ couvriront le même terrain.
 | Ce que pèse la COULEUR d'un bloc (une face, une teinte, un autre espace de comparaison) | `couleur_du_modele` (`tf-assets/src/couleur.rs`) : en LINÉAIRE, chaque face pesée par son aire et ce que sa texture couvre — jamais une moyenne d'octets sRGB. Un espace de comparaison se croise à une voie INDÉPENDANTE (`la_voie_par_xyz_rend_la_table_d_ottosson`), jamais à ses propres constantes recopiées |
 | Un bloc dont l'OBJET n'est pas lui-même (une graine, un seau, un support mural) | `demande` (`tf-ops/src/nomenclature.rs`), pur : une règle sur les PROPRIÉTÉS si le jeu les y met (`half`, `part`, `type`, `candles`…) — elle vaudra pour `minefield:*` —, sinon une ligne des tables `minecraft:` (`AUTRE_OBJET`, `SANS_OBJET`…) ; un `minefield:*` reste son propre objet. La taille d'une pile : `taille_de_pile`. Ses cas dans `tests/nomenclature.rs`, qui disent ce qu'un JOUEUR réunirait |
 | Une section de l'inspecteur qu'il faut AMENER à l'écran | sa demande passe par `amener_jusqu_ici` (elle TIENT jusqu'à deux images immobiles) ou `place_depuis` (d'un coup), dans le `amener` différé d'`interface::inspecteur` — jamais un `scroll_to_rect` sur place : egui donne la demande à la première aire défilante qui se FERME, et une liste dessinée plus bas la volerait. Son test attend la demande SERVIE (une boucle bornée), jamais un nombre d'images |
-| Une FIGURE de tracé (un arc, une étoile…) | son générateur dans `tf-ops/src/figure.rs` : des RANGÉES exactes, puis `polygone_des_rangees`, qui en fait le contour que la dalle et le mur relisent — jamais des sommets posés sur la courbe (voir les pièges). `verifier` (`tests/figure.rs`) exige la face exacte, l'anneau égal au bord en 8-voisinage et au plus quatre sommets par rangée ; un plafond de largeur qui tienne dans `POINTS_MAX`. Puis sa variante de `ModeDeTrace` (`tf-app/src/gestes.rs`) : sa place dans `TOUS` — l'ordre de R —, `nom`, `depuis_le_centre`, `grandeur`, ses bras dans `figure` et `mesure_de_figure` ; son aide dans `interface::bascule_de_trace` et son conseil dans `interface::conseil_de_saisie`, que le compilateur exige. L'état, l'aperçu et le volume n'ont rien à écrire |
+| Une FIGURE de tracé (une étoile, une spirale…) | son générateur dans `tf-ops/src/figure.rs` : des RANGÉES exactes, puis `polygone_des_rangees`, qui en fait le contour que la dalle et le mur relisent — jamais des sommets posés sur la courbe (voir les pièges). `verifier` (`tests/figure.rs`) exige la face exacte, l'anneau égal au bord en 8-voisinage et au plus quatre sommets par rangée ; un plafond de largeur qui tienne dans `POINTS_MAX`. Une figure OUVERTE (l'arc d'un mur) est une polyligne qu'un mur d'une case couvre EXACTEMENT, chaque case une fois (`verifier_arc`), et elle le dit dans `ModeDeTrace::fermee` : l'état n'envoie alors pas de mur fermé, et l'aperçu ne trace pas de corde. Puis sa variante de `ModeDeTrace` (`tf-app/src/gestes.rs`) : sa place dans `TOUS` — l'ordre de R —, `nom`, `depuis_le_centre`, `grandeur`, ses bras dans `figure` et `mesure_de_figure` (et `figure_de_rayon` si elle part d'un centre) ; son aide dans `interface::bascule_de_trace` et son conseil dans `interface::conseil_de_saisie`, que le compilateur exige. Un réglage qui ne se CLIQUE pas (des côtés, un angle) est un champ de `ReglageFigure`, rempli par `Etat::reglage_de_figure`, et son champ dans `bascule_de_trace`. L'état, l'aperçu et le volume n'ont rien d'autre à écrire |
 | Un outil qui TRACE sur une face quelconque (pas seulement sur le niveau) | `PlanDeVolume` (`tf-app/src/volume.rs`) : `dans_le_plan`, `coin` et `noms` prennent le repère de `tf_ops::trace::du_plan` — celui du générateur, sur les trois axes ; une seconde convention enverrait l'aperçu dans le mur d'à côté, et `le_repere_du_dessin_est_celui_du_generateur` les croise. La case visée vient de `SousLeCurseur::pour_le_volume` (`viser_frontiere` sur un plan fixé), et `Etat::vise_du_trace` la donne au tracé, longueurs tapées comprises |
 | Un piège rencontré | ici, en disant ce qu'il a COÛTÉ et comment on l'a mesuré |
 

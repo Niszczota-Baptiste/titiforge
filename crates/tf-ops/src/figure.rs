@@ -1,6 +1,6 @@
-//! Les FIGURES d'un tracé : le cercle, l'ellipse et le polygone régulier de
-//! SketchUp, rendus en POINTS que les générateurs de [`crate::trace`]
-//! comprennent.
+//! Les FIGURES d'un tracé : le cercle, l'ellipse, le polygone régulier et
+//! l'arc de SketchUp, rendus en POINTS que les générateurs de
+//! [`crate::trace`] comprennent.
 //!
 //! Une figure n'est pas un générateur de plus. Elle se décrit d'abord en
 //! RANGÉES exactes — les cases dont le centre est dans la figure —, puis
@@ -26,9 +26,14 @@
 //! cases qui dépassent n'ont qu'une voisine dans l'anneau : le polygone y va
 //! et en revient sur la même rangée. Une arête horizontale ne compte pas dans
 //! le balayage de l'intérieur, donc l'aller-retour ne pose que ses cases.
+//!
+//! **L'arc est la seule figure OUVERTE.** Un mur courbe ne revient pas à son
+//! départ : l'[`arc`] est un morceau de l'anneau du cercle, en polyligne
+//! ouverte. Une surface — dalle, toit, face d'un volume — a besoin d'un tour
+//! fermé : le [`secteur`] ferme l'arc par le centre.
 
 use crate::axe::{Angle, UN};
-use crate::trace::Refus;
+use crate::trace::{self, Refus};
 
 /// Le plus grand rayon d'un cercle ou d'un polygone : cinq cents blocs, une
 /// arène de mille. Le polygone rectiligne d'une figure a au plus QUATRE
@@ -46,6 +51,12 @@ pub const COTES_MIN: u32 = 3;
 /// Le plus de côtés : au-delà de soixante-quatre, un polygone de cette
 /// taille ne se distingue plus du cercle — qui, lui, est exact.
 pub const COTES_MAX: u32 = 64;
+
+/// Le plus petit angle d'un arc, en degrés.
+pub const ANGLE_MIN: u32 = 1;
+
+/// Le plus grand : 360°, c'est le cercle, qui a son propre mode.
+pub const ANGLE_MAX: u32 = 359;
 
 /// Une rangée relative : `(z, x0, x1)`, bornes incluses, en `i64` pour que
 /// rien ne déborde avant la translation finale.
@@ -131,6 +142,140 @@ pub fn pas_le_plus_proche(cotes: u32, dx: i64, dz: i64) -> i64 {
             (dx * i128::from(r.cos) + dz * i128::from(r.sin), -k)
         })
         .expect("le pas 0 est toujours candidat")
+}
+
+/// **L'ARC de SketchUp** : la part de l'anneau du cercle de `rayon` autour
+/// de `centre` qu'embrassent `angle` degrés, centrés sur la direction
+/// `huitieme` — en huitièmes de tour depuis l'est, dans le sens de
+/// `Transfo::Rot90` : 0 l'est, 2 le sud, 4 l'ouest, 6 le nord, et 8 de
+/// nouveau l'est.
+///
+/// L'anneau est celui que le mur d'un [`cercle`] fermé pose : les cases du
+/// disque qui touchent le dehors, même par un coin. L'arc en garde celles
+/// dont le centre est dans l'angle, ses deux bords compris, et les rend en
+/// polyligne OUVERTE — son premier bout, chaque case où l'anneau tourne,
+/// son dernier bout : un mur d'une case posé dessus couvre exactement ces
+/// cases, chacune une fois. Le tour de l'anneau voit son angle croître à
+/// chaque pas, donc l'angle en garde toujours un seul morceau.
+///
+/// **Pourquoi huit directions.** Ce sont les seules où l'arc est SYMÉTRIQUE :
+/// le disque ne l'est que par ses axes et ses diagonales. Et le milieu de
+/// l'arc y tombe toujours sur le centre d'une case de l'anneau — le bout d'un
+/// axe, ou la dernière case de la diagonale —, donc un arc n'est jamais vide,
+/// même d'un degré. Ses bords tournent par la trigonométrie FIGÉE
+/// d'[`Angle`] : un bord et son reflet le sont au bit près.
+///
+/// L'angle est ramené entre [`ANGLE_MIN`] et [`ANGLE_MAX`].
+pub fn arc(
+    centre: [i32; 2],
+    rayon: u32,
+    huitieme: u32,
+    angle: u32,
+) -> Result<Vec<[i32; 2]>, Refus> {
+    verifier_largeur(2 * u64::from(rayon) + 1)?;
+    Ok(translater(
+        centre,
+        &sommets_du_chemin(&cases_de_l_arc(rayon, huitieme, angle)),
+    ))
+}
+
+/// **Le SECTEUR** — la part de tarte : l'[`arc`] fermé par le centre, ce
+/// qu'une surface trace en arc. Le demi-cercle donne le demi-disque, le
+/// quart de tour en diagonale le quart de disque d'un coin arrondi, trois
+/// quarts la tour qui embrasse un angle de murs.
+///
+/// **Tourné vers un axe**, ce sont les cases EXACTES du disque dans l'angle,
+/// bords compris : `x ≥ |z| · cot(angle / 2)` vers l'est, pour tout angle —
+/// chaque rangée d'un tenant, que [`polygone_des_rangees`] borde, puis
+/// tournée.
+///
+/// **Tourné vers une diagonale**, aucune rangée ne tient à coup sûr d'un
+/// tenant — au-delà de 270°, l'encoche coupe celles du dessus en deux —, et
+/// border l'encoche marche par marche coûterait plus de sommets qu'un
+/// élément n'en garde. C'est donc l'arc et ses deux RAYONS : des segments,
+/// que la dalle trace « x d'abord » depuis le point d'où chacun part. Le
+/// sens du tour est choisi pour que les deux se départagent vers
+/// l'INTÉRIEUR ([`secteur_en_diagonale`]) : un rayon est alors le reflet de
+/// l'autre au bloc près, et le quart, la moitié et les trois quarts du
+/// disque sont exacts dans les quatre diagonales.
+pub fn secteur(
+    centre: [i32; 2],
+    rayon: u32,
+    huitieme: u32,
+    angle: u32,
+) -> Result<Vec<[i32; 2]>, Refus> {
+    verifier_largeur(2 * u64::from(rayon) + 1)?;
+    let points = if huitieme.is_multiple_of(2) {
+        polygone_des_rangees(&rangees_du_secteur_est(rayon, angle))
+            .into_iter()
+            .map(|p| tourner(p, huitieme / 2))
+            .collect()
+    } else {
+        secteur_en_diagonale(&cases_de_l_arc(rayon, huitieme, angle))
+    };
+    Ok(translater(centre, &points))
+}
+
+/// Le centre, puis l'arc d'une diagonale — dans le sens où ses deux rayons
+/// se départagent vers l'INTÉRIEUR.
+///
+/// Un segment qui passe pile par un coin de case y fait d'abord son pas en
+/// x, compté depuis le point d'où il PART ([`trace::ligne_sol`]). Depuis le
+/// centre, ce pas tombe du côté du milieu de l'arc si le premier bout de
+/// l'arc a ses deux coordonnées de signes opposés ; vers le centre, s'ils
+/// sont de même signe. Les deux bouts sont le reflet l'un de l'autre par la
+/// diagonale, qui garde le produit `x · z` : un seul sens convient aux deux
+/// rayons à la fois, et le voici. Un bout SUR un axe n'a pas de coin à
+/// départager — son rayon est droit —, et les deux sens y conviennent.
+///
+/// Un arc d'une seule case n'a qu'un rayon, et un segment seul ne se
+/// départage que d'un côté. Cette case est sur la diagonale — l'arc est
+/// symétrique par elle —, donc sa marche depuis le centre tourne à chaque
+/// case : ses cases sont ses SOMMETS, et le côté qui referme le polygone la
+/// retrace depuis la case. Les deux marches, qui se reflètent ; partie de la
+/// case, la marche aurait été l'autre, et le côté qui referme, la première.
+fn secteur_en_diagonale(arc: &[[i64; 2]]) -> Vec<[i64; 2]> {
+    let (premier, dernier) = (arc[0], arc[arc.len() - 1]);
+    if premier == dernier {
+        return trace::ligne_sol([0, 0], [premier[0] as i32, premier[1] as i32])
+            .into_iter()
+            .map(|[x, z]| [i64::from(x), i64::from(z)])
+            .collect();
+    }
+    let mut p = vec![[0, 0]];
+    if premier[0] * premier[1] > 0 {
+        p.extend(arc.iter().rev());
+    } else {
+        p.extend(arc);
+    }
+    simplifier(p)
+}
+
+/// **La direction d'arc la plus proche de `(dx, dz)`**, en huitièmes de tour
+/// ([`arc`]) ; sans direction — la souris sur le centre —, le NORD, le haut
+/// d'une vue en plan.
+///
+/// Sans un sinus : la frontière entre un axe et sa diagonale est à 22,5°, et
+/// `|dz| < tan(22,5°) · |dx|` s'écrit `(|dx| + |dz|)² < 2 dx²` — soit
+/// `dz² + 2 |dx| |dz| < dx²` —, puisque `tan(22,5°) = √2 − 1`. Une racine de
+/// deux n'est le rapport d'aucun couple d'entiers : aucune souris ne tombe
+/// sur la frontière, il n'y a rien à départager.
+pub fn huitieme_le_plus_proche(dx: i64, dz: i64) -> u32 {
+    let (a, b) = (u128::from(dx.unsigned_abs()), u128::from(dz.unsigned_abs()));
+    // `b (2a + b) < a²`. `a` et `b` valent au plus 2⁶³ : le produit tient
+    // sous 3 · 2¹²⁶, dans 128 bits.
+    let pres_de = |a: u128, b: u128| b * (2 * a + b) < a * a;
+    match (dx.signum(), dz.signum()) {
+        (0, 0) => 6,
+        (1, _) if pres_de(a, b) => 0,
+        (-1, _) if pres_de(a, b) => 4,
+        (_, 1) if pres_de(b, a) => 2,
+        (_, -1) if pres_de(b, a) => 6,
+        (1, 1) => 1,
+        (-1, 1) => 3,
+        (-1, -1) => 5,
+        _ => 7,
+    }
 }
 
 fn verifier_largeur(largeur: u64) -> Result<(), Refus> {
@@ -255,12 +400,144 @@ fn rangees_du_polygone(rayon: u32, cotes: u32, pas: i64) -> Vec<Rangee> {
     v
 }
 
+/// Les rangées du secteur de `angle` degrés tourné vers l'EST : les cases du
+/// disque dont la direction est à au plus `angle / 2` de l'est.
+///
+/// Une case `(x, z)` y est si et seulement si `x · sin ≥ |z| · cos`, `cos`
+/// et `sin` ceux du demi-angle, en virgule fixe — le premier bord de l'arc
+/// pour `z ≥ 0`, son reflet au bit près pour `z < 0` ; au-delà de 180°,
+/// c'est encore la même inégalité, le cosinus devenu négatif. `sin` est
+/// positif : la rangée commence au plafond de `|z| · cos / sin`. Une rangée
+/// s'arrête là où le disque s'arrête, et ne fait que rétrécir en s'éloignant
+/// de l'axe : elle touche toujours sa voisine.
+fn rangees_du_secteur_est(r: u32, angle: u32) -> Vec<Rangee> {
+    let demi = Angle::fraction(i64::from(angle.clamp(ANGLE_MIN, ANGLE_MAX)), 2)
+        .expect("un dénominateur de deux")
+        .rotation();
+    let (c, s) = (demi.cos, demi.sin);
+    rangees_du_disque(r)
+        .into_iter()
+        .filter_map(|(z, x0, x1)| {
+            let debut = x0.max(-(-c * z.abs()).div_euclid(s));
+            (debut <= x1).then_some((z, debut, x1))
+        })
+        .collect()
+}
+
+/// Les cases de l'[`arc`], dans l'ordre du tour de l'anneau.
+///
+/// Le tour du cercle (`polygone_des_rangees` du disque) va de case en case
+/// par les faces, et la direction de chaque case est EN AVANCE sur celle
+/// d'avant : le produit vectoriel de deux cases successives est positif, et
+/// le tour ne fait qu'une fois le tour. L'arc commence donc à la première
+/// case qui passe le premier bord, et s'arrête à la première qui sort de
+/// l'angle.
+fn cases_de_l_arc(r: u32, huitieme: u32, angle: u32) -> Vec<[i64; 2]> {
+    let anneau = cases_du_tour(&polygone_des_rangees(&rangees_du_disque(r)));
+    let angle = i64::from(angle.clamp(ANGLE_MIN, ANGLE_MAX));
+    // Les bords à 45 · huitième ∓ angle / 2 degrés : en demi-degrés, tout
+    // reste entier.
+    let bord = |d: i64| {
+        let r = Angle::fraction(90 * i64::from(huitieme) + d, 2)
+            .expect("un dénominateur de deux")
+            .rotation();
+        [r.cos, r.sin]
+    };
+    let (u1, u2) = (bord(-angle), bord(angle));
+    // Devant le premier bord ET derrière le second ; plus d'un demi-tour,
+    // l'un OU l'autre — tout sauf l'intérieur strict de ce qui reste. À 180°
+    // pile, les deux bords sont opposés et les deux formes disent le même
+    // demi-plan fermé.
+    let dedans = |p: [i64; 2]| {
+        let (apres_u1, avant_u2) = (vectoriel(u1, p) >= 0, vectoriel(p, u2) >= 0);
+        if angle <= 180 {
+            apres_u1 && avant_u2
+        } else {
+            apres_u1 || avant_u2
+        }
+    };
+    let n = anneau.len();
+    // La case qui passe le premier bord : la précédente est strictement
+    // derrière lui, celle-ci dessus ou devant. Deux cases successives sont à
+    // moins d'un demi-tour l'une de l'autre, donc il n'y en a qu'une.
+    let debut = (0..n).find(|&i| {
+        let (a, b) = (anneau[(i + n - 1) % n], anneau[i]);
+        vectoriel(a, u1) > 0 && vectoriel(u1, b) >= 0
+    });
+    match debut {
+        // Le centre seul, d'un rayon nul, n'a pas de direction.
+        None => anneau,
+        Some(d) => (0..n)
+            .map(|k| anneau[(d + k) % n])
+            .take_while(|&p| dedans(p))
+            .collect(),
+    }
+}
+
+/// Le produit vectoriel de deux vecteurs du plan `(x, z)` : positif quand
+/// `b` est EN AVANCE sur `a`, dans le sens de `Rot90` — l'est vers le sud.
+/// Une case de cinq cents blocs fois un cosinus de 2³⁰ tient en 40 bits.
+fn vectoriel(a: [i64; 2], b: [i64; 2]) -> i64 {
+    a[0] * b[1] - a[1] * b[0]
+}
+
+/// Les cases d'un polygone rectiligne fermé, dans l'ordre de son tour :
+/// chaque arête, de son sommet compris au suivant exclu. Un point seul est sa
+/// case.
+fn cases_du_tour(p: &[[i64; 2]]) -> Vec<[i64; 2]> {
+    let mut v = Vec::new();
+    for (i, &a) in p.iter().enumerate() {
+        let b = p[(i + 1) % p.len()];
+        let pas = [(b[0] - a[0]).signum(), (b[1] - a[1]).signum()];
+        let mut c = a;
+        while c != b {
+            v.push(c);
+            c = [c[0] + pas[0], c[1] + pas[1]];
+        }
+    }
+    if v.is_empty() {
+        v.extend(p.first());
+    }
+    v
+}
+
+/// Les sommets d'un chemin de cases reliées par les faces : son premier
+/// bout, chaque case où il tourne, son dernier bout.
+fn sommets_du_chemin(c: &[[i64; 2]]) -> Vec<[i64; 2]> {
+    let pas = |a: [i64; 2], b: [i64; 2]| [b[0] - a[0], b[1] - a[1]];
+    let mut v: Vec<[i64; 2]> = c.first().copied().into_iter().collect();
+    v.extend(
+        c.windows(3)
+            .filter(|w| pas(w[0], w[1]) != pas(w[1], w[2]))
+            .map(|w| w[1]),
+    );
+    if c.len() > 1 {
+        v.extend(c.last());
+    }
+    v
+}
+
+/// `p` tourné de `quarts` quarts de tour, dans le sens de `Rot90`.
+fn tourner([x, z]: [i64; 2], quarts: u32) -> [i64; 2] {
+    match quarts % 4 {
+        0 => [x, z],
+        1 => [-z, x],
+        2 => [-x, -z],
+        _ => [z, -x],
+    }
+}
+
 /// Les points de la figure, translatés de `origine`.
 fn placer(origine: [i32; 2], rangees: &[Rangee]) -> Vec<[i32; 2]> {
+    translater(origine, &polygone_des_rangees(rangees))
+}
+
+/// Des points relatifs, translatés de `origine` et serrés dans les `i32`.
+fn translater(origine: [i32; 2], points: &[[i64; 2]]) -> Vec<[i32; 2]> {
     let serrer = |v: i64| v.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
-    polygone_des_rangees(rangees)
-        .into_iter()
-        .map(|[x, z]| {
+    points
+        .iter()
+        .map(|&[x, z]| {
             [
                 serrer(i64::from(origine[0]) + x),
                 serrer(i64::from(origine[1]) + z),

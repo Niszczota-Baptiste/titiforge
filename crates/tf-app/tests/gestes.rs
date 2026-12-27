@@ -6,8 +6,9 @@ use tf_app::etat::Outil;
 use tf_app::gestes::{
     a_distance, action, boite_en_cases, coin_tape, contraindre, figure, figure_de_rayon,
     mesure_de_figure, nom_court, raccourci_de, rectangle, Action, Barre, But, Clic, Combinaison,
-    Grandeur, ModeDeTrace, Niveaux, OutilSelection, Pinceau, Polyligne, Saisie, Touche,
-    TraitEnCours, LETTRES_DE_VOL, RACCOURCIS, SAISIE_MAX, TAN_22_5_MILLIEMES,
+    Grandeur, ModeDeTrace, Niveaux, OutilSelection, Pinceau, Polyligne, ReglageFigure, Saisie,
+    Touche, TraitEnCours, ANGLE_PAR_DEFAUT, LETTRES_DE_VOL, RACCOURCIS, SAISIE_MAX,
+    TAN_22_5_MILLIEMES,
 };
 use tf_ops::Ensemble;
 use tf_world::coords::{BBox, BlockPos};
@@ -320,8 +321,27 @@ fn un_coin_tape_compte_les_deux_bouts_du_cote_de_la_souris() {
     );
 }
 
+/// Le réglage d'une SURFACE à `n` côtés, l'arc à son angle par défaut.
+fn cotes(n: u32) -> ReglageFigure {
+    ReglageFigure {
+        cotes: n,
+        angle: ANGLE_PAR_DEFAUT,
+        ligne: false,
+    }
+}
+
+/// Le réglage d'un arc de `angle` degrés : une LIGNE (le mur) ou une
+/// surface.
+fn arc_de(angle: u32, ligne: bool) -> ReglageFigure {
+    ReglageFigure {
+        cotes: 8,
+        angle,
+        ligne,
+    }
+}
+
 /// **R fait le tour des modes, dans l'ordre de `TOUS`** : les deux figures
-/// par coins puis les deux par centre, et le dernier ramène au premier.
+/// par coins puis les trois par centre, et le dernier ramène au premier.
 #[test]
 fn le_mode_de_trace_fait_le_tour_de_ses_valeurs() {
     let mut m = ModeDeTrace::default();
@@ -344,12 +364,13 @@ fn le_mode_de_trace_fait_le_tour_de_ses_valeurs() {
         assert_eq!(m.grandeur(), attendu, "{m:?}");
         // Une figure part de deux points ; deux points de polyligne, non.
         assert_eq!(
-            figure(m, [0, 0], [6, 2], 8).is_some(),
+            figure(m, [0, 0], [6, 2], cotes(8)).is_some(),
             m != ModeDeTrace::Polyligne,
             "{m:?}"
         );
     }
     assert!(ModeDeTrace::Cercle.depuis_le_centre() && ModeDeTrace::Polygone.depuis_le_centre());
+    assert!(ModeDeTrace::Arc.depuis_le_centre());
     assert!(!ModeDeTrace::Rectangle.depuis_le_centre() && !ModeDeTrace::Ellipse.depuis_le_centre());
     let noms: std::collections::BTreeSet<_> =
         [Grandeur::Longueur, Grandeur::Dimensions, Grandeur::Rayon]
@@ -366,11 +387,11 @@ fn deux_points_font_la_figure_du_generateur() {
     use tf_ops::figure;
     let a = [7, -3];
     assert_eq!(
-        figure(ModeDeTrace::Rectangle, a, [2, 5], 8),
+        figure(ModeDeTrace::Rectangle, a, [2, 5], cotes(8)),
         Some(Ok(rectangle(a, [2, 5])))
     );
     assert_eq!(
-        figure(ModeDeTrace::Ellipse, a, [-13, 11], 8),
+        figure(ModeDeTrace::Ellipse, a, [-13, 11], cotes(8)),
         Some(figure::ellipse(a, [-13, 11]))
     );
     let anneau = |points: &[[i32; 2]]| -> std::collections::HashSet<[i32; 2]> {
@@ -384,7 +405,7 @@ fn deux_points_font_la_figure_du_generateur() {
     for dx in -25..=25 {
         for dz in -25..=25 {
             let b = [a[0] + dx, a[1] + dz];
-            let Some(Ok(c)) = figure(ModeDeTrace::Cercle, a, b, 8) else {
+            let Some(Ok(c)) = figure(ModeDeTrace::Cercle, a, b, cotes(8)) else {
                 panic!("({dx}, {dz})")
             };
             assert!(anneau(&c).contains(&b), "({dx}, {dz}) : hors de l'anneau");
@@ -392,7 +413,7 @@ fn deux_points_font_la_figure_du_generateur() {
             // symétriques, à la même distance.
             let r = tf_ops::axe::rayon_arrondi(dx.into(), dz.into()) as u32;
             assert_eq!(
-                figure(ModeDeTrace::Polygone, a, b, 7),
+                figure(ModeDeTrace::Polygone, a, b, cotes(7)),
                 Some(figure::polygone(
                     a,
                     r,
@@ -404,7 +425,7 @@ fn deux_points_font_la_figure_du_generateur() {
     }
     // Trop loin : refusée, en le disant.
     assert!(matches!(
-        figure(ModeDeTrace::Cercle, a, [a[0] + 600, a[1]], 8),
+        figure(ModeDeTrace::Cercle, a, [a[0] + 600, a[1]], cotes(8)),
         Some(Err(tf_ops::trace::Refus::FigureTropGrande { .. }))
     ));
     // Jusqu'à l'autre bout des entiers — un rayon qu'un `u32` ne tient plus :
@@ -412,7 +433,7 @@ fn deux_points_font_la_figure_du_generateur() {
     for m in [ModeDeTrace::Cercle, ModeDeTrace::Polygone] {
         assert!(
             matches!(
-                figure(m, [i32::MIN, i32::MIN], [i32::MAX, i32::MAX], 8),
+                figure(m, [i32::MIN, i32::MIN], [i32::MAX, i32::MAX], cotes(8)),
                 Some(Err(tf_ops::trace::Refus::FigureTropGrande { .. }))
             ),
             "{m:?}"
@@ -428,12 +449,12 @@ fn un_rayon_tape_fait_le_cercle_et_le_polygone() {
     let a = [0, 0];
     for vers in [[0, 0], [9, 2], [-4, -30]] {
         assert_eq!(
-            figure_de_rayon(ModeDeTrace::Cercle, a, vers, 6, 8),
+            figure_de_rayon(ModeDeTrace::Cercle, a, vers, 6, cotes(8)),
             Some(figure::cercle(a, 6))
         );
     }
     assert_eq!(
-        figure_de_rayon(ModeDeTrace::Polygone, a, [0, 0], 10, 6),
+        figure_de_rayon(ModeDeTrace::Polygone, a, [0, 0], 10, cotes(6)),
         Some(figure::polygone(
             a,
             10,
@@ -442,7 +463,7 @@ fn un_rayon_tape_fait_le_cercle_et_le_polygone() {
         ))
     );
     assert_eq!(
-        figure_de_rayon(ModeDeTrace::Polygone, a, [0, -40], 12, 5),
+        figure_de_rayon(ModeDeTrace::Polygone, a, [0, -40], 12, cotes(5)),
         Some(figure::polygone(a, 12, 5, 15)),
         "un sommet au nord : trois quarts de tour, en pas de 90/5 degrés"
     );
@@ -451,7 +472,88 @@ fn un_rayon_tape_fait_le_cercle_et_le_polygone() {
         ModeDeTrace::Rectangle,
         ModeDeTrace::Ellipse,
     ] {
-        assert_eq!(figure_de_rayon(m, a, [3, 3], 6, 8), None, "{m:?}");
+        assert_eq!(figure_de_rayon(m, a, [3, 3], 6, cotes(8)), None, "{m:?}");
+    }
+}
+
+/// **Seul l'arc d'un tracé en LIGNE reste ouvert** : le mur suit la courbe ;
+/// une surface prend la part de tarte, et toute autre figure se ferme, ligne
+/// ou non.
+#[test]
+fn seul_l_arc_d_un_mur_reste_ouvert() {
+    for m in ModeDeTrace::TOUS {
+        assert!(m.fermee(false), "{m:?} en surface");
+        assert_eq!(m.fermee(true), m != ModeDeTrace::Arc, "{m:?} en ligne");
+    }
+}
+
+/// **Deux points, un arc** : le générateur au rayon ARRONDI, tourné vers la
+/// direction la plus proche de la souris — l'arc ouvert pour une ligne, le
+/// secteur pour une surface. Dès 45°, la case visée est SUR ce qu'on pose :
+/// elle est sur l'anneau, comme pour le cercle, et à moins de 22,5° du
+/// milieu de l'arc.
+#[test]
+fn deux_points_font_l_arc_ou_le_secteur_du_generateur() {
+    use tf_ops::figure;
+    let a = [-4, 9];
+    let cases = |points: &[[i32; 2]], ligne: bool| -> std::collections::HashSet<[i32; 2]> {
+        if ligne {
+            tf_ops::trace::mur(points, false, 0, 1, 1)
+        } else {
+            tf_ops::trace::dalle(points, 0, 1)
+        }
+        .unwrap()
+        .rangees()
+        .iter()
+        .flat_map(|&(z, x0, x1)| (x0..=x1).map(move |x| [x, z]))
+        .collect()
+    };
+    for dx in -16i32..=16 {
+        for dz in -16i32..=16 {
+            let b = [a[0] + dx, a[1] + dz];
+            let r = tf_ops::axe::rayon_arrondi(dx.into(), dz.into()) as u32;
+            let h = figure::huitieme_le_plus_proche(dx.into(), dz.into());
+            for angle in [45, 90, 180, 300] {
+                let arc = figure(ModeDeTrace::Arc, a, b, arc_de(angle, true));
+                assert_eq!(arc, Some(figure::arc(a, r, h, angle)), "({dx}, {dz})");
+                let secteur = figure(ModeDeTrace::Arc, a, b, arc_de(angle, false));
+                assert_eq!(
+                    secteur,
+                    Some(figure::secteur(a, r, h, angle)),
+                    "({dx}, {dz})"
+                );
+                assert!(
+                    cases(&arc.unwrap().unwrap(), true).contains(&b),
+                    "({dx}, {dz}), {angle}° : hors de l'arc"
+                );
+                assert!(
+                    cases(&secteur.unwrap().unwrap(), false).contains(&b),
+                    "({dx}, {dz}), {angle}° : hors du secteur"
+                );
+            }
+        }
+    }
+}
+
+/// **Un rayon tapé tourne l'arc vers la souris** — vers le nord sans elle,
+/// comme le haut d'une vue en plan.
+#[test]
+fn un_rayon_tape_tourne_l_arc_vers_la_souris() {
+    use tf_ops::figure;
+    let a = [5, 5];
+    for (vers, huitieme) in [([5, 5], 6), ([40, 6], 0), ([5, 30], 2), ([-20, 30], 3)] {
+        for ligne in [true, false] {
+            let attendu = if ligne {
+                figure::arc(a, 7, huitieme, 120)
+            } else {
+                figure::secteur(a, 7, huitieme, 120)
+            };
+            assert_eq!(
+                figure_de_rayon(ModeDeTrace::Arc, a, vers, 7, arc_de(120, ligne)),
+                Some(attendu),
+                "{vers:?}, ligne : {ligne}"
+            );
+        }
     }
 }
 
@@ -460,30 +562,43 @@ fn un_rayon_tape_fait_le_cercle_et_le_polygone() {
 #[test]
 fn la_fiche_mesure_chaque_figure() {
     assert_eq!(
-        mesure_de_figure(ModeDeTrace::Polyligne, [0, 0], [4, 2], 8),
+        mesure_de_figure(ModeDeTrace::Polyligne, [0, 0], [4, 2], cotes(8)),
         None
     );
     assert_eq!(
-        mesure_de_figure(ModeDeTrace::Rectangle, [0, 0], [4, 2], 8).unwrap(),
+        mesure_de_figure(ModeDeTrace::Rectangle, [0, 0], [4, 2], cotes(8)).unwrap(),
         "rectangle : 5 × 3 blocs"
     );
     assert_eq!(
-        mesure_de_figure(ModeDeTrace::Ellipse, [0, 0], [-20, 14], 8).unwrap(),
+        mesure_de_figure(ModeDeTrace::Ellipse, [0, 0], [-20, 14], cotes(8)).unwrap(),
         "ellipse : 21 × 15 blocs"
     );
     assert_eq!(
-        mesure_de_figure(ModeDeTrace::Cercle, [1, 1], [4, 5], 8).unwrap(),
+        mesure_de_figure(ModeDeTrace::Cercle, [1, 1], [4, 5], cotes(8)).unwrap(),
         "cercle : rayon 5 · 11 blocs de diamètre"
     );
     assert_eq!(
-        mesure_de_figure(ModeDeTrace::Polygone, [0, 0], [0, -12], 2).unwrap(),
+        mesure_de_figure(ModeDeTrace::Polygone, [0, 0], [0, -12], cotes(2)).unwrap(),
         "polygone à 3 côtés : rayon 12",
         "les côtés ramenés comme le générateur les ramène"
     );
     assert_eq!(
-        mesure_de_figure(ModeDeTrace::Polygone, [0, 0], [0, -12], 900).unwrap(),
+        mesure_de_figure(ModeDeTrace::Polygone, [0, 0], [0, -12], cotes(900)).unwrap(),
         "polygone à 64 côtés : rayon 12"
     );
+    // L'arc d'un mur, le secteur d'une surface ; l'angle ramené comme le
+    // générateur le ramène.
+    for (reglage, attendu) in [
+        (arc_de(180, true), "arc de 180° : rayon 12"),
+        (arc_de(90, false), "secteur de 90° : rayon 12"),
+        (arc_de(0, true), "arc de 1° : rayon 12"),
+        (arc_de(400, false), "secteur de 359° : rayon 12"),
+    ] {
+        assert_eq!(
+            mesure_de_figure(ModeDeTrace::Arc, [0, 0], [0, -12], reglage).unwrap(),
+            attendu
+        );
+    }
 }
 
 /// **Deux dimensions, séparées d'UNE virgule.** « 5,3 » est une pièce de 5

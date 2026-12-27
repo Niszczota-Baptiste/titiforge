@@ -5177,7 +5177,7 @@ fn fiche_trace(ui: &mut Ui, e: &mut Etat) {
 /// se prend ici, et sa touche est écrite à côté — une bascule qu'on ne
 /// trouve qu'au clavier est une bascule que personne ne trouve. Le mur, la
 /// dalle, le toit et le volume la partagent, comme ils partagent la
-/// polyligne. Le polygone y règle ses côtés.
+/// polyligne. Le polygone y règle ses côtés, l'arc son angle.
 fn bascule_de_trace(ui: &mut Ui, e: &mut Etat) {
     ui.horizontal_wrapped(|ui| {
         for m in gestes::ModeDeTrace::TOUS {
@@ -5194,6 +5194,10 @@ fn bascule_de_trace(ui: &mut Ui, e: &mut Etat) {
                     }
                     gestes::ModeDeTrace::Polygone => {
                         "Le centre, puis un sommet : une tour à pans, tournée vers la souris"
+                    }
+                    gestes::ModeDeTrace::Arc => {
+                        "Le centre, puis le milieu de l'arc : un mur courbe, une abside — une \
+                         dalle, un toit ou un volume en prennent la part de tarte"
                     }
                 },
                 Action::BasculerTrace,
@@ -5221,6 +5225,21 @@ fn bascule_de_trace(ui: &mut Ui, e: &mut Etat) {
             );
         });
     }
+    if e.mode_de_trace == gestes::ModeDeTrace::Arc {
+        ui.horizontal(|ui| {
+            ui.label("angle");
+            ui.add(
+                egui::DragValue::new(&mut e.angle_de_l_arc)
+                    .range(tf_ops::figure::ANGLE_MIN..=tf_ops::figure::ANGLE_MAX)
+                    .suffix("°"),
+            )
+            .on_hover_text(
+                "180° : le demi-cercle, 90° : le coin arrondi. L'arc se tourne vers l'axe ou la \
+                 diagonale la plus proche de la souris — les seules directions où il est \
+                 symétrique",
+            );
+        });
+    }
 }
 
 /// **Ce que mesure la figure en cours**, en accent — ou pourquoi elle serait
@@ -5230,7 +5249,7 @@ fn mesure_de_figure(ui: &mut Ui, e: &Etat, depart: [i32; 2]) {
     let p = pal(ui);
     if let Some(m) = e
         .point_de_trace()
-        .and_then(|q| gestes::mesure_de_figure(e.mode_de_trace, depart, q, e.cotes_du_polygone))
+        .and_then(|q| gestes::mesure_de_figure(e.mode_de_trace, depart, q, e.reglage_de_figure()))
     {
         ui.label(RichText::new(m).monospace().color(p.accent));
     }
@@ -5245,7 +5264,7 @@ fn conseil_de_saisie(mode: gestes::ModeDeTrace) -> &'static str {
         gestes::ModeDeTrace::Polyligne => "taper une longueur au clavier, puis Entrée",
         gestes::ModeDeTrace::Rectangle => "taper « 5,3 » (ou « 5 » pour un carré), puis Entrée",
         gestes::ModeDeTrace::Ellipse => "taper « 21,15 » (ou « 21 » pour un cercle), puis Entrée",
-        gestes::ModeDeTrace::Cercle | gestes::ModeDeTrace::Polygone => {
+        gestes::ModeDeTrace::Cercle | gestes::ModeDeTrace::Polygone | gestes::ModeDeTrace::Arc => {
             "taper un rayon, puis Entrée"
         }
     }
@@ -5264,7 +5283,7 @@ fn fiche_volume(ui: &mut Ui, e: &mut Etat) {
                     "Viser une face — un mur, un sol, un plafond, ou le plan de référence — et \
                      y poser des points ; le premier ou le dernier la ferme. Puis tirer pour un \
                      volume du bloc en main, ou pousser pour creuser. R : un rectangle, une \
-                     ellipse, un cercle ou un polygone.",
+                     ellipse, un cercle, un polygone, ou la part de tarte d'un arc.",
                 )
                 .small()
                 .color(p.texte_3),

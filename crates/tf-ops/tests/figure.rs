@@ -7,7 +7,8 @@ use std::collections::HashSet;
 
 use tf_ops::elements::POINTS_MAX;
 use tf_ops::figure::{
-    cercle, ellipse, pas_le_plus_proche, polygone, COTES_MAX, COTES_MIN, COTE_MAX, RAYON_MAX,
+    arc, cercle, ellipse, huitieme_le_plus_proche, pas_le_plus_proche, polygone, secteur,
+    ANGLE_MAX, ANGLE_MIN, COTES_MAX, COTES_MIN, COTE_MAX, RAYON_MAX,
 };
 use tf_ops::trace::{dalle, mur, Refus};
 
@@ -502,5 +503,463 @@ fn la_souris_oriente_le_polygone_vers_une_orientation_symetrique() {
                 "{cotes} côtés vers ({dx}, {dz})"
             );
         }
+    }
+}
+
+/// Ce qu'un MUR d'une case, OUVERT, couvre : un arc se pose ainsi.
+fn trait_ouvert(points: &[[i32; 2]]) -> Cases {
+    cases(
+        mur(points, false, 0, 1, 1)
+            .expect("un arc se pose")
+            .rangees(),
+    )
+}
+
+/// L'écart d'angle entre la direction d'une case et `milieu` degrés, en
+/// FLOTTANTS — la définition, recalculée sans rien de la virgule fixe du
+/// moteur. Le sens est celui de `Rot90` : l'est, puis le sud.
+fn ecart(c: (i32, i32), milieu: f64) -> f64 {
+    let a = f64::from(c.1).atan2(f64::from(c.0)).to_degrees();
+    let d = (a - milieu).rem_euclid(360.0);
+    d.min(360.0 - d)
+}
+
+/// Les cases de l'anneau du cercle à au plus `angle / 2` de la direction
+/// `huitieme` — la définition de l'arc. La marge d'un milliardième de degré
+/// tient les bords qui tombent pile sur une case (45° sur la diagonale) :
+/// l'arrondi d'`atan2` ne doit pas les faire sortir.
+fn arc_attendu(r: u32, huitieme: u32, angle: u32) -> Cases {
+    let milieu = 45.0 * f64::from(huitieme % 8);
+    bord(&disque([0, 0], r))
+        .into_iter()
+        .filter(|&c| c == (0, 0) || ecart(c, milieu) <= f64::from(angle) / 2.0 + 1e-9)
+        .collect()
+}
+
+/// Aucun sommet de trop dans un polygone FERMÉ : ni deux sommets confondus
+/// qui se suivent, ni un sommet qui prolonge le côté d'avant dans le même
+/// sens — en faisant le tour. Une pointe, qui revient sur ses pas, en est un.
+fn sans_sommet_inutile(points: &[[i32; 2]], quoi: &str) {
+    let n = points.len();
+    if n < 3 {
+        return;
+    }
+    for i in 0..n {
+        let (a, b, c) = (points[(i + n - 1) % n], points[i], points[(i + 1) % n]);
+        assert_ne!(a, b, "{quoi} : {b:?} répété");
+        let (u, v) = (
+            [i64::from(b[0] - a[0]), i64::from(b[1] - a[1])],
+            [i64::from(c[0] - b[0]), i64::from(c[1] - b[1])],
+        );
+        let prolonge = u[0] * v[1] == u[1] * v[0] && u[0] * v[0] + u[1] * v[1] > 0;
+        assert!(!prolonge, "{quoi} : {b:?} prolonge le côté d'avant");
+    }
+}
+
+/// Ce qu'un arc POSE : ses cases, chacune une fois — la longueur de la
+/// polyligne, bouts compris, est son nombre de cases — et des arêtes
+/// horizontales ou verticales, sans point répété ; un sommet seulement là où
+/// le trait TOURNE.
+fn verifier_arc(points: &[[i32; 2]], attendu: &Cases, quoi: &str) {
+    assert_eq!(&trait_ouvert(points), attendu, "{quoi} : les cases");
+    let sens = |a: [i32; 2], b: [i32; 2]| [(b[0] - a[0]).signum(), (b[1] - a[1]).signum()];
+    for w in points.windows(3) {
+        assert_ne!(
+            sens(w[0], w[1]),
+            sens(w[1], w[2]),
+            "{quoi} : {w:?} ne tourne pas"
+        );
+    }
+    let longueur: i64 = points
+        .windows(2)
+        .map(|w| {
+            assert!(w[0][0] == w[1][0] || w[0][1] == w[1][1], "{quoi} : {w:?}");
+            assert_ne!(w[0], w[1], "{quoi} : point répété");
+            i64::from(w[0][0].abs_diff(w[1][0]) + w[0][1].abs_diff(w[1][1]))
+        })
+        .sum();
+    assert_eq!(
+        longueur + 1,
+        attendu.len() as i64,
+        "{quoi} : une case passée deux fois"
+    );
+}
+
+#[test]
+fn un_arc_est_l_anneau_du_cercle_dans_l_angle() {
+    for r in [1, 2, 3, 5, 8, 13, 24, 40] {
+        for huitieme in 0..8 {
+            for angle in [1, 2, 30, 45, 89, 90, 91, 135, 179, 180, 181, 270, 300, 359] {
+                let quoi = format!("rayon {r}, huitième {huitieme}, {angle}°");
+                let points = arc([0, 0], r, huitieme, angle).unwrap();
+                let attendu = arc_attendu(r, huitieme, angle);
+                // Jamais vide, même d'un degré : le milieu tombe sur une case.
+                assert!(!attendu.is_empty(), "{quoi}");
+                verifier_arc(&points, &attendu, &quoi);
+            }
+        }
+    }
+}
+
+#[test]
+fn deux_arcs_complementaires_font_l_anneau() {
+    // L'arc et celui d'en face, de l'angle qui reste : tout l'anneau, et
+    // seulement leurs deux bords en commun.
+    for r in [3, 7, 16, 31] {
+        let anneau_entier = bord(&disque([0, 0], r));
+        for huitieme in 0..8 {
+            for angle in [1, 60, 90, 135, 180, 225, 300, 359] {
+                let a = trait_ouvert(&arc([0, 0], r, huitieme, angle).unwrap());
+                let b = trait_ouvert(&arc([0, 0], r, huitieme + 4, 360 - angle).unwrap());
+                let union: Cases = a.union(&b).copied().collect();
+                assert_eq!(union, anneau_entier, "rayon {r}, {huitieme}, {angle}°");
+                assert!(
+                    a.intersection(&b).count() <= 2,
+                    "rayon {r}, {huitieme}, {angle}°"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn un_arc_est_symetrique_par_son_milieu_et_tourne_avec_lui() {
+    // Le reflet par la droite du milieu, et le quart de tour qui passe d'un
+    // huitième au huitième + 2 : au bloc près, bords compris — la virgule
+    // fixe des sinus rend le reflet d'un angle au bit près.
+    let reflets: [Symetrie; 8] = [
+        |(x, z)| (x, -z),  // l'est
+        |(x, z)| (z, x),   // le sud-est
+        |(x, z)| (-x, z),  // le sud
+        |(x, z)| (-z, -x), // le sud-ouest
+        |(x, z)| (x, -z),  // l'ouest
+        |(x, z)| (z, x),   // le nord-ouest
+        |(x, z)| (-x, z),  // le nord
+        |(x, z)| (-z, -x), // le nord-est
+    ];
+    for r in [1, 4, 9, 17, 30] {
+        for angle in [1, 7, 45, 90, 100, 180, 200, 270, 333, 359] {
+            for huitieme in 0..8u32 {
+                let quoi = format!("rayon {r}, huitième {huitieme}, {angle}°");
+                let a = trait_ouvert(&arc([0, 0], r, huitieme, angle).unwrap());
+                let reflet: Cases = a.iter().map(|&c| reflets[huitieme as usize](c)).collect();
+                assert_eq!(reflet, a, "{quoi} : le reflet");
+                let quart: Cases = a.iter().map(|&(x, z)| (-z, x)).collect();
+                let suivant = trait_ouvert(&arc([0, 0], r, huitieme + 2, angle).unwrap());
+                assert_eq!(quart, suivant, "{quoi} : le quart de tour");
+                // Un tour de plus ne change rien, au sommet près.
+                assert_eq!(
+                    arc([0, 0], r, huitieme + 8, angle).unwrap(),
+                    arc([0, 0], r, huitieme, angle).unwrap()
+                );
+                assert_eq!(
+                    secteur([0, 0], r, huitieme + 8, angle).unwrap(),
+                    secteur([0, 0], r, huitieme, angle).unwrap(),
+                    "{quoi} : un tour de plus"
+                );
+                // Le secteur, pareil.
+                let s = face(&secteur([0, 0], r, huitieme, angle).unwrap());
+                let reflet: Cases = s.iter().map(|&c| reflets[huitieme as usize](c)).collect();
+                assert_eq!(reflet, s, "{quoi} : le reflet du secteur");
+                let quart: Cases = s.iter().map(|&(x, z)| (-z, x)).collect();
+                let suivant = face(&secteur([0, 0], r, huitieme + 2, angle).unwrap());
+                assert_eq!(quart, suivant, "{quoi} : le quart de tour du secteur");
+            }
+        }
+    }
+}
+
+#[test]
+fn tourne_vers_un_axe_le_secteur_est_exact() {
+    // Les cases du disque dont la direction est dans l'angle, bords
+    // compris — le centre aussi —, recalculées en flottants.
+    for r in [1, 2, 5, 11, 20, 37] {
+        for angle in [
+            1, 10, 45, 89, 90, 120, 179, 180, 181, 240, 270, 300, 358, 359,
+        ] {
+            for huitieme in [0, 2, 4, 6] {
+                let quoi = format!("rayon {r}, huitième {huitieme}, {angle}°");
+                let milieu = 45.0 * f64::from(huitieme);
+                let attendu: Cases = disque([0, 0], r)
+                    .into_iter()
+                    .filter(|&c| c == (0, 0) || ecart(c, milieu) <= f64::from(angle) / 2.0 + 1e-9)
+                    .collect();
+                let points = secteur([0, 0], r, huitieme, angle).unwrap();
+                assert_eq!(face(&points), attendu, "{quoi}");
+                sans_sommet_inutile(&points, &quoi);
+                // Le bord du secteur sur l'anneau est l'arc.
+                let arc_seul = trait_ouvert(&arc([0, 0], r, huitieme, angle).unwrap());
+                let anneau_entier = bord(&disque([0, 0], r));
+                let sur_l_anneau: Cases = attendu.intersection(&anneau_entier).copied().collect();
+                assert_eq!(sur_l_anneau, arc_seul, "{quoi} : l'arc du secteur");
+            }
+        }
+    }
+}
+
+#[test]
+fn le_demi_cercle_et_le_quart_sont_exacts_dans_toutes_les_directions() {
+    for r in [1, 3, 8, 15, 26] {
+        let d = disque([0, 0], r);
+        // Le demi-disque nord, diamètre compris ; le sud-est en diagonale.
+        let demi = |huitieme, garder: fn((i32, i32)) -> bool| {
+            let attendu: Cases = d.iter().copied().filter(|&c| garder(c)).collect();
+            assert_eq!(
+                face(&secteur([0, 0], r, huitieme, 180).unwrap()),
+                attendu,
+                "rayon {r}, huitième {huitieme}"
+            );
+        };
+        demi(6, |(_, z)| z <= 0);
+        demi(0, |(x, _)| x >= 0);
+        demi(1, |(x, z)| x + z >= 0);
+        demi(7, |(x, z)| x >= z);
+        // Le quart de disque d'un coin, tourné vers sa diagonale.
+        let quart = |huitieme, garder: fn((i32, i32)) -> bool| {
+            let attendu: Cases = d.iter().copied().filter(|&c| garder(c)).collect();
+            assert_eq!(
+                face(&secteur([0, 0], r, huitieme, 90).unwrap()),
+                attendu,
+                "rayon {r}, huitième {huitieme}"
+            );
+        };
+        quart(1, |(x, z)| x >= 0 && z >= 0);
+        quart(3, |(x, z)| x <= 0 && z >= 0);
+        quart(5, |(x, z)| x <= 0 && z <= 0);
+        quart(7, |(x, z)| x >= 0 && z <= 0);
+        // Les trois quarts — la tour qui embrasse un angle de murs : le
+        // disque moins le quart d'en face, ses deux bords gardés.
+        let trois_quarts = |huitieme, garder: fn((i32, i32)) -> bool| {
+            let attendu: Cases = d.iter().copied().filter(|&c| garder(c)).collect();
+            assert_eq!(
+                face(&secteur([0, 0], r, huitieme, 270).unwrap()),
+                attendu,
+                "rayon {r}, huitième {huitieme}"
+            );
+        };
+        trois_quarts(1, |(x, z)| x >= 0 || z >= 0);
+        trois_quarts(3, |(x, z)| x <= 0 || z >= 0);
+        trois_quarts(5, |(x, z)| x <= 0 || z <= 0);
+        trois_quarts(7, |(x, z)| x >= 0 || z <= 0);
+        // Et la moitié des deux autres diagonales.
+        demi(3, |(x, z)| z >= x);
+        demi(5, |(x, z)| x + z <= 0);
+    }
+}
+
+#[test]
+fn trop_fin_pour_deux_rayons_le_secteur_est_son_rayon_des_deux_cotes() {
+    // Rayon 5, dix degrés vers le sud-est : la seule case de l'anneau dans
+    // l'angle est (3, 3). Un segment seul se départagerait d'un côté ; ses
+    // deux marches font la diagonale et ses deux voisines, reflet compris.
+    let attendu: Cases = (0..=3)
+        .flat_map(|x| (0..=3).map(move |z| (x, z)))
+        .filter(|&(x, z): &(i32, i32)| x.abs_diff(z) <= 1)
+        .collect();
+    assert_eq!(face(&secteur([0, 0], 5, 1, 10).unwrap()), attendu);
+    assert_eq!(trait_ouvert(&arc([0, 0], 5, 1, 10).unwrap()).len(), 1);
+    // Le plus petit : rayon 1, le carré du coin.
+    let carre: Cases = [(0, 0), (1, 0), (0, 1), (1, 1)].into();
+    assert_eq!(face(&secteur([0, 0], 1, 1, 30).unwrap()), carre);
+}
+
+#[test]
+fn tourne_vers_une_diagonale_le_secteur_tient_dans_le_disque_et_porte_son_arc() {
+    for r in [1, 2, 6, 13, 29] {
+        let d = disque([0, 0], r);
+        for huitieme in [1, 3, 5, 7] {
+            for angle in [1, 20, 45, 60, 89, 91, 135, 179, 181, 250, 271, 300, 359] {
+                let quoi = format!("rayon {r}, huitième {huitieme}, {angle}°");
+                let points = secteur([0, 0], r, huitieme, angle).unwrap();
+                sans_sommet_inutile(&points, &quoi);
+                let s = face(&points);
+                assert!(s.is_subset(&d), "{quoi} : hors du disque");
+                let a = trait_ouvert(&arc([0, 0], r, huitieme, angle).unwrap());
+                assert!(a.is_subset(&s), "{quoi} : l'arc n'y est pas");
+                assert!(s.contains(&(0, 0)), "{quoi} : le centre");
+                // Rien qui soit loin de l'angle : un rayon est un segment
+                // cliqué, il ne s'écarte que d'une demi-case.
+                let milieu = 45.0 * f64::from(huitieme);
+                for &c in &s {
+                    let n = f64::from(c.0).hypot(f64::from(c.1));
+                    if n > 0.0 {
+                        let hors = (ecart(c, milieu) - f64::from(angle) / 2.0).max(0.0);
+                        assert!(
+                            n * hors.to_radians().sin() <= 1.0,
+                            "{quoi} : {c:?} à {hors}° de l'angle"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn la_souris_choisit_la_direction_la_plus_proche() {
+    for ((dx, dz), h) in [
+        ((0, 0), 6),
+        ((1, 0), 0),
+        ((0, 1), 2),
+        ((-1, 0), 4),
+        ((0, -1), 6),
+        ((1, 1), 1),
+        ((-1, 1), 3),
+        ((-1, -1), 5),
+        ((1, -1), 7),
+        ((2, 1), 1),
+        ((3, 1), 0),
+        // atan(5/12) = 22,62° : la diagonale, de peu ; atan(5/13) = 21,04°.
+        ((-12, 5), 3),
+        ((-13, 5), 4),
+        ((-12, -5), 5),
+        ((12, -5), 7),
+        ((13, -5), 0),
+    ] {
+        assert_eq!(huitieme_le_plus_proche(dx, dz), h, "({dx}, {dz})");
+    }
+    // Recalculé par l'angle, en flottants, sur tout un carré : la plus
+    // proche des huit directions — aucune n'est à égalité.
+    for dx in -40..=40i64 {
+        for dz in -40..=40i64 {
+            if (dx, dz) == (0, 0) {
+                continue;
+            }
+            let a = (dz as f64).atan2(dx as f64).to_degrees();
+            let attendu = ((a / 45.0).round() as i64).rem_euclid(8) as u32;
+            assert_eq!(huitieme_le_plus_proche(dx, dz), attendu, "({dx}, {dz})");
+        }
+    }
+    // Aux bords des entiers, rien ne déborde.
+    for (dx, dz) in [
+        (i64::MAX, i64::MAX),
+        (i64::MIN, i64::MIN),
+        (i64::MIN, 1),
+        (1, i64::MIN),
+        (i64::MAX, i64::MIN),
+    ] {
+        assert!(huitieme_le_plus_proche(dx, dz) < 8);
+    }
+    assert_eq!(huitieme_le_plus_proche(i64::MIN, i64::MIN), 5);
+    assert_eq!(huitieme_le_plus_proche(i64::MAX, 0), 0);
+}
+
+#[test]
+fn l_angle_d_un_arc_est_ramene_dans_ses_bornes() {
+    for huitieme in [0, 1] {
+        assert_eq!(
+            arc([0, 0], 9, huitieme, 0),
+            arc([0, 0], 9, huitieme, ANGLE_MIN)
+        );
+        assert_eq!(
+            arc([0, 0], 9, huitieme, 1000),
+            arc([0, 0], 9, huitieme, ANGLE_MAX)
+        );
+        assert_eq!(
+            secteur([0, 0], 9, huitieme, 0),
+            secteur([0, 0], 9, huitieme, ANGLE_MIN)
+        );
+        assert_eq!(
+            secteur([0, 0], 9, huitieme, u32::MAX),
+            secteur([0, 0], 9, huitieme, ANGLE_MAX)
+        );
+    }
+    // Zéro degré n'est pas la seule case du milieu : c'est un degré. Au rayon
+    // 200, un degré prend trois cases vers l'est — l'axe et une de chaque
+    // côté, tan(0,5°) × 200 = 1,7 —, et la diagonale a des voisines à moins
+    // d'un demi-degré.
+    let a = trait_ouvert(&arc([0, 0], 200, 0, ANGLE_MIN).unwrap());
+    assert_eq!(a, Cases::from([(200, -1), (200, 0), (200, 1)]));
+    for huitieme in [0, 1] {
+        assert_eq!(
+            arc([0, 0], 200, huitieme, 0),
+            arc([0, 0], 200, huitieme, ANGLE_MIN)
+        );
+        assert_eq!(
+            secteur([0, 0], 200, huitieme, 0),
+            secteur([0, 0], 200, huitieme, ANGLE_MIN)
+        );
+    }
+    // Un degré de plus se voit dès que l'anneau a des cases à moins d'un
+    // degré l'une de l'autre : au-delà de 57 blocs de rayon.
+    assert_ne!(arc([0, 0], 100, 0, 359), arc([0, 0], 100, 0, 358));
+    assert_ne!(arc([0, 0], 300, 0, 1), arc([0, 0], 300, 0, 2));
+    // Un rayon nul : le centre seul, arc comme secteur.
+    for huitieme in 0..8 {
+        assert_eq!(arc([4, -7], 0, huitieme, 90).unwrap(), vec![[4, -7]]);
+        assert_eq!(secteur([4, -7], 0, huitieme, 90).unwrap(), vec![[4, -7]]);
+    }
+}
+
+#[test]
+fn la_direction_se_compte_modulo_un_tour() {
+    // Aussi loin qu'on compte : le reste de la division par huit, ni boucle
+    // ni débordement.
+    for (loin, h) in [
+        (u32::MAX, 7),
+        (u32::MAX - 1, 6),
+        (u32::MAX - 6, 1),
+        (8 * 1000 + 4, 4),
+    ] {
+        for angle in [30, 90, 200, 359] {
+            assert_eq!(arc([3, 4], 12, loin, angle), arc([3, 4], 12, h, angle));
+            assert_eq!(
+                secteur([3, 4], 12, loin, angle),
+                secteur([3, 4], 12, h, angle),
+                "{loin} contre {h}, {angle}°"
+            );
+        }
+    }
+}
+
+#[test]
+fn un_arc_ne_depend_pas_de_l_endroit_et_tient_dans_un_element() {
+    let decaler = |p: Vec<[i32; 2]>, d: [i32; 2]| -> Vec<[i32; 2]> {
+        p.into_iter().map(|[x, z]| [x + d[0], z + d[1]]).collect()
+    };
+    for d in [[1000, -2000], [-29_999_000, 29_999_000]] {
+        for huitieme in [0, 3] {
+            assert_eq!(
+                arc(d, 21, huitieme, 140).unwrap(),
+                decaler(arc([0, 0], 21, huitieme, 140).unwrap(), d)
+            );
+            assert_eq!(
+                secteur(d, 21, huitieme, 250).unwrap(),
+                decaler(secteur([0, 0], 21, huitieme, 250).unwrap(), d)
+            );
+        }
+    }
+    // Au bord des entiers, la figure s'écrase sur place.
+    for p in arc([i32::MAX, i32::MIN], 3, 1, 270).unwrap() {
+        assert!(i64::from(p[0]) >= i64::from(i32::MAX) - 3, "{p:?}");
+        assert!(i64::from(p[1]) <= i64::from(i32::MIN) + 3, "{p:?}");
+    }
+    // Le plus grand arc et le plus grand secteur, dans les huit directions.
+    for huitieme in 0..8 {
+        for angle in [180, 270, ANGLE_MAX] {
+            let a = arc([0, 0], RAYON_MAX, huitieme, angle).unwrap();
+            let s = secteur([0, 0], RAYON_MAX, huitieme, angle).unwrap();
+            assert!(
+                a.len() <= POINTS_MAX,
+                "arc {huitieme} {angle} : {}",
+                a.len()
+            );
+            assert!(
+                s.len() <= POINTS_MAX,
+                "secteur {huitieme} {angle} : {}",
+                s.len()
+            );
+        }
+    }
+    let plafond = u64::from(COTE_MAX);
+    for f in [arc, secteur] {
+        assert_eq!(
+            f([0, 0], RAYON_MAX + 1, 0, 90),
+            Err(Refus::FigureTropGrande {
+                largeur: plafond + 2,
+                plafond
+            })
+        );
+        assert!(f([0, 0], u32::MAX, 5, 90).is_err());
     }
 }

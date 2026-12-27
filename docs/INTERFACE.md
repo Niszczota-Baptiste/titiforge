@@ -176,7 +176,7 @@ TYPÉS, posés sur des NIVEAUX. Dans l'ordre :
    se tire avec « Extruder ». ✅ les FIGURES pour tracer la face (point
    28), et le double-clic de SketchUp (point 29) : une face qui n'a pas
    encore bougé refait la DERNIÈRE distance d'un clic sans bouger, ou
-   d'Entrée. Reste : l'ARC.
+   d'Entrée ; et l'ARC (point 28), dont une face prend la part de tarte.
 5. **Propriétés de TYPE et d'INSTANCE**, et un **navigateur de projet** (les
    niveaux, les vues, les composants — les *familles* de Revit) — ✅ le
    NAVIGATEUR : la section « Projet » de l'inspecteur (*Affichage ›
@@ -424,16 +424,20 @@ TYPÉS, posés sur des NIVEAUX. Dans l'ordre :
    borde exactement celles qu'elle occupera, et ce que le générateur
    refuserait se refuse avant d'envoyer.
 28. ~~Les **figures**~~ ✅ (le cercle, l'arc… de SketchUp, les esquisses de
-   Revit) — R fait le tour de cinq modes de tracé pour le mur, la dalle, le
+   Revit) — R fait le tour de six modes de tracé pour le mur, la dalle, le
    toit et le volume : par points, en rectangle, en ellipse (deux coins de
-   sa boîte), en cercle (le centre, puis un point de l'anneau) et en
-   polygone régulier de 3 à 64 côtés (le centre, puis un sommet, tourné vers
-   la souris). Un nombre tapé est un rayon, ou les deux côtés d'une boîte ;
-   la fiche mesure la figure et dit son refus avant le clic, la barre d'état
-   dit ses deux clics. Ce qui part est le contour exact des cases de la
-   figure : un mur en cercle est une tour ronde, une dalle en ellipse le sol
-   d'une arène. Le cran suivant : l'ARC, et un mur à ossature qui suive une
-   courbe (aujourd'hui, un poteau à chaque marche).
+   sa boîte), en cercle (le centre, puis un point de l'anneau), en polygone
+   régulier de 3 à 64 côtés (le centre, puis un sommet, tourné vers la
+   souris) et en ARC de 1 à 359° (le centre, puis le milieu de l'arc, tourné
+   vers l'axe ou la diagonale la plus proche — les seules directions où il
+   est symétrique). Un mur en arc suit la courbe, OUVERT : une abside, un
+   rempart qui tourne ; une dalle, un toit ou une face de volume en prennent
+   la part de tarte. Un nombre tapé est un rayon, ou les deux côtés d'une
+   boîte ; la fiche mesure la figure et dit son refus avant le clic, la
+   barre d'état dit ses deux clics. Ce qui part est le contour exact des
+   cases de la figure : un mur en cercle est une tour ronde, une dalle en
+   ellipse le sol d'une arène. Le cran suivant : un mur à ossature qui suive
+   une courbe (aujourd'hui, un poteau à chaque marche).
 29. ~~La **dernière distance**~~ ✅ (le double-clic du *Push/Pull* de
    SketchUp) — une face de volume fermée qui n'a pas encore bougé : un clic
    sans bouger, ou Entrée, la tire ou la pousse de la distance envoyée

@@ -170,13 +170,14 @@ fn lancer() {
     // de la face dans son plan (`u,v`), puis, facultatives, les couches du
     // pousser-tirer : la face est alors FERMÉE, tirée (positif) ou poussée.
     // Le mode de la figure (sans accent : rectangle, ellipse, cercle,
-    // polygone) et `cotes=N` peuvent précéder les points : les deux premiers
-    // sont alors le premier point et le second — la souris d'un clic.
+    // polygone, arc), `cotes=N` et `angle=N` peuvent précéder les points :
+    // les deux premiers sont alors le premier point et le second — la souris
+    // d'un clic. Un arc y prend sa part de tarte : une face est fermée.
     let mut volume: Option<VolumeTape> = None;
     // Le TRACÉ en cours d'un mur, d'une dalle ou d'un toit (`--outil`, le
     // mur sinon) : `--trace "cercle 0,0"` — le mode (sans accent), `cotes=N`
-    // pour un polygone, puis les points posés. Le point suivant est sous
-    // `--curseur`, comme à la souris.
+    // pour un polygone, `angle=N` pour un arc, puis les points posés. Le
+    // point suivant est sous `--curseur`, comme à la souris.
     let mut trace: Option<(Vec<[i32; 2]>, TraceTape)> = None;
     while let Some(o) = args.next() {
         match o.as_str() {
@@ -356,7 +357,7 @@ fn lancer() {
                         Some(p) => points.push(p),
                         None => eprintln!(
                             "--trace : « {mot} » n'est ni un mode (polyligne, rectangle, ellipse, \
-                             cercle, polygone), ni cotes=N, ni une colonne x,z"
+                             cercle, polygone, arc), ni cotes=N, ni angle=N, ni une colonne x,z"
                         ),
                     }
                 }
@@ -679,7 +680,7 @@ fn lancer() {
              \x20                 [--pot \"[etendue] [portee] [x,y,z cote]\"]\n\
              \x20                 [--tampon \"[tourner] [retourner] [air] [n°]; [plan]; …\"]\n\
              \x20                 [--volume \"<face> <frontiere> [figure] u,v u,v … [couches]\"]\n\
-             \x20                 [--trace \"[figure] [cotes=N] x,z …\"]\n\n\
+             \x20                 [--trace \"[figure] [cotes=N] [angle=N] x,z …\"]\n\n\
              <assets> : un codex extrait, un pack, ou une INSTALLATION de launcher.\n\
              Le genre se reconnaît au CONTENU — demander de le choisir serait\n\
              demander de connaître nos formats.",
@@ -990,19 +991,25 @@ type VolumeTape = (
     TraceTape,
 );
 
-/// Le mode d'une figure tapé en capture, et ses côtés : `cercle`,
-/// `polygone cotes=6`…
+/// Le mode d'une figure tapé en capture, ses côtés et son angle :
+/// `cercle`, `polygone cotes=6`, `arc angle=90`…
 #[derive(Default)]
 struct TraceTape {
     mode: Option<tf_app::gestes::ModeDeTrace>,
     cotes: Option<u32>,
+    angle: Option<u32>,
 }
 
 impl TraceTape {
-    /// Lit un mot s'il est à elle : un mode (sans accent) ou `cotes=N`.
+    /// Lit un mot s'il est à elle : un mode (sans accent), `cotes=N` ou
+    /// `angle=N`.
     fn lire(&mut self, mot: &str) -> bool {
         if let Some(n) = mot.strip_prefix("cotes=").and_then(|n| n.parse().ok()) {
             self.cotes = Some(n);
+            return true;
+        }
+        if let Some(n) = mot.strip_prefix("angle=").and_then(|n| n.parse().ok()) {
+            self.angle = Some(n);
             return true;
         }
         let m = tf_app::gestes::ModeDeTrace::TOUS
@@ -1018,6 +1025,9 @@ impl TraceTape {
         }
         if let Some(n) = self.cotes {
             etat.cotes_du_polygone = n;
+        }
+        if let Some(n) = self.angle {
+            etat.angle_de_l_arc = n;
         }
     }
 }
