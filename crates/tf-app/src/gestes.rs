@@ -1531,7 +1531,7 @@ const fn r(touche: Touche, ctrl: bool, action: Action, texte: &'static str) -> R
 /// les deux claviers à la fois — un test le vérifie. Les lettres d'outils
 /// suivent SketchUp quand elles le peuvent (P pousser-tirer, E effacer,
 /// G composant, R rectangle), et le reste s'en déduit du nom.
-pub const RACCOURCIS: [Raccourci; 65] = [
+pub const RACCOURCIS: [Raccourci; 66] = [
     r(
         Touche::Lettre('f'),
         true,
@@ -1738,6 +1738,16 @@ pub const RACCOURCIS: [Raccourci; 65] = [
         false,
         Action::Outil(crate::etat::Outil::Extruder),
         "Conception · extruder une face : la pousser ou la tirer",
+    ),
+    // Le volume prend Ctrl+O : un VOLUME se pose, comme le bloc de O. Les
+    // autres lettres libres avec Ctrl (S, A, W, Q) se tapent par réflexe —
+    // enregistrer, tout choisir, fermer, quitter — et changer d'outil sur
+    // un réflexe perdrait le tracé en cours.
+    r(
+        Touche::Lettre('o'),
+        true,
+        Action::Outil(crate::etat::Outil::Volume),
+        "Conception · volume : tracer une face, puis la pousser-tirer",
     ),
     r(
         Touche::Lettre('m'),

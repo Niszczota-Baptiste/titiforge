@@ -56,6 +56,7 @@ pub mod regles;
 pub mod scene;
 pub mod tampon;
 pub mod texte;
+pub mod volume;
 pub mod vues;
 
 pub use etat::{Etat, Quadrillage, ResumeSelection, SousLeCurseur};

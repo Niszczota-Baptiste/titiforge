@@ -184,22 +184,55 @@ pub fn viser(
 /// 64. `None` si le rayon est parallèle au plan, s'en éloigne, ou le
 /// rencontre au-delà de la portée.
 pub fn viser_plan(origine: [f32; 3], direction: [f32; 3], portee: f32, h: i32) -> Option<Touche> {
-    if !direction.iter().all(|c| c.is_finite()) || !origine.iter().all(|c| c.is_finite()) {
+    viser_frontiere(origine, direction, portee, 1, h)
+}
+
+/// **Là où un rayon rencontre une FRONTIÈRE de cases** perpendiculaire à
+/// `axe` (0 = X, 1 = Y, 2 = Z) : le plan `coordonnée = h`, entre la case
+/// `h − 1` et la case `h`. Le plan de référence en est le cas `axe = 1` ;
+/// le pan d'un mur, celui d'une face quelconque, en sont les autres — c'est
+/// ce que vise un outil qui TRACE sur la face d'un mur.
+///
+/// Même forme de réponse : `case` est la case de l'autre côté du plan vu
+/// depuis l'origine, `avant` celle d'où l'on vient, `face` celle par
+/// laquelle on entre. Mêmes refus : parallèle, derrière, au-delà de la
+/// portée, ou un rayon qui n'est pas un nombre.
+pub fn viser_frontiere(
+    origine: [f32; 3],
+    direction: [f32; 3],
+    portee: f32,
+    axe: usize,
+    h: i32,
+) -> Option<Touche> {
+    if axe > 2 || !direction.iter().all(|c| c.is_finite()) || !origine.iter().all(|c| c.is_finite())
+    {
         return None;
     }
-    if direction[1].abs() < 1e-6 {
-        return None;
-    }
-    let t = (h as f32 - origine[1]) / direction[1];
+    // Parallèle, la division rend un infini ou `NaN` — l'œil posé sur le
+    // plan —, que la portée refuse. Pas de garde « presque parallèle » : un
+    // rayon RASANT coupe le plan là où le demi-monde plein l'arrêterait, et
+    // le refuser ferait dire « rien » à la frontière là où le monde dit « un
+    // bloc ».
+    let t = (h as f32 - origine[axe]) / direction[axe];
     if !(t > 0.0 && t <= portee) {
         return None;
     }
-    let x = (origine[0] + direction[0] * t).floor() as i32;
-    let z = (origine[2] + direction[2] * t).floor() as i32;
-    let (case, avant, face) = if direction[1] < 0.0 {
-        ([x, h - 1, z], [x, h, z], Face::PlusY)
+    let mut case = [0i32; 3];
+    for (k, c) in case.iter_mut().enumerate() {
+        *c = (origine[k] + direction[k] * t).floor() as i32;
+    }
+    let mut avant = case;
+    // Venu du côté des coordonnées croissantes, on entre par la face +axe
+    // dans la case d'en dessous ; venu de l'autre côté, l'inverse — la règle
+    // de la traversée de `viser`, sur un seul plan.
+    let face = if direction[axe] < 0.0 {
+        case[axe] = h - 1;
+        avant[axe] = h;
+        [Face::PlusX, Face::PlusY, Face::PlusZ][axe]
     } else {
-        ([x, h, z], [x, h - 1, z], Face::MoinsY)
+        case[axe] = h;
+        avant[axe] = h - 1;
+        [Face::MoinsX, Face::MoinsY, Face::MoinsZ][axe]
     };
     Some(Touche {
         case,

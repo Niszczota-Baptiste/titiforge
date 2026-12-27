@@ -126,6 +126,17 @@ pub enum Trace {
         /// La hauteur du monde : ce qui en sort n'est pas posé.
         monde: Height,
     },
+    /// Un VOLUME de l'outil Volume : la face tracée — ses points dans le
+    /// plan perpendiculaire à `axe` — poussée de la première couche à la
+    /// dernière. Le prisme se range ICI : une face de cent mille cases sur
+    /// deux cents couches, que l'interface ne doit pas attendre.
+    Prisme {
+        points: Vec<[i32; 2]>,
+        axe: usize,
+        couches: (i32, i32),
+        /// La hauteur du monde : ce qui en sort n'est pas posé.
+        monde: Height,
+    },
     /// Rien à juger : la boîte et la forme sont DONNÉES — un trait de
     /// relief, rangé par le pinceau lui-même, et la boîte que l'opération
     /// doit LIRE, plus haute que ses cases (`GesteRelief::boite`) ; ou la
@@ -165,6 +176,23 @@ impl Trace {
             } => {
                 let (bornes, cases) = crate::chemin::cases(noeuds, reglage, *monde)?;
                 Ok((bornes, Forme::Cases(std::sync::Arc::new(cases))))
+            }
+            Trace::Prisme {
+                points,
+                axe,
+                couches,
+                monde,
+            } => {
+                let p = tf_ops::trace::prisme(
+                    points,
+                    *axe,
+                    couches.0,
+                    couches.1,
+                    (monde.min_y, monde.max_y),
+                )
+                .map_err(|e| e.to_string())?;
+                let bornes = p.bornes().ok_or("le volume ne contient aucun bloc")?;
+                Ok((bornes, Forme::Cases(std::sync::Arc::new(p.construire()))))
             }
             Trace::Donnee { sel, forme } => Ok((*sel, forme.clone())),
         }

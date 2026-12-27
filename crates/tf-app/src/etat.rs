@@ -405,6 +405,12 @@ pub struct SousLeCurseur {
     /// de la face visée, d'une de ses arêtes, ou un coin
     /// ([`gestes::noeud_de_symetrie`]).
     pub noeud: Option<[i64; 3]>,
+    /// La case que vise le VOLUME dans le plan de sa face, et ce plan :
+    /// celui qu'il a fixé à son premier point, visé même derrière ce qui le
+    /// cache — un volume se trace SUR sa face comme un mur sur le niveau —,
+    /// sinon celui de la face touchée, le dessus du plan de référence
+    /// compris.
+    pub pour_le_volume: Option<([i32; 2], crate::volume::PlanDeVolume)>,
 }
 
 /// **L'atelier : l'opération choisie et ses paramètres.**
@@ -695,6 +701,13 @@ pub enum Outil {
     /// chaque colonne prolonge l'état de SA case. L'*Extrude* d'Axiom, le
     /// pousser-tirer de SketchUp sur le monde au lieu de la sélection.
     Extruder,
+    /// **Le pousser-tirer d'une face qu'on TRACE** : des points dans le plan
+    /// de la face visée — un mur, un sol, un plafond, ou le plan de
+    /// référence —, fermés en polygone, puis la face TIRÉE en volume du bloc
+    /// en main ou POUSSÉE dans la matière, qu'elle creuse. Les lignes de
+    /// SketchUp et leur pousser-tirer, sur n'importe quelle surface
+    /// (`crate::volume`).
+    Volume,
     /// Poser un bloc devant ce qu'on vise, à l'endroit que l'inférence
     /// désigne.
     Poser,
@@ -774,10 +787,11 @@ pub enum Outil {
 }
 
 impl Outil {
-    pub const TOUS: [Outil; 25] = [
+    pub const TOUS: [Outil; 26] = [
         Outil::Tirer,
         Outil::Deplacer,
         Outil::Extruder,
+        Outil::Volume,
         Outil::Poser,
         Outil::Casser,
         Outil::Peindre,
@@ -817,6 +831,7 @@ impl Outil {
             Outil::Poser
                 | Outil::Casser
                 | Outil::Extruder
+                | Outil::Volume
                 | Outil::Peindre
                 | Outil::Degrade
                 | Outil::Bruit
@@ -835,6 +850,7 @@ impl Outil {
             Outil::Tirer => "Tirer une face",
             Outil::Deplacer => "Déplacer",
             Outil::Extruder => "Extruder",
+            Outil::Volume => "Volume",
             Outil::Poser => "Poser",
             Outil::Casser => "Casser",
             Outil::Composant => "Composant",
@@ -872,6 +888,10 @@ impl Outil {
             Outil::Extruder => {
                 "gauche : attraper la face visée, glisser ou taper des couches · droit : une \
                  couche de plus (Ctrl : de moins)"
+            }
+            Outil::Volume => {
+                "gauche : un point sur la face visée (le premier ferme), puis tirer ou pousser \
+                 et cliquer · droit : retirer un point, ou rouvrir la face"
             }
             Outil::Poser => "gauche : poser · droit : casser",
             Outil::Casser => "gauche : casser · droit : poser",
@@ -1012,7 +1032,12 @@ impl GroupeOutils {
 
     pub const fn outils(self) -> &'static [Outil] {
         match self {
-            GroupeOutils::Faconner => &[Outil::Tirer, Outil::Deplacer, Outil::Extruder],
+            GroupeOutils::Faconner => &[
+                Outil::Tirer,
+                Outil::Deplacer,
+                Outil::Extruder,
+                Outil::Volume,
+            ],
             GroupeOutils::Blocs => &[Outil::Poser, Outil::Casser],
             GroupeOutils::Peinture => &[
                 Outil::Peindre,
@@ -2217,6 +2242,9 @@ pub struct Etat {
     /// La polyligne en cours du mur ou de la dalle. En rectangle, elle ne
     /// porte que le PREMIER coin : le second finit le tracé.
     pub polyligne: Polyligne,
+    /// Le VOLUME en main : le plan de sa face et son pousser-tirer. Ses
+    /// points sont ceux de [`Etat::polyligne`], en coordonnées du plan.
+    pub volume_en_main: crate::volume::Volume,
     /// Comment le mur et la dalle se tracent : par points, ou par deux coins.
     pub mode_de_trace: ModeDeTrace,
     /// Le document des murs et dalles typés, tel que le fil l'a PUBLIÉ.
@@ -2908,6 +2936,7 @@ impl Etat {
             lasso: None,
             reglage_lasso: ReglageLasso::default(),
             polyligne: Polyligne::default(),
+            volume_en_main: Default::default(),
             mode_de_trace: ModeDeTrace::default(),
             elements: crate::moteur::Elements::default(),
             type_mur: TypeEnMain::modele(Categorie::Mur, 0),
@@ -4494,9 +4523,18 @@ impl Etat {
                 .hauteur()
                 .and_then(|h| tf_render::viser::viser_plan(o, d, portee, h))
         });
+        let pour_le_volume = match self.volume_en_main.plan {
+            Some(p) => p.viser(o, d, portee).map(|uv| (uv, p)),
+            None => touche.and_then(|t| {
+                let case = BlockPos::new(t.case[0], t.case[1], t.case[2]);
+                let p = crate::volume::PlanDeVolume::de_la_face(case, direction(t.face?));
+                Some((p.dans_le_plan(case), p))
+            }),
+        };
         let Some(t) = touche else {
             self.vise = SousLeCurseur {
                 au_niveau,
+                pour_le_volume,
                 ..SousLeCurseur::default()
             };
             return;
@@ -4538,6 +4576,7 @@ impl Etat {
             sur_le_plan,
             au_niveau,
             noeud,
+            pour_le_volume,
         };
     }
 
@@ -4943,6 +4982,13 @@ impl Etat {
             self.message = "marque de fuite effacée".into();
             return true;
         }
+        if !self.volume_en_main.vide() {
+            self.volume_en_main.lacher();
+            self.polyligne = Polyligne::default();
+            self.saisie = gestes::Saisie::default();
+            self.message = "volume abandonné".into();
+            return true;
+        }
         if !self.polyligne.points.is_empty() || !self.saisie.vide() {
             self.polyligne = Polyligne::default();
             self.saisie = gestes::Saisie::default();
@@ -5230,6 +5276,11 @@ impl Etat {
                 self.saisie = gestes::Saisie::default();
             }
             if self.extrusion.take().is_some() {
+                self.saisie = gestes::Saisie::default();
+            }
+            // Une face en train d'être tirée se rouvre — elle suivrait la
+            // souris en Édition ; ses points attendent, comme un tracé.
+            if self.volume_en_main.poussee.take().is_some() {
                 self.saisie = gestes::Saisie::default();
             }
         }
@@ -7282,6 +7333,8 @@ impl Etat {
             }
             self.extrusion = None;
             self.face_survolee = None;
+            // Ses points viennent de partir avec la polyligne.
+            self.volume_en_main.lacher();
             // Une mesure FIGÉE reste — on mesure, puis on construit à cette
             // distance ; celle qui suivait la souris n'a plus de souris.
             if self.metre.is_some_and(|m| !m.fige) {
@@ -7289,7 +7342,9 @@ impl Etat {
             }
         }
         self.outil = o;
-        if o.trace() {
+        // Le volume aussi : le plan est le SOL de SketchUp, où l'on trace
+        // quand il n'y a encore rien à viser — un bloc gagne toujours.
+        if o.trace() || o == Outil::Volume {
             self.plan.actif = true;
         }
     }
@@ -7301,7 +7356,7 @@ impl Etat {
     /// diagonale sur un axe l'aplatirait — un rectangle de 10 × 3 visé de
     /// loin tomberait dans les 22,5° et sortirait en segment.
     pub fn point_de_trace(&self) -> Option<[i32; 2]> {
-        let v = self.vise.au_niveau?;
+        let v = self.vise_du_trace()?;
         Some(match self.mode_de_trace {
             ModeDeTrace::Polyligne => self.polyligne.suivant(v),
             ModeDeTrace::Rectangle => v,
@@ -7357,12 +7412,19 @@ impl Etat {
         }
         match self.polyligne.cliquer(p) {
             Clic::Ajoute => {
+                let [u, v] = self.noms_du_trace();
                 self.message = format!(
-                    "point {} : x {}, z {} — Entrée pour finir, un chiffre pour une longueur",
+                    "point {} : {u} {}, {v} {} — Entrée pour finir, un chiffre pour une longueur",
                     self.polyligne.points.len(),
                     p[0],
                     p[1]
                 );
+                None
+            }
+            // Une face de volume est toujours FERMÉE, comme une dalle : le
+            // premier point et le dernier la ferment tous les deux.
+            Clic::Ferme | Clic::Finit if self.outil == Outil::Volume => {
+                self.fermer_volume();
                 None
             }
             Clic::Ferme => self.finir_trace(true),
@@ -7374,8 +7436,10 @@ impl Etat {
     fn poser_coin_du_rectangle(&mut self, p: [i32; 2]) -> Option<Commande> {
         let Some(&a) = self.polyligne.points.first() else {
             self.polyligne.points.push(p);
+            let [u, v] = self.noms_du_trace();
             self.message = format!(
-                "coin 1 : x {}, z {} — le coin opposé pose le rectangle, ou « 5,3 » puis Entrée",
+                "coin 1 : {u} {}, {v} {} — le coin opposé pose le rectangle, ou « 5,3 » puis \
+                 Entrée",
                 p[0], p[1]
             );
             return None;
@@ -7390,6 +7454,13 @@ impl Etat {
         let points = gestes::rectangle(a, b);
         let ferme = points.len() == 4;
         self.polyligne.points = points;
+        // Le rectangle d'un volume ne part pas au moteur : il FERME la face.
+        if self.outil == Outil::Volume {
+            if !self.fermer_volume() {
+                self.polyligne.points = vec![a];
+            }
+            return None;
+        }
         let c = self.finir_trace(ferme);
         if c.is_none() {
             self.polyligne.points = vec![a];
@@ -7417,7 +7488,7 @@ impl Etat {
             return None;
         };
         let &dernier = self.polyligne.points.last()?;
-        let Some(vers) = self.vise.au_niveau else {
+        let Some(vers) = self.vise_du_trace() else {
             self.message = "montrer la DIRECTION avec la souris, sur le plan".into();
             return None;
         };
@@ -7446,10 +7517,273 @@ impl Etat {
             return None;
         };
         let &a = self.polyligne.points.first()?;
-        let vers = self.vise.au_niveau.unwrap_or(a);
+        let vers = self.vise_du_trace().unwrap_or(a);
         let b = gestes::coin_tape(a, vers, lx, lz)?;
         self.saisie = gestes::Saisie::default();
         self.finir_rectangle(a, b)
+    }
+
+    /// La case que vise un TRACÉ : la colonne sur le niveau pour le mur, la
+    /// dalle et le toit ; la case dans le plan de sa face pour le volume.
+    fn vise_du_trace(&self) -> Option<[i32; 2]> {
+        if self.outil == Outil::Volume {
+            self.vise.pour_le_volume.map(|(uv, _)| uv)
+        } else {
+            self.vise.au_niveau
+        }
+    }
+
+    /// Les noms des deux coordonnées d'un point de tracé : `x` et `z` sur le
+    /// niveau, celles du plan de sa face pour un volume — « z 4, y 70 » sur
+    /// un mur qui regarde l'est.
+    pub fn noms_du_trace(&self) -> [&'static str; 2] {
+        match (self.outil, self.volume_en_main.plan) {
+            (Outil::Volume, Some(p)) => p.noms(),
+            _ => ["x", "z"],
+        }
+    }
+
+    // ── le volume ───────────────────────────────────────────────────────────
+
+    /// **Le clic gauche du Volume.** En traçant : un point sur la face — le
+    /// premier fixe son plan, celui qui retombe sur le premier (ou sur le
+    /// dernier) la FERME. La face fermée : le clic pose le volume tiré, ou
+    /// creuse le volume poussé.
+    pub fn cliquer_volume(&mut self) -> Option<Commande> {
+        if self.volume_en_main.poussee.is_some() {
+            return self.finir_volume();
+        }
+        let Some(p) = self.point_de_trace() else {
+            self.message = if self.volume_en_main.plan.is_some() {
+                "le plan de la face n'est pas sous le curseur".into()
+            } else {
+                "rien sous le curseur : viser une face, ou le plan de référence".into()
+            };
+            return None;
+        };
+        if self.volume_en_main.plan.is_none() {
+            self.volume_en_main.plan = self.vise.pour_le_volume.map(|(_, plan)| plan);
+        }
+        self.poser_point(p)
+    }
+
+    /// **La face se ferme** : ses points deviennent un polygone de son plan,
+    /// et le pousser-tirer commence, à zéro couche. Son coût se juge ICI,
+    /// par la règle du générateur : une face qu'il refuserait ne se ferme
+    /// pas, le tracé reste en main et le message dit pourquoi — rend faux.
+    fn fermer_volume(&mut self) -> bool {
+        let Some(plan) = self.volume_en_main.plan else {
+            return false;
+        };
+        // UNE couche, n'importe laquelle — 0 est dans tout monde : les
+        // rangées d'une face n'en dépendent pas, sauf la hauteur du monde,
+        // qui ôte d'un mur ce qui en sort.
+        let h = self.hauteur_du_monde();
+        let face = match tf_ops::trace::prisme(
+            &self.polyligne.points,
+            plan.axe(),
+            0,
+            0,
+            (h.min_y, h.max_y),
+        ) {
+            Ok(f) => f,
+            Err(e) => {
+                self.message = e.to_string();
+                return false;
+            }
+        };
+        if face.est_vide() {
+            self.message = "la face est hors du monde : rien à tirer ni à pousser".into();
+            return false;
+        }
+        self.saisie = gestes::Saisie::default();
+        self.message = format!(
+            "face fermée — {} case(s) · tirer pour un volume, pousser pour creuser, ou taper \
+             des couches puis Entrée",
+            face.cases()
+        );
+        self.volume_en_main.poussee = Some(crate::volume::Poussee {
+            ancre: None,
+            couches: 0,
+            contour: Arc::new(crate::volume::contour(face.rangees())),
+            cases: face.cases(),
+        });
+        true
+    }
+
+    /// **La souris tire ou pousse la face fermée**, en NDC : le glissement
+    /// le long de sa normale (`glissement`). Le premier mouvement pose
+    /// l'ancre là où le rayon coupe le plan, et ne bouge rien. Rend faux
+    /// quand rien ne bouge — rayon parallèle à la normale, plan derrière
+    /// l'œil : la dernière valeur VALIDE reste.
+    pub fn tirer_volume(&mut self, camera: &tf_render::Camera, aspect: f32, ndc: [f32; 2]) -> bool {
+        let (Some(plan), Some(x)) = (
+            self.volume_en_main.plan,
+            self.volume_en_main.poussee.as_mut(),
+        ) else {
+            return false;
+        };
+        let (o, d) = camera.rayon(ndc, aspect);
+        let Some(ancre) = x.ancre else {
+            x.ancre = plan.couper(o, d);
+            return false;
+        };
+        let Some(n) = glissement(ancre, plan.face, o, d) else {
+            return false;
+        };
+        let m = crate::volume::COUCHES_MAX;
+        x.couches = n.clamp(-m, m);
+        self.message = self.texte_du_volume().unwrap_or_default();
+        true
+    }
+
+    /// **Le bouton relâché pendant le pousser-tirer** — la règle du tirage :
+    /// une face qui n'a pas bougé RESTE en main (le clic-déplacer-clic de
+    /// SketchUp) ; tirée bouton enfoncé, elle part au relâchement, sauf si
+    /// des chiffres tapés décident à la place de la souris.
+    pub fn relacher_volume(&mut self) -> Option<Commande> {
+        let x = self.volume_en_main.poussee.as_ref()?;
+        if x.couches == 0 || !self.saisie.vide() {
+            return None;
+        }
+        self.poser_volume()
+    }
+
+    /// **Entrée avec le Volume** : des chiffres tapés d'abord — un côté de
+    /// la face, ou les couches du pousser-tirer —, sinon ce que ferait le
+    /// clic : fermer la face, ou poser le volume.
+    fn finir_volume(&mut self) -> Option<Commande> {
+        if self.volume_en_main.poussee.is_some() {
+            if self.saisie.vide() {
+                return self.poser_volume();
+            }
+            return self.finir_volume_tape();
+        }
+        if !self.saisie.vide() {
+            return self.appliquer_longueur();
+        }
+        if self.polyligne.points.is_empty() {
+            self.message = "rien à fermer : poser des points sur une face".into();
+            return None;
+        }
+        self.fermer_volume();
+        None
+    }
+
+    /// **Des couches tapées pendant le pousser-tirer** : leur SENS suit la
+    /// souris — tirée, la face est tirée de N ; poussée, poussée de N —,
+    /// comme pour l'extrusion.
+    fn finir_volume_tape(&mut self) -> Option<Commande> {
+        let x = self.volume_en_main.poussee.as_mut()?;
+        let Some(n) = self.saisie.valeur() else {
+            self.message = "des couches se comptent à partir de 1".into();
+            self.saisie = gestes::Saisie::default();
+            return None;
+        };
+        let n = i32::try_from(n)
+            .unwrap_or(i32::MAX)
+            .min(crate::volume::COUCHES_MAX);
+        x.couches = if x.couches < 0 { -n } else { n };
+        self.saisie = gestes::Saisie::default();
+        self.poser_volume()
+    }
+
+    /// **Le volume part** : le prisme de la face sur ses couches — posé du
+    /// bloc en main s'il est tiré, creusé s'il est poussé —, en UNE
+    /// opération, dont les cases se rangent dans le fil. Le refus se juge
+    /// AVANT d'envoyer, par la règle du fil (`prisme`) : refusé, le volume
+    /// reste en main et le message dit pourquoi.
+    pub fn poser_volume(&mut self) -> Option<Commande> {
+        let (Some(plan), Some(x)) = (
+            self.volume_en_main.plan,
+            self.volume_en_main.poussee.as_ref(),
+        ) else {
+            return None;
+        };
+        let n = x.couches;
+        let Some(couches) = plan.couches(n) else {
+            self.message = "rien à poser : la face n'a pas bougé — tirer ou pousser, ou taper \
+                            des couches puis Entrée"
+                .into();
+            return None;
+        };
+        let monde = self.hauteur_du_monde();
+        let points = self.polyligne.points.clone();
+        match tf_ops::trace::prisme(
+            &points,
+            plan.axe(),
+            couches.0,
+            couches.1,
+            (monde.min_y, monde.max_y),
+        ) {
+            Err(e) => {
+                self.message = e.to_string();
+                return None;
+            }
+            Ok(p) if p.est_vide() => {
+                self.message = "le volume sort du monde : rien à poser".into();
+                return None;
+            }
+            Ok(_) => {}
+        }
+        let creuser = n < 0;
+        let (op, bloc) = if creuser {
+            ("peindre", "minecraft:air".to_string())
+        } else if self.volume_en_main.garder {
+            ("ajouter", self.bloc_tirage.clone())
+        } else {
+            ("poser", self.bloc_tirage.clone())
+        };
+        let mut params = Params::new();
+        params.poser("bloc", Valeur::Texte(bloc));
+        let libelle = if creuser {
+            "Creuser un volume"
+        } else {
+            "Poser un volume"
+        };
+        self.message = format!("{libelle} : {} couche(s)", n.unsigned_abs());
+        // La saisie est déjà vide : les couches tapées la vident avant de
+        // venir ici, et le relâchement comme le clic n'y viennent que sans.
+        self.volume_en_main.lacher();
+        self.polyligne = Polyligne::default();
+        self.symetriser(Some(Commande::Geste {
+            libelle: libelle.into(),
+            op,
+            params,
+            trace: crate::moteur::Trace::Prisme {
+                points,
+                axe: plan.axe(),
+                couches,
+                monde,
+            },
+            compter: self.compter,
+            seed: self.seed,
+        }))
+    }
+
+    /// Ce que le pousser-tirer en main vaut, en mots — `None` sans face
+    /// fermée.
+    pub fn texte_du_volume(&self) -> Option<String> {
+        let plan = self.volume_en_main.plan?;
+        let x = self.volume_en_main.poussee.as_ref()?;
+        let n = x.couches;
+        let total = x.cases.saturating_mul(n.unsigned_abs() as u64);
+        Some(match n {
+            0 => format!(
+                "face fermée, {} case(s) — tirer vers {} pour un volume, pousser pour creuser",
+                x.cases,
+                plan.face.avec_article()
+            ),
+            n if n > 0 => format!(
+                "tirée de {n} couche(s) vers {} : {total} case(s) à poser",
+                plan.face.avec_article()
+            ),
+            n => format!(
+                "poussée de {} couche(s) vers {} : {total} case(s) à creuser",
+                n.unsigned_abs(),
+                plan.face.opposee().avec_article()
+            ),
+        })
     }
 
     // ── les types de murs et de dalles ───────────────────────────────────────
@@ -8197,8 +8531,20 @@ impl Etat {
         if self.mode == Mode::Conception && self.outil == Outil::Chemin {
             return self.retirer_noeud();
         }
+        // Une face de volume fermée se ROUVRE d'abord : ses points restent,
+        // et le suivant en retirera un.
+        if self.volume_en_main.poussee.take().is_some() {
+            self.saisie = gestes::Saisie::default();
+            self.message = "face rouverte : un point de plus, ou en retirer encore".into();
+            return true;
+        }
         if self.polyligne.points.pop().is_none() {
             return false;
+        }
+        // Le plan d'un volume tient à ses points : parti le dernier, la
+        // prochaine face visée en donnera un autre.
+        if self.polyligne.points.is_empty() {
+            self.volume_en_main.plan = None;
         }
         self.message = format!("{} point(s)", self.polyligne.points.len());
         true
@@ -8514,7 +8860,7 @@ impl Etat {
     /// SketchUp, sur le geste qui en a le plus besoin.
     pub fn touche(&mut self, t: Touche, ctrl: bool, repete: bool) -> Reaction {
         let trace = self.mode == Mode::Conception
-            && self.outil.trace()
+            && (self.outil.trace() || self.outil == Outil::Volume)
             && !self.polyligne.points.is_empty();
         if (trace || self.tirage.is_some() || self.extrusion.is_some()) && !ctrl {
             match t {
@@ -8525,7 +8871,10 @@ impl Etat {
                     return Reaction::Prise;
                 }
                 Touche::Virgule => {
-                    let rectangle = trace && self.mode_de_trace == ModeDeTrace::Rectangle;
+                    // Le pousser-tirer d'une face n'a qu'une longueur.
+                    let rectangle = trace
+                        && self.volume_en_main.poussee.is_none()
+                        && self.mode_de_trace == ModeDeTrace::Rectangle;
                     if !rectangle {
                         self.message = "une seule longueur ici — deux, c'est un rectangle".into();
                     } else if !self.saisie.separer() {
@@ -8600,6 +8949,8 @@ impl Etat {
                     self.finir_tirage_tape()
                 } else if self.extrusion.is_some() {
                     self.finir_extrusion_tapee()
+                } else if self.mode == Mode::Conception && self.outil == Outil::Volume {
+                    self.finir_volume()
                 } else if self.mode == Mode::Conception && self.outil == Outil::Chemin {
                     // En Édition, les nœuds en main ne se montrent pas :
                     // Entrée ne pose pas un chemin qu'on ne voit pas.

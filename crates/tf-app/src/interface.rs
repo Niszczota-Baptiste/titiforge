@@ -1371,6 +1371,7 @@ pub fn icone_outil(o: Outil) -> &'static str {
         Outil::Tirer => icone::ARROW_FAT_LINES_UP,
         Outil::Deplacer => icone::ARROWS_OUT_CARDINAL,
         Outil::Extruder => icone::STACK_PLUS,
+        Outil::Volume => icone::CUBE_TRANSPARENT,
         Outil::Poser => icone::CUBE,
         Outil::Casser => icone::HAMMER,
         Outil::Peindre => icone::PAINT_BRUSH_BROAD,
@@ -4872,6 +4873,10 @@ fn fiche_outil(ui: &mut Ui, e: &mut Etat) {
             fiche_extrusion(ui, e);
             return;
         }
+        Outil::Volume => {
+            fiche_volume(ui, e);
+            return;
+        }
         Outil::Mur | Outil::Dalle | Outil::Toit => {
             fiche_trace(ui, e);
             return;
@@ -5078,29 +5083,7 @@ fn fiche_trace(ui: &mut Ui, e: &mut Etat) {
     }
 
     ui.add_space(4.0);
-    // **Par points ou par deux coins** : le choix se voit et se bascule ici,
-    // et sa touche est écrite à côté — une bascule qu'on ne trouve qu'au
-    // clavier est une bascule que personne ne trouve.
-    ui.horizontal(|ui| {
-        for m in gestes::ModeDeTrace::TOUS {
-            let choisi = e.mode_de_trace == m;
-            let aide = aide_d_action(
-                match m {
-                    gestes::ModeDeTrace::Polyligne => "Un point par clic",
-                    gestes::ModeDeTrace::Rectangle => "Deux coins opposés : une pièce",
-                },
-                Action::BasculerTrace,
-            );
-            if ui
-                .selectable_label(choisi, m.nom())
-                .on_hover_text(aide)
-                .clicked()
-                && !choisi
-            {
-                e.basculer_trace();
-            }
-        }
-    });
+    bascule_de_trace(ui, e);
     let rectangle = e.mode_de_trace == gestes::ModeDeTrace::Rectangle;
     let n = e.polyligne.points.len();
     match e.polyligne.points.last().copied() {
@@ -5204,6 +5187,162 @@ fn fiche_trace(ui: &mut Ui, e: &mut Etat) {
             });
         }
     }
+}
+
+/// **Par points ou par deux coins** : le choix se voit et se bascule ici,
+/// et sa touche est écrite à côté — une bascule qu'on ne trouve qu'au
+/// clavier est une bascule que personne ne trouve. Le mur, la dalle, le toit
+/// et le volume la partagent, comme ils partagent la polyligne.
+fn bascule_de_trace(ui: &mut Ui, e: &mut Etat) {
+    ui.horizontal(|ui| {
+        for m in gestes::ModeDeTrace::TOUS {
+            let choisi = e.mode_de_trace == m;
+            let aide = aide_d_action(
+                match m {
+                    gestes::ModeDeTrace::Polyligne => "Un point par clic",
+                    gestes::ModeDeTrace::Rectangle => "Deux coins opposés : une pièce",
+                },
+                Action::BasculerTrace,
+            );
+            if ui
+                .selectable_label(choisi, m.nom())
+                .on_hover_text(aide)
+                .clicked()
+                && !choisi
+            {
+                e.basculer_trace();
+            }
+        }
+    });
+}
+
+/// **La fiche du Volume** : où en est la face — à commencer, en traçage,
+/// fermée —, sur quel plan, ce que le pousser-tirer vaut en cases, et le
+/// bloc qu'il posera.
+fn fiche_volume(ui: &mut Ui, e: &mut Etat) {
+    let p = pal(ui);
+    let actif = e.editable && !e.occupe;
+    match (e.volume_en_main.plan, e.texte_du_volume()) {
+        (None, _) => {
+            ui.label(
+                RichText::new(
+                    "Viser une face — un mur, un sol, un plafond, ou le plan de référence — et \
+                     y poser des points ; le premier ou le dernier la ferme. Puis tirer pour un \
+                     volume du bloc en main, ou pousser pour creuser. R : par deux coins.",
+                )
+                .small()
+                .color(p.texte_3),
+            );
+            bascule_de_trace(ui, e);
+        }
+        (Some(plan), None) => {
+            let [u, v] = plan.noms();
+            let axe = ["x", "y", "z"][plan.axe()];
+            ui.label(
+                RichText::new(format!(
+                    "sur la face {}, {axe} = {}",
+                    plan.face.nom(),
+                    plan.frontiere
+                ))
+                .color(p.ok),
+            );
+            bascule_de_trace(ui, e);
+            let rectangle = e.mode_de_trace == gestes::ModeDeTrace::Rectangle;
+            if let Some(&d) = e.polyligne.points.last() {
+                let n = e.polyligne.points.len();
+                ui.label(if rectangle {
+                    format!("coin 1 : {u} {}, {v} {}", d[0], d[1])
+                } else {
+                    format!("{n} point(s) — dernier : {u} {}, {v} {}", d[0], d[1])
+                });
+                if let Some(q) = e.point_de_trace() {
+                    let (lu, lv) = (
+                        (q[0] - d[0]).unsigned_abs() + 1,
+                        (q[1] - d[1]).unsigned_abs() + 1,
+                    );
+                    let texte = if rectangle {
+                        format!("rectangle : {lu} × {lv} blocs")
+                    } else {
+                        format!("segment : {} blocs", lu.max(lv))
+                    };
+                    ui.label(RichText::new(texte).monospace().color(p.accent));
+                }
+            }
+            if !e.saisie.vide() {
+                ui.label(
+                    RichText::new(format!("tapé : {} — Entrée", e.saisie.lisible())).color(p.ok),
+                );
+            }
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .add_enabled(actif, egui::Button::new("Fermer la face"))
+                    .on_hover_text(aide_d_action("Fermer la face", Action::Finir))
+                    .clicked()
+                {
+                    e.agir(Action::Finir);
+                }
+                if ui
+                    .button("Retirer un point")
+                    .on_hover_text(aide_d_action(
+                        "Retirer le dernier point",
+                        Action::RetirerPoint,
+                    ))
+                    .clicked()
+                {
+                    e.agir(Action::RetirerPoint);
+                }
+            });
+        }
+        (Some(_), Some(texte)) => {
+            let n = e.volume_en_main.poussee.as_ref().map_or(0, |x| x.couches);
+            ui.label(RichText::new(texte).color(if n >= 0 { p.ok } else { p.attention }));
+            if e.saisie.vide() {
+                ui.label(
+                    RichText::new(
+                        "glisser, puis cliquer — ou taper un nombre de couches puis Entrée ; \
+                         le sens suit la souris",
+                    )
+                    .small()
+                    .color(p.texte_3),
+                );
+            } else {
+                ui.label(
+                    RichText::new(format!("tapé : {} couche(s) — Entrée", e.saisie.lisible()))
+                        .color(p.ok),
+                );
+            }
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .add_enabled(actif && n != 0, egui::Button::new("Poser"))
+                    .on_hover_text(aide_d_action("Poser le volume", Action::Finir))
+                    .clicked()
+                {
+                    e.agir(Action::Finir);
+                }
+                if ui
+                    .button("Rouvrir la face")
+                    .on_hover_text(aide_d_action(
+                        "Rouvrir la face, pour en changer les points",
+                        Action::RetirerPoint,
+                    ))
+                    .clicked()
+                {
+                    e.agir(Action::RetirerPoint);
+                }
+            });
+        }
+    }
+    if e.volume_en_main.plan.is_some()
+        && ui
+            .button("Abandonner")
+            .on_hover_text(aide_d_action("Abandonner", Action::Abandonner))
+            .clicked()
+    {
+        e.agir(Action::Abandonner);
+    }
+    ui.checkbox(&mut e.volume_en_main.garder, "garder ce qui est bâti")
+        .on_hover_text("Un volume tiré ne remplit que l'AIR : ce qui est déjà construit reste.");
+    bloc_en_main(ui, e);
 }
 
 /// **Le type du mur ou de la dalle** — le sélecteur de type et les propriétés

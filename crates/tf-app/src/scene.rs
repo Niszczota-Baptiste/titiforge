@@ -3424,6 +3424,9 @@ pub fn geste_en_cours(e: &crate::etat::Etat) -> Lignes {
     if e.mode == Mode::Conception && e.outil == crate::etat::Outil::Extruder {
         extrusion_en_cours(e, &mut l);
     }
+    if e.mode == Mode::Conception && e.outil == crate::etat::Outil::Volume {
+        volume_en_cours(e, &mut l);
+    }
     if e.mode == Mode::Conception && e.outil.trace() {
         trace_en_cours(e, &mut l);
     }
@@ -3512,6 +3515,99 @@ fn extrusion_en_cours(e: &crate::etat::Etat, l: &mut Lignes) {
             p[v] = pv;
             let q = [p[0] + d[0] as f32, p[1] + d[1] as f32, p[2] + d[2] as f32];
             l.segment(p, q, couleur);
+        }
+    }
+}
+
+/// **Le volume en cours.** En traçant : ses points SUR la face, reliés par
+/// le centre des cases — c'est là que le générateur les prend —,
+/// l'élastique jusqu'au point que le prochain clic poserait, la fermeture
+/// en léger dès trois points, et la case visée à plat sur la face. Avant le
+/// premier point, cette case dit quelle face le volume prendrait.
+///
+/// La face fermée : son CONTOUR au bloc près — ce que le volume occupera —,
+/// à la face et à l'arrivée, et les arêtes qui les relient à chaque coin.
+/// Ambre si de la matière sera posée, rouge si elle sera creusée.
+fn volume_en_cours(e: &crate::etat::Etat, l: &mut Lignes) {
+    let ambre = tf_render::rgba(255, 196, 64, 255);
+    let elastique = tf_render::rgba(255, 220, 140, 170);
+    let v = &e.volume_en_main;
+    let Some(plan) = v.plan.or(e.vise.pour_le_volume.map(|(_, p)| p)) else {
+        return;
+    };
+    // Un cheveu DEVANT la face, du côté où elle regarde : posé sur elle, le
+    // trait se battrait avec ses pixels.
+    let w0 = plan.frontiere as f32 + if plan.face.positif() { 0.03 } else { -0.03 };
+    if let Some(x) = &v.poussee {
+        let n = x.couches;
+        let depart = tf_render::rgba(255, 255, 255, if n == 0 { 200 } else { 90 });
+        let coin = |c: [i64; 2], w: f32| plan.coin(c[0] as f32, c[1] as f32, w);
+        for &(a, b) in x.contour.iter() {
+            l.segment(coin(a, w0), coin(b, w0), depart);
+        }
+        let Some((c0, c1)) = plan.couches(n) else {
+            return;
+        };
+        // Le plan d'arrivée : le côté des couches qui n'est pas la face.
+        let loin = if c0 == plan.frontiere {
+            c1 as f32 + 1.0
+        } else {
+            c0 as f32
+        };
+        let couleur = if n > 0 {
+            ambre
+        } else {
+            tf_render::rgba(255, 120, 120, 255)
+        };
+        for &(a, b) in x.contour.iter() {
+            l.segment(coin(a, loin), coin(b, loin), couleur);
+        }
+        let mut coins: Vec<[i64; 2]> = x.contour.iter().flat_map(|&(a, b)| [a, b]).collect();
+        coins.sort_unstable();
+        coins.dedup();
+        for c in coins {
+            l.segment(coin(c, w0), coin(c, loin), couleur);
+        }
+        return;
+    }
+    let centre = |p: [i32; 2]| plan.coin(p[0] as f32 + 0.5, p[1] as f32 + 0.5, w0);
+    let pts = &e.polyligne.points;
+    let suivant = e.point_de_trace();
+    if let Some(r) = e.rectangle_en_cours() {
+        // Quatre coins : le rectangle, fermé ; deux : un segment, pas un
+        // aller-retour ; un seul — la souris sur le premier coin — : rien.
+        for w in r.windows(2) {
+            l.segment(centre(w[0]), centre(w[1]), elastique);
+        }
+        if r.len() > 2 {
+            l.segment(centre(r[r.len() - 1]), centre(r[0]), elastique);
+        }
+    } else {
+        for w in pts.windows(2) {
+            l.segment(centre(w[0]), centre(w[1]), ambre);
+        }
+        if let (Some(&d), Some(q)) = (pts.last(), suivant) {
+            if q != d {
+                l.segment(centre(d), centre(q), elastique);
+            }
+        }
+        // Une face est toujours fermée : sa fermeture se montre, légère.
+        if pts.len() >= 3 {
+            l.segment(centre(pts[pts.len() - 1]), centre(pts[0]), elastique);
+        }
+    }
+    // La case visée : un carré SUR la face — une boîte aplatie tracerait
+    // chaque côté deux fois, et quatre montants de longueur nulle.
+    if let Some(q) = suivant {
+        let (u, v) = (q[0] as f32, q[1] as f32);
+        let c = [
+            plan.coin(u, v, w0),
+            plan.coin(u + 1.0, v, w0),
+            plan.coin(u + 1.0, v + 1.0, w0),
+            plan.coin(u, v + 1.0, w0),
+        ];
+        for (i, &a) in c.iter().enumerate() {
+            l.segment(a, c[(i + 1) % 4], ambre);
         }
     }
 }

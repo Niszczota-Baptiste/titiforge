@@ -165,6 +165,11 @@ fn lancer() {
     // dernier. Sans peintre en main, le dégradé est pris : l'assistant ne se
     // montre qu'avec lui ou avec le bruit.
     let mut gamme: Option<tf_app::gamme::Gamme> = None;
+    // Le VOLUME : `--volume "haut 65 0,0 20,0 20,12 0,12 8"` — la face (sans
+    // accent : haut, bas, nord, sud, est, ouest), sa frontière, les points
+    // de la face dans son plan (`u,v`), puis, facultatives, les couches du
+    // pousser-tirer : la face est alors FERMÉE, tirée (positif) ou poussée.
+    let mut volume: Option<(tf_app::volume::PlanDeVolume, Vec<[i32; 2]>, Option<i32>)> = None;
     while let Some(o) = args.next() {
         match o.as_str() {
             "--monde" => monde = args.next(),
@@ -289,6 +294,39 @@ fn lancer() {
                         .map(|c| tf_world::coords::BlockPos::new(c[0], c[1], c[2]))
                         .collect();
                     chemin = Some((courbe, noeuds));
+                }
+            }
+            "--volume" => {
+                let texte = args.next().unwrap_or_default();
+                let mut mots = texte.split_whitespace();
+                let face = mots
+                    .next()
+                    .and_then(|m| tf_world::selection::Direction::depuis_nom(&sans_accent(m)));
+                let frontiere = mots.next().and_then(|m| m.parse::<i32>().ok());
+                let mut points = Vec::new();
+                let mut couches = None;
+                let mut lisible = true;
+                for mot in mots {
+                    match mot.split_once(',') {
+                        Some((u, v)) => match (u.trim().parse(), v.trim().parse()) {
+                            (Ok(u), Ok(v)) => points.push([u, v]),
+                            _ => lisible = false,
+                        },
+                        None => match mot.parse::<i32>() {
+                            Ok(n) => couches = Some(n),
+                            Err(_) => lisible = false,
+                        },
+                    }
+                }
+                match (face, frontiere) {
+                    (Some(face), Some(frontiere)) if lisible && !points.is_empty() => {
+                        let plan = tf_app::volume::PlanDeVolume { face, frontiere };
+                        volume = Some((plan, points, couches));
+                    }
+                    _ => eprintln!(
+                        "--volume attend : face frontière u,v u,v … [couches] — par exemple \
+                         « haut 65 0,0 20,0 20,12 0,12 8 »"
+                    ),
                 }
             }
             "--degrade" => {
@@ -606,7 +644,8 @@ fn lancer() {
              \x20                 [--bruit \"[genre] [passage] [echelle] [motif]\"]\n\
              \x20                 [--pente \"[forme] [sens] x,y,z x,y,z\"]\n\
              \x20                 [--pot \"[etendue] [portee] [x,y,z cote]\"]\n\
-             \x20                 [--tampon \"[tourner] [retourner] [air] [n°]; [plan]; …\"]\n\n\
+             \x20                 [--tampon \"[tourner] [retourner] [air] [n°]; [plan]; …\"]\n\
+             \x20                 [--volume \"<face> <frontiere> u,v u,v … [couches]\"]\n\n\
              <assets> : un codex extrait, un pack, ou une INSTALLATION de launcher.\n\
              Le genre se reconnaît au CONTENU — demander de le choisir serait\n\
              demander de connaître nos formats.",
@@ -783,6 +822,7 @@ fn lancer() {
                     ranger,
                     texte,
                     chemin,
+                    volume,
                     degrade,
                     pente,
                     pot,
@@ -886,6 +926,9 @@ struct AMontrer {
         Option<tf_app::chemin::Courbe>,
         Vec<tf_world::coords::BlockPos>,
     )>,
+    /// Le volume en main : sa face, ses points, et ses couches s'il est
+    /// fermé.
+    volume: Option<(tf_app::volume::PlanDeVolume, Vec<[i32; 2]>, Option<i32>)>,
     /// Le peintre en dégradé en main, sur ces deux points.
     degrade: Option<DegradeTape>,
     pente: Option<PenteTape>,
@@ -1101,6 +1144,7 @@ fn capturer(
         ranger,
         texte,
         chemin,
+        volume,
         degrade,
         pente,
         pot,
@@ -1254,6 +1298,20 @@ fn capturer(
         etat.mode = tf_render::controles::Mode::Conception;
         etat.outil = tf_app::etat::Outil::Texte;
         etat.reglage_texte.texte = t.replace("\\n", "\n");
+    }
+    if let Some((plan, points, couches)) = volume {
+        etat.mode = tf_render::controles::Mode::Conception;
+        etat.outil = tf_app::etat::Outil::Volume;
+        etat.volume_en_main.plan = Some(plan);
+        etat.polyligne.points = points;
+        // Fermée par le chemin d'Entrée, comme à la main ; puis tirée.
+        if let Some(n) = couches {
+            etat.agir(tf_app::gestes::Action::Finir);
+            if let Some(x) = &mut etat.volume_en_main.poussee {
+                x.couches = n;
+            }
+            etat.message = etat.texte_du_volume().unwrap_or_default();
+        }
     }
     if let Some((courbe, noeuds)) = chemin {
         etat.mode = tf_render::controles::Mode::Conception;
@@ -1498,6 +1556,17 @@ fn capturer(
                 c.longueur()
             ),
             Err(m) => println!("  chemin : {m}"),
+        }
+    }
+    if etat.outil == tf_app::etat::Outil::Volume {
+        match (etat.volume_en_main.plan, etat.texte_du_volume()) {
+            (Some(p), Some(t)) => println!("  volume : face {} · {t}", p.face.nom()),
+            (Some(p), None) => println!(
+                "  volume : face {}, {} point(s) — ouverte",
+                p.face.nom(),
+                etat.polyligne.points.len()
+            ),
+            (None, _) => println!("  volume : aucune face"),
         }
     }
     if let Some(b) = etat.contour_d_arrivee() {

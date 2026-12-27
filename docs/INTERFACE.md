@@ -92,7 +92,7 @@ d'appoint (historique, palette, presse-papiers, vues…).
 | [*Gradient Painter*](https://axiomdocs.moulberry.com/tools/painting/gradientpainter.html) : pos1 au clic, puis on peint en partant de pos2 ; plan ou sphère ; *Nearest*, *Linear*, *Bezier* ; *Clamp to edge* ; les blocs pleins seulement par défaut | l'outil **Dégradé** (Ctrl+I) de la Conception : gauche pose le DÉPART, puis peint depuis l'ARRIVÉE, posée là où le trait commence ; Ctrl + gauche déplace le départ, Ctrl + droit pose l'arrivée et la TIENT, droit ou Échap oublient les deux. La fiche règle les blocs DANS L'ORDRE avec leur largeur (des flèches pour réordonner), la forme (plan, sphère), le passage (net, linéaire, doux), les bouts (prolonger, rien) et la cible (bâti, tout), et « Appliquer à la sélection » peint toute la sélection d'un coup | ✅ — un bloc est une BANDE de sa largeur ; arithmétique entière et exacte, tramage haché sur la position, donc rejouable. La vue trace le trait du départ à l'arrivée (au curseur tant qu'elle n'est pas posée) et GRADUE chaque relais — croisé au choix du moteur ; en sphère, la sphère d'arrivée. Un trait est UNE opération. Les blocs, l'*Assistant de dégradé* les choisit par leur couleur (ligne suivante). Pas encore : l'aperçu des blocs eux-mêmes |
 | [*Noise Painter*](https://axiomdocs.moulberry.com/tools/painting/noisepainter.html) : un bruit procédural décide quel bloc va où — *Simplex*, *Worley*, *Voronoi Edges*, *Metaball*, *White Noise*, *Splatter* ; *Scale*, *Anisotropic*, *3D* ; *Octaves*, puis *Lacunarity* et *Gain* au-delà d'une octave ; *Jitter* pour les bruits cellulaires ; chaque bloc un SEUIL ou un POURCENTAGE ; un aperçu en gris ; les blocs pleins seulement par défaut | l'outil **Bruit** (Ctrl+B) de la Conception : gauche peint le bruit sur ce qui est bâti, droit tire le motif SUIVANT — même champ, mêmes parts — sans toucher à la graine du projet. La fiche règle les blocs dans l'ordre avec leur part, le genre (perlin, veines, cellules, fissures, blanc), l'échelle, l'étirement vertical (0 = en colonnes), les octaves — finesse et force n'apparaissent qu'au-delà d'une —, le désordre des germes pour les genres qui en ont, le numéro de motif, le passage et la cible ; « Appliquer à la sélection » peint toute la sélection | ✅ — chaque bloc couvre SA PART des cases quel que soit le champ : il est ÉGALISÉ par sa répartition mesurée, puis découpé en bandes comme un dégradé, tramage compris. L'aperçu est une tranche vue d'en haut, une teinte par bloc et sa part en légende, croisée point pour point au tirage du moteur. Un trait est UNE opération. Pas encore : *Metaball*, *Splatter*, le mode SEUIL, les poids W1/W2/W3 de Worley, l'étirement par axe, et les courbes de répartition |
 | [*Gradient Helper*](https://axiomdocs.moulberry.com/builder/gradienthelper.html) : deux blocs ou plus, un dégradé tiré de leur couleur moyenne, interpolé en OKLab ; filtres *Full Cube*, *Opaque*, *Same Texture*, *Solid* ; le bloc suivant, le précédent ; *Copy to Hotbar*, *Export to Gradient/Noise Painter* | l'**Assistant de dégradé**, une section sous la fiche du Dégradé et du Bruit — « Choisir par la couleur… » y amène : une RANGÉE de 2 à 32 cases. On ÉPINGLE des blocs (tapés dans le champ de la case, le bloc en main, ou ceux du peintre repris d'un clic) ; chaque case libre prend le bloc dont la couleur est la plus proche de celle qui l'attend entre ses voisines épinglées. Clic droit ou ◀ ▶ : le suivant, le précédent ; « Épingler » fige ce qu'une case montre ; filtres cubes pleins, opaques, une seule texture ; « Vers le dégradé », « Vers le bruit » (une bande par suite de cases au même bloc, aussi large que la suite), « Vers la barre » (neuf au plus, répartis du premier au dernier) | ✅ — la couleur d'un bloc est la moyenne LINÉAIRE de ses faces visibles, chacune pesée par son aire et par ce que sa texture COUVRE, la teinte sur les seules faces qui la demandent ; comparée en OKLab, le plus proche départagé par le nom. 2 447 couleurs du pack du serveur en 7,5 ms, une rangée en 0,05 ms. Écarts assumés : pas de *Solid* — le pack ne dit pas ce qui arrête un joueur —, et la teinte est celle des plaines |
-| Une lettre par outil (B, M, N, L…) | C, B, U, L en Édition ; P, V, X, O, E, I, K, F, Y, M, N, H, T, G, J en Conception, et Ctrl+L, Ctrl+I, Ctrl+B, Ctrl+K, Ctrl+H, Ctrl+G, Ctrl+U pour le chemin, le dégradé, le bruit, le relief, la pente, le pot de peinture et le tampon — les lettres seules sont toutes prises ; R bascule le tracé polyligne / rectangle | ✅ — une lettre prend l'outil ET passe dans son mode. Aucune lettre de vol sans Ctrl (ZQSD et WASD, lues par leur position physique) : une touche prise par un raccourci ne vole plus, et un test l'exige |
+| Une lettre par outil (B, M, N, L…) | C, B, U, L en Édition ; P, V, X, O, E, I, K, F, Y, M, N, H, T, G, J en Conception, et Ctrl+L, Ctrl+I, Ctrl+B, Ctrl+K, Ctrl+H, Ctrl+G, Ctrl+U, Ctrl+O pour le chemin, le dégradé, le bruit, le relief, la pente, le pot de peinture, le tampon et le volume — les lettres seules sont toutes prises ; R bascule le tracé polyligne / rectangle | ✅ — une lettre prend l'outil ET passe dans son mode. Aucune lettre de vol sans Ctrl (ZQSD et WASD, lues par leur position physique) : une touche prise par un raccourci ne vole plus, et un test l'exige |
 
 **Ce que les sélections d'Axiom deviennent dans le moteur.** Une sélection
 que la baguette ou le pinceau dessinent n'est pas une boîte : c'est un
@@ -161,7 +161,21 @@ TYPÉS, posés sur des NIVEAUX. Dans l'ordre :
 4. **Lignes et rectangles** (SketchUp) sur le niveau — ✅ le RECTANGLE pour
    les murs et les dalles : R bascule le tracé, deux coins opposés le posent
    (fermé), ou « 5,3 » puis Entrée depuis le premier coin, vers la souris.
-   Reste : des lignes libres que le pousser-tirer transforme en volumes.
+   ✅ le VOLUME (Ctrl+O), la face que le pousser-tirer transforme en volume :
+   elle se trace sur n'importe quelle face visée — un sol, un mur, un toit
+   —, ou sur le plan de référence dans le vide ; le premier point en fixe le
+   plan, et les suivants s'y visent même derrière ce qui le cache. Polyligne
+   ou rectangle (R), longueurs tapées ; reprendre le premier ou le dernier
+   point la FERME, et la fiche dit aussitôt combien de cases elle porte.
+   Puis la souris la tire — un volume du bloc en main — ou la pousse — elle
+   creuse —, ou l'on tape le nombre de couches puis Entrée, dans le sens du
+   geste ; relâchée bouton enfoncé, elle part, sinon au clic suivant. Le
+   clic droit la rouvre, puis retire ses points ; Échap l'abandonne. La vue
+   borde les cases qu'elle occupera, à la face et à l'arrivée, en ambre
+   pour tirer et en rouge pour creuser. Une face déjà BÂTIE se pousse et
+   se tire avec « Extruder ». Reste : le cercle, l'arc et le polygone
+   régulier de SketchUp pour tracer la face, et le double-clic qui répète
+   la dernière distance.
 5. **Propriétés de TYPE et d'INSTANCE**, et un **navigateur de projet** (les
    niveaux, les vues, les composants — les *familles* de Revit) — ✅ le
    NAVIGATEUR : la section « Projet » de l'inspecteur (*Affichage ›
@@ -402,6 +416,12 @@ TYPÉS, posés sur des NIVEAUX. Dans l'ordre :
    fois, une dalle double deux, une torche murale une torche —, en boîtes de
    shulker et en piles, copiable vers un tableur ; périmée quand ce qu'elle
    recense change, et relevée par section, sans copier la sélection.
+27. ~~Le **volume**~~ ✅ (le *Push/Pull* de SketchUp sur une face tracée) —
+   l'outil Volume (Ctrl+O) : une face tracée sur n'importe quelle surface,
+   fermée, puis tirée en volume ou poussée pour creuser, à la souris ou au
+   clavier, en une entrée de journal ; la fiche compte ses cases, la vue
+   borde exactement celles qu'elle occupera, et ce que le générateur
+   refuserait se refuse avant d'envoyer.
 
 Les phases du rendu (`docs/ROADMAP.md`, phase 8) continuent à côté : elles ne
 touchent pas à la coque.

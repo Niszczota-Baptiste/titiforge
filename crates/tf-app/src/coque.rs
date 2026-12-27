@@ -446,6 +446,16 @@ impl ApplicationHandler for Coque {
                                 (Outil::Extruder, MouseButton::Right) => {
                                     g.etat.demande = g.etat.clic_droit_extruder(g.ctrl);
                                 }
+                                // Le volume : des points SUR la face visée,
+                                // puis la face fermée se tire ou se pousse —
+                                // l'ÉTAT sait dans quelle phase on est. Le
+                                // droit retire un point, ou rouvre la face.
+                                (Outil::Volume, MouseButton::Left) => {
+                                    g.etat.demande = g.etat.cliquer_volume();
+                                }
+                                (Outil::Volume, MouseButton::Right) => {
+                                    g.etat.retirer_point();
+                                }
                                 (Outil::Poser, MouseButton::Left)
                                 | (Outil::Casser, MouseButton::Right) => {
                                     g.etat.demande = g.etat.poser_un_bloc();
@@ -608,6 +618,13 @@ impl ApplicationHandler for Coque {
                     // La même règle que le tirage : une face qui n'a pas
                     // bougé reste en main.
                     g.etat.demande = g.etat.relacher_extrusion();
+                } else if state == ElementState::Released
+                    && button == MouseButton::Left
+                    && g.etat.volume_en_main.poussee.is_some()
+                {
+                    // Encore la même : la face fermée qui n'a pas bougé
+                    // reste en main ; tirée bouton enfoncé, elle part.
+                    g.etat.demande = g.etat.relacher_volume();
                 } else if state == ElementState::Released && g.etat.lasso.is_some() {
                     // **Le lasso se referme au relâchement**, et son relevé
                     // se fait ICI, dans le fil de l'interface : il ne lit que
@@ -646,6 +663,14 @@ impl ApplicationHandler for Coque {
                         [g.config.width, g.config.height],
                     );
                     g.etat.tirer_extrusion(&cam, aspect, ndc);
+                }
+                if g.etat.volume_en_main.poussee.is_some() && !pris {
+                    let (cam, aspect) = vue_courante(g);
+                    let ndc = tf_render::ndc_du_pixel(
+                        [p.0 as f32, p.1 as f32],
+                        [g.config.width, g.config.height],
+                    );
+                    g.etat.tirer_volume(&cam, aspect, ndc);
                 }
                 // Le lasso suit la souris MÊME au-dessus d'un panneau : un
                 // contour qui déborde de la vue reste un contour, et le

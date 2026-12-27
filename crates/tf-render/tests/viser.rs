@@ -672,3 +672,119 @@ fn le_plan_ne_vise_que_ce_qu_il_coupe_devant_et_a_portee() {
     let t = viser_plan([-0.5, 65.0, -0.5], [0.0, -1.0, 0.0], 64.0, 64).unwrap();
     assert_eq!(t.case, [-1, 63, -1]);
 }
+
+// ── une frontière quelconque ─────────────────────────────────────────────────
+
+/// **Une frontière se touche comme le demi-monde PLEIN qu'elle borne** — sur
+/// chaque axe, dans les deux sens : même case, même case d'avant, même face
+/// et même distance que la marche case par case de `viser` dans un monde
+/// plein au-delà du plan. Le plan de référence n'en est qu'un cas ; le pan
+/// d'un mur, sur lequel on trace, en est un autre.
+#[test]
+fn une_frontiere_se_touche_comme_le_demi_monde_qu_elle_borne() {
+    use tf_render::viser::viser_frontiere;
+    let mut graine = 0x9E37_79B9_7F4A_7C15u64;
+    let mut hasard = move || {
+        graine ^= graine << 13;
+        graine ^= graine >> 7;
+        graine ^= graine << 17;
+        (graine >> 40) as f32 / (1u64 << 24) as f32
+    };
+    let mut essais = 0;
+    for _ in 0..3000 {
+        let axe = (hasard() * 3.0) as usize;
+        let h = (hasard() * 200.0) as i32 - 100;
+        // Vient-il du côté des coordonnées croissantes ?
+        let devant = hasard() < 0.5;
+        let mut o = [0.0f32; 3];
+        let mut d = [0.0f32; 3];
+        for k in 0..3 {
+            o[k] = hasard() * 60.0 - 30.0;
+            d[k] = hasard() * 2.0 - 1.0;
+        }
+        let ecart = 0.25 + hasard() * 20.0;
+        o[axe] = if devant {
+            h as f32 + ecart
+        } else {
+            h as f32 - ecart
+        };
+        d[axe] = (0.2 + hasard()) * if devant { -1.0 } else { 1.0 };
+        // L'arrivée à un centième d'une arête : là, ce sont les arrondis des
+        // flottants qui départagent les deux marches, pas la règle.
+        let t = (h as f32 - o[axe]) / d[axe];
+        let fragile = (0..3).any(|k| {
+            let x = o[k] + d[k] * t;
+            k != axe && (x - x.round()).abs() < 0.01
+        });
+        if fragile {
+            continue;
+        }
+        essais += 1;
+        let plein = move |p: [i32; 3]| if devant { p[axe] < h } else { p[axe] >= h };
+        let attendu = viser(o, d, 1000.0, &plein).unwrap();
+        let touche = viser_frontiere(o, d, 1000.0, axe, h).unwrap();
+        let cas = format!("axe {axe}, h {h}, {o:?} vers {d:?}");
+        assert_eq!(touche.case, attendu.case, "{cas}");
+        assert_eq!(touche.avant, attendu.avant, "{cas}");
+        assert_eq!(touche.face, attendu.face, "{cas}");
+        assert!(
+            (touche.distance - attendu.distance).abs() <= 1e-4 * attendu.distance.max(1.0),
+            "{cas} : {} contre {}",
+            touche.distance,
+            attendu.distance
+        );
+    }
+    assert!(essais > 2500, "{essais} essais seulement");
+}
+
+/// **Un mur se vise comme un sol** — et ce qu'un plan de sol refuse, un plan
+/// de mur le refuse aussi : parallèle, derrière, trop loin, un axe qui
+/// n'existe pas.
+#[test]
+fn un_mur_se_vise_comme_un_sol() {
+    use tf_render::viser::viser_frontiere;
+    let t = viser_frontiere([0.5, 64.5, 0.5], [1.0, 0.0, 0.25], 64.0, 0, 10).unwrap();
+    assert_eq!(t.case, [10, 64, 2], "la case DERRIÈRE le pan");
+    assert_eq!(t.avant, Some([9, 64, 2]), "on pose DEVANT lui");
+    assert_eq!(t.face, Some(Face::MoinsX));
+    assert!((t.distance - 9.5).abs() < 1e-4, "{}", t.distance);
+    let t = viser_frontiere([0.5, 64.5, 30.5], [0.0, 0.5, -1.0], 64.0, 2, 20).unwrap();
+    assert_eq!(t.case, [0, 69, 19]);
+    assert_eq!(t.avant, Some([0, 69, 20]));
+    assert_eq!(t.face, Some(Face::PlusZ));
+    assert!(
+        viser_frontiere([0.5, 64.5, 0.5], [0.0, 1.0, 1.0], 64.0, 0, 10).is_none(),
+        "parallèle"
+    );
+    assert!(
+        viser_frontiere([0.5, 64.5, 0.5], [-1.0, 0.0, 0.0], 64.0, 0, 10).is_none(),
+        "derrière"
+    );
+    assert!(
+        viser_frontiere([0.5, 64.5, 0.5], [1.0, 0.0, 0.0], 9.0, 0, 10).is_none(),
+        "trop loin"
+    );
+    assert!(
+        viser_frontiere([0.5, 64.5, 0.5], [1.0, 0.0, 0.0], 64.0, 3, 10).is_none(),
+        "axe"
+    );
+    assert!(viser_frontiere([f32::NAN, 64.5, 0.5], [1.0, 0.0, 0.0], 64.0, 0, 10).is_none());
+    assert!(viser_frontiere([0.5, f32::NAN, 0.5], [1.0, 0.0, 0.0], 64.0, 0, 10).is_none());
+    assert!(viser_frontiere([0.5, 64.5, 0.5], [1.0, f32::INFINITY, 0.0], 64.0, 0, 10).is_none());
+    // L'œil SUR le pan : rien n'est devant lui, qu'il le traverse ou le
+    // longe.
+    assert!(viser_frontiere([10.0, 64.5, 0.5], [1.0, 0.0, 0.0], 64.0, 0, 10).is_none());
+    assert!(viser_frontiere([10.0, 64.5, 0.5], [0.0, 0.0, 1.0], 64.0, 0, 10).is_none());
+    // À portée EXACTE, il se touche encore.
+    assert!(viser_frontiere([0.5, 64.5, 0.5], [1.0, 0.0, 0.0], 9.5, 0, 10).is_some());
+    // Un rayon RASANT, quatre ulps sous le pan, presque parallèle : il le
+    // coupe sept blocs plus loin, là où le demi-monde plein l'arrête aussi.
+    let (o, d) = ([9.999996, 64.5, 0.5], [5e-7, 0.0, 1.0]);
+    let t = viser_frontiere(o, d, 64.0, 0, 10).expect("rasant, il coupe");
+    let plein = tf_render::viser::viser(o, d, 64.0, &|c: [i32; 3]| c[0] >= 10).unwrap();
+    assert_eq!(
+        (t.case, t.avant, t.face),
+        (plein.case, plein.avant, plein.face)
+    );
+    assert_eq!(t.case, [10, 64, 8]);
+}

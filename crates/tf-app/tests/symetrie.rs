@@ -464,6 +464,19 @@ fn geste(o: Outil, active: bool) -> Option<Option<Commande>> {
             e.noeuds_chemin = vec![p(9, 4, 4), p(9, 4, 0)];
             e.poser_chemin()
         }
+        // Le volume : une face tracée sur le mur visé, fermée, tirée d'une
+        // couche.
+        Outil::Volume => {
+            assert!(e.cliquer_volume().is_none(), "{}", e.message);
+            e.polyligne.points = vec![[4, 4], [6, 4], [6, 6]];
+            e.agir(Action::Finir);
+            e.volume_en_main
+                .poussee
+                .as_mut()
+                .unwrap_or_else(|| panic!("{}", e.message))
+                .couches = 1;
+            e.poser_volume()
+        }
         // Un élément TYPÉ : son document ne sait pas ce qu'est un mur « en
         // miroir ».
         Outil::Mur => {

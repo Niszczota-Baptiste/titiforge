@@ -1,7 +1,9 @@
 //! Les TRACÉS : ce qu'un geste dessine, rendu en cases.
 //!
 //! Le pinceau d'Axiom, le mur posé sur une polyligne et la dalle tracée sur un
-//! polygone de Revit et de SketchUp. Des générateurs PURS : des points en
+//! polygone de Revit et de SketchUp, et le PRISME — une face tracée sur
+//! n'importe quel plan, poussée le long de sa normale : le pousser-tirer de
+//! SketchUp. Des générateurs PURS : des points en
 //! entrée, un [`Ensemble`] en sortie, et rien ne lit le monde. C'est ce qui
 //! les rend testables sans save, et rejouables depuis leurs seuls paramètres —
 //! la condition d'un composant (`CLAUDE.md`, « Où va ce projet »).
@@ -783,6 +785,15 @@ pub fn dalle(points: &[[i32; 2]], haut: i32, epaisseur: u32) -> Result<Trace, Re
     if epaisseur == 0 || points.is_empty() {
         return Ok(Trace::default());
     }
+    let bas = (haut as i64 - epaisseur as i64 + 1).max(i32::MIN as i64) as i32;
+    Trace::finir(face(points)?, bas, haut)
+}
+
+/// **Les rangées d'une FACE** : l'intérieur d'un polygone fermé et son
+/// contour, relié par les faces — ce qu'une dalle couvre et ce qu'un prisme
+/// pousse. Une seule règle pour les deux : une dalle et un volume tracés sur
+/// les mêmes points couvrent les mêmes cases.
+fn face(points: &[[i32; 2]]) -> Result<Vec<Rangee>, Refus> {
     let segs = segments(points, true);
     // Le contour borne aussi le balayage : la hauteur d'un polygone ne
     // dépasse pas la moitié de son tour.
@@ -791,6 +802,132 @@ pub fn dalle(points: &[[i32; 2]], haut: i32, epaisseur: u32) -> Result<Trace, Re
     for &(a, b) in &segs {
         v.extend(ligne_sol(a, b).into_iter().map(|[x, z]| (z, x, x)));
     }
-    let bas = (haut as i64 - epaisseur as i64 + 1).max(i32::MIN as i64) as i32;
-    Trace::finir(v, bas, haut)
+    Ok(v)
+}
+
+// ── le prisme : une face poussée le long de sa normale ─────────────────────
+
+/// **Le repère d'un plan perpendiculaire à `axe`** (0 = X, 1 = Y, 2 = Z) :
+/// `(u, v)` dans le plan, `w` le long de l'axe.
+///
+/// UNE règle, que la coque — qui pose les points d'une face sur un mur, un
+/// sol ou un plafond — et le générateur lisent tous deux : deux copies se
+/// tromperaient d'axe sur un plan vertical, et le volume partirait dans le
+/// mur d'à côté. Sur l'axe Y c'est le repère du sol, `u = x` et `v = z` —
+/// celui des murs et des dalles. Sur un plan vertical, `v` est la HAUTEUR :
+/// c'est elle que la hauteur du monde rogne.
+pub const fn dans_le_plan(axe: usize, p: BlockPos) -> ([i32; 2], i32) {
+    match axe {
+        0 => ([p.z, p.y], p.x),
+        1 => ([p.x, p.z], p.y),
+        _ => ([p.x, p.y], p.z),
+    }
+}
+
+/// L'inverse de [`dans_le_plan`] : la case `(u, v)` du plan, à la couche `w`.
+pub const fn du_plan(axe: usize, uv: [i32; 2], w: i32) -> BlockPos {
+    match axe {
+        0 => BlockPos::new(w, uv[1], uv[0]),
+        1 => BlockPos::new(uv[0], w, uv[1]),
+        _ => BlockPos::new(uv[0], uv[1], w),
+    }
+}
+
+/// **Un PRISME** : une face tracée dans un plan perpendiculaire à un axe,
+/// poussée le long de cet axe sur une suite de couches — le pousser-tirer de
+/// SketchUp, sur n'importe quelle face d'un monde : un sol qu'on tire en
+/// bâtiment, un mur où l'on enfonce une fenêtre.
+///
+/// C'est un [`Trace`] COUCHÉ : ses rangées vivent dans le repère du plan
+/// ([`dans_le_plan`]) et l'axe le remet dans le monde. Son coût se dit donc
+/// de la même façon, sans rien construire : la grille de seize du plan est
+/// celle du monde, ses axes seulement renommés.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Prisme {
+    /// Le tracé dans le repère du plan : son `x` est `u`, son `z` est `v`,
+    /// sa hauteur est `w`.
+    plan: Trace,
+    axe: usize,
+}
+
+impl Prisme {
+    pub fn est_vide(&self) -> bool {
+        self.plan.est_vide()
+    }
+
+    /// Le nombre exact de cases.
+    pub fn cases(&self) -> u64 {
+        self.plan.cases()
+    }
+
+    /// Ce que l'ensemble construit coûtera — EXACTEMENT, sans le construire.
+    pub fn octets(&self) -> u64 {
+        self.plan.octets()
+    }
+
+    /// La case est-elle dans le prisme ? Sans rien construire.
+    pub fn contient(&self, p: BlockPos) -> bool {
+        let ([u, v], w) = dans_le_plan(self.axe, p);
+        self.plan.contient(BlockPos::new(u, w, v))
+    }
+
+    /// La boîte englobante des cases, ou `None` si le prisme est vide.
+    pub fn bornes(&self) -> Option<BBox> {
+        let b = self.plan.bornes()?;
+        Some(BBox::new(
+            du_plan(self.axe, [b.min.x, b.min.z], b.min.y),
+            du_plan(self.axe, [b.max.x, b.max.z], b.max.y),
+        ))
+    }
+
+    /// Les rangées de la face, dans SON plan : `(v, u0, u1)`, canoniques —
+    /// triées, ni chevauchantes ni contiguës dans une rangée. C'est d'elles
+    /// qu'un contour se tire sans toucher aux cases.
+    pub fn rangees(&self) -> &[Rangee] {
+        self.plan.rangees()
+    }
+
+    /// L'ensemble : chaque rangée du plan, poussée sur toutes ses couches,
+    /// est une BOÎTE — posée d'un coup, comme celles d'un tracé debout.
+    pub fn construire(&self) -> Ensemble {
+        let (w0, w1) = self.plan.hauteur();
+        let mut e = Ensemble::new();
+        for &(v, u0, u1) in self.plan.rangees() {
+            e.inserer_boite(&BBox::new(
+                du_plan(self.axe, [u0, v], w0),
+                du_plan(self.axe, [u1, v], w1),
+            ));
+        }
+        e
+    }
+}
+
+/// **Le prisme d'une face** : le polygone fermé `points` — contour compris,
+/// comme une dalle — dans le plan perpendiculaire à `axe`, poussé de la
+/// couche `w0` à la couche `w1`, dans un ordre ou dans l'autre.
+///
+/// `hauteurs` borne ce qui est posé en Y — la hauteur du monde. On ROGNE au
+/// lieu de refuser : un volume tiré d'un toit vers le ciel s'arrête au
+/// plafond et garde sa forme là où il tient ; rogné à rien, il est vide.
+/// Le refus, lui, se dit avant de construire, comme pour tout tracé.
+pub fn prisme(
+    points: &[[i32; 2]],
+    axe: usize,
+    w0: i32,
+    w1: i32,
+    hauteurs: (i32, i32),
+) -> Result<Prisme, Refus> {
+    let (mut w0, mut w1) = (w0.min(w1), w0.max(w1));
+    let mut rangees = face(points)?;
+    if axe == 1 {
+        w0 = w0.max(hauteurs.0);
+        w1 = w1.min(hauteurs.1);
+    } else {
+        // Sur un plan vertical, la hauteur est `v` : une rangée par hauteur.
+        rangees.retain(|&(v, _, _)| v >= hauteurs.0 && v <= hauteurs.1);
+    }
+    Ok(Prisme {
+        plan: Trace::finir(rangees, w0, w1)?,
+        axe,
+    })
 }

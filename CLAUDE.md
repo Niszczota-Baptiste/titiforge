@@ -209,7 +209,7 @@ contre 11 718 ms pour le moteur JS. Voir `docs/RESULTATS.md`.
 ## Commandes
 
 ```bash
-cargo test            # tous les crates (2325 tests aujourd’hui)
+cargo test            # tous les crates (2368 tests aujourd’hui)
 cargo clippy --all-targets
 cargo fmt
 
@@ -413,6 +413,10 @@ cargo run --release -p tf-app -- ../titisite/public/codex --capture tampon.png -
 cargo run --release -p tf-app -- ../titisite/public/codex --capture tampon.png --tampon "tourner retourner; plans\arbres\chene.schem; plans\arbres\bouleau.schem" --curseur 720,250
 # la NOMENCLATURE de ce qui est ouvert, reçue et dépliée (il faut un monde)
 cargo run --release -p tf-app -- ../titisite/public/codex --capture nomenclature.png --monde D:\monde-essai --nomenclature
+# le VOLUME : la face (sans accent : haut, bas, nord, sud, est, ouest), sa
+# frontière, ses points dans son plan, puis ses couches — sans elles, la face
+# reste ouverte ; positives elle est tirée, négatives poussée
+cargo run --release -p tf-app -- ../titisite/public/codex --capture volume.png --volume "haut -9 0,0 20,0 20,12 0,12 8"
 # la SYMÉTRIE : le nœud en blocs (demi-blocs compris), puis ses miroirs (x, z)
 # et sa rotation (2, 4) ; avec un autre outil, ses aperçus se dédoublent
 cargo run --release -p tf-app -- ../titisite/public/codex --capture sym.png --symetrie "0.5,-10,0.5 x z" --forme "sphere 9" --curseur 720,250
@@ -656,6 +660,11 @@ crates/
                pour `minefield:*`, qui est son propre objet ; ce qu'aucun
                objet ne pose (feu, portail) compté à part et NOMMÉ ; rangé
                en boîtes de shulker et en piles (`taille_de_pile`)
+               PRISME ✅ (`trace.rs`, `prisme`) : une face TRACÉE dans l'un
+               des trois plans — la règle de la dalle, intérieur exact plus
+               contour — étirée sur des couches le long de sa normale ;
+               rognée à la hauteur du monde quel que soit l'axe, et son
+               coût dit AVANT de construire (`Refus`), comme le mur
   tf-formats/  .schem (Sponge v1–v3) ✅ · .litematic (v4–v7) ✅ · .nbt de
                structure ✅ — entre un fichier et le presse-papiers ; le
                .schematic d'avant 1.13 est refusé et NOMMÉ
@@ -878,7 +887,7 @@ crates/
                  réglage qui ne tiendrait pas n'est jamais pris. Les gestes
                  d'outil (poser, casser, extruder, peindre, dégradé, bruit,
                  pot de peinture, sculpter, relief, pente, forme, texte,
-                 chemin) partent enveloppés
+                 chemin, volume) partent enveloppés
                  (`Commande::Symetrique`) : le fil les répète, UNE entrée de
                  journal. Jamais « Appliquer à la sélection » ni les éléments
                  typés. La vue dessine le nœud (jaune, gris éteint), les
@@ -1015,6 +1024,24 @@ crates/
                  qu'elle recense change, oubliée avec le monde. Reçue, elle
                  revient à l'écran, et la demande tient jusqu'à ce que sa
                  place n'ait plus bougé de deux images (`amener_jusqu_ici`)
+               · VOLUME ✅ (`volume.rs`, Ctrl+O) : le pousser-tirer de
+                 SketchUp sur une face TRACÉE — sur n'importe quelle face
+                 visée, ou le plan de référence. Le premier point FIXE le
+                 plan (`PlanDeVolume`) et les suivants s'y visent, même
+                 derrière ce qui le cache (`viser_frontiere`) ; polyligne ou
+                 rectangle (R), longueurs tapées. Reprendre le premier ou le
+                 dernier point FERME la face, que la fiche compte aussitôt
+                 par la règle du générateur. La souris la TIRE (un volume du
+                 bloc en main, « garder ce qui est bâti » ne remplit que
+                 l'air) ou la POUSSE (creuser) ; des couches tapées gardent
+                 le SENS du geste. Relâchée bouton enfoncé elle part, sinon
+                 au clic suivant ou à Entrée ; le droit la rouvre, puis
+                 retire ses points. L'aperçu borde l'UNION des cases
+                 (`volume::contour`, croisé à un bord recalculé case par
+                 case), pas le polygone cliqué ; ce qui sortirait du monde
+                 ou passerait le plafond se refuse AVANT d'envoyer, avec les
+                 mots du générateur. Une seule opération, rangée dans le fil
+                 (`Trace::Prisme`), et répétée en symétrie
                · ÉCHAP N'EST JAMAIS « QUITTER » ✅ : il abandonne le geste en
                  cours ; sur rien, il DIT où l'on ferme (Fichier › Quitter,
                  Alt+F4). Aucune touche ne ferme la fenêtre
@@ -1122,6 +1149,7 @@ couvriront le même terrain.
 | Ce que pèse la COULEUR d'un bloc (une face, une teinte, un autre espace de comparaison) | `couleur_du_modele` (`tf-assets/src/couleur.rs`) : en LINÉAIRE, chaque face pesée par son aire et ce que sa texture couvre — jamais une moyenne d'octets sRGB. Un espace de comparaison se croise à une voie INDÉPENDANTE (`la_voie_par_xyz_rend_la_table_d_ottosson`), jamais à ses propres constantes recopiées |
 | Un bloc dont l'OBJET n'est pas lui-même (une graine, un seau, un support mural) | `demande` (`tf-ops/src/nomenclature.rs`), pur : une règle sur les PROPRIÉTÉS si le jeu les y met (`half`, `part`, `type`, `candles`…) — elle vaudra pour `minefield:*` —, sinon une ligne des tables `minecraft:` (`AUTRE_OBJET`, `SANS_OBJET`…) ; un `minefield:*` reste son propre objet. La taille d'une pile : `taille_de_pile`. Ses cas dans `tests/nomenclature.rs`, qui disent ce qu'un JOUEUR réunirait |
 | Une section de l'inspecteur qu'il faut AMENER à l'écran | sa demande passe par `amener_jusqu_ici` (elle TIENT jusqu'à deux images immobiles) ou `place_depuis` (d'un coup), dans le `amener` différé d'`interface::inspecteur` — jamais un `scroll_to_rect` sur place : egui donne la demande à la première aire défilante qui se FERME, et une liste dessinée plus bas la volerait. Son test attend la demande SERVIE (une boucle bornée), jamais un nombre d'images |
+| Un outil qui TRACE sur une face quelconque (pas seulement sur le niveau) | `PlanDeVolume` (`tf-app/src/volume.rs`) : `dans_le_plan`, `coin` et `noms` prennent le repère de `tf_ops::trace::du_plan` — celui du générateur, sur les trois axes ; une seconde convention enverrait l'aperçu dans le mur d'à côté, et `le_repere_du_dessin_est_celui_du_generateur` les croise. La case visée vient de `SousLeCurseur::pour_le_volume` (`viser_frontiere` sur un plan fixé), et `Etat::vise_du_trace` la donne au tracé, longueurs tapées comprises |
 | Un piège rencontré | ici, en disant ce qu'il a COÛTÉ et comment on l'a mesuré |
 
 ## Pièges déjà rencontrés
