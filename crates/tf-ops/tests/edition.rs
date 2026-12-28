@@ -1804,3 +1804,298 @@ fn un_chunk_a_mi_generation_se_copie_comme_de_l_air() {
     assert!(chunk_fini > 0, "le chunk fini doit porter de la matière");
     assert_eq!(chunk_a_mi, 0, "le chunk à mi-génération : de l'air");
 }
+
+// ── la visée : ne décoder que les chunks où l'on écrit ─────────────────────
+
+/// Une opération qui se sert de chaque méthode À DÉFAUT du trait, chacune
+/// d'une façon qu'on reconnaît dans le monde écrit. Une visée qui en
+/// oublierait une la ferait retomber sur son défaut — et le monde changerait.
+struct Espion {
+    /// Ce que ferait `appliquer`, que la jonction n'appelle pas : elle
+    /// appelle `appliquer_nommee`, dont le défaut renverrait ici.
+    a: Plan,
+    /// Ce que fait vraiment `appliquer_nommee`.
+    b: Plan,
+    biome: tf_ops::PoserBiome,
+}
+
+impl tf_ops::Operation for Espion {
+    fn appliquer(
+        &self,
+        s: &mut tf_anvil::Section,
+        sel: &BBox,
+        pos: tf_world::coords::SectionPos,
+    ) -> tf_ops::Rapport {
+        self.a.appliquer(s, sel, pos)
+    }
+
+    fn appliquer_nommee(
+        &self,
+        s: &mut tf_anvil::Section,
+        sel: &BBox,
+        pos: tf_world::coords::SectionPos,
+        _: &mut Interner,
+    ) -> tf_ops::Rapport {
+        self.b.appliquer(s, sel, pos)
+    }
+
+    /// Les coffres d'une case réécrite RESTENT : le défaut les retirerait.
+    fn garde_entites(&self) -> bool {
+        true
+    }
+
+    fn compte(&self) -> bool {
+        true
+    }
+
+    fn touche_biomes(&self) -> bool {
+        true
+    }
+
+    fn appliquer_biomes(
+        &self,
+        b: &mut tf_anvil::Biomes,
+        sel: &BBox,
+        pos: tf_world::coords::SectionPos,
+    ) -> bool {
+        tf_ops::Operation::appliquer_biomes(&self.biome, b, sel, pos)
+    }
+}
+
+/// Les charges compressées d'une région, chunk par chunk.
+fn charges(bytes: &[u8]) -> std::collections::BTreeMap<u16, Vec<u8>> {
+    read(bytes, 0, 0)
+        .unwrap()
+        .iter()
+        .map(|c| (c.index, c.payload.to_vec()))
+        .collect()
+}
+
+/// Les chunks d'une boîte.
+fn chunks_de_la_boite(sel: &BBox) -> std::collections::BTreeSet<tf_world::coords::ChunkPos> {
+    let (a, b) = (sel.min.chunk(), sel.max.chunk());
+    (a.z..=b.z)
+        .flat_map(|z| (a.x..=b.x).map(move |x| tf_world::coords::ChunkPos::new(x, z)))
+        .collect()
+}
+
+/// **Viser tous les chunks ne change RIEN, viser un damier n'écrit que le
+/// damier** — et le reste n'est ni lu ni compté. Croisé, au chunk près, avec
+/// la même opération sans visée.
+fn croiser_la_visee(nom: &str, op: &dyn tf_ops::Operation, sel: &BBox, brut: &[u8], i: &Interner) {
+    let fabrique = || {
+        let m = MemorySource::new();
+        m.put_region(SURFACE, DOSSIER, ZERO, brut.to_vec());
+        staging(m)
+    };
+    let (nue, visee, damier) = (fabrique(), fabrique(), fabrique());
+    let tous = chunks_de_la_boite(sel);
+    let moitie: std::collections::BTreeSet<_> = tous
+        .iter()
+        .filter(|c| (c.x + c.z).rem_euclid(2) == 0)
+        .copied()
+        .collect();
+    let r0 = appliquer(&nue, &SURFACE, DOSSIER, sel, op, i).unwrap();
+    let tout_vise = tf_ops::Visee {
+        op,
+        chunks: tous.clone(),
+    };
+    let r1 = appliquer(&visee, &SURFACE, DOSSIER, sel, &tout_vise, i).unwrap();
+    // Une visée peut nommer des chunks HORS de la boîte, d'un côté ou de
+    // l'autre : ils ne sont pas attendus — ni décodés, ni comptés absents.
+    let (a, b) = (sel.min.chunk(), sel.max.chunk());
+    let mut dehors = moitie.clone();
+    for (x, z) in [
+        (a.x - 1, a.z),
+        (b.x + 1, b.z),
+        (a.x, a.z - 1),
+        (b.x, b.z + 1),
+    ] {
+        dehors.insert(tf_world::coords::ChunkPos::new(x, z));
+    }
+    let demi_vise = tf_ops::Visee { op, chunks: dehors };
+    let r2 = appliquer(&damier, &SURFACE, DOSSIER, sel, &demi_vise, i).unwrap();
+    assert!(!r0.patches.is_empty(), "{nom} : le croisement doit écrire");
+
+    let lire =
+        |st: &Staging<MemorySource, MemorySource>| st.read_region(&SURFACE, DOSSIER, ZERO).unwrap();
+    assert_eq!(
+        lire(&nue),
+        lire(&visee),
+        "{nom} : viser tout ne change rien"
+    );
+    let resume = |r: &tf_ops::edition::RapportRegion| {
+        (
+            r.patches.len(),
+            r.blocs,
+            r.bornes,
+            r.entites_posees,
+            r.entites_retirees,
+            r.biomes,
+            r.chunks_presents,
+            r.chunks_absents,
+        )
+    };
+    assert_eq!(resume(&r0), resume(&r1), "{nom} : le même compte rendu");
+
+    let (avant, apres, demi) = (charges(brut), charges(&lire(&nue)), charges(&lire(&damier)));
+    for c in &tous {
+        let k = c.index_in_region() as u16;
+        let attendu = if moitie.contains(c) {
+            &apres[&k]
+        } else {
+            &avant[&k]
+        };
+        assert!(
+            demi[&k] == *attendu,
+            "{nom} : le chunk {c:?} {}",
+            if moitie.contains(c) {
+                "visé doit être écrit comme sans visée"
+            } else {
+                "hors de la visée ne doit pas être touché"
+            }
+        );
+    }
+    assert_eq!(
+        (r2.chunks_presents, r2.chunks_absents),
+        (moitie.len() as u64, 0),
+        "{nom} : seuls les chunks visés comptent"
+    );
+}
+
+#[test]
+fn la_visee_ne_change_que_ce_qu_on_decode() {
+    let t = Terrain {
+        coffres: 40,
+        biomes: true,
+        ..Terrain::petite()
+    };
+    let brut = region(&t);
+    let mut i = interner_de(&brut);
+    let sel = boite(5, -60, 7, 100, 20, 90);
+
+    let espion = Espion {
+        a: Plan::nouveau(
+            Masque::Tout,
+            Motif::Bloc(i.intern("minecraft:diamond_block")),
+        ),
+        b: Plan::nouveau(Masque::Tout, Motif::Bloc(i.intern("minecraft:gold_block"))),
+        biome: tf_ops::PoserBiome::nouveau(i.intern("minecraft:desert")),
+    };
+    croiser_la_visee("espion", &espion, &sel, &brut, &i);
+
+    // Un collage pose les coffres de son extrait (`entites_posees`).
+    let src = MemorySource::new();
+    src.put_region(SURFACE, DOSSIER, ZERO, brut.clone());
+    let presse = copier(&staging(src), &SURFACE, DOSSIER, &sel, &mut i).unwrap();
+    assert!(
+        !presse.entites.is_empty(),
+        "l'extrait doit porter des coffres"
+    );
+    let air = i.intern("minecraft:air");
+    let collage = tf_ops::Collage {
+        presse: &presse,
+        coin: BlockPos::new(sel.min.x + 3, sel.min.y, sel.min.z + 5),
+        avec_air: false,
+        air,
+        compter: true,
+    };
+    croiser_la_visee("collage", &collage, &collage.bornes(), &brut, &i);
+
+    // Le naturaliseur lit la colonne (`portee`, `appliquer_colonnes`).
+    let naturaliser = tf_ops::Naturaliser::nouveau(
+        i.intern("minecraft:grass_block"),
+        i.intern("minecraft:dirt"),
+        i.intern("minecraft:deepslate"),
+        air,
+    );
+    croiser_la_visee("naturaliser", &naturaliser, &sel, &brut, &i);
+}
+
+/// **Une région où la visée ne nomme aucun chunk n'est pas même ouverte** :
+/// la lire coûterait un fichier entier pour tout sauter. L'extrait déborde
+/// sur r.1.0, illisible, sans y écrire : le collage passe — et sans visée, la
+/// même boîte l'ouvre et échoue.
+#[test]
+fn une_region_que_la_visee_ne_touche_pas_reste_fermee() {
+    let (src, brut) = monde();
+    src.put_region(
+        SURFACE,
+        DOSSIER,
+        RegionPos { x: 1, z: 0 },
+        b"pas une region".to_vec(),
+    );
+    let st = staging(src);
+    let mut i = interner_de(&brut);
+    let air = i.intern("minecraft:air");
+    let mut p = Presse::uniforme([321, 1, 1], air);
+    p.blocs[0] = i.intern("minecraft:gold_block");
+    let depuis = BlockPos::new(200, 10, 0);
+    let pas = tf_ops::Pas {
+        d: [0; 3],
+        avec_air: false,
+        air,
+        compter: true,
+    };
+    let r = tf_ops::edition::coller(&st, &SURFACE, DOSSIER, &p, depuis, pas, &i).unwrap();
+    assert_eq!(
+        (r.chunks_presents, r.chunks_absents, r.blocs),
+        (1, 0, Some(1))
+    );
+    let c = tf_ops::Collage {
+        presse: &p,
+        coin: depuis,
+        avec_air: false,
+        air,
+        compter: true,
+    };
+    assert!(c.bornes().max.x >= 512, "la boîte déborde sur r.1.0");
+    assert!(appliquer(&st, &SURFACE, DOSSIER, &c.bornes(), &c, &i).is_err());
+}
+
+#[test]
+fn un_collage_ne_decode_que_les_chunks_ou_il_ecrit() {
+    let (src, brut) = monde();
+    let mut i = interner_de(&brut);
+    let air = i.intern("minecraft:air");
+    let or = i.intern("minecraft:gold_block");
+    // De l'air, et une rangée d'or le long de son bord nord — un bloc que le
+    // terrain ne porte pas : chaque case change. La boîte couvre seize
+    // chunks, la rangée en touche quatre.
+    let mut p = Presse::uniforme([64, 1, 64], air);
+    for x in 0..64 {
+        p.blocs[x] = or;
+    }
+    let pas = tf_ops::Pas {
+        d: [0; 3],
+        avec_air: false,
+        air,
+        compter: true,
+    };
+    let depuis = BlockPos::new(0, 10, 0);
+    let st = staging(src);
+    let r = tf_ops::edition::coller(&st, &SURFACE, DOSSIER, &p, depuis, pas, &i).unwrap();
+    assert_eq!(
+        (r.chunks_presents, r.chunks_absents, r.blocs),
+        (4, 0, Some(64)),
+        "quatre chunks décodés, aucun absent"
+    );
+
+    // Le même collage, sans visée : seize chunks décodés, le même monde.
+    let (src, _) = monde();
+    let nue = staging(src);
+    let c = tf_ops::Collage {
+        presse: &p,
+        coin: depuis,
+        avec_air: false,
+        air,
+        compter: true,
+    };
+    let r0 = appliquer(&nue, &SURFACE, DOSSIER, &c.bornes(), &c, &i).unwrap();
+    assert_eq!(r0.chunks_presents, 16);
+    assert_eq!(
+        st.read_region(&SURFACE, DOSSIER, ZERO).unwrap(),
+        nue.read_region(&SURFACE, DOSSIER, ZERO).unwrap(),
+        "décoder moins ne change rien à ce qui s'écrit"
+    );
+}

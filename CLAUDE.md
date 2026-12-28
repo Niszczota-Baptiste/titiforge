@@ -209,7 +209,7 @@ contre 11 718 ms pour le moteur JS. Voir `docs/RESULTATS.md`.
 ## Commandes
 
 ```bash
-cargo test            # tous les crates (2421 tests aujourd’hui)
+cargo test            # tous les crates (2471 tests aujourd’hui)
 cargo clippy --all-targets
 cargo fmt
 
@@ -318,6 +318,13 @@ cargo run --release -p tf-ops --example editer -- D:\monde-essai --sel "0,-64,0,
 cargo run --release -p tf-ops --example editer -- D:\monde-essai --sel "40,-60,8,55,-40,11" --reseau "48,0,32" 6
 cargo run --release -p tf-ops --example editer -- D:\monde-essai --sel "20,-60,30,22,-30,30" --revolution "16,0,30" 360
 cargo run --release -p tf-ops --example editer -- D:\monde-essai --sel "10,-60,10,18,-20,14" --torsion 90 --choix sens=antihoraire
+# SUIVRE : le PROFIL qu'est la sélection, balayé le long d'un tracé
+# horizontal ENTRE GUILLEMETS — des points (« ferme » au bout le boucle),
+# « cercle 16,30 12 », « arc 16,30 12 120 sud », « ellipse 0,0 40,24 »
+cargo run --release -p tf-ops --example editer -- D:\monde-essai --sel "30,-60,7,30,-40,13" --suivre "10,10 50,10 50,50 10,50 ferme"
+# ce qu'il coûte autour d'une VILLE — muraille carrée, en diagonale, tour
+# ronde : temps, mémoire de pointe, chunks décodés et écrits
+cargo run --release -p tf-ops --example suivre
 # le REMPLISSAGE (//fill, //fillr) : ce qui est relié au départ et lui
 # ressemble, dans la sélection, qui le BORNE ; --choix etendue=bassin (ou
 # « a plat », « sous le depart »), critere, et bord=refuser pour refuser une
@@ -691,6 +698,22 @@ crates/
                sur un axe, ses deux rayons départagés vers l'INTÉRIEUR sur
                une diagonale. La direction la plus proche de la souris se
                choisit sans un sinus (`huitieme_le_plus_proche`)
+               SUIVRE ✅ (`suivre.rs`, le *Suivez-moi* de SketchUp) : le
+               PROFIL qu'est la sélection, balayé le long d'une DIRECTRICE
+               horizontale — polyligne (coins en ONGLET jusqu'à 120° de
+               virage, ARRONDIS au-delà, bouts francs), cercle, arc,
+               ellipse. Chaque colonne prend la case du profil à SA
+               distance signée du tracé — à droite du sens de parcours, au
+               dehors d'une courbe —, arrondie au bloc en ENTIERS, et le
+               plus proche se choisit à la distance EXACTE (`Distance`) ;
+               les états tournent du quart entre les deux normales, les
+               coffres se répètent. La BANDE, jamais sa boîte : ses
+               colonnes se comptent rangée par rangée et se refusent
+               au-delà du plafond AVANT d'être regardées (`Champ::tuiles`),
+               puis se posent une RÉGION à la fois (`Champ::bande_dans`),
+               chacune en un collage qui ne décode que ses chunks
+               (`plan::Visee`) ; un profil que le tracé ne longe pas est
+               REFUSÉ (`HORS_DU_TRACE`)
   tf-formats/  .schem (Sponge v1–v3) ✅ · .litematic (v4–v7) ✅ · .nbt de
                structure ✅ — entre un fichier et le presse-papiers ; le
                .schematic d'avant 1.13 est refusé et NOMMÉ
@@ -1091,6 +1114,22 @@ crates/
                  d'envoyer, avec les mots du générateur. Une seule
                  opération, rangée dans le fil (`Trace::Prisme`), et
                  répétée en symétrie
+               · SUIVRE ✅ (Ctrl+S) : le *Suivez-moi* de SketchUp — la
+                 sélection est le PROFIL, le tracé se clique sur le plan,
+                 par points ou en figure (R) ; reprendre le dernier point
+                 ou Entrée le finit OUVERT, le premier le FERME. Pendant le
+                 tracé, la vue borde la BANDE que le profil balaiera, par
+                 la règle du moteur (`scene::bords_de_bande`, croisé au
+                 champ), et la fiche dit son écart de chaque côté et le
+                 tracé tel qu'il partira (`Etat::bande_de`, gardée tant que
+                 ni le tracé ni la sélection ne changent, plafonnée à
+                 `ECARTS_APERCU` distances). Un profil que le tracé ne longe
+                 pas se refuse AVANT d'envoyer, et le tracé reste. Un
+                 polygone part par ses SOMMETS
+                 (`figure::sommets_du_polygone`) — une tour octogonale a huit
+                 pans, pas des marches —, cercle, arc et ellipse par leur
+                 courbe exacte (`gestes::directrice`). Une seule opération,
+                 répétée en symétrie
                · ÉCHAP N'EST JAMAIS « QUITTER » ✅ : il abandonne le geste en
                  cours ; sur rien, il DIT où l'on ferme (Fichier › Quitter,
                  Alt+F4). Aucune touche ne ferme la fenêtre
@@ -1184,7 +1223,9 @@ couvriront le même terrain.
 | Un RÉGLAGE du champ de bruit | son champ dans `Champ` (`bruit.rs`) — avec un défaut qui ne change RIEN, sinon chaque bruit déjà journalisé changerait au rejeu —, sa borne dans `verifier` (qui nomme le champ), son effet dans `ChampCompile`, son `Param` dans le descripteur « bruit » et sa lecture dans `lire_bruit` (`catalogue.rs`). La fiche le dessine seule ; s'il ne veut rien dire pour certains genres, sa règle de MUET dans `interface::fiche_bruit` |
 | Une capacité de la BIBLIOTHÈQUE de plans (vignettes, étiquettes, auteurs) | `tf-app/src/bibliotheque.rs` (pur, testé sur un dossier temporaire dans `tests/bibliotheque.rs`) et la section `interface::plans`. Le DOSSIER est la vérité : jamais d'index à côté des fichiers — il se désaccorderait au premier plan copié à la main. Ce qui doit voyager AVEC un plan va dans le fichier (`tf_formats::Meta`), ce qui se recalcule (une vignette) va dans un cache qu'on peut effacer sans rien perdre |
 | Un paramètre de POSITION (un point du monde) | `Saisie::Point`, jamais `Saisie::Vecteur` : la symétrie réfléchit un point comme une CASE, un vecteur par sa seule partie linéaire. Confondus, le dégradé d'une image partirait de l'autre côté de l'origine du monde. Le champ de la fiche est le même, à deux boutons près : la case visée et le centre de la sélection (`Etat::points_proposes`), qu'un déplacement n'a pas |
-| Une opération qui TOURNE d'un angle libre (une spirale, un balayage le long d'un chemin) | `tf-ops/src/axe.rs` : l'angle en `Angle` (des degrés RATIONNELS) et sa `Rotation` — jamais un `f64::sin` dans le moteur, deux machines rendraient deux mondes ; `la_table_des_sinus_est_figee` tient la série au bit près. Les blocs se TIRENT (`Axe::rangee`), la boîte d'arrivée est la préimage exacte (`Axe::enveloppe`) et se vérifie avant de lire ; les coffres se POUSSENT (`placer_coffres`) — tirés, un sur six se perdrait à 45°. Son aperçu : un bras de `scene::apercu_autour_d_un_axe`, avec les coins du moteur (`Axe::coins`) |
+| Une opération qui TOURNE d'un angle libre (une spirale, une hélice) | `tf-ops/src/axe.rs` : l'angle en `Angle` (des degrés RATIONNELS) et sa `Rotation` — jamais un `f64::sin` dans le moteur, deux machines rendraient deux mondes ; `la_table_des_sinus_est_figee` tient la série au bit près. Les blocs se TIRENT (`Axe::rangee`), la boîte d'arrivée est la préimage exacte (`Axe::enveloppe`) et se vérifie avant de lire ; les coffres se POUSSENT (`placer_coffres`) — tirés, un sur six se perdrait à 45°. Son aperçu : un bras de `scene::apercu_autour_d_un_axe`, avec les coins du moteur (`Axe::coins`) |
+| Une opération qui SAIT dans quels chunks elle écrit (un collage, une bande le long d'un tracé, un mur typé) | `plan::Visee` : elle l'enveloppe et PROMET à la jonction ses seuls chunks — hors de l'ensemble, un chunk n'est ni lu, ni créé, ni compté, et une région qui n'en porte aucun n'est pas ouverte. Une promesse, pas un conseil : l'opération ne doit rien avoir à écrire ailleurs, entités comprises. `Visee` transmet tout le reste méthode par méthode — une méthode ajoutée au trait `Operation` s'y ajoute — et `la_visee_ne_change_que_ce_qu_on_decode` (`tests/edition.rs`) croise le monde écrit avec et sans elle |
+| Un GENRE de tracé pour Suivre (une spline, un tracé qui monte) | `Directrice` (`tf-ops/src/suivre.rs`) : sa variante, sa lecture (`lire`) et son écriture (`Display`), qui se relisent l'une l'autre, ses bornes dans `normaliser`, son reflet dans `image` (la symétrie), puis son genre dans `champ` : sa distance SIGNÉE au bloc, en entiers, et ses RANGÉES pour `tuiles` et `bande_dans` — une bande se compte rangée par rangée et se refuse au-delà de `COLONNES_MAX` AVANT d'être regardée, jamais par sa boîte. Si deux de ses sources peuvent répondre à une case, la plus PROCHE à la distance exacte, jamais à l'arrondi (voir les pièges). `la_bande_est_exactement_la_recherche_directe` la croise case par case. Côté coque : son bras dans `gestes::directrice` (ce que deux clics envoient) et dans `scene::bords_de_bande`, croisé au champ du moteur (`les_bords_de_la_bande_sont_ceux_du_champ_du_moteur`) |
 | Une ÉTENDUE de remplissage (une ressemblance, un bord) | `Etendue`, `Ressemblance` ou `Bord` (`tf-ops/src/remplissage.rs`) : la variante, son `nom` — le mot du catalogue, dont `ETENDUES`, `CRITERES_DE_REMPLISSAGE` et `BORDS` DÉRIVENT —, sa place dans `TOUTES` / `TOUS`, et son effet dans `region` (les pas, le plafond), en restant PUR. Puis son cas dans la diffusion LENTE de `tests/remplissage.rs` (`attendue`), qui la recalcule AUTREMENT : c'est leur croisement sur trois mille extraits qui tranche. Côté coque, la fiche du pot boucle sur `TOUTES` ; seule sa phrase s'écrit, dans `interface::aide_etendue`, que le compilateur exige |
 | Un réglage ou une source du TAMPON (un dossier entier, un décalage tiré) | `ReglageTampon` / `Source` (`tf-app/src/tampon.rs`, pur) et son champ dans `interface::fiche_tampon`. Ce qui change le TIRAGE passe par `tirer`, qui reste une fonction de (graine, numéro) — jamais un état qui avance, sinon l'aperçu et le clic se sépareraient — avec un SEL à lui, figé ; ce que le fil doit LIRE passe par `Commande::ChargerPlans` (`Chantier::garder_plan`), jamais par l'interface. `tests/tampon.rs` tient les parts du tirage, `ce_que_l_apercu_du_tampon_montre_est_ce_que_le_clic_envoie` (`tests/outils.rs`) le raccord |
 | Un geste qui doit se RÉPÉTER en symétrie | sa commande passe par `Etat::symetriser` là où l'état la CONSTRUIT — jamais dans un bouton —, son outil dans `Outil::repete_en_symetrie` (l'aperçu des images et la pastille le lisent), et si c'est une variante de `Commande` neuve, son bras dans `Chantier::symetrique` (`moteur.rs`) : sans lui, il part UNE fois. Ses images dans la vue : rien à écrire, `scene::images_de_symetrie` les tire de ses aperçus |
@@ -3966,3 +4007,31 @@ propres à ce dépôt.
   bord, et `verifier` (`tests/figure.rs`) le tient à chaque rayon. Le prix
   est de quatre sommets au plus par rangée, d'où le plafond de 1 001 blocs
   de large — `POINTS_MAX` les tient tous.
+- **Une opération qui écrit une bande paie sa BOÎTE si personne ne dit où
+  elle écrit.** Une muraille autour d'une ville n'écrit que son tour, mais
+  la jonction décompressait chaque chunk de la sélection pour y chercher ce
+  qu'elle aurait à poser. Mesuré (`examples/suivre.rs`), une muraille
+  carrée de 1 800 blocs de côté : **12 769 chunks décodés pour 448
+  écrits**, 475 ms et 228 Mo de pointe. Ses colonnes se comptent
+  maintenant rangée par rangée sur le seul tracé (`Champ::tuiles`), se
+  posent une région à la fois (`bande_dans`), et chaque collage PROMET ses
+  chunks à la jonction (`plan::Visee`) : 448 décodés, **176 ms, 96 Mo** —
+  et la mémoire ne suit plus la longueur du tracé, elle tient une région.
+- **Départager sur l'ARRONDI met des cases de l'autre côté du mur.** La
+  distance d'une colonne au tracé s'arrondit au bloc, et deux tronçons y
+  tombent souvent ensemble, un de chaque côté. Le premier gagnait : au coin
+  du tracé `0,0 14,0 4,10`, la case (14, 1) est à 1,00 bloc du premier
+  tronçon (à droite) et à 0,71 du second (à gauche) — elle prenait la
+  colonne +1 du profil, celle d'EN FACE, à 2,41 blocs du bord que la vue
+  dessine. Mesuré (`cargo test -p tf-ops --test suivre -- departager
+  --nocapture`) : **21 858 cases sur 909 298 changeaient de côté, sur 155
+  polylignes tirées au hasard de 200**. Les tests du moteur passaient — leur
+  référence départageait de la même façon ; c'est le croisement avec
+  l'APERÇU, calculé autrement, qui l'a montré. Le plus proche se choisit à
+  la distance EXACTE (`Distance::avant` : parties entières des carrés, puis
+  restes en produits croisés, 106 bits), et l'arrondi n'est plus qu'une
+  garde de coût — il est monotone, donc un bloc de moins est toujours plus
+  près. Corollaire, côté vue : dans un coin de moins de 90°, une case de la
+  couche peut être à plus d'un bloc de sa ligne décalée, et l'aperçu ne
+  promet de COUVRIR une couche que du côté où chaque coin s'ouvre d'au
+  moins 90°.

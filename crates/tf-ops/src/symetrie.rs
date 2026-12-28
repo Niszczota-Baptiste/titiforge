@@ -422,6 +422,15 @@ impl Symetrie {
                 (Some(Saisie::Transformation), Valeur::Transformation(t)) => {
                     Valeur::Transformation(t.map(|t| im.conjuguer(t)))
                 }
+                // Les points d'un tracé sont des COLONNES : des cases, à la
+                // hauteur près ; la direction d'un arc, un vecteur.
+                (Some(Saisie::Directrice), Valeur::Directrice(t)) => Valeur::Directrice(t.image(
+                    |[x, z]| {
+                        let q = self.case(im, BlockPos::new(x, 0, z));
+                        [q.x, q.z]
+                    },
+                    |dx, dz| im.ecart(dx, dz),
+                )),
                 _ => v.clone(),
             };
             out.poser(nom, image);

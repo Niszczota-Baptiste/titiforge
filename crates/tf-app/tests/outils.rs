@@ -5,11 +5,12 @@
 //! gestes passe par `Etat`, en types purs. Ces tests n'ouvrent ni fenêtre ni
 //! monde — la visée est posée à la main, comme la souris la poserait.
 
-use tf_app::etat::{Etat, Note, Outil, Reaction, PLAN_Y};
+use tf_app::etat::{Bande, Etat, Note, Outil, Reaction, PLAN_Y};
 use tf_app::gestes::{Action, But, Combinaison, ModeDeTrace, OutilSelection, Sculpture, Touche};
 use tf_app::moteur::{ActionElement, Commande, Historique, LigneHistorique};
 use tf_ops::catalogue::Valeur;
 use tf_ops::elements::{self, Choix, Element, Gabarit, GabaritMur, Implantation, TypeElement};
+use tf_ops::suivre::Directrice;
 use tf_ops::{Ensemble, Forme};
 use tf_render::controles::Mode;
 use tf_world::coords::{BBox, BlockPos, Height};
@@ -5714,4 +5715,510 @@ fn une_nomenclature_dit_quand_elle_est_perimee() {
         e.nomenclature_perimee(),
         Some("le presse-papiers a changé depuis")
     );
+}
+
+// ── Suivre ──────────────────────────────────────────────────────────────────
+
+/// Suivre en main, la sélection — le PROFIL — de `a` à `b`.
+fn suivre_avec(a: [i32; 3], c: [i32; 3]) -> Etat {
+    let mut e = conception(Outil::Suivre);
+    e.selection.poser_coin1(BlockPos::new(a[0], a[1], a[2]));
+    e.selection.poser_coin2(BlockPos::new(c[0], c[1], c[2]));
+    e
+}
+
+/// Le tracé qu'une commande de Suivre emporte, et la sélection qui la porte.
+fn trace_de(c: &Commande) -> (Directrice, BBox) {
+    let Commande::Appliquer {
+        op: "suivre",
+        params,
+        sel,
+        ..
+    } = c
+    else {
+        panic!("pas un Suivre : {c:?}");
+    };
+    let Some(Valeur::Directrice(d)) = params.get("trace") else {
+        panic!("sans tracé : {params:?}");
+    };
+    (d.clone(), *sel)
+}
+
+fn ligne(points: &[[i32; 2]], fermee: bool) -> Directrice {
+    Directrice::Polyligne {
+        points: points.to_vec(),
+        fermee,
+    }
+}
+
+/// **Le tracé part avec la sélection pour profil** : le dernier point
+/// recliqué — ou Entrée — finit une polyligne OUVERTE, le premier la FERME ;
+/// Suivre l'envoie au catalogue telle quelle, avec la sélection, et repart
+/// à zéro.
+#[test]
+fn suivre_balaie_la_selection_le_long_du_trace_clique() {
+    let mut e = suivre_avec([0, 60, 0], [0, 70, 3]);
+    e.compter = !e.compter;
+    e.seed = 0x5eed;
+    assert!(cliquer(&mut e, 0, 0).is_none());
+    assert!(cliquer(&mut e, 8, 0).is_none());
+    // Une longueur commencée part avec le tracé : le suivant ne commence pas
+    // avec un chiffre en attente.
+    e.touche(Touche::Chiffre(3), false, false);
+    assert_eq!(e.saisie.texte, "3");
+    let c = cliquer(&mut e, 8, 0).unwrap_or_else(|| panic!("{}", e.message));
+    let (d, sel) = trace_de(&c);
+    assert_eq!(d, ligne(&[[0, 0], [8, 0]], false));
+    assert_eq!(sel, b([0, 60, 0], [0, 70, 3]));
+    assert!(e.polyligne.points.is_empty(), "le tracé est parti");
+    assert!(e.saisie.vide(), "la longueur commencée est partie avec lui");
+    let Commande::Appliquer { compter, seed, .. } = &c else {
+        unreachable!()
+    };
+    assert_eq!((*compter, *seed), (e.compter, 0x5eed), "ceux du projet");
+
+    for [x, z] in [[0, 0], [8, 0], [8, 8]] {
+        assert!(cliquer(&mut e, x, z).is_none(), "{}", e.message);
+    }
+    let c = cliquer(&mut e, 0, 0).unwrap_or_else(|| panic!("{}", e.message));
+    assert_eq!(trace_de(&c).0, ligne(&[[0, 0], [8, 0], [8, 8]], true));
+
+    cliquer(&mut e, 0, 0);
+    cliquer(&mut e, 0, 9);
+    assert_eq!(e.touche(Touche::Entree, false, false), Reaction::Prise);
+    let c = e.demande.take().unwrap_or_else(|| panic!("{}", e.message));
+    assert_eq!(trace_de(&c).0, ligne(&[[0, 0], [0, 9]], false));
+}
+
+/// **Le profil part sous sa FORME** — les cases d'une sélection libre, pas
+/// sa boîte : un profil en L reste un L le long du tracé.
+#[test]
+fn suivre_emporte_la_forme_de_la_selection() {
+    let mut e = conception(Outil::Suivre);
+    e.poser_cases(Some(en_l()));
+    cliquer(&mut e, 0, 0);
+    cliquer(&mut e, 8, 0);
+    let c = cliquer(&mut e, 8, 0).unwrap_or_else(|| panic!("{}", e.message));
+    let Commande::Appliquer { forme, .. } = &c else {
+        panic!("{c:?}")
+    };
+    assert!(
+        matches!(forme, Forme::Cases(c) if c.len() == 3),
+        "{forme:?}"
+    );
+}
+
+/// **L'aperçu de Suivre prolonge le tracé jusqu'à la souris**, dès le
+/// premier point ; la souris sur le dernier point n'en ajoute pas un second
+/// — un seul point n'est pas encore un tracé, et pas une erreur à dire. Avec
+/// un autre outil, rien : la bande ne se dessine pas sous un mur.
+#[test]
+fn l_apercu_de_suivre_prolonge_le_trace_jusqu_a_la_souris() {
+    let mut e = suivre_avec([4, 60, -2], [4, 70, 2]);
+    assert_eq!(e.directrice_en_cours(), None);
+    cliquer(&mut e, 0, 0);
+    assert_eq!(e.directrice_en_cours(), None, "la souris sur le seul point");
+    e.vise.au_niveau = Some([8, 0]);
+    assert_eq!(
+        e.directrice_en_cours(),
+        Some(Ok(ligne(&[[0, 0], [8, 0]], false)))
+    );
+    cliquer(&mut e, 8, 0);
+    e.vise.au_niveau = Some([8, 6]);
+    assert_eq!(
+        e.directrice_en_cours(),
+        Some(Ok(ligne(&[[0, 0], [8, 0], [8, 6]], false)))
+    );
+
+    let mut m = conception(Outil::Mur);
+    m.selection.poser_coin1(BlockPos::new(4, 60, -2));
+    m.selection.poser_coin2(BlockPos::new(4, 70, 2));
+    cliquer(&mut m, 0, 0);
+    m.vise.au_niveau = Some([8, 0]);
+    assert_eq!(m.directrice_en_cours(), None, "un mur n'a pas de bande");
+}
+
+/// **Sans profil, rien ne part** : le tracé reste, et la phrase dit quoi
+/// sélectionner.
+#[test]
+fn suivre_sans_selection_garde_le_trace_et_dit_quoi_faire() {
+    let mut e = conception(Outil::Suivre);
+    assert!(e.selection.boite().is_none());
+    cliquer(&mut e, 0, 0);
+    cliquer(&mut e, 8, 0);
+    assert!(cliquer(&mut e, 8, 0).is_none());
+    assert!(e.message.contains("PROFIL"), "{}", e.message);
+    assert_eq!(e.polyligne.points, vec![[0, 0], [8, 0]]);
+    assert_eq!(e.bande_de(&ligne(&[[0, 0], [8, 0]], false)), None);
+}
+
+/// **Ce que le moteur refuserait se refuse avant d'envoyer, avec SES mots** :
+/// un tracé ouvert s'arrête net à ses deux bouts, et un profil posé avant
+/// son départ n'a aucune colonne le long de lui. Le tracé reste, pour être
+/// prolongé.
+#[test]
+fn un_profil_hors_du_trace_se_refuse_avant_d_envoyer() {
+    let mut e = suivre_avec([-20, 60, 0], [-20, 70, 3]);
+    cliquer(&mut e, 0, 0);
+    cliquer(&mut e, 8, 0);
+    assert_eq!(
+        e.bande_de(&ligne(&[[0, 0], [8, 0]], false)),
+        Some(Bande::HorsDuTrace)
+    );
+    assert!(cliquer(&mut e, 8, 0).is_none());
+    assert_eq!(e.message, tf_ops::suivre::HORS_DU_TRACE);
+    assert_eq!(e.polyligne.points, vec![[0, 0], [8, 0]]);
+    // Prolongé jusqu'au profil, il part.
+    e.polyligne.points.insert(0, [-30, 0]);
+    let d = ligne(&[[-30, 0], [0, 0], [8, 0]], false);
+    assert_eq!(e.bande_de(&d), Some(Bande::De(0, 3)));
+    assert!(e.finir_trace(false).is_some(), "{}", e.message);
+}
+
+/// **La bande se lit à DROITE du sens de marche, et au-dehors d'un cercle**,
+/// en blocs, sur les colonnes de la sélection — recalculée ici depuis la
+/// définition, en flottants.
+#[test]
+fn la_bande_dit_de_combien_le_profil_s_ecarte_du_trace() {
+    let e = suivre_avec([2, 60, -2], [3, 70, 5]);
+    // Vers l'est, la droite est le sud : z positif.
+    assert_eq!(
+        e.bande_de(&ligne(&[[0, 0], [8, 0]], false)),
+        Some(Bande::De(-2, 5))
+    );
+    assert_eq!(
+        e.bande_de(&ligne(&[[8, 0], [0, 0]], false)),
+        Some(Bande::De(-5, 2))
+    );
+    // Un cercle de rayon 10 centré à dix blocs à l'ouest : chaque colonne à
+    // sa distance au centre, arrondie, moins le rayon.
+    let ecarts: Vec<i64> = (2..=3)
+        .flat_map(|x| (-2..=5).map(move |z| (x, z)))
+        .map(|(x, z): (i32, i32)| (f64::from(x + 10).hypot(f64::from(z)).round() as i64) - 10)
+        .collect();
+    let (lo, hi) = (*ecarts.iter().min().unwrap(), *ecarts.iter().max().unwrap());
+    assert!(lo > 0, "au-dehors du cercle");
+    let cercle = Directrice::Cercle {
+        centre: [-10, 0],
+        rayon: 10,
+    };
+    assert_eq!(e.bande_de(&cercle), Some(Bande::De(lo, hi)));
+}
+
+/// **La bande se mesure une fois** par tracé et par sélection : la fiche et
+/// la vue la relisent à chaque image. Au-delà de ce qu'un aperçu paie, elle
+/// ne se mesure pas — et le tracé part quand même, le moteur comptera.
+#[test]
+fn la_bande_de_l_apercu_se_garde_et_se_plafonne() {
+    let mut e = suivre_avec([2, 60, -2], [3, 70, 5]);
+    let d = ligne(&[[0, 0], [8, 0]], false);
+    let avant = e.mesures_de_bande();
+    for _ in 0..5 {
+        assert_eq!(e.bande_de(&d), Some(Bande::De(-2, 5)));
+    }
+    assert_eq!(
+        e.mesures_de_bande(),
+        avant + 1,
+        "une mesure pour cinq lectures"
+    );
+    e.selection.poser_coin2(BlockPos::new(3, 70, 6));
+    assert_eq!(e.bande_de(&d), Some(Bande::De(-2, 6)));
+    assert_eq!(e.mesures_de_bande(), avant + 2, "la sélection a changé");
+    let autre = ligne(&[[0, 0], [9, 0]], false);
+    assert_eq!(e.bande_de(&autre), Some(Bande::De(-2, 6)));
+    assert_eq!(e.mesures_de_bande(), avant + 3, "le tracé a changé");
+
+    // Le plafond au plus juste : `ECARTS_APERCU` colonnes contre une seule
+    // source se mesurent encore, une rangée de plus ne se mesure pas.
+    let long = (tf_app::etat::ECARTS_APERCU / 64) as i32;
+    let d = ligne(&[[0, 0], [2 * long, 0]], false);
+    let e = suivre_avec([0, 60, -32], [long - 1, 70, 31]);
+    assert_eq!(e.bande_de(&d), Some(Bande::De(-32, 31)));
+    let e = suivre_avec([0, 60, -32], [long - 1, 70, 32]);
+    assert_eq!(e.bande_de(&d), Some(Bande::TropGrande));
+
+    // 300 × 300 colonnes, chacune contre trois sources au moins : trop.
+    let mut e = suivre_avec([0, 60, 0], [299, 70, 299]);
+    let d = ligne(&[[0, 0], [8, 0]], false);
+    assert_eq!(e.bande_de(&d), Some(Bande::TropGrande));
+    cliquer(&mut e, 0, 0);
+    cliquer(&mut e, 8, 0);
+    let c = cliquer(&mut e, 8, 0).unwrap_or_else(|| panic!("{}", e.message));
+    assert_eq!(trace_de(&c).0, d);
+}
+
+/// **Une figure part au second point, telle que le MOTEUR la parcourt** : le
+/// polygone par ses sommets, fermé ; l'arc ouvert, tourné vers la souris ;
+/// le cercle et l'ellipse aux mesures tapées. L'aperçu dit la figure qui
+/// part.
+#[test]
+fn une_figure_de_suivre_part_telle_que_le_moteur_la_parcourt() {
+    use tf_ops::figure;
+    let mut e = suivre_avec([0, 60, 0], [12, 70, 0]);
+    e.choisir_mode_de_trace(ModeDeTrace::Polygone);
+    e.cotes_du_polygone = 6;
+    cliquer(&mut e, 0, 0);
+    e.vise.au_niveau = Some([9, 2]);
+    let pas = figure::pas_le_plus_proche(6, 9, 2);
+    let sommets = figure::sommets_du_polygone([0, 0], 9, 6, pas).unwrap();
+    assert_eq!(e.figure_en_cours(), Some(Ok(sommets.clone())));
+    let attendu = ligne(&sommets, true);
+    assert_eq!(e.directrice_en_cours(), Some(Ok(attendu.clone())));
+    let c = cliquer(&mut e, 9, 2).unwrap_or_else(|| panic!("{}", e.message));
+    assert_eq!(trace_de(&c).0, attendu);
+
+    e.choisir_mode_de_trace(ModeDeTrace::Arc);
+    e.angle_de_l_arc = 120;
+    cliquer(&mut e, 0, 0);
+    // L'aperçu de l'arc reste OUVERT, comme celui d'un mur : la directrice
+    // est la courbe, pas la part de tarte.
+    assert!(!e.figure_fermee());
+    let c = cliquer(&mut e, 9, 2).unwrap_or_else(|| panic!("{}", e.message));
+    assert_eq!(
+        trace_de(&c).0,
+        Directrice::Arc {
+            centre: [0, 0],
+            rayon: 9,
+            huitieme: 0,
+            angle: 120
+        }
+    );
+
+    e.choisir_mode_de_trace(ModeDeTrace::Cercle);
+    cliquer(&mut e, 0, 0);
+    e.vise.au_niveau = Some([3, 40]);
+    for t in [Touche::Chiffre(1), Touche::Chiffre(2), Touche::Entree] {
+        assert_eq!(e.touche(t, false, false), Reaction::Prise);
+    }
+    let c = e.demande.take().unwrap_or_else(|| panic!("{}", e.message));
+    assert_eq!(
+        trace_de(&c).0,
+        Directrice::Cercle {
+            centre: [0, 0],
+            rayon: 12
+        }
+    );
+
+    e.choisir_mode_de_trace(ModeDeTrace::Ellipse);
+    cliquer(&mut e, 0, 0);
+    e.vise.au_niveau = Some([20, 9]);
+    for t in [
+        Touche::Chiffre(2),
+        Touche::Chiffre(1),
+        Touche::Virgule,
+        Touche::Chiffre(1),
+        Touche::Chiffre(5),
+        Touche::Entree,
+    ] {
+        assert_eq!(e.touche(t, false, false), Reaction::Prise);
+    }
+    let c = e.demande.take().unwrap_or_else(|| panic!("{}", e.message));
+    let coin = tf_app::gestes::coin_tape([0, 0], [20, 9], 21, 15).unwrap();
+    assert_eq!(trace_de(&c).0, Directrice::Ellipse { a: [0, 0], b: coin });
+    assert!(e.polyligne.points.is_empty());
+}
+
+/// La distance de `q` au plus proche segment de ces lignes.
+/// **À l'intérieur d'un virage serré, le bord ne lance pas de pointe.** Les
+/// deux bords décalés s'y croisent loin du coin — au-delà du plus court des
+/// deux tronçons, où plus rien ne projette : l'aperçu ramène le coin sur la
+/// bissectrice, au bout du plus court, et plus près du tracé que l'écart.
+#[test]
+fn a_l_interieur_d_un_virage_serre_le_coin_reste_au_bout_du_plus_court() {
+    use tf_app::scene::bords_de_bande;
+    // Plus de 160° de virage, à droite : le dedans est à droite (d > 0), et
+    // le premier tronçon, de trois blocs, est le plus court.
+    let (a, v, b) = ([0.0, 0.0], [3.0, 0.0], [0.0, 1.0]);
+    let d = ligne(&[[0, 0], [3, 0], [0, 1]], false);
+    let unitaire = |p: [f64; 2], q: [f64; 2]| {
+        let l = (q[0] - p[0]).hypot(q[1] - p[1]);
+        ([(q[0] - p[0]) / l, (q[1] - p[1]) / l], l)
+    };
+    let ((tu, lu), (tw, lw)) = (unitaire(a, v), unitaire(v, b));
+    for e in 1..=6 {
+        let bord = &bords_de_bande(&d, e, e)[0];
+        assert_eq!(bord.len(), 3, "à {e} : un bout, le coin, un bout");
+        let c = bord[1];
+        let q = [c[0] - v[0], c[1] - v[1]];
+        // Sa distance aux deux droites, et où il se projette sur chacune.
+        let (du, dw) = (tu[0] * q[1] - tu[1] * q[0], tw[0] * q[1] - tw[1] * q[0]);
+        let (su, sw) = (
+            lu + tu[0] * q[0] + tu[1] * q[1],
+            tw[0] * q[0] + tw[1] * q[1],
+        );
+        assert!(
+            (du - dw).abs() < 1e-9,
+            "à {e} : {c:?} hors de la bissectrice"
+        );
+        assert!(0.0 < du && du < e as f64, "à {e} : {c:?} à {du} du tracé");
+        assert!(
+            su.abs() < 1e-9 && sw <= lw,
+            "à {e} : {c:?} se projette en {su} et {sw}, pas au bout du plus court"
+        );
+    }
+}
+
+fn distance_aux_lignes(lignes: &[Vec<[f64; 2]>], q: [f64; 2]) -> f64 {
+    lignes
+        .iter()
+        .flat_map(|l| {
+            l.windows(2)
+                .map(|w| (w[0], w[1]))
+                .chain(l.first().map(|&a| (a, a)))
+        })
+        .map(|(a, b)| {
+            let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
+            let l2 = dx * dx + dz * dz;
+            let t = if l2 == 0.0 {
+                0.0
+            } else {
+                (((q[0] - a[0]) * dx + (q[1] - a[1]) * dz) / l2).clamp(0.0, 1.0)
+            };
+            (q[0] - a[0] - t * dx).hypot(q[1] - a[1] - t * dz)
+        })
+        .fold(f64::INFINITY, f64::min)
+}
+
+/// **Les bords que la vue trace sont ceux du champ du moteur** : pour chaque
+/// tracé et chaque écart `e`, le bord dessiné à `e` ne passe que sur des
+/// cases que le moteur met à un bloc près de `e`, et chaque case que le
+/// moteur met EXACTEMENT à `e` est à moins de trois quarts de bloc du bord —
+/// coins en onglet ou arrondis, bouts francs, arcs coupés, ellipses. Croisé
+/// à `Champ::ecart`, jamais à une liste de points. Une bande de deux écarts
+/// borde les deux, et ses traits de bout joignent leurs extrémités.
+///
+/// Le second sens ne vaut que si chaque coin du côté de `e` ouvre au moins
+/// 90° : dans un coin plus aigu, la distance ne croît le long de la
+/// bissectrice qu'au sinus du demi-angle, et une case de la couche peut
+/// être à plus d'un bloc de sa ligne — la ligne reste juste. Le virage de
+/// 135° ne s'y vérifie donc qu'au-dehors.
+#[test]
+fn les_bords_de_la_bande_sont_ceux_du_champ_du_moteur() {
+    use tf_app::scene::bords_de_bande;
+    let cas: Vec<(Directrice, i64, i64, i64)> = vec![
+        // Un rempart qui tourne à droite, puis à gauche.
+        (
+            ligne(&[[0, 0], [12, 0], [12, 10], [22, 10]], false),
+            -4,
+            4,
+            4,
+        ),
+        // Un virage de 135° : au-dehors, le coin s'arrondit.
+        (ligne(&[[0, 0], [14, 0], [4, 10]], false), -3, 3, 0),
+        // Un pentagone en biais, fermé ; une enceinte carrée.
+        (
+            ligne(&[[10, 2], [1, 10], [-9, 4], [-7, -7], [5, -9]], true),
+            -3,
+            5,
+            5,
+        ),
+        (ligne(&[[0, 0], [16, 0], [16, 16], [0, 16]], true), -5, 5, 5),
+        (
+            Directrice::Cercle {
+                centre: [3, -2],
+                rayon: 9,
+            },
+            -7,
+            4,
+            4,
+        ),
+        (
+            Directrice::Arc {
+                centre: [0, 0],
+                rayon: 10,
+                huitieme: 1,
+                angle: 120,
+            },
+            -8,
+            4,
+            4,
+        ),
+        (
+            Directrice::Arc {
+                centre: [0, 0],
+                rayon: 8,
+                huitieme: 6,
+                angle: 270,
+            },
+            -6,
+            3,
+            3,
+        ),
+        (
+            Directrice::Ellipse {
+                a: [0, 0],
+                b: [20, 12],
+            },
+            -4,
+            4,
+            4,
+        ),
+    ];
+    for (d, lo, hi, couvert) in cas {
+        let champ = d.champ();
+        let ecart = |x: f64, z: f64| champ.ecart(x as i64, z as i64).map(|e| e.d);
+        for e in lo..=hi {
+            let bords = bords_de_bande(&d, e, e);
+            assert!(!bords.is_empty(), "{d} à {e}");
+            for l in &bords {
+                for w in l.windows(2) {
+                    for k in 0..=4 {
+                        let f = f64::from(k) / 4.0;
+                        let q = [
+                            w[0][0] + f * (w[1][0] - w[0][0]),
+                            w[0][1] + f * (w[1][1] - w[0][1]),
+                        ];
+                        let pres = [q[0].floor(), q[0].ceil()].iter().any(|&x| {
+                            [q[1].floor(), q[1].ceil()]
+                                .iter()
+                                .any(|&z| ecart(x, z).is_some_and(|v| (v - e).abs() <= 1))
+                        });
+                        assert!(
+                            pres,
+                            "{d} à {e} : le bord passe en {q:?}, loin de sa couche"
+                        );
+                    }
+                }
+            }
+            for z in -40..=40 {
+                for x in -40..=40 {
+                    let (x, z) = (f64::from(x), f64::from(z));
+                    if e <= couvert && ecart(x, z) == Some(e) {
+                        let loin = distance_aux_lignes(&bords, [x, z]);
+                        assert!(loin <= 0.75, "{d} à {e} : ({x}, {z}) à {loin:.2} du bord");
+                    }
+                }
+            }
+        }
+        // Les deux bords, et des bouts qui les joignent : un trait à chaque
+        // bout d'un tracé ouvert ou d'un arc, de l'extrémité d'un bord à celle
+        // de l'autre ; aucun autour d'une boucle.
+        let (bas, haut) = (
+            bords_de_bande(&d, lo, lo)[0].clone(),
+            bords_de_bande(&d, hi, hi)[0].clone(),
+        );
+        let bande = bords_de_bande(&d, lo, hi);
+        assert!(bande.contains(&bas) && bande.contains(&haut), "{d}");
+        let bouts: Vec<&Vec<[f64; 2]>> =
+            bande.iter().filter(|l| **l != bas && **l != haut).collect();
+        let ouvert = matches!(
+            d,
+            Directrice::Polyligne { fermee: false, .. } | Directrice::Arc { .. }
+        );
+        assert_eq!(bouts.len(), if ouvert { 2 } else { 0 }, "{d}");
+        let pres = |p: [f64; 2], q: [f64; 2]| (p[0] - q[0]).hypot(p[1] - q[1]) < 1e-9;
+        for (p, q) in [
+            (bas[0], haut[0]),
+            (bas[bas.len() - 1], haut[haut.len() - 1]),
+        ] {
+            assert!(
+                !ouvert
+                    || bouts.iter().any(|l| {
+                        let (a, b) = (l[0], l[l.len() - 1]);
+                        (pres(a, p) && pres(b, q)) || (pres(a, q) && pres(b, p))
+                    }),
+                "{d} : pas de trait de {p:?} à {q:?}"
+            );
+        }
+    }
 }

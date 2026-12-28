@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use tf_ops::catalogue::{self, Descripteur, Params, Saisie, Valeur};
 use tf_ops::ensemble::Arete;
+use tf_ops::suivre::Directrice;
 use tf_ops::{Ensemble, Forme};
 use tf_render::controles::{Mode, Vue};
 use tf_world::coords::{BBox, BlockPos, Height};
@@ -508,6 +509,7 @@ impl Atelier {
             Some(Saisie::Direction) => Valeur::Direction(Direction::PlusX),
             Some(Saisie::Transformation) => Valeur::Transformation(None),
             Some(Saisie::Choix(mots)) => Valeur::texte(mots.first().copied().unwrap_or("")),
+            Some(Saisie::Directrice) => Valeur::Directrice(Default::default()),
             None => Valeur::Texte(String::new()),
         }
     }
@@ -677,6 +679,38 @@ struct MemoChemin {
     echantillonnages: u64,
 }
 
+/// **La BANDE qu'un tracé de Suivre ferait balayer**, lue sur les colonnes
+/// de la sélection — une bande AU PLUS : le moteur ne compte que celles qui
+/// portent quelque chose, et la sienne y est contenue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Bande {
+    /// Les écarts extrêmes au tracé, en blocs : positifs à DROITE du sens de
+    /// marche, au-dehors d'un cercle, d'un arc ou d'une ellipse.
+    De(i64, i64),
+    /// Aucune colonne de la sélection n'est le long du tracé : le moteur
+    /// refuserait (`suivre::HORS_DU_TRACE`). Un profil tout d'air, il
+    /// l'accepterait sans rien écrire — la coque refuse quand même : un
+    /// tracé qui ne longe pas la sélection est une erreur de tracé, pas un
+    /// profil vide.
+    HorsDuTrace,
+    /// Plus de [`ECARTS_APERCU`] distances à calculer : l'aperçu ne mesure
+    /// pas, le moteur comptera.
+    TropGrande,
+}
+
+/// Le plus de distances qu'un aperçu de Suivre calcule — des colonnes de la
+/// sélection fois les sources du tracé —, une milliseconde ou deux : il ne
+/// se refait que si le tracé ou la sélection changent.
+pub const ECARTS_APERCU: u64 = 1 << 16;
+
+/// **La bande de l'aperçu de Suivre, gardée** : son tracé, sa sélection, et
+/// ce qu'ils ont donné.
+#[derive(Debug, Clone, Default)]
+struct MemoBande {
+    dernier: Option<(Directrice, BBox, Bande)>,
+    mesures: u64,
+}
+
 /// **Ce que le clic gauche fait, en Conception.**
 ///
 /// Le mode dit ce qu'on manipule ; l'outil dit avec quoi. Deux constantes
@@ -708,6 +742,12 @@ pub enum Outil {
     /// SketchUp et leur pousser-tirer, sur n'importe quelle surface
     /// (`crate::volume`).
     Volume,
+    /// **Le *Suivez-moi* de SketchUp** : le PROFIL qu'est la sélection — une
+    /// tranche en travers du chemin — balayé le long d'un TRACÉ cliqué sur
+    /// le niveau, polyligne ou figure (R). Une muraille et son chemin de
+    /// ronde autour d'une ville, les gradins d'une arène, la corniche d'une
+    /// tour (`tf_ops::suivre`).
+    Suivre,
     /// Poser un bloc devant ce qu'on vise, à l'endroit que l'inférence
     /// désigne.
     Poser,
@@ -787,11 +827,12 @@ pub enum Outil {
 }
 
 impl Outil {
-    pub const TOUS: [Outil; 26] = [
+    pub const TOUS: [Outil; 27] = [
         Outil::Tirer,
         Outil::Deplacer,
         Outil::Extruder,
         Outil::Volume,
+        Outil::Suivre,
         Outil::Poser,
         Outil::Casser,
         Outil::Peindre,
@@ -818,7 +859,10 @@ impl Outil {
 
     /// Un outil de TRACÉ : ses clics posent des points sur le niveau.
     pub const fn trace(self) -> bool {
-        matches!(self, Outil::Mur | Outil::Dalle | Outil::Toit)
+        matches!(
+            self,
+            Outil::Mur | Outil::Dalle | Outil::Toit | Outil::Suivre
+        )
     }
 
     /// **Ses gestes se RÉPÈTENT-ils en symétrie ?** Ceux qui écrivent dans le
@@ -832,6 +876,7 @@ impl Outil {
                 | Outil::Casser
                 | Outil::Extruder
                 | Outil::Volume
+                | Outil::Suivre
                 | Outil::Peindre
                 | Outil::Degrade
                 | Outil::Bruit
@@ -851,6 +896,7 @@ impl Outil {
             Outil::Deplacer => "Déplacer",
             Outil::Extruder => "Extruder",
             Outil::Volume => "Volume",
+            Outil::Suivre => "Suivre",
             Outil::Poser => "Poser",
             Outil::Casser => "Casser",
             Outil::Composant => "Composant",
@@ -892,6 +938,10 @@ impl Outil {
             Outil::Volume => {
                 "gauche : un point sur la face visée (le premier ferme), puis tirer ou pousser \
                  et cliquer · droit : retirer un point, ou rouvrir la face"
+            }
+            Outil::Suivre => {
+                "gauche : un point du tracé (le premier ferme, le dernier finit) — la sélection \
+                 le suit · droit : retirer un point"
             }
             Outil::Poser => "gauche : poser · droit : casser",
             Outil::Casser => "gauche : casser · droit : poser",
@@ -1037,6 +1087,7 @@ impl GroupeOutils {
                 Outil::Deplacer,
                 Outil::Extruder,
                 Outil::Volume,
+                Outil::Suivre,
             ],
             GroupeOutils::Blocs => &[Outil::Poser, Outil::Casser],
             GroupeOutils::Peinture => &[
@@ -2195,6 +2246,9 @@ pub struct Etat {
     /// La courbe de l'aperçu, refaite seulement quand ses nœuds — curseur
     /// compris — ou son réglage changent : l'aperçu la relit à chaque image.
     memo_chemin: std::cell::RefCell<MemoChemin>,
+    /// La bande de l'aperçu de Suivre, remesurée seulement quand le tracé ou
+    /// la sélection changent.
+    memo_bande: std::cell::RefCell<MemoBande>,
     /// Le pinceau — celui de la sélection, celui qui peint et celui qui
     /// sculpte.
     pub pinceau: Pinceau,
@@ -2913,6 +2967,7 @@ impl Etat {
             noeuds_chemin: Vec::new(),
             dernier_chemin: Vec::new(),
             memo_chemin: Default::default(),
+            memo_bande: Default::default(),
             pinceau: Pinceau::default(),
             lissage: catalogue::descripteur(Sculpture::Lisser.op())
                 .expect("le lissage est au catalogue")
@@ -7388,6 +7443,10 @@ impl Etat {
                  rouvrir la face, puis retirer le premier point"
             )
             .into(),
+            (Mode::Conception, Outil::Suivre, Some(clics)) => format!(
+                "gauche : {clics} — la sélection le suit · droit : retirer le premier point"
+            )
+            .into(),
             (Mode::Conception, o, Some(clics)) if o.trace() => format!(
                 "gauche : {clics} · droit : retirer le premier point · Ctrl + gauche : choisir \
                  l'élément visé"
@@ -7410,14 +7469,80 @@ impl Etat {
         )
     }
 
+    /// **Le tracé que SUIVRE enverrait**, depuis ce qui est posé et la
+    /// souris : la figure de premier point posé, ou la polyligne prolongée
+    /// jusqu'à la case visée, ouverte. Ce que le moteur refuserait se dit
+    /// avec ses mots. `None` avec un autre outil, ou tant qu'il n'y a pas
+    /// deux points.
+    pub fn directrice_en_cours(&self) -> Option<Result<Directrice, String>> {
+        if self.outil != Outil::Suivre {
+            return None;
+        }
+        let souris = self.point_de_trace();
+        if self.mode_de_trace != ModeDeTrace::Polyligne {
+            let a = self.premier_point_de_figure()?;
+            return gestes::directrice(self.mode_de_trace, a, souris?, self.reglage_de_figure());
+        }
+        let mut points = self.polyligne.points.clone();
+        if let Some(q) = souris.filter(|q| points.last() != Some(q)) {
+            points.push(q);
+        }
+        (points.len() >= 2).then(|| {
+            Directrice::Polyligne {
+                points,
+                fermee: false,
+            }
+            .normaliser()
+        })
+    }
+
+    /// **La bande que `d` ferait balayer à la sélection** — `None` sans
+    /// sélection. Mesurée par la règle du moteur (`Champ::ecart`,
+    /// `suivre::etendue`) sur chaque colonne de la boîte, et gardée.
+    pub fn bande_de(&self, d: &Directrice) -> Option<Bande> {
+        let sel = self.selection.boite()?;
+        let mut m = self.memo_bande.borrow_mut();
+        if let Some((dd, s, b)) = &m.dernier {
+            if dd == d && *s == sel {
+                return Some(*b);
+            }
+        }
+        let champ = d.champ();
+        let (sx, _, sz) = sel.size();
+        let colonnes = u64::from(sx) * u64::from(sz);
+        let b = if colonnes.saturating_mul(champ.sources() as u64) > ECARTS_APERCU {
+            Bande::TropGrande
+        } else {
+            let (x0, z0) = (i64::from(sel.min.x), i64::from(sel.min.z));
+            let ecarts = (0..i64::from(sz)).flat_map(|dz| {
+                let champ = &champ;
+                (0..i64::from(sx)).filter_map(move |dx| champ.ecart(x0 + dx, z0 + dz))
+            });
+            match tf_ops::suivre::etendue(ecarts) {
+                Some((lo, hi)) => Bande::De(lo, hi),
+                None => Bande::HorsDuTrace,
+            }
+        };
+        m.mesures += 1;
+        m.dernier = Some((d.clone(), sel, b));
+        Some(b)
+    }
+
+    /// Combien de fois la bande de l'aperçu a été mesurée — ce qui doit
+    /// rester rare se compte.
+    pub fn mesures_de_bande(&self) -> u64 {
+        self.memo_bande.borrow().mesures
+    }
+
     /// **Ce que la figure règle sans un clic** : les côtés du polygone,
-    /// l'angle de l'arc, et si l'outil trace une LIGNE — le mur, le seul qui
-    /// suive un arc au lieu de prendre sa part de tarte.
+    /// l'angle de l'arc, et si l'outil trace une LIGNE — le mur et Suivre,
+    /// qui suivent un arc au lieu de prendre sa part de tarte.
     pub fn reglage_de_figure(&self) -> gestes::ReglageFigure {
         gestes::ReglageFigure {
             cotes: self.cotes_du_polygone,
             angle: self.angle_de_l_arc,
-            ligne: self.outil == Outil::Mur,
+            ligne: matches!(self.outil, Outil::Mur | Outil::Suivre),
+            sommets: self.outil == Outil::Suivre,
         }
     }
 
@@ -7509,7 +7634,12 @@ impl Etat {
 
     fn poser_point(&mut self, p: [i32; 2]) -> Option<Commande> {
         if let Some(&a) = self.polyligne.points.first() {
-            if let Some(f) = gestes::figure(self.mode_de_trace, a, p, self.reglage_de_figure()) {
+            let reglage = self.reglage_de_figure();
+            if self.outil == Outil::Suivre {
+                if let Some(d) = gestes::directrice(self.mode_de_trace, a, p, reglage) {
+                    return self.finir_directrice(d);
+                }
+            } else if let Some(f) = gestes::figure(self.mode_de_trace, a, p, reglage) {
                 return self.finir_figure(a, f);
             }
         } else if self.mode_de_trace != ModeDeTrace::Polyligne {
@@ -7599,6 +7729,45 @@ impl Etat {
         c
     }
 
+    /// **Le tracé de SUIVRE part, et la sélection le suit** — le profil
+    /// qu'elle est, sous sa forme, balayé le long de la directrice. Ce qui
+    /// se refuse ici garde le tracé, comme une figure refusée garde son
+    /// premier point : sans sélection, ou une directrice que le moteur
+    /// refuserait, dite avec ses mots (`Directrice::normaliser`). Répété en
+    /// symétrie : la directrice se reflète avec la forme.
+    fn finir_directrice(&mut self, d: Result<Directrice, String>) -> Option<Commande> {
+        let d = match d {
+            Ok(d) => d,
+            Err(m) => {
+                self.message = m;
+                return None;
+            }
+        };
+        let Some(sel) = self.selection.boite() else {
+            self.message = "sélectionner d'abord le PROFIL (Édition) : une tranche en travers \
+                            du tracé, qui sera balayée le long de lui"
+                .into();
+            return None;
+        };
+        if self.bande_de(&d) == Some(Bande::HorsDuTrace) {
+            self.message = tf_ops::suivre::HORS_DU_TRACE.into();
+            return None;
+        }
+        let mut params = Params::new();
+        params.poser("trace", Valeur::Directrice(d));
+        let c = Commande::Appliquer {
+            op: "suivre",
+            params,
+            sel,
+            forme: self.forme_de_la_selection(&sel, true),
+            compter: self.compter,
+            seed: self.seed,
+        };
+        self.polyligne = Polyligne::default();
+        self.saisie = gestes::Saisie::default();
+        self.symetriser(Some(c))
+    }
+
     /// **La longueur tapée** : le point suivant, à tant de blocs du dernier,
     /// dans la direction que montre la souris. En rectangle : ses deux
     /// dimensions, depuis le premier coin.
@@ -7654,6 +7823,10 @@ impl Etat {
         let vers = self.vise_du_trace().unwrap_or(a);
         let b = gestes::coin_tape(a, vers, lx, lz)?;
         self.saisie = gestes::Saisie::default();
+        if self.outil == Outil::Suivre {
+            let d = gestes::directrice(self.mode_de_trace, a, b, self.reglage_de_figure())?;
+            return self.finir_directrice(d);
+        }
         let f = gestes::figure(self.mode_de_trace, a, b, self.reglage_de_figure())?;
         self.finir_figure(a, f)
     }
@@ -7670,7 +7843,12 @@ impl Etat {
         let a = self.premier_point_de_figure()?;
         let vers = self.vise_du_trace().unwrap_or(a);
         self.saisie = gestes::Saisie::default();
-        let f = gestes::figure_de_rayon(self.mode_de_trace, a, vers, r, self.reglage_de_figure())?;
+        let reglage = self.reglage_de_figure();
+        if self.outil == Outil::Suivre {
+            let d = gestes::directrice_de_rayon(self.mode_de_trace, a, vers, r, reglage)?;
+            return self.finir_directrice(d);
+        }
+        let f = gestes::figure_de_rayon(self.mode_de_trace, a, vers, r, reglage)?;
         self.finir_figure(a, f)
     }
 
@@ -8668,6 +8846,14 @@ impl Etat {
     pub fn finir_trace(&mut self, ferme: bool) -> Option<Commande> {
         if self.polyligne.points.is_empty() {
             return None;
+        }
+        if self.outil == Outil::Suivre {
+            let points = self.polyligne.points.clone();
+            let d = Directrice::Polyligne {
+                points,
+                fermee: ferme,
+            };
+            return self.finir_directrice(d.normaliser());
         }
         let c = self.categorie_de_l_outil()?;
         let monde = self.hauteur_du_monde();

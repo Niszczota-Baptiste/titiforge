@@ -242,6 +242,19 @@ pub enum Erreur {
         octets: u64,
         plafond: u64,
     },
+    /// Une bande demande de parcourir plus de colonnes que son plafond
+    /// (`suivre::COLONNES_MAX`) — un profil posé loin de son tracé, un tracé
+    /// à travers tout le monde.
+    ///
+    /// **Compté avant d'être payé** : les colonnes se comptent rangée par
+    /// rangée, et l'on s'arrête avant d'en regarder une seule. `colonnes` est
+    /// ce qu'on avait compté en s'arrêtant, pas le total — qu'on n'a pas voulu
+    /// payer pour le dire.
+    TropDeColonnes {
+        operation: &'static str,
+        colonnes: u64,
+        plafond: u64,
+    },
     /// Un correctif de journal ne s'applique pas : le chunk a changé sous lui.
     ///
     /// **Garde, pas accident.** Chaque correctif porte l'empreinte de l'état
@@ -458,6 +471,16 @@ impl std::fmt::Display for Erreur {
                  //naturalize…)",
                 *octets as f64 / 1e9,
                 *plafond as f64 / 1e9
+            ),
+            Erreur::TropDeColonnes {
+                operation, plafond, ..
+            } => write!(
+                f,
+                "« {operation} » : la bande passe par plus de {:.1} millions de colonnes, \
+                 le plafond — le profil est loin du tracé, ou le tracé démesuré. \
+                 Rapprocher la sélection du tracé, ou raccourcir le tracé. Rien n'a été \
+                 écrit",
+                *plafond as f64 / 1e6
             ),
         }
     }
@@ -1428,7 +1451,7 @@ pub fn appliquer_region<S: RegionSource, O: RegionStore>(
     op: &dyn Operation,
     interner: &Interner,
 ) -> Result<RapportRegion, Erreur> {
-    let creer = peut_creer(staging, dim, folder, sel);
+    let creer = peut_creer_combien(staging, dim, folder, chunks_attendus(sel, op));
     let bytes = match staging.read_region(dim, folder, pos) {
         Ok(b) => Some(b),
         // Dans un monde vide, une région absente est du vide à créer.
@@ -1448,7 +1471,13 @@ pub fn appliquer_region<S: RegionSource, O: RegionStore>(
     // Une charge déportée arrive VIDE — le crate Anvil ne lit pas de fichiers.
     // L'oublier ferait lire un chunk vide et l'écraser.
     let mut travaux: Vec<Travail> = Vec::new();
+    let vises = op.chunks_vises();
     for cpos in chunks_de(sel, pos) {
+        // Un chunk que l'opération ne vise pas n'a rien à recevoir : ni lu,
+        // ni créé, ni compté (`Operation::chunks_vises`).
+        if vises.is_some_and(|v| !v.contains(&cpos)) {
+            continue;
+        }
         let (lx, lz) = (cpos.x.rem_euclid(32), cpos.z.rem_euclid(32));
         let present = match region.get_mut(lx, lz) {
             Some(brut) => {
@@ -1640,18 +1669,25 @@ pub fn appliquer<S: RegionSource, O: RegionStore>(
         blocs: op.compte().then_some(0),
         ..Default::default()
     };
-    for pos in regions_a_visiter(staging, dim, folder, sel)? {
+    let mut regions = regions_a_visiter(staging, dim, folder, sel)?;
+    // Une région où l'opération ne vise aucun chunk n'est pas même ouverte :
+    // la lire coûte un fichier entier, pour tout sauter.
+    if let Some(v) = op.chunks_vises() {
+        let visees: std::collections::BTreeSet<RegionPos> = v.iter().map(|c| c.region()).collect();
+        regions.retain(|p| visees.contains(p));
+    }
+    for pos in regions {
         match appliquer_region(staging, dim, folder, pos, sel, op, interner) {
             Ok(r) => total.absorber(r),
             Err(e) => return Err(echouer(staging, &total, e)),
         }
     }
-    // **Ce qui n'existe pas se déduit de ce qui existe.** Chaque chunk de
-    // l'emprise appartient à une seule région, et toute région qui existe a
-    // été visitée : la différence est exacte — y compris pour les régions
+    // **Ce qui n'existe pas se déduit de ce qui existe.** Chaque chunk attendu
+    // appartient à une seule région, et toute région qui existe a été
+    // visitée : la différence est exacte — y compris pour les régions
     // entières qui manquent, et pour une sélection démesurée dont on ne
     // visite que les régions présentes.
-    total.chunks_absents = chunks_dans(sel).saturating_sub(total.chunks_presents);
+    total.chunks_absents = chunks_attendus(sel, op).saturating_sub(total.chunks_presents);
     // ── Les points d'intérêt, que le JEU relira.
     //
     // Un lit ou un poste de travail qu'on déplace reste inconnu à sa nouvelle
@@ -1689,11 +1725,33 @@ pub fn peut_creer<'a, S: RegionSource, O: RegionStore>(
     folder: Folder,
     sel: &BBox,
 ) -> Option<&'a tf_world::niveau::MondeVide> {
+    peut_creer_combien(staging, dim, folder, chunks_dans(sel))
+}
+
+/// [`peut_creer`], pour une opération qui créerait AU PLUS `chunks` chunks —
+/// ceux qu'elle vise (`Operation::chunks_vises`) plutôt que ceux de sa boîte :
+/// une muraille autour d'une ville de 3 000 blocs ne crée que son tour.
+pub(crate) fn peut_creer_combien<'a, S: RegionSource, O: RegionStore>(
+    staging: &'a Staging<S, O>,
+    dim: &Dimension,
+    folder: Folder,
+    chunks: u64,
+) -> Option<&'a tf_world::niveau::MondeVide> {
     let v = staging.monde_vide(dim)?;
-    (folder == Folder::Region
-        && v.data_version >= tf_anvil::DV_1_18
-        && chunks_dans(sel) <= CREATION_MAX)
+    (folder == Folder::Region && v.data_version >= tf_anvil::DV_1_18 && chunks <= CREATION_MAX)
         .then_some(v)
+}
+
+/// Les chunks qu'une opération ATTEND dans une sélection : ceux qu'elle vise
+/// et que la sélection touche, si elle le dit ; ceux de la boîte, sinon.
+fn chunks_attendus(sel: &BBox, op: &dyn Operation) -> u64 {
+    let Some(v) = op.chunks_vises() else {
+        return chunks_dans(sel);
+    };
+    let (a, b) = (sel.min.chunk(), sel.max.chunk());
+    v.iter()
+        .filter(|c| c.x >= a.x && c.x <= b.x && c.z >= a.z && c.z <= b.z)
+        .count() as u64
 }
 
 /// Le nombre de colonnes de chunks qu'une boîte touche. En `u64` : « tout
@@ -1875,18 +1933,19 @@ pub(crate) fn extrait_de_forme<S: RegionSource, O: RegionStore>(
 /// Seuls comptent les chunks qui recevraient autre chose que de l'air : un
 /// extrait bordé de vide peut déborder sur du terrain absent sans rien y
 /// perdre. Dans un monde vide, le collage CRÉERA ce qui manque — pourvu que
-/// son emprise tienne sous le plafond de création : c'est elle qu'il
-/// vérifiera.
+/// les chunks qu'il écrit tiennent sous le plafond de création : ce sont eux
+/// qu'il vérifiera (`coller` ne vise qu'eux).
 pub(crate) fn garder_l_arrivee<S: RegionSource, O: RegionStore>(
     staging: &Staging<S, O>,
     dim: &Dimension,
     folder: Folder,
     arrivee: &crate::presse::Collage<'_>,
 ) -> Result<(), Erreur> {
-    let absents = if peut_creer(staging, dim, folder, &arrivee.bornes()).is_some() {
+    let ecrits = arrivee.chunks_ecrits();
+    let absents = if peut_creer_combien(staging, dim, folder, ecrits.len() as u64).is_some() {
         Vec::new()
     } else {
-        chunks_absents(staging, dim, folder, &arrivee.chunks_ecrits())?
+        chunks_absents(staging, dim, folder, &ecrits)?
     };
     match absents.first() {
         Some(&exemple) => Err(Erreur::TerrainAbsent {
@@ -2126,7 +2185,14 @@ pub fn coller<S: RegionSource, O: RegionStore>(
         air: pas.air,
         compter: pas.compter,
     };
-    let mut rap = appliquer(staging, dim, folder, &c.bornes(), &c, interner)?;
+    // Un extrait n'écrit que là où il n'est pas que du vide sauté : une
+    // muraille, un anneau, un réseau autour d'une cour ne décodent pas la
+    // ville qu'ils entourent.
+    let vise = crate::plan::Visee {
+        op: &c,
+        chunks: c.chunks_ecrits(),
+    };
+    let mut rap = appliquer(staging, dim, folder, &c.bornes(), &vise, interner)?;
     if folder == Folder::Region && !presse.mobiles.is_empty() {
         match crate::mobiles::poser_mobiles(staging, dim, &presse.mobiles, c.coin) {
             Ok(r) => rap.absorber(r),

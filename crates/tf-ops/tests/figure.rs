@@ -8,7 +8,7 @@ use std::collections::HashSet;
 use tf_ops::elements::POINTS_MAX;
 use tf_ops::figure::{
     arc, cercle, ellipse, huitieme_le_plus_proche, pas_le_plus_proche, polygone, secteur,
-    ANGLE_MAX, ANGLE_MIN, COTES_MAX, COTES_MIN, COTE_MAX, RAYON_MAX,
+    sommets_du_polygone, ANGLE_MAX, ANGLE_MIN, COTES_MAX, COTES_MIN, COTE_MAX, RAYON_MAX,
 };
 use tf_ops::trace::{dalle, mur, Refus};
 
@@ -223,6 +223,91 @@ fn un_polygone_regulier_est_ce_que_la_geometrie_dit() {
     }
     for (rayon, cotes) in [(40, 7), (33, 24), (25, COTES_MAX)] {
         verifier_polygone(rayon, cotes, 1);
+    }
+}
+
+/// **Les SOMMETS d'un polygone** — ce que Suivre parcourt — sont ceux de la
+/// géométrie, dans l'ordre du tour, chacun sur une case à un demi-bloc au
+/// plus par axe : celle qui en contient le sommet exact, recalculé ici en
+/// flottants.
+#[test]
+fn les_sommets_d_un_polygone_sont_ceux_de_la_geometrie() {
+    for cotes in COTES_MIN..=12 {
+        let n = f64::from(cotes);
+        for rayon in 0..=14 {
+            for pas in 0..4 * i64::from(cotes) {
+                let s = sommets_du_polygone([3, -7], rayon, cotes, pas).unwrap();
+                assert_eq!(s.len(), cotes as usize);
+                for (j, v) in s.iter().enumerate() {
+                    let a = (pas as f64 * 90.0 / n + 360.0 * j as f64 / n).to_radians();
+                    let r = f64::from(rayon);
+                    let (x, z) = (3.0 + r * a.cos(), -7.0 + r * a.sin());
+                    assert!(
+                        (f64::from(v[0]) - x).abs() <= 0.5 + 1e-9
+                            && (f64::from(v[1]) - z).abs() <= 0.5 + 1e-9,
+                        "{cotes} côtés, rayon {rayon}, pas {pas} : sommet {j} en {v:?}, pas \
+                         ({x:.2}, {z:.2})"
+                    );
+                }
+            }
+        }
+    }
+    // Comme la figure : les côtés ramenés dans leurs bornes, un tour de plus
+    // qui ne change rien, et ce qui serait trop large refusé en le disant.
+    assert_eq!(
+        sommets_du_polygone([0, 0], 9, 1, 0).unwrap().len(),
+        COTES_MIN as usize
+    );
+    assert_eq!(
+        sommets_du_polygone([0, 0], 9, 1000, 0).unwrap().len(),
+        COTES_MAX as usize
+    );
+    assert_eq!(
+        sommets_du_polygone([0, 0], 9, 7, 3).unwrap(),
+        sommets_du_polygone([0, 0], 9, 7, 3 + 28).unwrap()
+    );
+    assert!(sommets_du_polygone([0, 0], 9, 5, i64::MIN).is_ok());
+    let plafond = u64::from(COTE_MAX);
+    assert_eq!(
+        sommets_du_polygone([0, 0], RAYON_MAX + 1, 6, 0),
+        Err(Refus::FigureTropGrande {
+            largeur: plafond + 2,
+            plafond
+        })
+    );
+    // Au bord des entiers, un sommet reste sur le bord plutôt que de passer
+    // de l'autre côté : l'est et le nord du carré y sont ramenés.
+    let (m, n, r) = (i32::MAX, i32::MIN, RAYON_MAX as i32);
+    assert_eq!(
+        sommets_du_polygone([m, n], RAYON_MAX, 4, 0).unwrap(),
+        vec![[m, n], [m, n + r], [m - r, n], [m, n]]
+    );
+}
+
+/// **Un polygone tourné vers un axe garde le miroir de cet axe, au bloc
+/// près** : la moitié s'arrondit LOIN du centre, et un sommet et son reflet
+/// sont en virgule fixe le reflet l'un de l'autre — une tour à pans ne
+/// penche pas d'un côté.
+#[test]
+fn les_sommets_d_un_polygone_gardent_ses_symetries() {
+    for cotes in COTES_MIN..=COTES_MAX {
+        let n = i64::from(cotes);
+        for rayon in 1..=30 {
+            // Un sommet à l'est : le miroir nord-sud.
+            let est: HashSet<[i32; 2]> = sommets_du_polygone([0, 0], rayon, cotes, 0)
+                .unwrap()
+                .into_iter()
+                .collect();
+            let reflet: HashSet<[i32; 2]> = est.iter().map(|v| [v[0], -v[1]]).collect();
+            assert_eq!(est, reflet, "{cotes} côtés, rayon {rayon}, sommet à l'est");
+            // Un sommet au sud : le miroir est-ouest.
+            let sud: HashSet<[i32; 2]> = sommets_du_polygone([0, 0], rayon, cotes, n)
+                .unwrap()
+                .into_iter()
+                .collect();
+            let reflet: HashSet<[i32; 2]> = sud.iter().map(|v| [-v[0], v[1]]).collect();
+            assert_eq!(sud, reflet, "{cotes} côtés, rayon {rayon}, sommet au sud");
+        }
     }
 }
 

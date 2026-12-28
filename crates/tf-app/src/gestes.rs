@@ -535,12 +535,15 @@ pub const ANGLE_PAR_DEFAUT: u32 = 180;
 /// **Ce qu'une figure règle sans un clic** : les côtés d'un polygone,
 /// l'angle d'un arc, et ce que l'outil trace — une LIGNE, le mur, qui suit
 /// l'arc ; ou une SURFACE, la dalle, le toit, la face d'un volume, qui
-/// prennent la part de tarte qu'il ferme.
+/// prennent la part de tarte qu'il ferme. `sommets` : le polygone par ses
+/// SOMMETS, ce que Suivre parcourt (`figure::sommets_du_polygone`), et non
+/// par le contour de ses cases, que le mur et la dalle relisent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ReglageFigure {
     pub cotes: u32,
     pub angle: u32,
     pub ligne: bool,
+    pub sommets: bool,
 }
 
 /// **La figure de premier point `a` et de second point `b`**, en points de
@@ -631,12 +634,14 @@ pub fn figure_de_rayon(
     let cotes = reglage.cotes;
     match mode {
         ModeDeTrace::Cercle => Some(figure::cercle(a, rayon)),
-        ModeDeTrace::Polygone => Some(figure::polygone(
-            a,
-            rayon,
-            cotes,
-            figure::pas_le_plus_proche(cotes, dx, dz),
-        )),
+        ModeDeTrace::Polygone => {
+            let pas = figure::pas_le_plus_proche(cotes, dx, dz);
+            Some(if reglage.sommets {
+                figure::sommets_du_polygone(a, rayon, cotes, pas)
+            } else {
+                figure::polygone(a, rayon, cotes, pas)
+            })
+        }
         ModeDeTrace::Arc => {
             let huitieme = figure::huitieme_le_plus_proche(dx, dz);
             Some(if reglage.ligne {
@@ -647,6 +652,87 @@ pub fn figure_de_rayon(
         }
         _ => None,
     }
+}
+
+/// **Le TRACÉ qu'un profil suivra**, depuis les deux clics d'une figure —
+/// ce que l'outil Suivre envoie. Le cercle, l'arc et l'ellipse sont ceux du
+/// MOTEUR (`tf_ops::suivre::Directrice`), exacts, et non le contour en
+/// marches que la figure en rend : suivre une marche ferait un coin. Leur
+/// anneau est pourtant celui de la figure — les colonnes à distance nulle —,
+/// donc l'aperçu de la figure montre juste. Le polygone part par ses
+/// sommets, au bloc près ([`ReglageFigure::sommets`]) ; le rectangle est sa
+/// polyligne fermée, et aplati, un segment. L'arc est celui d'un MUR,
+/// ouvert : on suit une ligne, on ne remplit pas une part de tarte.
+///
+/// **Normalisé** : ce que le moteur refuserait se refuse ici, avec ses mots
+/// — un rayon nul, une ellipse trop grande. `None` en polyligne, comme
+/// [`figure`] ; le rayon est le même, arrondi au bloc.
+pub fn directrice(
+    mode: ModeDeTrace,
+    a: [i32; 2],
+    b: [i32; 2],
+    reglage: ReglageFigure,
+) -> Option<Result<tf_ops::suivre::Directrice, String>> {
+    use tf_ops::suivre::Directrice;
+    let rayon = u32::try_from(tf_ops::axe::rayon_arrondi(
+        i64::from(b[0]) - i64::from(a[0]),
+        i64::from(b[1]) - i64::from(a[1]),
+    ))
+    .unwrap_or(u32::MAX);
+    match mode {
+        ModeDeTrace::Polyligne => None,
+        ModeDeTrace::Rectangle => {
+            let points = rectangle(a, b);
+            let fermee = points.len() > 2;
+            Some(Directrice::Polyligne { points, fermee }.normaliser())
+        }
+        ModeDeTrace::Ellipse => Some(Directrice::Ellipse { a, b }.normaliser()),
+        ModeDeTrace::Cercle | ModeDeTrace::Polygone | ModeDeTrace::Arc => {
+            directrice_de_rayon(mode, a, b, rayon, reglage)
+        }
+    }
+}
+
+/// **Le tracé d'un RAYON tapé** depuis le centre `a`, tourné vers la souris
+/// (`vers`) comme [`figure_de_rayon`] : la même orientation, le même pas.
+/// `None` hors du cercle, du polygone et de l'arc.
+pub fn directrice_de_rayon(
+    mode: ModeDeTrace,
+    a: [i32; 2],
+    vers: [i32; 2],
+    rayon: u32,
+    reglage: ReglageFigure,
+) -> Option<Result<tf_ops::suivre::Directrice, String>> {
+    use tf_ops::figure;
+    use tf_ops::suivre::Directrice;
+    let (dx, dz) = (
+        i64::from(vers[0]) - i64::from(a[0]),
+        i64::from(vers[1]) - i64::from(a[1]),
+    );
+    let d = match mode {
+        ModeDeTrace::Cercle => Directrice::Cercle { centre: a, rayon },
+        ModeDeTrace::Polygone => {
+            let reglage = ReglageFigure {
+                sommets: true,
+                ..reglage
+            };
+            match figure_de_rayon(mode, a, vers, rayon, reglage)? {
+                Ok(points) => Directrice::Polyligne {
+                    points,
+                    fermee: true,
+                },
+                Err(e) => return Some(Err(e.to_string())),
+            }
+        }
+        ModeDeTrace::Arc => Directrice::Arc {
+            centre: a,
+            rayon,
+            huitieme: figure::huitieme_le_plus_proche(dx, dz),
+            angle: reglage.angle.clamp(figure::ANGLE_MIN, figure::ANGLE_MAX),
+        },
+        _ => return None,
+    };
+    Some(d.normaliser())
 }
 
 /// **Les sommets du rectangle de coins opposés `a` et `b`**, dans l'ordre du
@@ -1744,7 +1830,7 @@ const fn r(touche: Touche, ctrl: bool, action: Action, texte: &'static str) -> R
 /// les deux claviers à la fois — un test le vérifie. Les lettres d'outils
 /// suivent SketchUp quand elles le peuvent (P pousser-tirer, E effacer,
 /// G composant, R rectangle), et le reste s'en déduit du nom.
-pub const RACCOURCIS: [Raccourci; 66] = [
+pub const RACCOURCIS: [Raccourci; 67] = [
     r(
         Touche::Lettre('f'),
         true,
@@ -1961,6 +2047,15 @@ pub const RACCOURCIS: [Raccourci; 66] = [
         true,
         Action::Outil(crate::etat::Outil::Volume),
         "Conception · volume : tracer une face, puis la pousser-tirer",
+    ),
+    // S comme SUIVRE — et Ctrl, parce que toutes les lettres seules sont
+    // prises ou servent au vol. « Écrire dans la save » n'a délibérément
+    // aucun raccourci : Ctrl+S par réflexe ne peut que changer d'outil.
+    r(
+        Touche::Lettre('s'),
+        true,
+        Action::Outil(crate::etat::Outil::Suivre),
+        "Conception · suivre : balayer la sélection le long d'un tracé",
     ),
     r(
         Touche::Lettre('m'),

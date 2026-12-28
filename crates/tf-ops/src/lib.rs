@@ -44,6 +44,7 @@ pub mod recensement;
 pub mod relief;
 pub mod remplissage;
 pub mod renommer;
+pub mod suivre;
 pub mod symetrie;
 pub mod terrassement;
 pub mod toit;
@@ -71,7 +72,7 @@ pub use mobiles::{
 };
 pub use motif::{Compile, Motif, Tirage, Tireur};
 pub use naturaliser::Naturaliser;
-pub use plan::{Etage, Operation, Plan, Rapport};
+pub use plan::{Etage, Operation, Plan, Rapport, Visee};
 pub use presse::{Collage, Presse, TransfoBoite, Transforme};
 pub use relief::{relever, Carte, Lissage, SANS_SOL};
 pub use renommer::{essence_depuis, Bilan, Issue, Noms, RegleDeNom, Renommer};

@@ -414,7 +414,7 @@ impl Iterator for Rangee {
 /// L'extrait lu, et ce qu'on lui demande à chaque case. Une colonne LOCALE
 /// se désigne par `z·sx + x` : la case `(x, y, z)` est alors à
 /// `y·sx·sz + colonne` dans la presse, rangée en YZX.
-struct Extrait<'a> {
+pub(crate) struct Extrait<'a> {
     presse: &'a Presse,
     coin: BlockPos,
     /// Ce qui ne s'écrit pas : l'air sauté, ou le dehors de la forme.
@@ -424,12 +424,12 @@ struct Extrait<'a> {
     /// Par colonne : porte-t-elle autre chose que du vide ? un coffre ?
     /// Calculé une fois — la seconde question, posée à chaque case,
     /// coûterait une table de hachage par bloc.
-    pleine: Vec<bool>,
+    pub(crate) pleine: Vec<bool>,
     habitee: Vec<bool>,
 }
 
 impl<'a> Extrait<'a> {
-    fn nouveau(presse: &'a Presse, coin: BlockPos, vide: StateId) -> Extrait<'a> {
+    pub(crate) fn nouveau(presse: &'a Presse, coin: BlockPos, vide: StateId) -> Extrait<'a> {
         let entites: HashMap<[i32; 3], usize> = presse
             .entites
             .iter()
@@ -458,7 +458,7 @@ impl<'a> Extrait<'a> {
         }
     }
 
-    fn aire(&self) -> usize {
+    pub(crate) fn aire(&self) -> usize {
         self.presse.taille[0] as usize * self.presse.taille[2] as usize
     }
 
@@ -470,12 +470,12 @@ impl<'a> Extrait<'a> {
             .then(|| lz as usize * sx as usize + lx as usize)
     }
 
-    fn etat(&self, colonne: usize, y: u32) -> StateId {
+    pub(crate) fn etat(&self, colonne: usize, y: u32) -> StateId {
         self.presse.blocs[y as usize * self.aire() + colonne]
     }
 
     /// Le coffre de la case, s'il y en a un.
-    fn entite(&self, colonne: usize, y: u32) -> Option<&Entite> {
+    pub(crate) fn entite(&self, colonne: usize, y: u32) -> Option<&Entite> {
         if !self.habitee[colonne] {
             return None;
         }
@@ -489,14 +489,14 @@ impl<'a> Extrait<'a> {
 /// calculée la première fois qu'on la demande, sur la PALETTE de l'extrait et
 /// elle seule (`Presse::transformer` fait de même) : deux cents états à
 /// tourner, pas un million de cases.
-struct Tournes {
+pub(crate) struct Tournes {
     palette: Vec<StateId>,
     tables: [Option<Vec<StateId>>; 4],
-    intacts: BTreeSet<StateId>,
+    pub(crate) intacts: BTreeSet<StateId>,
 }
 
 impl Tournes {
-    fn nouveau(p: &Presse, vide: StateId) -> Tournes {
+    pub(crate) fn nouveau(p: &Presse, vide: StateId) -> Tournes {
         let mut palette = p.palette();
         // Le vide ne s'écrit jamais, donc ne se tourne jamais — et quand c'est
         // le marqueur du dehors, `StateId::MAX`, sa table ferait seize
@@ -509,7 +509,7 @@ impl Tournes {
         }
     }
 
-    fn etat(
+    pub(crate) fn etat(
         &mut self,
         q: u8,
         s: StateId,
@@ -550,7 +550,7 @@ impl Tournes {
 /// Le vide de ce qu'on POSE : jamais le dehors d'une rotation, qu'aucune case
 /// n'a demandé. Avec l'air, l'air de l'extrait s'écrit ; le marqueur du dehors
 /// (`HORS_FORME`), jamais — c'est ce que la pose saute.
-fn sauter(pas: Pas) -> (StateId, Pas) {
+pub(crate) fn sauter(pas: Pas) -> (StateId, Pas) {
     if pas.avec_air {
         (
             HORS_FORME,
@@ -567,12 +567,12 @@ fn sauter(pas: Pas) -> (StateId, Pas) {
 
 /// Des colonnes (x0, x1, z0, z1) en cours d'élargissement.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Bornes([i64; 4]);
+pub(crate) struct Bornes(pub(crate) [i64; 4]);
 
 impl Bornes {
-    const VIDES: Bornes = Bornes([i64::MAX, i64::MIN, i64::MAX, i64::MIN]);
+    pub(crate) const VIDES: Bornes = Bornes([i64::MAX, i64::MIN, i64::MAX, i64::MIN]);
 
-    fn prendre(&mut self, x: i64, z: i64) {
+    pub(crate) fn prendre(&mut self, x: i64, z: i64) {
         let b = &mut self.0;
         b[0] = b[0].min(x);
         b[1] = b[1].max(x);
@@ -596,7 +596,7 @@ impl Bornes {
 
     /// La boîte monde de ces colonnes, sur la hauteur de `sel` — refusée si
     /// elle sort des coordonnées, ou ne se matérialiserait pas.
-    fn boite(self, sel: &BBox) -> Result<BBox, Erreur> {
+    pub(crate) fn boite(self, sel: &BBox) -> Result<BBox, Erreur> {
         let c = |v: i64| i32::try_from(v).map_err(|_| Erreur::HorsDesCoordonnees);
         let b = BBox::new(
             BlockPos::new(c(self.0[0])?, sel.min.y, c(self.0[2])?),
@@ -608,14 +608,14 @@ impl Bornes {
 }
 
 /// Une arrivée : sa boîte monde, et l'extrait qu'on y posera.
-struct Arrivee {
-    coin: BlockPos,
-    presse: Presse,
+pub(crate) struct Arrivee {
+    pub(crate) coin: BlockPos,
+    pub(crate) presse: Presse,
 }
 
 impl Arrivee {
     /// Une arrivée vide (tout au vide) sur cette boîte.
-    fn vide(b: &BBox, vide: StateId) -> Arrivee {
+    pub(crate) fn vide(b: &BBox, vide: StateId) -> Arrivee {
         let (sx, sy, sz) = b.size();
         Arrivee {
             coin: b.min,
@@ -624,7 +624,7 @@ impl Arrivee {
     }
 
     /// La colonne d'arrivée de la colonne monde `(x, z)`, qui y est.
-    fn colonne(&self, x: i64, z: i64) -> usize {
+    pub(crate) fn colonne(&self, x: i64, z: i64) -> usize {
         let sx = self.presse.taille[0] as usize;
         (z - i64::from(self.coin.z)) as usize * sx + (x - i64::from(self.coin.x)) as usize
     }
@@ -633,13 +633,13 @@ impl Arrivee {
         self.presse.taille[0] as usize * self.presse.taille[2] as usize
     }
 
-    fn poser(&mut self, colonne: usize, y: u32, s: StateId) {
+    pub(crate) fn poser(&mut self, colonne: usize, y: u32, s: StateId) {
         let i = y as usize * self.aire() + colonne;
         self.presse.blocs[i] = s;
     }
 
     /// Un coffre posé en `colonne`, `y` : le même, à sa nouvelle case.
-    fn suivre(&mut self, colonne: usize, y: u32, e: &Entite) {
+    pub(crate) fn suivre(&mut self, colonne: usize, y: u32, e: &Entite) {
         let sx = self.presse.taille[0] as usize;
         self.presse.entites.push(Entite {
             case: [(colonne % sx) as i32, y as i32, (colonne / sx) as i32],
@@ -919,11 +919,11 @@ fn copie_tournee(
 /// Une case du profil : son état, la direction d'où elle regarde l'axe — ce
 /// dont son état tournera —, et sa colonne dans l'extrait (son coffre).
 #[derive(Clone, Copy)]
-struct CaseDuProfil {
-    etat: StateId,
-    bati: bool,
-    depuis: (i64, i64),
-    colonne: usize,
+pub(crate) struct CaseDuProfil {
+    pub(crate) etat: StateId,
+    pub(crate) bati: bool,
+    pub(crate) depuis: (i64, i64),
+    pub(crate) colonne: usize,
 }
 
 /// Le balayage d'une révolution : de `debut` à `fin` dans le sens de `Rot90`,

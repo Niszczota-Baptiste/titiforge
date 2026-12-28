@@ -98,6 +98,16 @@ fn remplir(d: &tf_ops::catalogue::Descripteur) -> Params {
                     Saisie::Direction => Valeur::Direction(tf_world::selection::Direction::PlusX),
                     Saisie::Transformation => Valeur::Transformation(None),
                     Saisie::Choix(mots) => Valeur::texte(mots[0]),
+                    // Un tracé qui TRAVERSE la sélection, d'ouest en est par
+                    // son milieu : chaque colonne du profil est le long.
+                    Saisie::Directrice => {
+                        let s = sel_au_milieu();
+                        let z = s.min.z + (s.max.z - s.min.z) / 2;
+                        Valeur::Directrice(tf_ops::suivre::Directrice::Polyligne {
+                            points: vec![[s.min.x, z], [s.max.x, z]],
+                            fermee: false,
+                        })
+                    }
                 },
             );
         }

@@ -477,6 +477,14 @@ fn geste(o: Outil, active: bool) -> Option<Option<Commande>> {
                 .couches = 1;
             e.poser_volume()
         }
+        // Suivre : le profil qu'est la sélection, balayé le long d'un tracé
+        // qui le longe.
+        Outil::Suivre => {
+            e.selection.poser_coin1(p(0, 4, 0));
+            e.selection.poser_coin2(p(0, 6, 3));
+            e.polyligne.points = vec![[0, 0], [8, 0]];
+            e.finir_trace(false)
+        }
         // Un élément TYPÉ : son document ne sait pas ce qu'est un mur « en
         // miroir ».
         Outil::Mur => {

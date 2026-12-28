@@ -456,6 +456,14 @@ impl ApplicationHandler for Coque {
                                 (Outil::Volume, MouseButton::Right) => {
                                     g.etat.retirer_point();
                                 }
+                                // Suivre se trace comme un mur, sur le
+                                // niveau : le clic qui le finit l'envoie.
+                                (Outil::Suivre, MouseButton::Left) => {
+                                    g.etat.demande = g.etat.cliquer_trace();
+                                }
+                                (Outil::Suivre, MouseButton::Right) => {
+                                    g.etat.retirer_point();
+                                }
                                 (Outil::Poser, MouseButton::Left)
                                 | (Outil::Casser, MouseButton::Right) => {
                                     g.etat.demande = g.etat.poser_un_bloc();

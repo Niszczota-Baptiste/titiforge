@@ -293,6 +293,47 @@ fn un_monde_normal_ne_cree_jamais() {
     assert!(st.is_clean());
 }
 
+/// **Un `//move` clairsemé se garde sur ce qu'il ÉCRIT, pas sur sa boîte.**
+/// Deux pierres aux coins opposés d'une boîte de 129 × 128 chunks, au-delà
+/// du plafond de création : l'arrivée n'en écrit que deux, que le collage
+/// créera. La garde suit la règle du collage — sinon elle refuserait ce qu'il
+/// sait faire.
+#[test]
+fn un_deplacement_clairseme_se_garde_sur_ce_qu_il_ecrit() {
+    let st = monde_vide();
+    let mut i = Interner::new();
+    let air = i.intern("minecraft:air");
+    let (x1, z1) = (129 * 16 - 1, 128 * 16 - 1);
+    for c in [[0, 60, 0], [x1, 60, z1]] {
+        let pierre = remplir(&mut i, "minecraft:stone");
+        appliquer(&st, &SURFACE, DOSSIER, &boite(c, c), &pierre, &i).unwrap();
+    }
+    let sel = boite([0, 60, 0], [x1, 60, z1]);
+    assert!(tf_ops::edition::chunks_dans(&sel) > CREATION_MAX);
+    let r = deplacer(
+        &st,
+        &SURFACE,
+        DOSSIER,
+        &sel,
+        Pas {
+            d: [16, 0, 0],
+            avec_air: false,
+            air,
+            compter: false,
+        },
+        air,
+        &mut i,
+    )
+    .expect("l'arrivée n'écrit que deux chunks, qui se créent");
+    assert_eq!(r.chunks_crees, 2);
+    let pierres: Vec<[i32; 3]> = [ZERO, RegionPos { x: 4, z: 3 }]
+        .into_iter()
+        .flat_map(|p| pleines(&st, p))
+        .map(|(c, _)| c)
+        .collect();
+    assert_eq!(pierres, vec![[16, 60, 0], [x1 + 16, 60, z1]]);
+}
+
 /// **Un `//move` vers le vide d'un monde vide passe** : le collage créera les
 /// chunks d'arrivée. Ailleurs, la garde le refuse (voir `deplacer.rs`).
 #[test]

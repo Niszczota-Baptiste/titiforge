@@ -43,6 +43,10 @@ fn valeur_plausible(s: Saisie) -> Valeur {
         Saisie::Direction => Valeur::Direction(tf_world::selection::Direction::PlusZ),
         Saisie::Transformation => Valeur::Transformation(Some(tf_blocks::Transfo::Rot90)),
         Saisie::Choix(mots) => Valeur::texte(mots.first().copied().unwrap_or("")),
+        Saisie::Directrice => Valeur::Directrice(tf_ops::suivre::Directrice::Polyligne {
+            points: vec![[0, 0], [10, 0], [10, 10]],
+            fermee: false,
+        }),
     }
 }
 
@@ -456,7 +460,9 @@ fn chaque_defaut_repond_a_sa_saisie() {
 /// suffire, SAUF pour ce qu'on ne peut pas deviner — « remplacer quoi ? » n'a
 /// pas de réponse raisonnable, et en inventer une ferait remplacer l'air par
 /// de la pierre au premier clic distrait. « Remplir depuis où ? » non plus :
-/// l'origine du monde n'est le départ de personne.
+/// l'origine du monde n'est le départ de personne. « Suivre quel tracé ? »
+/// encore moins : un chemin inventé poserait le profil là où personne ne
+/// l'a dessiné.
 #[test]
 fn les_defauts_seuls_suffisent_sauf_pour_ce_qui_ne_se_devine_pas() {
     let mut sans_defaut = Vec::new();
@@ -477,7 +483,7 @@ fn les_defauts_seuls_suffisent_sauf_pour_ce_qui_ne_se_devine_pas() {
     }
     assert_eq!(
         sans_defaut,
-        ["remplacer", "remplissage"],
+        ["remplacer", "suivre", "remplissage"],
         "une opération qui exige une saisie est une décision"
     );
 }

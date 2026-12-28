@@ -31,10 +31,12 @@
 //! fois. Tout ce qui y cherche un état doit chercher TOUTES les occurrences,
 //! jamais la première.
 
+use std::collections::BTreeSet;
 use tf_anvil::entites::Entite;
 use tf_anvil::section::VOL;
 use tf_anvil::Biomes;
 use tf_anvil::{Section, StateId};
+
 use tf_world::coords::{BBox, ChunkPos, LocalBox, SectionPos};
 
 use crate::colonnes::{Colonnes, Portee};
@@ -224,6 +226,85 @@ pub trait Operation: Sync {
     fn appliquer_colonnes(&self, c: &mut Colonnes, sel: &BBox, chunk: ChunkPos) -> Rapport {
         let _ = (c, sel, chunk);
         unreachable!("portée `Colonne` déclarée sans `appliquer_colonnes`")
+    }
+
+    /// **Les SEULS chunks où l'opération peut écrire**, quand elle le sait.
+    ///
+    /// `None` — le défaut — veut dire : tous ceux de la sélection. Une
+    /// muraille autour d'une ville n'écrit que son tour, et sans ça la jonction
+    /// décompressait chaque chunk de sa BOÎTE pour l'y chercher : mesuré
+    /// (`examples/suivre.rs`), 12 769 chunks décodés pour 448 écrits.
+    ///
+    /// C'est une PROMESSE, pas un conseil : un chunk hors de l'ensemble n'est
+    /// ni lu, ni créé, ni compté — présent comme absent —, et une région qui
+    /// n'en porte aucun n'est pas même ouverte. L'opération ne doit donc rien
+    /// avoir à y écrire, entités comprises. Une opération ne le dit pas
+    /// elle-même : on l'enveloppe dans une [`Visee`], qui le dit pour elle.
+    fn chunks_vises(&self) -> Option<&BTreeSet<ChunkPos>> {
+        None
+    }
+}
+
+/// **Une opération, et les seuls chunks où elle écrit** — la promesse
+/// d'[`Operation::chunks_vises`], posée du dehors par qui la connaît : un
+/// collage sait où son extrait n'est pas que de l'air (`Collage::chunks_ecrits`),
+/// un mur typé sait les sections de ses cases.
+///
+/// Elle TRANSMET tout le reste, méthode par méthode. Une méthode du trait
+/// qu'elle oublierait prendrait son défaut, et l'opération enveloppée
+/// cesserait de faire ce qu'elle fait sans un mot : une méthode ajoutée au
+/// trait s'ajoute ici, et `la_visee_ne_change_que_ce_qu_on_decode`
+/// (`tests/edition.rs`) croise le monde écrit avec et sans elle.
+pub struct Visee<'a> {
+    pub op: &'a dyn Operation,
+    pub chunks: BTreeSet<ChunkPos>,
+}
+
+impl Operation for Visee<'_> {
+    fn appliquer(&self, section: &mut Section, sel: &BBox, pos: SectionPos) -> Rapport {
+        self.op.appliquer(section, sel, pos)
+    }
+
+    fn appliquer_nommee(
+        &self,
+        section: &mut Section,
+        sel: &BBox,
+        pos: SectionPos,
+        interner: &mut tf_anvil::Interner,
+    ) -> Rapport {
+        self.op.appliquer_nommee(section, sel, pos, interner)
+    }
+
+    fn garde_entites(&self) -> bool {
+        self.op.garde_entites()
+    }
+
+    fn compte(&self) -> bool {
+        self.op.compte()
+    }
+
+    fn entites_posees(&self, chunk: ChunkPos) -> Vec<Entite> {
+        self.op.entites_posees(chunk)
+    }
+
+    fn portee(&self) -> Portee {
+        self.op.portee()
+    }
+
+    fn touche_biomes(&self) -> bool {
+        self.op.touche_biomes()
+    }
+
+    fn appliquer_biomes(&self, b: &mut Biomes, sel: &BBox, pos: SectionPos) -> bool {
+        self.op.appliquer_biomes(b, sel, pos)
+    }
+
+    fn appliquer_colonnes(&self, c: &mut Colonnes, sel: &BBox, chunk: ChunkPos) -> Rapport {
+        self.op.appliquer_colonnes(c, sel, chunk)
+    }
+
+    fn chunks_vises(&self) -> Option<&BTreeSet<ChunkPos>> {
+        Some(&self.chunks)
     }
 }
 

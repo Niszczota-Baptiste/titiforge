@@ -218,6 +218,7 @@ fn lignes_parametres() -> String {
                     Saisie::Direction => "est|ouest|nord|sud|haut|bas".to_string(),
                     Saisie::Transformation => "90|180|270|x|z".to_string(),
                     Saisie::Choix(mots) => mots.join("|"),
+                    Saisie::Directrice => "\"x,z x,z … [fermé]\"|\"cercle x,z r\"|…".to_string(),
                 };
                 match p.defaut {
                     Some(v) => format!("{} <{genre}> [{}]", p.nom, v.valeur()),
@@ -446,6 +447,22 @@ fn lire_args() -> Args {
                 args.op = Some("torsion");
                 args.params
                     .poser("angle", Valeur::Entier(nombre(a.next()) as i64));
+            }
+            // Le tracé ENTRE GUILLEMETS : « 0,0 40,0 40,40 fermé »,
+            // « cercle 16,30 12 », « arc 16,30 12 120 sud »,
+            // « ellipse 0,0 40,24 ».
+            "--suivre" => {
+                args.op = Some("suivre");
+                let t = a.next().unwrap_or_else(|| usage());
+                match tf_ops::suivre::Directrice::lire(&t) {
+                    Ok(d) => {
+                        args.params.poser("trace", Valeur::Directrice(d));
+                    }
+                    Err(e) => {
+                        eprintln!("--suivre : {e}");
+                        std::process::exit(2);
+                    }
+                }
             }
             // Pas `--remplir` : c'est déjà ce que `//move` laisse derrière lui.
             "--remplissage" => {

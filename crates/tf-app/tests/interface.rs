@@ -48,6 +48,7 @@ fn valeur_neutre(s: Saisie) -> Valeur {
         Saisie::Direction => Valeur::Direction(tf_world::selection::Direction::PlusX),
         Saisie::Transformation => Valeur::Transformation(None),
         Saisie::Choix(mots) => Valeur::texte(mots.first().copied().unwrap_or("")),
+        Saisie::Directrice => Valeur::Directrice(Default::default()),
     }
 }
 
@@ -2591,10 +2592,23 @@ fn le_navigateur_de_projet_se_dessine_et_un_clic_y_mene() {
         )
         .unwrap();
 
-    textes_places(&ctx, &mut e, ecran());
-    let v = textes_places(&ctx, &mut e, ecran());
+    // « Repliée » ne se lit que sur une section À L'ÉCRAN — hors de
+    // l'écran, ses lignes manqueraient aussi bien ouverte. Or chaque
+    // opération ajoutée au catalogue la pousse plus bas : on la regarde
+    // d'abord sur un écran assez haut pour TOUT l'inspecteur, puis on revient
+    // à 900 points, où le menu doit la ramener.
+    let tout = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(larg, 3000.0),
+        )),
+        ..Default::default()
+    };
+    textes_places(&ctx, &mut e, tout.clone());
+    let v = textes_places(&ctx, &mut e, tout);
     assert!(place(&v, "Projet").is_some(), "le titre de la section");
     assert!(place(&v, "Niveaux  ·  3").is_none(), "repliée d'abord");
+    let v = textes_places(&ctx, &mut e, ecran());
 
     let affichage = place(&v, "Affichage").expect("le menu Affichage");
     let menu = cliquer_en(

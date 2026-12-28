@@ -4,11 +4,11 @@
 
 use tf_app::etat::Outil;
 use tf_app::gestes::{
-    a_distance, action, boite_en_cases, coin_tape, contraindre, figure, figure_de_rayon,
-    mesure_de_figure, nom_court, raccourci_de, rectangle, Action, Barre, But, Clic, Combinaison,
-    Grandeur, ModeDeTrace, Niveaux, OutilSelection, Pinceau, Polyligne, ReglageFigure, Saisie,
-    Touche, TraitEnCours, ANGLE_PAR_DEFAUT, LETTRES_DE_VOL, RACCOURCIS, SAISIE_MAX,
-    TAN_22_5_MILLIEMES,
+    a_distance, action, boite_en_cases, coin_tape, contraindre, directrice, directrice_de_rayon,
+    figure, figure_de_rayon, mesure_de_figure, nom_court, raccourci_de, rectangle, Action, Barre,
+    But, Clic, Combinaison, Grandeur, ModeDeTrace, Niveaux, OutilSelection, Pinceau, Polyligne,
+    ReglageFigure, Saisie, Touche, TraitEnCours, ANGLE_PAR_DEFAUT, LETTRES_DE_VOL, RACCOURCIS,
+    SAISIE_MAX, TAN_22_5_MILLIEMES,
 };
 use tf_ops::Ensemble;
 use tf_world::coords::{BBox, BlockPos};
@@ -327,6 +327,7 @@ fn cotes(n: u32) -> ReglageFigure {
         cotes: n,
         angle: ANGLE_PAR_DEFAUT,
         ligne: false,
+        sommets: false,
     }
 }
 
@@ -337,6 +338,7 @@ fn arc_de(angle: u32, ligne: bool) -> ReglageFigure {
         cotes: 8,
         angle,
         ligne,
+        sommets: false,
     }
 }
 
@@ -553,6 +555,172 @@ fn un_rayon_tape_tourne_l_arc_vers_la_souris() {
                 Some(attendu),
                 "{vers:?}, ligne : {ligne}"
             );
+        }
+    }
+}
+
+// ── le tracé de Suivre ──────────────────────────────────────────────────────
+
+/// Le réglage de l'outil Suivre : une LIGNE, par ses sommets.
+fn suivre(cotes: u32, angle: u32) -> ReglageFigure {
+    ReglageFigure {
+        cotes,
+        angle,
+        ligne: true,
+        sommets: true,
+    }
+}
+
+/// **Deux clics font le tracé que Suivre envoie** — celui du MOTEUR, exact,
+/// et non le contour en marches de la figure : le rectangle en polyligne
+/// fermée (un segment s'il est plat), l'ellipse de sa boîte, le cercle au
+/// rayon arrondi de la figure, le polygone par ses SOMMETS, l'arc tourné
+/// vers la souris. Le rayon tapé donne ce que donnent deux clics à ce
+/// rayon, et ce que le moteur refuserait se refuse avec ses mots.
+#[test]
+fn deux_clics_font_le_trace_que_suivre_envoie() {
+    use tf_ops::figure;
+    use tf_ops::suivre::Directrice;
+    let r = suivre(6, 120);
+    let (a, b) = ([5, 5], [13, 8]);
+    let norm = |d: Directrice| Some(d.normaliser());
+    assert_eq!(directrice(ModeDeTrace::Polyligne, a, b, r), None);
+    assert_eq!(
+        directrice(ModeDeTrace::Rectangle, a, b, r),
+        norm(Directrice::Polyligne {
+            points: rectangle(a, b),
+            fermee: true
+        })
+    );
+    assert_eq!(
+        directrice(ModeDeTrace::Rectangle, a, [13, 5], r),
+        norm(Directrice::Polyligne {
+            points: vec![a, [13, 5]],
+            fermee: false
+        })
+    );
+    assert_eq!(
+        directrice(ModeDeTrace::Ellipse, b, a, r),
+        norm(Directrice::Ellipse { a, b })
+    );
+    // (8, 3) : √73 ≈ 8,54 — le rayon arrondi de la figure, 9.
+    let rayon = tf_ops::axe::rayon_arrondi(8, 3) as u32;
+    assert_eq!(rayon, 9);
+    assert_eq!(
+        directrice(ModeDeTrace::Cercle, a, b, r),
+        norm(Directrice::Cercle { centre: a, rayon })
+    );
+    let pas = figure::pas_le_plus_proche(6, 8, 3);
+    let sommets = figure::sommets_du_polygone(a, rayon, 6, pas).unwrap();
+    assert_eq!(
+        directrice(ModeDeTrace::Polygone, a, b, r),
+        norm(Directrice::Polyligne {
+            points: sommets.clone(),
+            fermee: true
+        })
+    );
+    // La figure de l'aperçu dit les MÊMES sommets.
+    assert_eq!(figure(ModeDeTrace::Polygone, a, b, r), Some(Ok(sommets)));
+    assert_eq!(
+        directrice(ModeDeTrace::Arc, a, b, r),
+        norm(Directrice::Arc {
+            centre: a,
+            rayon,
+            huitieme: figure::huitieme_le_plus_proche(8, 3),
+            angle: 120
+        })
+    );
+    for mode in [ModeDeTrace::Cercle, ModeDeTrace::Polygone, ModeDeTrace::Arc] {
+        assert_eq!(
+            directrice_de_rayon(mode, a, b, rayon, r),
+            directrice(mode, a, b, r),
+            "{mode:?}"
+        );
+        // Suivre parcourt des sommets, quoi que dise le réglage.
+        let r2 = ReglageFigure {
+            sommets: false,
+            ..r
+        };
+        assert_eq!(
+            directrice(mode, a, b, r2),
+            directrice(mode, a, b, r),
+            "{mode:?}"
+        );
+    }
+    assert_eq!(directrice_de_rayon(ModeDeTrace::Ellipse, a, b, 4, r), None);
+    // Un polygone plus large que les figures se refuse avec leurs mots.
+    let Some(Err(m)) = directrice(ModeDeTrace::Polygone, a, [a[0] + 600, a[1]], r) else {
+        panic!("un polygone de 1 201 blocs de large se refuse");
+    };
+    assert!(m.contains("figure trop grande"), "{m}");
+    // Un rayon nul n'est pas un tracé : le moteur le dit, la coque aussi.
+    let Some(Err(m)) = directrice(ModeDeTrace::Cercle, a, a, r) else {
+        panic!("un cercle de rayon nul se refuse");
+    };
+    assert!(m.contains("rayon"), "{m}");
+    // Un angle hors de ses bornes est ramené, comme celui de la figure.
+    assert_eq!(
+        directrice(ModeDeTrace::Arc, a, b, suivre(6, 5000)),
+        directrice(ModeDeTrace::Arc, a, b, suivre(6, figure::ANGLE_MAX))
+    );
+}
+
+/// Ce qu'un mur d'une case couvre le long de ces points.
+fn sous_le_trait(points: &[[i32; 2]], ferme: bool) -> std::collections::BTreeSet<(i32, i32)> {
+    tf_ops::trace::mur(points, ferme, 0, 1, 1)
+        .expect("une figure se pose")
+        .rangees()
+        .iter()
+        .flat_map(|&(z, a, b)| (a..=b).map(move |x| (x, z)))
+        .collect()
+}
+
+/// **La figure dessinée est le tracé du moteur, au bloc près** : l'aperçu
+/// de Suivre dessine la figure du cercle, de l'arc et de l'ellipse — un
+/// contour en marches —, et le profil pose sa colonne d'écart 0 SOUS elle,
+/// sur chaque case ; aucune case de la figure n'est à plus d'un bloc du
+/// tracé. Les marches sont plus épaisses que l'anneau exact : l'égalité
+/// serait fausse, l'encadrement est ce que l'aperçu promet. Croisé au champ
+/// du moteur, case par case, dans une boîte qui déborde de tous les côtés.
+#[test]
+fn la_figure_dessinee_est_le_trace_du_moteur_au_bloc_pres() {
+    let cas = [
+        (ModeDeTrace::Cercle, [0, 0], [7, 3]),
+        (ModeDeTrace::Cercle, [4, -2], [16, -2]),
+        (ModeDeTrace::Cercle, [0, 0], [1, 0]),
+        (ModeDeTrace::Arc, [0, 0], [9, 4]),
+        (ModeDeTrace::Arc, [0, 0], [-6, -6]),
+        (ModeDeTrace::Ellipse, [0, 0], [13, 7]),
+        (ModeDeTrace::Ellipse, [-3, 2], [8, 2]),
+        (ModeDeTrace::Ellipse, [0, 0], [20, 21]),
+    ];
+    for angle in [45, 120, 270] {
+        let r = suivre(6, angle);
+        for (mode, a, b) in cas {
+            let f = figure(mode, a, b, r).unwrap().unwrap();
+            let ferme = mode.fermee(true);
+            let anneau = sous_le_trait(&f, ferme && f.len() > 2);
+            let champ = directrice(mode, a, b, r).unwrap().unwrap().champ();
+            let d = |&(x, z): &(i32, i32)| champ.ecart(i64::from(x), i64::from(z)).map(|e| e.d);
+            let nuls: Vec<(i32, i32)> = (-30..=30)
+                .flat_map(|z| (-30..=30).map(move |x| (x, z)))
+                .filter(|c| d(c) == Some(0))
+                .collect();
+            let quoi = format!("{mode:?} {a:?} {b:?}, {angle}°");
+            assert!(!nuls.is_empty(), "{quoi}");
+            for c in &nuls {
+                assert!(
+                    anneau.contains(c),
+                    "{quoi} : {c:?} est sur le tracé, pas sous la figure"
+                );
+            }
+            for c in &anneau {
+                assert!(
+                    d(c).is_some_and(|e| e.abs() <= 1),
+                    "{quoi} : la figure passe en {c:?}, à {:?} du tracé",
+                    d(c)
+                );
+            }
         }
     }
 }

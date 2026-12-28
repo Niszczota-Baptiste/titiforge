@@ -445,6 +445,20 @@ TYPÉS, posés sur des NIVEAUX. Dans l'ordre :
    dit avant le clic, et son bouton devient « Refaire la dernière
    distance ». Un refus ne devient pas la dernière ; une distance tapée la
    remplace.
+30. ~~**Suivre**~~ ✅ (le *Suivez-moi* de SketchUp) — l'outil Suivre
+   (Ctrl+S, avec Tirer, Déplacer, Extruder et Volume) : la sélection est un
+   PROFIL, une tranche en travers du chemin, et le tracé qu'on clique sur
+   le plan — par points, ou en figure par R : rectangle, cercle, ellipse,
+   polygone, arc — la balaie : une muraille et son chemin de ronde, les
+   gradins d'une arène, un fossé autour d'un château. Chaque colonne prend
+   la case du profil à SA distance du tracé ; un coin d'au plus 120° reste
+   carré, plus serré il s'arrondit. Pendant le tracé, la vue borde en bleu
+   la bande que le profil balaiera, par la règle du moteur, et la fiche dit
+   de combien elle s'écarte du tracé de chaque côté, et le tracé tel qu'il
+   partira. Un profil que le tracé ne longe pas se refuse AVANT d'envoyer,
+   et le tracé reste, pour qu'on le prolonge. Un polygone se suit par ses
+   SOMMETS — une tour octogonale a huit pans, pas un escalier —, un cercle,
+   une ellipse et un arc par leur courbe exacte.
 
 Les phases du rendu (`docs/ROADMAP.md`, phase 8) continuent à côté : elles ne
 touchent pas à la coque.

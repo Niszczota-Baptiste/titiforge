@@ -14,11 +14,13 @@
 use egui::{Color32, RichText, Ui};
 use egui_phosphor::regular as icone;
 use tf_ops::catalogue::{self, Param, Saisie, Valeur};
+use tf_ops::suivre::Directrice;
 use tf_render::controles::Mode;
 use tf_world::selection::DIRECTIONS;
 
 use crate::etat::{
-    Etat, EtatDeLElement, EtatDuType, GroupeOutils, Note, Outil, PointsProposes, TypeEnMain, PLAN_Y,
+    Bande, Etat, EtatDeLElement, EtatDuType, GroupeOutils, Note, Outil, PointsProposes, TypeEnMain,
+    PLAN_Y,
 };
 use crate::gestes::{self, Action, OutilSelection};
 use crate::habit::{self, Allure, Palette, Sections, Theme, Titres};
@@ -1367,6 +1369,7 @@ pub fn icone_outil(o: Outil) -> &'static str {
         Outil::Deplacer => icone::ARROWS_OUT_CARDINAL,
         Outil::Extruder => icone::STACK_PLUS,
         Outil::Volume => icone::CUBE_TRANSPARENT,
+        Outil::Suivre => icone::FOOTPRINTS,
         Outil::Poser => icone::CUBE,
         Outil::Casser => icone::HAMMER,
         Outil::Peindre => icone::PAINT_BRUSH_BROAD,
@@ -4872,6 +4875,10 @@ fn fiche_outil(ui: &mut Ui, e: &mut Etat) {
             fiche_volume(ui, e);
             return;
         }
+        Outil::Suivre => {
+            fiche_suivre(ui, e);
+            return;
+        }
         Outil::Mur | Outil::Dalle | Outil::Toit => {
             fiche_trace(ui, e);
             return;
@@ -5044,7 +5051,6 @@ fn fiche_ouverture(ui: &mut Ui, e: &mut Etat) {
 /// à son TYPE, dans la section d'à côté.
 fn fiche_trace(ui: &mut Ui, e: &mut Etat) {
     let p = pal(ui);
-    let mur = e.outil == Outil::Mur;
     let (etiquette, explication) = match e.outil {
         Outil::Mur => (
             "pied du mur",
@@ -5076,7 +5082,17 @@ fn fiche_trace(ui: &mut Ui, e: &mut Etat) {
     if e.outil == Outil::Toit {
         sens_du_toit(ui, e);
     }
+    points_du_trace(ui, e);
+}
 
+/// **Le tracé en cours** — par points ou par figure (R), ses points, la
+/// figure ou le segment qui suit la souris, ce qu'on a tapé, et Finir,
+/// Fermer, Retirer, Abandonner. Le mur, la dalle, le toit et Suivre le
+/// partagent ; seuls le mur et Suivre se FERMENT d'un bouton — une dalle
+/// l'est toujours.
+fn points_du_trace(ui: &mut Ui, e: &mut Etat) {
+    let p = pal(ui);
+    let fermable = matches!(e.outil, Outil::Mur | Outil::Suivre);
     ui.add_space(4.0);
     bascule_de_trace(ui, e);
     let mode = e.mode_de_trace;
@@ -5142,11 +5158,11 @@ fn fiche_trace(ui: &mut Ui, e: &mut Etat) {
                 {
                     e.agir(Action::Finir);
                 }
-                if mur
+                if fermable
                     && !figure
                     && ui
                         .add_enabled(actif && n >= 3, egui::Button::new("Fermer"))
-                        .on_hover_text("Relier le dernier point au premier : une pièce")
+                        .on_hover_text("Relier le dernier point au premier : une boucle")
                         .clicked()
                 {
                     e.demande = e.finir_trace(true);
@@ -5171,6 +5187,79 @@ fn fiche_trace(ui: &mut Ui, e: &mut Etat) {
             });
         }
     }
+}
+
+/// **La fiche de SUIVRE** : le profil qu'est la sélection, la bande que le
+/// tracé en cours lui ferait balayer — AU PLUS, lue sur ses colonnes —, ce
+/// qui serait refusé, et le tracé lui-même, aux gestes du mur. La hauteur
+/// vient du PROFIL : le plan ne sert qu'à cliquer.
+fn fiche_suivre(ui: &mut Ui, e: &mut Etat) {
+    let p = pal(ui);
+    match e.selection.boite() {
+        Some(b) => {
+            let (sx, sy, sz) = b.size();
+            ui.label(format!("profil : la sélection, {sx} × {sy} × {sz}"));
+        }
+        None => {
+            ui.label(
+                RichText::new(
+                    "pas de profil : sélectionner d'abord, en Édition, une tranche en travers \
+                     du tracé",
+                )
+                .color(p.attention),
+            );
+        }
+    }
+    ui.label(
+        RichText::new(
+            "Chaque colonne de la bande prend la colonne du profil à SA distance du tracé — \
+             à droite du sens de marche, au-dehors d'un cercle — et ses blocs tournent avec \
+             lui. L'air ne se pose pas ; le profil reste où il est.",
+        )
+        .small()
+        .color(p.texte_3),
+    );
+    ui.horizontal(|ui| {
+        ui.label("plan du tracé");
+        ui.add(
+            egui::DragValue::new(&mut e.plan.y)
+                .speed(0.25)
+                .range(PLAN_Y.0..=PLAN_Y.1)
+                .prefix("y "),
+        );
+    });
+    match e.directrice_en_cours() {
+        Some(Ok(d)) => {
+            let (texte, couleur) = match e.bande_de(&d) {
+                Some(Bande::De(lo, hi)) => (
+                    format!("bande : de {lo:+} à {hi:+} blocs du tracé, au plus"),
+                    p.accent,
+                ),
+                Some(Bande::HorsDuTrace) => {
+                    (tf_ops::suivre::HORS_DU_TRACE.to_string(), p.attention)
+                }
+                Some(Bande::TropGrande) => (
+                    "bande : trop de colonnes pour la mesurer d'avance — le moteur comptera".into(),
+                    p.texte_3,
+                ),
+                None => (String::new(), p.texte_3),
+            };
+            if !texte.is_empty() {
+                ui.label(RichText::new(texte).color(couleur));
+            }
+            ui.label(
+                RichText::new(d.to_string())
+                    .small()
+                    .monospace()
+                    .color(p.texte_3),
+            );
+        }
+        Some(Err(m)) => {
+            ui.label(RichText::new(m).color(p.attention));
+        }
+        None => {}
+    }
+    points_du_trace(ui, e);
 }
 
 /// **Par points, par deux coins ou par une figure** : le choix se voit et
@@ -7448,6 +7537,12 @@ pub fn champ(ui: &mut Ui, p: &Param, v: &mut Valeur, aide: Aide) -> bool {
             }
             true
         }
+        // Un TRACÉ se tape comme il s'affiche, et se lit par le moteur.
+        (Saisie::Directrice, Valeur::Directrice(d)) => {
+            let id = ui.make_persistent_id(("trace", p.nom));
+            champ_de_trace(ui, id, d);
+            true
+        }
         // Un mélange est une LISTE : une case de texte y perdrait les poids,
         // ce qui est très exactement la faute d'`ExeWorldEdit`. Des BANDES
         // sont la même liste dans un ordre qui compte : chaque ligne s'y
@@ -7514,6 +7609,44 @@ pub fn champ(ui: &mut Ui, p: &Param, v: &mut Valeur, aide: Aide) -> bool {
         // Valeur et saisie ne s'accordent pas : on ne réécrit RIEN. Convertir
         // en silence est ce qui a fait planter « Naturaliser → Personnalisé ».
         _ => false,
+    }
+}
+
+/// **Le champ d'un TRACÉ** (`Saisie::Directrice`) : il se tape comme il
+/// s'affiche — `0,0 20,0 20,20 fermé`, `cercle 5,5 10`… — et se lit par le
+/// MOTEUR (`Directrice::lire`), jamais par une seconde grammaire. Un texte
+/// qui ne se lit pas ne change rien : le champ dit pourquoi tant qu'on le
+/// tape, et reprend le dernier tracé lu quand on le quitte — ce qui partira
+/// est ce qu'on voit. Ce que le tracé VEUT dire (un demi-tour, un rayon trop
+/// grand), c'est le verdict de la fiche qui le dit, avec les mots du
+/// normaliseur.
+pub fn champ_de_trace(ui: &mut Ui, id: egui::Id, d: &mut Directrice) {
+    let p = pal(ui);
+    let memoire = id.with("texte");
+    let mut texte = ui
+        .data(|m| m.get_temp::<String>(memoire))
+        .unwrap_or_else(|| d.to_string());
+    let r = ui.add(
+        egui::TextEdit::singleline(&mut texte)
+            .id(id)
+            .desired_width(f32::INFINITY)
+            .hint_text("0,0 20,0 20,20 fermé · cercle 5,5 10 · arc 5,5 10 120 sud"),
+    );
+    let lu = Directrice::lire(&texte);
+    if let Ok(t) = &lu {
+        if t != d {
+            *d = t.clone();
+        }
+    }
+    if r.has_focus() {
+        if let Err(e) = &lu {
+            if !texte.trim().is_empty() {
+                ui.colored_label(p.erreur, e);
+            }
+        }
+        ui.data_mut(|m| m.insert_temp(memoire, texte));
+    } else {
+        ui.data_mut(|m| m.remove::<String>(memoire));
     }
 }
 

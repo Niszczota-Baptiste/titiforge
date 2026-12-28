@@ -1321,7 +1321,9 @@ fn capturer(
                     // serrerait.
                     Some(Saisie::Entier { min, max }) => match v.parse::<i64>() {
                         Ok(n) => {
-                            etat.atelier.params.poser(k, Valeur::Entier(n.clamp(min, max)));
+                            etat.atelier
+                                .params
+                                .poser(k, Valeur::Entier(n.clamp(min, max)));
                         }
                         Err(_) => eprintln!("--param {k} : un nombre entier"),
                     },
@@ -1338,8 +1340,16 @@ fn capturer(
                             _ => eprintln!("--param {k} : trois nombres, x,y,z"),
                         }
                     }
+                    // Un tracé, comme il s'affiche : « 0,0 20,0 fermé »…
+                    Some(Saisie::Directrice) => match tf_ops::suivre::Directrice::lire(v) {
+                        Ok(d) => {
+                            etat.atelier.params.poser(k, Valeur::Directrice(d));
+                        }
+                        Err(e) => eprintln!("--param {k} : {e}"),
+                    },
                     _ => eprintln!(
-                        "--param {k} : seuls les blocs, biomes, choix, nombres et points se tapent ici"
+                        "--param {k} : seuls les blocs, biomes, choix, nombres, points et \
+                         tracés se tapent ici"
                     ),
                 }
             }

@@ -81,6 +81,10 @@ pub enum Saisie {
     /// n'est pas dans la liste est REFUSÉ en nommant les choix — jamais
     /// ramené au premier.
     Choix(&'static [&'static str]),
+    /// Un TRACÉ horizontal à suivre : une polyligne, un cercle, un arc, une
+    /// ellipse (`suivre::Directrice`). Ses points sont des POSITIONS — une
+    /// symétrie les réfléchit comme des cases.
+    Directrice,
 }
 
 impl Saisie {
@@ -95,7 +99,7 @@ impl Saisie {
     ///
     /// Les bornes des entiers sont ici celles du type : cette table sert à
     /// énumérer des GENRES, pas à décrire un paramètre.
-    pub const TOUTES: [Saisie; 10] = [
+    pub const TOUTES: [Saisie; 11] = [
         Saisie::Bloc,
         Saisie::Biome,
         Saisie::Melange,
@@ -109,6 +113,7 @@ impl Saisie {
         Saisie::Transformation,
         Saisie::Choix(&[]),
         Saisie::Point,
+        Saisie::Directrice,
     ];
 
     /// Un rang par variante. L'exhaustivité est portée par le `match` : une
@@ -126,6 +131,7 @@ impl Saisie {
             Saisie::Choix(_) => 7,
             Saisie::Bandes => 8,
             Saisie::Point => 9,
+            Saisie::Directrice => 10,
         }
     }
 }
@@ -140,6 +146,8 @@ pub enum Valeur {
     Direction(Direction),
     /// `None` = aucune transformation.
     Transformation(Option<Transfo>),
+    /// Un tracé à suivre.
+    Directrice(crate::suivre::Directrice),
 }
 
 impl Valeur {
@@ -159,6 +167,7 @@ impl Valeur {
             Valeur::Melange(_) => "mélange",
             Valeur::Direction(_) => "direction",
             Valeur::Transformation(_) => "transformation",
+            Valeur::Directrice(_) => "tracé",
         }
     }
 
@@ -173,6 +182,7 @@ impl Valeur {
                 | (Valeur::Vecteur(_), Saisie::Vecteur | Saisie::Point)
                 | (Valeur::Direction(_), Saisie::Direction)
                 | (Valeur::Transformation(_), Saisie::Transformation)
+                | (Valeur::Directrice(_), Saisie::Directrice)
         )
     }
 }
@@ -203,6 +213,7 @@ impl std::fmt::Display for Valeur {
             Valeur::Direction(d) => write!(f, "{}", d.nom()),
             Valeur::Transformation(None) => write!(f, "aucune"),
             Valeur::Transformation(Some(t)) => write!(f, "{}", t.nom()),
+            Valeur::Directrice(d) => write!(f, "{d}"),
         }
     }
 }
@@ -911,6 +922,24 @@ pub const OPS: &[Descripteur] = &[
         cout: AVEC_FORME,
     },
     Descripteur {
+        id: "suivre",
+        we: &["//follow", "//sweep"],
+        label: "Suivre un tracé",
+        resume: "Balaie le PROFIL qu'est la sélection — une tranche dessinée en travers \
+                 du chemin — le long d'un TRACÉ horizontal : chaque colonne prend le bloc \
+                 du profil à SA distance du tracé, à la même hauteur. Une muraille et son \
+                 chemin de ronde le long des remparts, les gradins d'une arène, un fossé. \
+                 Polyligne (coins carrés jusqu'à 120°, arrondis au-delà), cercle, arc ou \
+                 ellipse ; les états tournent avec le tracé, les coffres se répètent.",
+        params: &[Param {
+            nom: "trace",
+            label: "Tracé — « x,z x,z … », « cercle x,z r », « arc x,z r angle sud »…",
+            saisie: Saisie::Directrice,
+            defaut: None,
+        }],
+        cout: AVEC_FORME,
+    },
+    Descripteur {
         id: "extruder",
         // Pas une commande de WorldEdit : le nom qu'on tape en venant
         // d'Axiom, dont c'est l'outil « Extrude ». Le chercher sous ce nom
@@ -1353,6 +1382,13 @@ impl Params {
             _ => [0; 3],
         }
     }
+
+    fn directrice(&self, nom: &str) -> crate::suivre::Directrice {
+        match self.get(nom) {
+            Some(Valeur::Directrice(d)) => d.clone(),
+            _ => crate::suivre::Directrice::default(),
+        }
+    }
 }
 
 /// Ce qui peut mal se passer entre un hôte et une opération.
@@ -1634,6 +1670,7 @@ fn attendu(s: Saisie) -> &'static str {
         Saisie::Direction => "direction",
         Saisie::Transformation => "transformation",
         Saisie::Choix(_) => "choix",
+        Saisie::Directrice => "tracé",
     }
 }
 
@@ -1650,6 +1687,7 @@ fn serrer(s: Saisie, v: Valeur) -> Result<Valeur, String> {
                 .collect::<Result<_, _>>()?,
         ),
         (Saisie::Choix(mots), Valeur::Texte(t)) => Valeur::Texte(choix(mots, &t)?.to_string()),
+        (Saisie::Directrice, Valeur::Directrice(d)) => Valeur::Directrice(d.normaliser()?),
         (_, v) => v,
     })
 }
@@ -1669,7 +1707,7 @@ pub fn choix(mots: &'static [&'static str], tape: &str) -> Result<&'static str, 
 
 /// Minuscules, sans accent : la forme sous laquelle deux mots tapés se
 /// comparent.
-fn sans_accent(s: &str) -> String {
+pub(crate) fn sans_accent(s: &str) -> String {
     s.chars()
         .flat_map(char::to_lowercase)
         .map(|c| match c {
@@ -1770,6 +1808,10 @@ pub enum Composee {
     Torsion {
         angle: i32,
     },
+    /// Le profil balayé le long d'un tracé (`suivre.rs`).
+    Suivre {
+        trace: crate::suivre::Directrice,
+    },
     /// Le terrain monte, s'aplanit ou se met en pente (`terrassement.rs`).
     /// L'identifiant se DÉDUIT de la cible : une seule variante pour trois
     /// opérations, qui partagent tout le reste.
@@ -1813,6 +1855,7 @@ impl Travail {
                 Composee::Reseau { .. } => "reseau",
                 Composee::Revolution { .. } => "revolution",
                 Composee::Torsion { .. } => "torsion",
+                Composee::Suivre { .. } => "suivre",
                 Composee::Relief(t) => match t.cible {
                     crate::terrassement::Cible::Decalage(_) => "elever",
                     crate::terrassement::Cible::Niveau(_) => "aplanir",
@@ -1828,15 +1871,6 @@ impl Travail {
 /// quel ; la baguette les écarte par la même liste.
 pub const AIRS: [&str; 3] = ["minecraft:air", "minecraft:cave_air", "minecraft:void_air"];
 
-/// **La seule façon de fabriquer un travail depuis un nom.**
-///
-/// Elle commence par le descripteur et par `normaliser` : il n'existe donc pas
-/// de chemin qui les saute. C'est le remède au piège d'`ExeWorldEdit` — un
-/// maillon de la chaîne qu'aucun hôte n'appelle — dans sa forme forte : plutôt
-/// qu'espérer que chacun pense à valider, on rend la validation inévitable.
-///
-/// `interner` est passé parce qu'un `StateId` n'a de sens que relativement au
-/// sien. Le lui faire deviner serait rouvrir une heure déjà perdue.
 /// **Le dégradé que ces paramètres décrivent**, sans le plan autour : ce
 /// que `construire` fait de « degrade », et ce qu'un APERÇU dessine.
 ///
@@ -1945,6 +1979,15 @@ fn masque_de_cible(p: &Params, interner: &mut tf_anvil::Interner) -> Masque {
     }
 }
 
+/// **La seule façon de fabriquer un travail depuis un nom.**
+///
+/// Elle commence par le descripteur et par `normaliser` : il n'existe donc pas
+/// de chemin qui les saute. C'est le remède au piège d'`ExeWorldEdit` — un
+/// maillon de la chaîne qu'aucun hôte n'appelle — dans sa forme forte : plutôt
+/// qu'espérer que chacun pense à valider, on rend la validation inévitable.
+///
+/// `interner` est passé parce qu'un `StateId` n'a de sens que relativement au
+/// sien. Le lui faire deviner serait rouvrir une heure déjà perdue.
 pub fn construire(
     nom: &str,
     p: &Params,
@@ -2065,6 +2108,9 @@ pub fn construire(
                 _ => Composee::Torsion { angle },
             })
         }
+        "suivre" => Travail::Composee(Composee::Suivre {
+            trace: p.directrice("trace"),
+        }),
         "naturaliser" => Travail::Composee(Composee::Naturaliser {
             surface: p.texte("surface").to_string(),
             sous_sol: p.texte("sous-sol").to_string(),

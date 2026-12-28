@@ -113,6 +113,42 @@ pub fn polygone(
     Ok(placer(centre, &rangees_du_polygone(rayon, cotes, pas)))
 }
 
+/// **Les SOMMETS du polygone régulier** de [`polygone`], chacun sur la case
+/// la plus proche — ce que SUIVRE parcourt (`suivre::Directrice`) : un tracé
+/// suit des segments, et le contour en marches de la figure ferait de chaque
+/// marche un coin. La moitié s'arrondit LOIN du centre : deux sommets
+/// reflétés l'un de l'autre le restent au bloc près, et une tour à pans
+/// garde ses symétries.
+///
+/// Même plafond que la figure, même ramenage du nombre de côtés.
+pub fn sommets_du_polygone(
+    centre: [i32; 2],
+    rayon: u32,
+    cotes: u32,
+    pas: i64,
+) -> Result<Vec<[i32; 2]>, Refus> {
+    verifier_largeur(2 * u64::from(rayon) + 1)?;
+    let n = i64::from(cotes.clamp(COTES_MIN, COTES_MAX));
+    let un = i128::from(UN);
+    let decaler = |c: i32, v: i128| {
+        let v = v.signum() * ((2 * v.abs() + un) / (2 * un));
+        (i64::from(c) + v as i64).clamp(i32::MIN.into(), i32::MAX.into()) as i32
+    };
+    Ok(sommets_fixes(rayon, n, pas)
+        .map(|(x, z)| [decaler(centre[0], x), decaler(centre[1], z)])
+        .collect())
+}
+
+/// Les sommets du polygone régulier autour de l'origine, en virgule fixe
+/// ([`UN`] par bloc) — une seule règle pour ses cases et pour ses sommets.
+fn sommets_fixes(rayon: u32, n: i64, pas: i64) -> impl Iterator<Item = (i128, i128)> {
+    let r = i128::from(rayon);
+    (0..n).map(move |j| {
+        let s = sommet(pas.rem_euclid(4 * n) + 4 * j, n);
+        (r * i128::from(s.cos), r * i128::from(s.sin))
+    })
+}
+
 /// **Le pas qui oriente un polygone vers `(dx, dz)`** : celui dont le
 /// premier sommet est le plus proche de cette direction, parmi les
 /// orientations SYMÉTRIQUES — un sommet sur un axe, ou un côté face à un
@@ -349,15 +385,8 @@ fn rangees_de_l_ellipse(sx: u64, sz: u64) -> Vec<Rangee> {
 /// —, donc aucune fraction n'a à être comparée à une autre : on ne garde
 /// que des entiers.
 fn rangees_du_polygone(rayon: u32, cotes: u32, pas: i64) -> Vec<Rangee> {
-    let n = i64::from(cotes);
-    let r = i128::from(rayon);
     let un = i128::from(UN);
-    let sommets: Vec<(i128, i128)> = (0..n)
-        .map(|j| {
-            let s = sommet(pas.rem_euclid(4 * n) + 4 * j, n);
-            (r * i128::from(s.cos), r * i128::from(s.sin))
-        })
-        .collect();
+    let sommets: Vec<(i128, i128)> = sommets_fixes(rayon, i64::from(cotes), pas).collect();
     let plancher = |a: i128, b: i128| a.div_euclid(b);
     let plafond = |a: i128, b: i128| -(-a).div_euclid(b);
     let zmin = sommets.iter().map(|s| s.1).min().unwrap_or(0);
@@ -434,28 +463,8 @@ fn rangees_du_secteur_est(r: u32, angle: u32) -> Vec<Rangee> {
 /// l'angle.
 fn cases_de_l_arc(r: u32, huitieme: u32, angle: u32) -> Vec<[i64; 2]> {
     let anneau = cases_du_tour(&polygone_des_rangees(&rangees_du_disque(r)));
-    let angle = i64::from(angle.clamp(ANGLE_MIN, ANGLE_MAX));
-    // Les bords à 45 · huitième ∓ angle / 2 degrés : en demi-degrés, tout
-    // reste entier.
-    let bord = |d: i64| {
-        let r = Angle::fraction(90 * i64::from(huitieme) + d, 2)
-            .expect("un dénominateur de deux")
-            .rotation();
-        [r.cos, r.sin]
-    };
-    let (u1, u2) = (bord(-angle), bord(angle));
-    // Devant le premier bord ET derrière le second ; plus d'un demi-tour,
-    // l'un OU l'autre — tout sauf l'intérieur strict de ce qui reste. À 180°
-    // pile, les deux bords sont opposés et les deux formes disent le même
-    // demi-plan fermé.
-    let dedans = |p: [i64; 2]| {
-        let (apres_u1, avant_u2) = (vectoriel(u1, p) >= 0, vectoriel(p, u2) >= 0);
-        if angle <= 180 {
-            apres_u1 && avant_u2
-        } else {
-            apres_u1 || avant_u2
-        }
-    };
+    let angle = AngleDArc::nouveau(huitieme, angle);
+    let u1 = angle.u1;
     let n = anneau.len();
     // La case qui passe le premier bord : la précédente est strictement
     // derrière lui, celle-ci dessus ou devant. Deux cases successives sont à
@@ -469,8 +478,59 @@ fn cases_de_l_arc(r: u32, huitieme: u32, angle: u32) -> Vec<[i64; 2]> {
         None => anneau,
         Some(d) => (0..n)
             .map(|k| anneau[(d + k) % n])
-            .take_while(|&p| dedans(p))
+            .take_while(|&p| angle.contient(p))
             .collect(),
+    }
+}
+
+/// **L'angle d'un arc** : ses deux bords, à `45 · huitième ∓ angle / 2`
+/// degrés — en demi-degrés, tout reste entier —, et ce qui est DEDANS.
+///
+/// Une seule règle pour la figure de l'[`arc`] et pour la directrice qui
+/// le SUIT (`suivre::Directrice::Arc`) : la bande d'un profil balayé le
+/// long d'un arc se coupe aux deux rayons mêmes où le mur s'arrête.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct AngleDArc {
+    /// Le premier bord, en virgule fixe : là où l'arc commence.
+    pub(crate) u1: [i64; 2],
+    u2: [i64; 2],
+    /// Plus d'un demi-tour.
+    large: bool,
+}
+
+impl AngleDArc {
+    /// L'angle est ramené entre [`ANGLE_MIN`] et [`ANGLE_MAX`].
+    pub(crate) fn nouveau(huitieme: u32, angle: u32) -> AngleDArc {
+        let angle = i64::from(angle.clamp(ANGLE_MIN, ANGLE_MAX));
+        let bord = |d: i64| {
+            let r = Angle::fraction(90 * i64::from(huitieme) + d, 2)
+                .expect("un dénominateur de deux")
+                .rotation();
+            [r.cos, r.sin]
+        };
+        AngleDArc {
+            u1: bord(-angle),
+            u2: bord(angle),
+            large: angle > 180,
+        }
+    }
+
+    /// La direction `p` est-elle dans l'angle ? Devant le premier bord ET
+    /// derrière le second ; plus d'un demi-tour, l'un OU l'autre — tout sauf
+    /// l'intérieur strict de ce qui reste. À 180° pile, les deux bords sont
+    /// opposés et les deux formes disent le même demi-plan fermé. En 128
+    /// bits : une directrice demande la direction de cases bien plus loin
+    /// que les cinq cents blocs d'une figure.
+    pub(crate) fn contient(&self, p: [i64; 2]) -> bool {
+        let x = |a: [i64; 2], b: [i64; 2]| {
+            i128::from(a[0]) * i128::from(b[1]) - i128::from(a[1]) * i128::from(b[0])
+        };
+        let (apres_u1, avant_u2) = (x(self.u1, p) >= 0, x(p, self.u2) >= 0);
+        if self.large {
+            apres_u1 || avant_u2
+        } else {
+            apres_u1 && avant_u2
+        }
     }
 }
 

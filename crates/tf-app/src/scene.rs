@@ -3718,6 +3718,20 @@ fn trace_en_cours(e: &crate::etat::Etat, l: &mut Lignes) {
     let ambre = tf_render::rgba(255, 196, 64, 255);
     let elastique = tf_render::rgba(255, 220, 140, 170);
     let y0 = e.plan.y as f32 + CHEVEU;
+    // **La bande de Suivre**, ses deux bords à plat sur le plan : ce que le
+    // profil couvrira, AU PLUS, avant le clic qui l'envoie. L'état dit s'il
+    // y en a une — pas d'autre outil, deux points au moins.
+    if let Some(Ok(d)) = e.directrice_en_cours() {
+        if let Some(crate::etat::Bande::De(lo, hi)) = e.bande_de(&d) {
+            let bleu = tf_render::rgba(120, 190, 255, 200);
+            let au = |p: [f64; 2]| [p[0] as f32 + 0.5, y0, p[1] as f32 + 0.5];
+            for bord in bords_de_bande(&d, lo, hi) {
+                for w in bord.windows(2) {
+                    l.segment(au(w[0]), au(w[1]), bleu);
+                }
+            }
+        }
+    }
     let haut = match e.outil {
         Outil::Mur => e.type_mur.hauteur().map(|h| e.plan.y as f32 + h as f32),
         _ => None,
@@ -3809,6 +3823,190 @@ fn trace_en_cours(e: &crate::etat::Etat, l: &mut Lignes) {
     if let Some(q) = suivant {
         carre_a_plat(l, q, y0, ambre);
     }
+}
+
+/// **Les bords de la bande que Suivre balaierait**, à `dmin` et `dmax` du
+/// tracé, en coordonnées de CASES — le centre de la case `(x, z)` est
+/// `(x, z)` : les lignes que l'aperçu pose à plat sur le plan, par la règle
+/// du champ du moteur (`tf_ops::suivre`). Une polyligne se décale tronçon
+/// par tronçon, ses coins en ONGLET jusqu'à 120° de virage et ARRONDIS
+/// au-delà du côté extérieur, ses deux bouts coupés net s'il est ouvert ;
+/// un cercle et un arc ont pour bords leurs anneaux à `rayon + d`, l'arc
+/// fermé par ses deux rayons ; une ellipse, celles des boîtes grandies de
+/// `d` par côté. Un écart vient du champ, qui n'en rend jamais un qui
+/// passe le centre : au pis −R pour un cercle (son centre), 1 − R pour un
+/// arc (le sien n'est pas à lui), une couche d'une case pour une ellipse —
+/// un bord y est un point ou un trait, jamais l'anneau d'en face. Croisé
+/// au champ du moteur dans `tests/outils.rs`.
+pub fn bords_de_bande(d: &tf_ops::suivre::Directrice, dmin: i64, dmax: i64) -> Vec<Vec<[f64; 2]>> {
+    use std::f64::consts::{FRAC_PI_4, TAU};
+    use tf_ops::suivre::Directrice;
+    let ecarts: Vec<f64> = if dmin == dmax {
+        vec![dmin as f64]
+    } else {
+        vec![dmin as f64, dmax as f64]
+    };
+    let anneau = |c: [f64; 2], rx: f64, rz: f64, a0: f64, a1: f64| -> Vec<[f64; 2]> {
+        let n = ((a1 - a0).abs() / TAU * 8.0 * rx.max(rz))
+            .ceil()
+            .clamp(8.0, 720.0) as usize;
+        (0..=n)
+            .map(|k| {
+                let a = a0 + (a1 - a0) * k as f64 / n as f64;
+                [c[0] + rx * a.cos(), c[1] + rz * a.sin()]
+            })
+            .collect()
+    };
+    match d {
+        Directrice::Polyligne { points, fermee } => {
+            let mut v: Vec<Vec<[f64; 2]>> = ecarts
+                .iter()
+                .map(|&e| decaler_polyligne(points, *fermee, e))
+                .collect();
+            // Ouverte, elle s'arrête net : chaque bout se ferme d'un trait.
+            if !fermee {
+                let (a, b) = (v[0].clone(), v[v.len() - 1].clone());
+                if let (Some(&a0), Some(&b0), Some(&a1), Some(&b1)) =
+                    (a.first(), b.first(), a.last(), b.last())
+                {
+                    v.push(vec![a0, b0]);
+                    v.push(vec![a1, b1]);
+                }
+            }
+            v
+        }
+        Directrice::Cercle { centre, rayon } => {
+            let c = [f64::from(centre[0]), f64::from(centre[1])];
+            ecarts
+                .iter()
+                .map(|&e| f64::from(*rayon) + e)
+                .map(|r| anneau(c, r, r, 0.0, TAU))
+                .collect()
+        }
+        Directrice::Arc {
+            centre,
+            rayon,
+            huitieme,
+            angle,
+        } => {
+            let c = [f64::from(centre[0]), f64::from(centre[1])];
+            let milieu = f64::from(*huitieme) * FRAC_PI_4;
+            let demi = f64::from(*angle).to_radians() / 2.0;
+            let (a0, a1) = (milieu - demi, milieu + demi);
+            let r = |e: f64| f64::from(*rayon) + e;
+            let mut v: Vec<Vec<[f64; 2]>> = ecarts
+                .iter()
+                .map(|&e| r(e))
+                .map(|r| anneau(c, r, r, a0, a1))
+                .collect();
+            let (r0, r1) = (r(dmin as f64), r(dmax as f64));
+            for a in [a0, a1] {
+                let (x, z) = (a.cos(), a.sin());
+                v.push(vec![
+                    [c[0] + r0 * x, c[1] + r0 * z],
+                    [c[0] + r1 * x, c[1] + r1 * z],
+                ]);
+            }
+            v
+        }
+        Directrice::Ellipse { a, b } => {
+            let c = [
+                (f64::from(a[0]) + f64::from(b[0])) / 2.0,
+                (f64::from(a[1]) + f64::from(b[1])) / 2.0,
+            ];
+            // La couche `d` a pour demi-axes `côté / 2 + d` ; ses cases ont
+            // leur centre entre elle et la couche d'avant — la ligne passe
+            // au milieu, un demi-bloc plus près.
+            let (hx, hz) = (
+                f64::from(a[0].abs_diff(b[0])) / 2.0,
+                f64::from(a[1].abs_diff(b[1])) / 2.0,
+            );
+            ecarts
+                .iter()
+                .map(|&e| (hx + e, hz + e))
+                .map(|(rx, rz)| anneau(c, rx, rz, 0.0, TAU))
+                .collect()
+        }
+    }
+}
+
+/// Une polyligne décalée de `d` à DROITE du sens de marche (`d < 0` : à
+/// gauche) — l'iso-ligne du champ de Suivre : chaque tronçon parallèle à
+/// lui-même, chaque coin à l'intersection de ses deux voisins (l'onglet,
+/// `max(du, dw)` côté extérieur), sauf au-delà de 120° de virage côté
+/// extérieur, où le champ prend la distance au coin : un arc de rayon `|d|`.
+/// À l'intérieur d'un virage serré, l'intersection file loin du coin ;
+/// au-delà du plus court des deux tronçons, d'autres candidats répondent,
+/// et l'aperçu la ramène sur la bissectrice, au bout du plus court.
+fn decaler_polyligne(points: &[[i32; 2]], fermee: bool, d: f64) -> Vec<[f64; 2]> {
+    use std::f64::consts::{PI, TAU};
+    let p: Vec<[f64; 2]> = points
+        .iter()
+        .map(|q| [f64::from(q[0]), f64::from(q[1])])
+        .collect();
+    let n = p.len();
+    if n < 2 {
+        return Vec::new();
+    }
+    let m = if fermee { n } else { n - 1 };
+    // Chaque tronçon : sa direction unitaire et sa longueur.
+    let t: Vec<([f64; 2], f64)> = (0..m)
+        .map(|i| {
+            let (a, b) = (p[i], p[(i + 1) % n]);
+            let (x, z) = (b[0] - a[0], b[1] - a[1]);
+            let l = x.hypot(z);
+            ([x / l, z / l], l)
+        })
+        .collect();
+    // À droite du sens de marche : vers l'est, c'est le sud.
+    let droite = |t: [f64; 2]| [-t[1], t[0]];
+    let coin = |v: &mut Vec<[f64; 2]>,
+                s: [f64; 2],
+                (tu, lu): ([f64; 2], f64),
+                (tw, lw): ([f64; 2], f64)| {
+        let (nu, nw) = (droite(tu), droite(tw));
+        let ps = tu[0] * tw[0] + tu[1] * tw[1];
+        let tour = tu[0] * tw[1] - tu[1] * tw[0];
+        if ps >= -0.5 || d * tour >= 0.0 {
+            let mut k = d / (1.0 + ps);
+            // Le long des tronçons, l'onglet est à `|k × tour|` du coin.
+            let recul = (k * tour).abs();
+            if d * tour > 0.0 && recul > lu.min(lw) {
+                k *= lu.min(lw) / recul;
+            }
+            v.push([s[0] + k * (nu[0] + nw[0]), s[1] + k * (nu[1] + nw[1])]);
+        } else {
+            let a0 = (d * nu[1]).atan2(d * nu[0]);
+            let mut da = (d * nw[1]).atan2(d * nw[0]) - a0;
+            if da > PI {
+                da -= TAU;
+            } else if da < -PI {
+                da += TAU;
+            }
+            let pas = ((da.abs() / (PI / 16.0)).ceil() as usize).max(1);
+            for k in 0..=pas {
+                let a = a0 + da * k as f64 / pas as f64;
+                v.push([s[0] + d.abs() * a.cos(), s[1] + d.abs() * a.sin()]);
+            }
+        }
+    };
+    let mut v = Vec::new();
+    if fermee {
+        for i in 0..n {
+            coin(&mut v, p[i], t[(i + n - 1) % n], t[i]);
+        }
+        if let Some(&f) = v.first() {
+            v.push(f);
+        }
+    } else {
+        let (n0, n1) = (droite(t[0].0), droite(t[m - 1].0));
+        v.push([p[0][0] + d * n0[0], p[0][1] + d * n0[1]]);
+        for i in 1..n - 1 {
+            coin(&mut v, p[i], t[i - 1], t[i]);
+        }
+        v.push([p[n - 1][0] + d * n1[0], p[n - 1][1] + d * n1[1]]);
+    }
+    v
 }
 
 /// Le carré de la case `q` à plat sur le plan horizontal `y` : quatre côtés

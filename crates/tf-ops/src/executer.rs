@@ -426,6 +426,21 @@ pub fn executer<S: RegionSource, O: RegionStore>(
             )?;
             rendre_tour(&mut cr, t);
         }
+        Composee::Suivre { trace } => {
+            cr.sans_regle = opts.regle.is_none();
+            let t = crate::suivre::suivre(
+                staging,
+                dim,
+                folder,
+                sel,
+                &opts.forme,
+                trace,
+                pas([0; 3], opts, air),
+                interner,
+                &|cle, t| opts.regle.and_then(|f| f(cle, t)),
+            )?;
+            rendre_tour(&mut cr, t);
+        }
         Composee::Torsion { angle } => {
             cr.sans_regle = opts.regle.is_none();
             let t = crate::axe::torsion(

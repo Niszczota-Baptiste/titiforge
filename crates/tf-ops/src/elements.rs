@@ -79,13 +79,13 @@ use tf_world::staging::{RegionStore, Staging};
 use crate::catalogue::cle_de_bloc;
 use crate::codec::{R, W};
 use crate::edition::{
-    appliquer, chunks_absents, defaire_rapport, peut_creer, Erreur, RapportRegion,
+    appliquer, chunks_absents, defaire_rapport, peut_creer_combien, Erreur, RapportRegion,
 };
 use crate::ensemble::Ensemble;
 use crate::forme::Forme;
 use crate::masque::Masque;
 use crate::motif::Motif;
-use crate::plan::Plan;
+use crate::plan::{Plan, Visee};
 pub use crate::toit::{FormeToit, Orientation};
 use crate::toit::{Piece, Toit, DEBORD_MAX};
 use crate::trace::{self, etalement, Refus, EPAISSEUR_MAX};
@@ -1472,34 +1472,15 @@ fn colonnes(couches: &[(String, Ensemble)]) -> BTreeSet<ChunkPos> {
 /// et la prochaine modification de son type écrirait une différence contre
 /// des blocs qui ne sont pas là. La règle des composants, pour la même
 /// raison. Dans un monde vide, rien à vérifier : la passe les CRÉE
-/// (`peut_creer`, la seule règle).
+/// (`peut_creer_combien`, la seule règle, comptée sur les chunks visés).
 fn garder_du_terrain<S: RegionSource, O: RegionStore>(
     staging: &Staging<S, O>,
     dim: &Dimension,
-    couches: &[(String, Ensemble)],
     colonnes: &BTreeSet<ChunkPos>,
 ) -> Result<(), ErreurElement> {
-    let Some(bornes) = couches
-        .iter()
-        .filter_map(|(_, e)| e.bornes())
-        .reduce(|a, b| {
-            BBox::new(
-                BlockPos::new(
-                    a.min.x.min(b.min.x),
-                    a.min.y.min(b.min.y),
-                    a.min.z.min(b.min.z),
-                ),
-                BlockPos::new(
-                    a.max.x.max(b.max.x),
-                    a.max.y.max(b.max.y),
-                    a.max.z.max(b.max.z),
-                ),
-            )
-        })
-    else {
-        return Ok(());
-    };
-    if peut_creer(staging, dim, Folder::Region, &bornes).is_some() {
+    // Chaque passe ne vise que les chunks de SES cases (`ecrire`), donc n'en
+    // crée jamais plus que toutes les couches ensemble.
+    if peut_creer_combien(staging, dim, Folder::Region, colonnes.len() as u64).is_some() {
         return Ok(());
     }
     let absents = chunks_absents(staging, dim, Folder::Region, colonnes)?;
@@ -1531,15 +1512,22 @@ fn ecrire<S: RegionSource, O: RegionStore>(
     total: &mut RapportRegion,
 ) -> Result<(), ErreurElement> {
     let touchees = colonnes(&couches);
-    garder_du_terrain(staging, dim, &couches, &touchees)?;
+    garder_du_terrain(staging, dim, &touchees)?;
     let (absents0, presents0) = (total.chunks_absents, total.chunks_presents);
     for (bloc, cases) in couches {
         let Some(sel) = cases.bornes() else {
             continue;
         };
+        // La boîte d'un mur en L couvre la cour qu'il borde : la passe ne
+        // décode que les chunks de ses cases.
+        let chunks = cases
+            .sections()
+            .map(|(s, _)| ChunkPos { x: s.x, z: s.z })
+            .collect();
         let plan = Plan::nouveau(Masque::Tout, Motif::Bloc(interner.intern(&bloc)))
             .dans(Forme::cases(cases));
-        let r = appliquer(staging, dim, Folder::Region, &sel, &plan, interner)?;
+        let vise = Visee { op: &plan, chunks };
+        let r = appliquer(staging, dim, Folder::Region, &sel, &vise, interner)?;
         total.absorber(r);
     }
     total.chunks_absents = absents0;
