@@ -776,10 +776,15 @@ pub fn coin_tape(a: [i32; 2], vers: [i32; 2], lx: u32, lz: u32) -> Option<[i32; 
 }
 
 /// **Une polyligne en cours** — les points cliqués sur le niveau, en
-/// colonnes `(x, z)`.
+/// colonnes `(x, z)`, et la hauteur du plan à chaque clic : changer de
+/// couche entre deux clics (Page ↑, Page ↓) fait MONTER un tracé de Suivre.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Polyligne {
     pub points: Vec<[i32; 2]>,
+    /// La hauteur du plan au clic de chaque point. Un geste qui pose des
+    /// points autrement — une figure, une face de volume — n'en tient pas :
+    /// elles ne valent que si chaque point a la sienne ([`Polyligne::hauteurs`]).
+    pub hauteurs: Vec<i32>,
 }
 
 impl Polyligne {
@@ -806,8 +811,9 @@ pub enum Clic {
 }
 
 impl Polyligne {
-    /// Pose le point (déjà contraint). Ne pose rien quand le tracé part.
-    pub fn cliquer(&mut self, p: [i32; 2]) -> Clic {
+    /// Pose le point (déjà contraint), le plan à la hauteur `y`. Ne pose
+    /// rien quand le tracé part.
+    pub fn cliquer(&mut self, p: [i32; 2], y: i32) -> Clic {
         if self.points.len() >= 3 && self.points.first() == Some(&p) {
             return Clic::Ferme;
         }
@@ -815,8 +821,78 @@ impl Polyligne {
             return Clic::Finit;
         }
         self.points.push(p);
+        self.hauteurs.push(y);
         Clic::Ajoute
     }
+
+    /// Retire le dernier point, et sa hauteur.
+    pub fn retirer(&mut self) -> Option<[i32; 2]> {
+        let p = self.points.pop()?;
+        self.hauteurs.truncate(self.points.len());
+        Some(p)
+    }
+
+    /// **Les hauteurs, quand chaque point a la sienne** — sinon le tracé est
+    /// plat.
+    pub fn hauteurs(&self) -> Option<&[i32]> {
+        (self.hauteurs.len() == self.points.len()).then_some(&self.hauteurs)
+    }
+}
+
+/// **La montée d'un cercle ou d'un arc de Suivre**, réglée dans sa fiche :
+/// `pas` blocs par tour — zéro : à plat —, sur `tours` tours (un arc n'en
+/// fait qu'un), dans le sens horaire ou l'autre.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MonteeDeSuivre {
+    pub pas: u32,
+    pub tours: u32,
+    pub horaire: bool,
+}
+
+impl Default for MonteeDeSuivre {
+    fn default() -> Self {
+        MonteeDeSuivre {
+            pas: 0,
+            tours: 1,
+            horaire: true,
+        }
+    }
+}
+
+/// **Fait monter un cercle ou un arc de Suivre** de `m` — normalisé, comme
+/// ce que deux clics envoient. Le départ d'un cercle est la direction la
+/// plus proche de son second point `b`, vu du centre `a` : l'escalier
+/// commence là où l'on a cliqué l'anneau. Un arc part de son bout ; un
+/// polygone, un rectangle, une ellipse restent plats.
+pub fn enrouler(
+    d: tf_ops::suivre::Directrice,
+    m: MonteeDeSuivre,
+    a: [i32; 2],
+    b: [i32; 2],
+) -> Result<tf_ops::suivre::Directrice, String> {
+    use tf_ops::suivre::{Directrice, Montee};
+    let (tours, depuis) = match d {
+        _ if m.pas == 0 => return Ok(d),
+        Directrice::Cercle { .. } => (
+            m.tours,
+            tf_ops::figure::huitieme_le_plus_proche(
+                i64::from(b[0]) - i64::from(a[0]),
+                i64::from(b[1]) - i64::from(a[1]),
+            ),
+        ),
+        Directrice::Arc { .. } => (1, 0),
+        _ => return Ok(d),
+    };
+    Directrice::Montante {
+        base: Box::new(d),
+        montee: Montee::Spirale {
+            pas: m.pas,
+            tours,
+            depuis,
+            horaire: m.horaire,
+        },
+    }
+    .normaliser()
 }
 
 // ── les niveaux ─────────────────────────────────────────────────────────────
@@ -1706,6 +1782,10 @@ pub enum Touche {
     Echap,
     /// Une touche de FONCTION, F1 à F12 : F5 est la vue du jeu.
     Fonction(u8),
+    /// Page précédente et page suivante : la couche de Litematica, qu'on
+    /// monte et descend sans lâcher la souris.
+    PageHaut,
+    PageBas,
 }
 
 impl Touche {
@@ -1719,6 +1799,8 @@ impl Touche {
             Touche::Suppr => "Suppr".into(),
             Touche::Echap => "Échap".into(),
             Touche::Fonction(n) => format!("F{n}"),
+            Touche::PageHaut => "Page ↑".into(),
+            Touche::PageBas => "Page ↓".into(),
         }
     }
 }
@@ -1777,6 +1859,16 @@ pub enum Action {
     /// **Aller à la vue `n`** (0..9), comme Ctrl+1 … 9 va à un onglet de
     /// navigateur.
     Vue(usize),
+    /// **Tourner autour du point sous la souris, ou revenir au vol** — F7,
+    /// à côté des deux autres vues : la caméra de la CAO, choisie.
+    Orbite,
+    /// **Monter la couche d'un bloc** — le plan de référence, et la coupe
+    /// qu'il porte. Page ↑, comme la couche de Litematica.
+    MonterCouche,
+    /// La descendre d'un bloc — Page ↓.
+    DescendreCouche,
+    /// **Couper la vue 3D au-dessus de la couche, ou la découvrir** — F8.
+    CouperLaVue,
 }
 
 impl Action {
@@ -1786,7 +1878,11 @@ impl Action {
     pub const fn se_repete(self) -> bool {
         matches!(
             self,
-            Action::Annuler | Action::Refaire | Action::RetirerPoint
+            Action::Annuler
+                | Action::Refaire
+                | Action::RetirerPoint
+                | Action::MonterCouche
+                | Action::DescendreCouche
         )
     }
 }
@@ -1830,7 +1926,7 @@ const fn r(touche: Touche, ctrl: bool, action: Action, texte: &'static str) -> R
 /// les deux claviers à la fois — un test le vérifie. Les lettres d'outils
 /// suivent SketchUp quand elles le peuvent (P pousser-tirer, E effacer,
 /// G composant, R rectangle), et le reste s'en déduit du nom.
-pub const RACCOURCIS: [Raccourci; 67] = [
+pub const RACCOURCIS: [Raccourci; 71] = [
     r(
         Touche::Lettre('f'),
         true,
@@ -2181,6 +2277,30 @@ pub const RACCOURCIS: [Raccourci; 67] = [
         "Élévation face au regard, coupée verticalement — ou retour au vol",
     ),
     r(
+        Touche::Fonction(7),
+        false,
+        Action::Orbite,
+        "Tourner autour du point sous la souris — ou revenir au vol libre",
+    ),
+    r(
+        Touche::Fonction(8),
+        false,
+        Action::CouperLaVue,
+        "Couper la vue 3D au-dessus de la couche — ou la découvrir",
+    ),
+    r(
+        Touche::PageHaut,
+        false,
+        Action::MonterCouche,
+        "Monter la couche d'un bloc — le plan, et la coupe qu'il porte",
+    ),
+    r(
+        Touche::PageBas,
+        false,
+        Action::DescendreCouche,
+        "Descendre la couche d'un bloc — le plan, et la coupe qu'il porte",
+    ),
+    r(
         Touche::Lettre('t'),
         true,
         Action::NouvelleVue,
@@ -2215,6 +2335,40 @@ pub fn action(touche: Touche, ctrl: bool) -> Option<Action> {
 /// côté de son entrée de menu.
 pub fn raccourci_de(a: Action) -> Option<&'static Raccourci> {
     RACCOURCIS.iter().find(|r| r.action == a)
+}
+
+// ── le double-clic de molette ───────────────────────────────────────────────
+
+/// Deux pressions séparées d'au plus ce temps font un double-clic — le
+/// réglage par défaut de Windows, un peu moins large.
+pub const DOUBLE_CLIC_MS: u64 = 450;
+
+/// … et d'au plus cette distance, en pixels PHYSIQUES : quatre pixels chez
+/// Windows, un peu plus sur un écran dense.
+pub const DOUBLE_CLIC_PX: f32 = 6.0;
+
+/// **Le double-clic de la molette** — le geste de SketchUp qui choisit le
+/// point qu'on regarde, ici celui autour duquel on tourne. Pur : l'heure et
+/// la place lui sont DONNÉES, donc il se teste sans souris.
+///
+/// Une pression qui a servi à un double-clic n'en recommence pas un : trois
+/// pressions rapides font UN double-clic, pas deux.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct DoubleClic {
+    derniere: Option<(u64, [f32; 2])>,
+}
+
+impl DoubleClic {
+    /// Une pression à `t_ms`, en `ou` : rend vrai si elle FAIT un
+    /// double-clic avec la précédente.
+    pub fn presser(&mut self, t_ms: u64, ou: [f32; 2]) -> bool {
+        let double = self.derniere.is_some_and(|(t, p)| {
+            t_ms.saturating_sub(t) <= DOUBLE_CLIC_MS
+                && (p[0] - ou[0]).hypot(p[1] - ou[1]) <= DOUBLE_CLIC_PX
+        });
+        self.derniere = (!double).then_some((t_ms, ou));
+        double
+    }
 }
 
 // ── la symétrie ─────────────────────────────────────────────────────────────

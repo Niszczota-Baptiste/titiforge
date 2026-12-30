@@ -4,7 +4,7 @@
 //! distances. Ce qui se teste sans écran doit se tester sans écran — un
 //! pilotage qu'on ne peut juger qu'à l'œil est un pilotage qu'on ne juge pas.
 
-use tf_render::controles::{angles, direction, PENTE_MAX};
+use tf_render::controles::{angles, direction, Orbite, DISTANCE_ORBITE, FACTEUR_ORBITE, PENTE_MAX};
 use tf_render::{Camera, Mode, Vue};
 
 const MODELE: Camera = Camera {
@@ -366,7 +366,7 @@ fn un_cadrage_depuis_un_cote_regarde_de_ce_cote() {
 
 /// **La caméra ne dépend PAS du mode.**
 ///
-/// On vole dans les deux, le point fixe est le joueur dans les deux. Ce qui
+/// Vol ou orbite se choisit à part, et vaut dans les deux. Ce qui
 /// change est ce que font le clic gauche et le clic droit — un VOLUME d'un
 /// côté, des ENTITÉS de l'autre. Le jour où quelqu'un voudra donner une autre
 /// caméra à la Conception, ce test le fera rougir, et c'est le moment où il
@@ -382,4 +382,158 @@ fn le_mode_ne_touche_pas_a_la_camera() {
         assert_eq!(autre.cible, c.cible);
     }
     assert_eq!(Mode::default(), Mode::Edition);
+}
+
+// ── l'orbite ────────────────────────────────────────────────────────────────
+
+fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
+    (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f32>().sqrt()
+}
+
+/// Ce que l'orbite doit TENIR après n'importe quel geste : le pivot au
+/// centre de l'image, l'œil à sa distance.
+fn tient(o: &Orbite, v: &Vue, quoi: &str) {
+    let c = v.camera(&MODELE);
+    let p = c.projeter(o.pivot, 1.5).expect("le pivot devant l'œil");
+    // La caméra porte une CIBLE à un bloc de l'œil : loin de l'origine, le
+    // regard s'arrondit au pas des coordonnées de l'œil — quelques ulp,
+    // vus sous le demi-champ.
+    let grand = v.position.iter().fold(1.0f32, |m, c| m.max(c.abs()));
+    let eps = 1e-5 + 4.0 * grand * f32::EPSILON / (MODELE.fov * 0.5).tan();
+    assert!(
+        p[0].abs() < eps && p[1].abs() < eps,
+        "{quoi} : pivot en {p:?} (tolérance {eps})"
+    );
+    let d = distance(v.position, o.pivot);
+    assert!(
+        (d - o.distance).abs() < 1e-3 * o.distance.max(1.0),
+        "{quoi} : {d} contre {}",
+        o.distance
+    );
+}
+
+/// **L'orbite recentre sans tourner** : le regard reste celui qu'on avait,
+/// l'œil glisse jusqu'à mettre le point choisi au centre, à la distance qui
+/// les séparait — bornée, et jamais autour d'un point qui n'en est pas un.
+#[test]
+fn l_orbite_recentre_sans_tourner() {
+    let v = Vue::nouvelle([10.0, 70.0, 20.0], 0.8, -0.3);
+    let pivot = [30.0, 64.0, 5.0];
+    let (o, w) = Orbite::autour(&v, pivot).unwrap();
+    assert_eq!(
+        (w.cap, w.pente),
+        (v.cap, v.pente),
+        "le regard ne change pas"
+    );
+    assert_eq!(o.pivot, pivot);
+    assert!((o.distance - distance(v.position, pivot)).abs() < 1e-4);
+    tient(&o, &w, "recentrée");
+    // Trop près, l'œil recule à la borne ; trop loin, il avance.
+    let (o, w) = Orbite::autour(&v, [10.2, 70.0, 20.0]).unwrap();
+    assert_eq!(o.distance, DISTANCE_ORBITE.0);
+    tient(&o, &w, "trop près");
+    let (o, w) = Orbite::autour(&v, [10.0 + 9000.0, 70.0, 20.0]).unwrap();
+    assert_eq!(o.distance, DISTANCE_ORBITE.1);
+    tient(&o, &w, "trop loin");
+    for faux in [
+        [f32::NAN, 0.0, 0.0],
+        [0.0, f32::INFINITY, 0.0],
+        [0.0, 0.0, f32::NEG_INFINITY],
+    ] {
+        assert_eq!(Orbite::autour(&v, faux), None, "{faux:?}");
+    }
+}
+
+/// **Tourner autour tourne le REGARD comme le vol** — glisser à droite le
+/// tourne à droite —, et c'est l'œil qui suit : le pivot ne bouge pas, et
+/// reste au centre à sa distance.
+#[test]
+fn tourner_autour_tourne_le_regard_comme_le_vol() {
+    let v0 = Vue::nouvelle([10.0, 70.0, 20.0], 0.8, -0.3);
+    let (o, mut v) = Orbite::autour(&v0, [30.0, 64.0, 5.0]).unwrap();
+    for (dc, dp) in [(0.3, 0.0), (-1.1, 0.2), (2.0, -0.5), (0.0, 0.7)] {
+        let mut vol = v;
+        vol.tourner(dc, dp);
+        let oeil = v.position;
+        o.tourner(&mut v, dc, dp);
+        assert!(proche(
+            direction(v.cap, v.pente),
+            direction(vol.cap, vol.pente),
+            1e-6
+        ));
+        assert!(distance(oeil, v.position) > 1e-3, "l'œil a bougé");
+        tient(&o, &v, "tournée");
+    }
+}
+
+/// **La pente reste bornée en orbite aussi** : passer par-dessus le pivot
+/// retournerait l'image, comme en vol.
+#[test]
+fn une_orbite_ne_passe_pas_par_dessus_la_tete() {
+    let v0 = Vue::nouvelle([0.0, 70.0, 0.0], 0.0, 0.0);
+    let (o, mut v) = Orbite::autour(&v0, [20.0, 70.0, 0.0]).unwrap();
+    o.tourner(&mut v, 0.0, 10.0);
+    assert_eq!(v.pente, PENTE_MAX);
+    tient(&o, &v, "au zénith");
+    o.tourner(&mut v, 0.0, -20.0);
+    assert_eq!(v.pente, -PENTE_MAX);
+    tient(&o, &v, "au nadir");
+    assert_eq!(
+        o.vue(1.0, 3.0).pente,
+        PENTE_MAX,
+        "la vue d'une orbite borne aussi"
+    );
+}
+
+/// **Approcher garde le pivot** : un cran rapproche d'un FACTEUR, roulé
+/// vers soi il éloigne d'autant, et les bornes arrêtent les deux ; un cran
+/// qui n'est pas un nombre ne fait rien.
+#[test]
+fn approcher_garde_le_pivot_et_s_arrete_aux_bornes() {
+    let v0 = Vue::nouvelle([0.0, 70.0, 0.0], 0.4, -0.6);
+    let (mut o, mut v) = Orbite::autour(&v0, [20.0, 60.0, 12.0]).unwrap();
+    let d = o.distance;
+    o.approcher(&mut v, 1.0);
+    assert!((o.distance - d * FACTEUR_ORBITE).abs() < 1e-4);
+    tient(&o, &v, "approchée");
+    o.approcher(&mut v, -2.0);
+    assert!((o.distance - d / FACTEUR_ORBITE).abs() < 1e-3);
+    tient(&o, &v, "éloignée");
+    o.approcher(&mut v, 500.0);
+    assert_eq!(o.distance, DISTANCE_ORBITE.0);
+    o.approcher(&mut v, -500.0);
+    assert_eq!(o.distance, DISTANCE_ORBITE.1);
+    tient(&o, &v, "au plus loin");
+    let avant = (o, v);
+    for faux in [f32::NAN, f32::INFINITY] {
+        o.approcher(&mut v, faux);
+        assert_eq!((o, v), avant, "{faux}");
+    }
+}
+
+/// **Glisser emmène le point qu'on regarde SOUS LA MAIN** : le pivot
+/// d'avant, un point fixe du monde, se retrouve exactement aux pixels où la
+/// souris est allée — croisé à la projection de la caméra, pas à une
+/// constante. Le pivot suit, et reste au centre.
+#[test]
+fn glisser_autour_emmene_le_pivot_sous_la_main() {
+    let (largeur, hauteur) = (1500.0f32, 1000.0f32);
+    let aspect = largeur / hauteur;
+    let v0 = Vue::nouvelle([0.0, 80.0, 0.0], 0.9, -0.5);
+    let (mut o, mut v) = Orbite::autour(&v0, [25.0, 62.0, 30.0]).unwrap();
+    for (dx, dy) in [(40.0f32, 0.0f32), (0.0, -25.0), (-60.0, 35.0)] {
+        let avant = o.pivot;
+        let u = o.blocs_par_pixel(MODELE.fov, hauteur);
+        o.glisser(&mut v, -dx * u, dy * u);
+        let p = v.camera(&MODELE).projeter(avant, aspect).unwrap();
+        let attendu = [2.0 * dx / largeur, -2.0 * dy / hauteur];
+        assert!(
+            (p[0] - attendu[0]).abs() < 1e-4 && (p[1] - attendu[1]).abs() < 1e-4,
+            "({dx}, {dy}) px : {p:?} contre {attendu:?}"
+        );
+        tient(&o, &v, "glissée");
+    }
+    // Une fenêtre réduite n'a pas de hauteur : un pixel n'y vaut pas
+    // l'infini, sinon le premier glisser enverrait le pivot en `NaN`.
+    assert!(o.blocs_par_pixel(MODELE.fov, 0.0).is_finite());
 }

@@ -930,10 +930,12 @@ pub const OPS: &[Descripteur] = &[
                  du profil à SA distance du tracé, à la même hauteur. Une muraille et son \
                  chemin de ronde le long des remparts, les gradins d'une arène, un fossé. \
                  Polyligne (coins carrés jusqu'à 120°, arrondis au-delà), cercle, arc ou \
-                 ellipse ; les états tournent avec le tracé, les coffres se répètent.",
+                 ellipse ; les états tournent avec le tracé, les coffres se répètent. Le \
+                 tracé peut MONTER : une hauteur par point d'une rampe (« 0,0 20,0@10 »), \
+                 un cercle ou un arc qui s'enroule (« cercle 0,0 9 monte 8 tours 3 »).",
         params: &[Param {
             nom: "trace",
-            label: "Tracé — « x,z x,z … », « cercle x,z r », « arc x,z r angle sud »…",
+            label: "Tracé — « x,z x,z@h … », « cercle x,z r [monte N] », « arc x,z r angle sud »…",
             saisie: Saisie::Directrice,
             defaut: None,
         }],

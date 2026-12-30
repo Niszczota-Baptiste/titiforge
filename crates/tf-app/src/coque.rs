@@ -143,6 +143,11 @@ struct Gpu {
     /// Alt est-il tenu ? Alt + clic gauche est la pipette, dans les deux modes.
     alt: bool,
     souris: Option<(f64, f64)>,
+    /// Les pressions de la molette, pour reconnaître le DOUBLE-CLIC — celui
+    /// qui choisit le point autour duquel tourner —, et l'horloge qui les
+    /// date.
+    double_molette: tf_app::gestes::DoubleClic,
+    horloge: std::time::Instant,
     /// L'atlas que la scène a monté : `(rechargements, couches, côté)`.
     /// L'atlas ne change que de trois façons — un rechargement le refait, un
     /// état jamais vu l'ALLONGE, une texture plus grande l'AGRANDIT — et la
@@ -378,6 +383,15 @@ impl ApplicationHandler for Coque {
                 // qui coupe la caméra entière enferme l'utilisateur.
                 if button == MouseButton::Middle {
                     g.tourne = state == ElementState::Pressed;
+                    // **Le double-clic de molette** choisit le point autour
+                    // duquel tourner — le geste de SketchUp. Au-dessus d'un
+                    // panneau, il n'est pas pour la vue.
+                    if let (ElementState::Pressed, false, Some(p)) = (state, pris, g.souris) {
+                        let t = g.horloge.elapsed().as_millis() as u64;
+                        if g.double_molette.presser(t, [p.0 as f32, p.1 as f32]) {
+                            g.etat.orbiter_autour_du_vise();
+                        }
+                    }
                 } else if state == ElementState::Pressed
                     && !pris
                     && button == MouseButton::Left
@@ -1112,6 +1126,8 @@ fn touche_de(ev: &winit::event::KeyEvent) -> Option<Touche> {
             KeyCode::F10 => return Some(Touche::Fonction(10)),
             KeyCode::F11 => return Some(Touche::Fonction(11)),
             KeyCode::F12 => return Some(Touche::Fonction(12)),
+            KeyCode::PageUp => return Some(Touche::PageHaut),
+            KeyCode::PageDown => return Some(Touche::PageBas),
             _ => {}
         }
     }
@@ -1342,7 +1358,7 @@ fn regler_pour_le_monde(g: &mut Gpu, m: &scene::Monde, niveau: Option<&tf_world:
         niveau.and_then(|n| n.ou_regarder()),
     ) {
         let aspect = g.config.width as f32 / g.config.height.max(1) as f32;
-        g.etat.vue = tf_render::controles::Vue::cadrer(a, b, aspect);
+        g.etat.cadrer(a, b, aspect);
     }
 }
 
@@ -1419,6 +1435,8 @@ fn preparer(f: &Arc<Window>, o: &mut scene::Ouvert) -> Result<Gpu, String> {
         ctrl: false,
         alt: false,
         souris: None,
+        double_molette: tf_app::gestes::DoubleClic::default(),
+        horloge: std::time::Instant::now(),
         atlas_monte,
     })
 }

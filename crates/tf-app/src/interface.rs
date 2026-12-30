@@ -933,10 +933,25 @@ fn barre_d_etat(ui: &mut Ui, e: &mut Etat) {
                     .small()
                     .color(p.texte_3),
             );
+        } else if let Some(o) = &e.orbite {
+            pastille(
+                ui,
+                &p,
+                &format!("orbite · à {:.0} blocs du point", o.distance),
+            );
+            ui.label(
+                RichText::new(
+                    "· molette enfoncée : tourner autour · +Maj : glisser · rouler : approcher \
+                     · double-clic de molette : un autre point · F7 : vol libre",
+                )
+                .small()
+                .color(p.texte_3),
+            );
         } else {
             ui.label(
                 RichText::new(
-                    "· molette enfoncée : tourner · +Maj : panoramique · rouler : avancer",
+                    "· molette enfoncée : tourner · +Maj : panoramique · rouler : avancer · F7 \
+                     : orbite",
                 )
                 .small()
                 .color(p.texte_3),
@@ -1014,8 +1029,12 @@ pub enum BoutonDeVue {
     Plan,
     /// L'élévation — F6.
     Elevation,
+    /// L'orbite autour du point visé — F7.
+    Orbite,
     /// Le plan de référence.
     Reference,
+    /// La vue 3D coupée au-dessus de la couche — F8.
+    Coupe,
     /// Le quadrillage des fichiers .mca.
     Mca,
     /// Le quadrillage des chunks.
@@ -1024,10 +1043,12 @@ pub enum BoutonDeVue {
 
 impl BoutonDeVue {
     /// Tous, dans l'ordre du rail : le premier est tout en bas.
-    pub const TOUS: [BoutonDeVue; 5] = [
+    pub const TOUS: [BoutonDeVue; 7] = [
         BoutonDeVue::Plan,
         BoutonDeVue::Elevation,
+        BoutonDeVue::Orbite,
         BoutonDeVue::Reference,
+        BoutonDeVue::Coupe,
         BoutonDeVue::Mca,
         BoutonDeVue::Chunks,
     ];
@@ -1036,7 +1057,9 @@ impl BoutonDeVue {
         match self {
             BoutonDeVue::Plan => icone::BLUEPRINT,
             BoutonDeVue::Elevation => icone::BUILDING_OFFICE,
+            BoutonDeVue::Orbite => icone::PLANET,
             BoutonDeVue::Reference => icone::STACK,
+            BoutonDeVue::Coupe => icone::KNIFE,
             BoutonDeVue::Mca => icone::GRID_FOUR,
             BoutonDeVue::Chunks => icone::SQUARES_FOUR,
         }
@@ -1046,7 +1069,9 @@ impl BoutonDeVue {
         match self {
             BoutonDeVue::Plan => e.en_plan.is_some(),
             BoutonDeVue::Elevation => e.en_elevation.is_some(),
+            BoutonDeVue::Orbite => e.orbite.is_some(),
             BoutonDeVue::Reference => e.plan.actif,
+            BoutonDeVue::Coupe => e.coupe_3d,
             BoutonDeVue::Mca => e.quadrillage.mca.is_some(),
             BoutonDeVue::Chunks => e.quadrillage.chunks.is_some(),
         }
@@ -1062,9 +1087,18 @@ impl BoutonDeVue {
                 "Élévation face au regard, coupée verticalement — ou retour au vol",
                 Action::VueEnElevation,
             ),
+            BoutonDeVue::Orbite => aide_d_action(
+                "Tourner autour du point sous la souris, à la souris seule — ou revenir au \
+                 vol libre (double-clic de molette : un autre point)",
+                Action::Orbite,
+            ),
             BoutonDeVue::Reference => {
                 "Plan de référence — ce que vise un rayon qui ne touche aucun bloc".into()
             }
+            BoutonDeVue::Coupe => aide_d_action(
+                "Couper la vue 3D au-dessus de la couche — Page ↑ et Page ↓ la déplacent",
+                Action::CouperLaVue,
+            ),
             BoutonDeVue::Mca => "Fichiers .mca (512 blocs)".into(),
             BoutonDeVue::Chunks => "Chunks (16 blocs)".into(),
         }
@@ -1080,7 +1114,13 @@ impl BoutonDeVue {
             BoutonDeVue::Elevation => {
                 e.agir(Action::VueEnElevation);
             }
+            BoutonDeVue::Orbite => {
+                e.agir(Action::Orbite);
+            }
             BoutonDeVue::Reference => e.plan.actif = !e.plan.actif,
+            BoutonDeVue::Coupe => {
+                e.agir(Action::CouperLaVue);
+            }
             BoutonDeVue::Mca => {
                 e.quadrillage.mca = match e.quadrillage.mca {
                     Some(_) => None,
@@ -4342,12 +4382,53 @@ fn affichage(ui: &mut Ui, e: &mut Etat) {
     if r.changed() {
         e.agir(Action::VueEnElevation);
     }
+    let mut en_orbite = e.orbite.is_some();
+    let r = ui.add_enabled(
+        e.en_plan.is_none() && e.en_elevation.is_none(),
+        egui::Checkbox::new(&mut en_orbite, "Orbite autour du point visé"),
+    );
+    let r = match gestes::raccourci_de(Action::Orbite) {
+        Some(k) => r.on_hover_text(format!(
+            "{} — {} ; double-clic de molette : un autre point",
+            k.combinaison(),
+            k.texte
+        )),
+        None => r,
+    };
+    if r.changed() {
+        e.agir(Action::Orbite);
+    }
     // La coupe a besoin d'un NIVEAU : sans lui, rien ne dit où couper.
     let niveau = e.plan.hauteur().is_some();
-    ui.add_enabled(
+    let r = ui.add_enabled(
         niveau && e.en_plan.is_none() && e.en_elevation.is_none(),
         egui::Checkbox::new(&mut e.coupe_3d, "Couper la vue 3D au niveau"),
     );
+    if let Some(k) = gestes::raccourci_de(Action::CouperLaVue) {
+        r.on_hover_text(format!(
+            "{} — {} ; Page ↑ et Page ↓ montent et descendent la couche",
+            k.combinaison(),
+            k.texte
+        ));
+    }
+    ui.horizontal(|ui| {
+        entree_d_action(
+            ui,
+            e,
+            true,
+            icone::ARROW_FAT_UP,
+            "Monter la couche",
+            Action::MonterCouche,
+        );
+        entree_d_action(
+            ui,
+            e,
+            true,
+            icone::ARROW_FAT_DOWN,
+            "Descendre",
+            Action::DescendreCouche,
+        );
+    });
     let aide = if niveau {
         match e.hauteur_de_coupe() {
             Some(c) => format!("la coupe passe à y = {c}, un bloc et demi au-dessus du niveau"),
@@ -5228,6 +5309,7 @@ fn fiche_suivre(ui: &mut Ui, e: &mut Etat) {
                 .prefix("y "),
         );
     });
+    montee_de_suivre(ui, e);
     match e.directrice_en_cours() {
         Some(Ok(d)) => {
             let (texte, couleur) = match e.bande_de(&d) {
@@ -5260,6 +5342,70 @@ fn fiche_suivre(ui: &mut Ui, e: &mut Etat) {
         None => {}
     }
     points_du_trace(ui, e);
+}
+
+/// **Comment le tracé de Suivre MONTE** : par points, la couche au clic de
+/// chacun — Page ↑ et Page ↓ entre deux clics ; en cercle ou en arc, de
+/// tant de blocs par tour, sur des tours, dans un sens. Un polygone, un
+/// rectangle, une ellipse restent plats, et la fiche le dit.
+fn montee_de_suivre(ui: &mut Ui, e: &mut Etat) {
+    use gestes::ModeDeTrace;
+    let p = pal(ui);
+    let aide = |ui: &mut Ui, t: &str| {
+        ui.label(RichText::new(t).small().color(p.texte_3));
+    };
+    match e.mode_de_trace {
+        ModeDeTrace::Polyligne => aide(
+            ui,
+            "Pour une rampe : Page ↑ ou Page ↓ entre deux clics — chaque point prend la \
+             hauteur du plan à son clic, et le tracé monte de l'un à l'autre.",
+        ),
+        ModeDeTrace::Cercle | ModeDeTrace::Arc => {
+            let m = &mut e.montee_de_suivre;
+            let cercle = e.mode_de_trace == ModeDeTrace::Cercle;
+            ui.horizontal(|ui| {
+                ui.label(if cercle {
+                    "monte de"
+                } else {
+                    "monte, sur l'arc, de"
+                });
+                ui.add(
+                    egui::DragValue::new(&mut m.pas)
+                        .range(0..=tf_ops::suivre::PAS_MAX)
+                        .suffix(if cercle { " blocs par tour" } else { " blocs" }),
+                );
+            });
+            if m.pas > 0 {
+                ui.horizontal(|ui| {
+                    if cercle {
+                        ui.add(
+                            egui::DragValue::new(&mut m.tours)
+                                .range(1..=tf_ops::suivre::TOURS_MAX)
+                                .suffix(" tour(s)"),
+                        );
+                    }
+                    ui.selectable_value(&mut m.horaire, true, "horaire");
+                    ui.selectable_value(&mut m.horaire, false, "antihoraire");
+                });
+                aide(
+                    ui,
+                    if cercle {
+                        "Un escalier en colimaçon : une marche par seuil, et l'hélice part du \
+                         point de l'anneau que l'on clique."
+                    } else {
+                        "L'arc monte d'un bout à l'autre, dans le sens choisi."
+                    },
+                );
+            } else {
+                aide(ui, "0 : à plat.");
+            }
+        }
+        _ => aide(
+            ui,
+            "Ce tracé reste à plat : un cercle ou un arc s'enroulent, une polyligne monte \
+             par ses points.",
+        ),
+    }
 }
 
 /// **Par points, par deux coins ou par une figure** : le choix se voit et

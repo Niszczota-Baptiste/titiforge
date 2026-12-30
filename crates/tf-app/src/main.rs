@@ -207,10 +207,28 @@ fn lancer() {
                             }
                         }
                     }
+                    // L'orbite autour du point sous --curseur, tournée de
+                    // tant de degrés autour de lui.
+                    ("orbite", n, None) => match n.map_or(Ok(0.0), str::parse::<f32>) {
+                        Ok(n) if n.is_finite() => VueDeCapture::Orbite(n),
+                        _ => {
+                            eprintln!("--vue : « {v} » — l'orbite prend un angle en degrés");
+                            VueDeCapture::Orbite(0.0)
+                        }
+                    },
+                    // La couche montée (ou descendue) de tant de blocs, comme
+                    // autant de Page ↑ : le plan, et la vue 3D coupée.
+                    ("couche", Some(n), None) => match n.parse::<i32>() {
+                        Ok(n) => VueDeCapture::Couche(n),
+                        Err(_) => {
+                            eprintln!("--vue : « {v} » — la couche prend un nombre entier");
+                            VueDeCapture::Vol
+                        }
+                    },
                     _ => {
                         eprintln!(
-                            "vue inconnue : « {v} » — « vol », « plan », « coupe » ou \
-                             « elevation [blocs] »"
+                            "vue inconnue : « {v} » — « vol », « plan », « coupe », \
+                             « elevation [blocs] », « orbite [degrés] » ou « couche N »"
                         );
                         VueDeCapture::Vol
                     }
@@ -1117,6 +1135,10 @@ enum VueDeCapture {
     Coupe,
     /// L'élévation, sa coupe poussée de tant de blocs.
     Elevation(f32),
+    /// L'orbite autour du point visé, tournée de tant de degrés.
+    Orbite(f32),
+    /// La couche montée de tant de blocs (négatif : descendue).
+    Couche(i32),
 }
 
 /// Le presse-papiers qu'un fichier donnerait — lu par le MÊME lecteur que le
@@ -1269,7 +1291,7 @@ fn capturer(
         niveau.as_ref().and_then(|n| n.ou_regarder()),
     );
     if let Some((a, b)) = cadre {
-        etat.vue = tf_render::controles::Vue::cadrer(a, b, aspect);
+        etat.cadrer(a, b, aspect);
     }
     let (min, max) = cadre.unwrap_or((m.min, m.max));
     // La capture dit la VÉRITÉ de ce qui est ouvert : une image qui montrerait
@@ -1627,6 +1649,17 @@ fn capturer(
         VueDeCapture::Elevation(n) => {
             etat.basculer_elevation();
             etat.pousser_coupe(n);
+        }
+        VueDeCapture::Orbite(degres) => {
+            etat.basculer_orbite();
+            etat.tourner_vue(degres.to_radians(), 0.0);
+            println!("  {}", etat.message);
+        }
+        VueDeCapture::Couche(n) => {
+            for _ in 0..n.unsigned_abs() {
+                etat.changer_couche(n.signum());
+            }
+            println!("  {}", etat.message);
         }
     }
     let camera = etat.camera(&modele_camera(m));

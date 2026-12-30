@@ -218,7 +218,9 @@ fn lignes_parametres() -> String {
                     Saisie::Direction => "est|ouest|nord|sud|haut|bas".to_string(),
                     Saisie::Transformation => "90|180|270|x|z".to_string(),
                     Saisie::Choix(mots) => mots.join("|"),
-                    Saisie::Directrice => "\"x,z x,z … [fermé]\"|\"cercle x,z r\"|…".to_string(),
+                    Saisie::Directrice => {
+                        "\"x,z x,z@h … [fermé]\"|\"cercle x,z r [monte N [tours T]]\"|…".to_string()
+                    }
                 };
                 match p.defaut {
                     Some(v) => format!("{} <{genre}> [{}]", p.nom, v.valeur()),
@@ -450,7 +452,8 @@ fn lire_args() -> Args {
             }
             // Le tracé ENTRE GUILLEMETS : « 0,0 40,0 40,40 fermé »,
             // « cercle 16,30 12 », « arc 16,30 12 120 sud »,
-            // « ellipse 0,0 40,24 ».
+            // « ellipse 0,0 40,24 » ; qui MONTE : « 0,0 40,0@10 »,
+            // « cercle 16,30 6 monte 8 tours 3 depuis nord ».
             "--suivre" => {
                 args.op = Some("suivre");
                 let t = a.next().unwrap_or_else(|| usage());

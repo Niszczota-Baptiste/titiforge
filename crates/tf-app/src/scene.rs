@@ -2504,10 +2504,30 @@ pub fn calque(e: &crate::etat::Etat, camera: &tf_render::Camera, m: &Monde) -> C
     );
     poser("mètre", trait_du_metre(e.metre.as_ref()));
     poser("bloc visé", vise);
+    poser("pivot de l'orbite", pivot_de_l_orbite(e));
     poser("symétrie", symetrie_dans_la_vue(e));
     poser("images de symétrie", images);
     c
 }
+
+/// **Le pivot de l'orbite** : une croix sur les trois axes, là où l'on tourne
+/// — dans la vue 3D seulement, où l'orbite vaut. Sa taille suit la distance,
+/// pour se lire de près comme de loin.
+pub fn pivot_de_l_orbite(e: &crate::etat::Etat) -> Lignes {
+    let mut l = Lignes::new();
+    if let (Some(o), None, None) = (&e.orbite, &e.en_plan, &e.en_elevation) {
+        marque(
+            &mut l,
+            o.pivot,
+            (o.distance * TAILLE_DU_PIVOT).clamp(0.3, 8.0),
+            tf_render::rgba(255, 255, 255, 230),
+        );
+    }
+    l
+}
+
+/// La demi-branche de la croix du pivot, par bloc de distance.
+pub const TAILLE_DU_PIVOT: f32 = 0.04;
 
 /// Le demi-côté des plans de miroir dessinés, en blocs. Un plan est infini ;
 /// son dessin, non — assez grand pour se lire autour d'un bâtiment, assez
@@ -3721,14 +3741,15 @@ fn trace_en_cours(e: &crate::etat::Etat, l: &mut Lignes) {
     // **La bande de Suivre**, ses deux bords à plat sur le plan : ce que le
     // profil couvrira, AU PLUS, avant le clic qui l'envoie. L'état dit s'il
     // y en a une — pas d'autre outil, deux points au moins.
+    // Un tracé qui MONTE relève ses bords : la hauteur 0 est celle du plan
+    // au premier clic.
     if let Some(Ok(d)) = e.directrice_en_cours() {
         if let Some(crate::etat::Bande::De(lo, hi)) = e.bande_de(&d) {
             let bleu = tf_render::rgba(120, 190, 255, 200);
-            let au = |p: [f64; 2]| [p[0] as f32 + 0.5, y0, p[1] as f32 + 0.5];
-            for bord in bords_de_bande(&d, lo, hi) {
-                for w in bord.windows(2) {
-                    l.segment(au(w[0]), au(w[1]), bleu);
-                }
+            let y = e.hauteur_de_depart_du_trace() as f32 + CHEVEU;
+            let au = |p: [f64; 3]| [p[0] as f32 + 0.5, y + p[1] as f32, p[2] as f32 + 0.5];
+            for (a, b) in bords_releves(&d, lo, hi) {
+                l.segment(au(a), au(b), bleu);
             }
         }
     }
@@ -3744,6 +3765,26 @@ fn trace_en_cours(e: &crate::etat::Etat, l: &mut Lignes) {
             l.segment(centre(a, h), centre(b, h), couleur);
         }
     };
+    // Les points d'un tracé de Suivre qui monte, à la hauteur du plan à leur
+    // clic, et l'élastique jusqu'à la souris, sur le plan d'aujourd'hui.
+    if let (Outil::Suivre, crate::gestes::ModeDeTrace::Polyligne, Some(h)) =
+        (e.outil, e.mode_de_trace, e.polyligne.hauteurs())
+    {
+        let a = |i: usize| centre(pts[i], h[i] as f32 + CHEVEU);
+        for i in 1..pts.len() {
+            l.segment(a(i - 1), a(i), ambre);
+        }
+        let suivant = e.point_de_trace();
+        if let (Some(i), Some(q)) = (pts.len().checked_sub(1), suivant) {
+            if q != pts[i] {
+                l.segment(a(i), centre(q, y0), elastique);
+            }
+        }
+        if let Some(q) = suivant {
+            carre_a_plat(l, q, y0, ambre);
+        }
+        return;
+    }
     // **La figure en cours** : son tour jusqu'à la souris, d'un trait
     // d'élastique — et, pour un rectangle, ses montants : une pièce se voit
     // debout avant d'être construite. Une figure courbe a des dizaines de
@@ -3927,7 +3968,87 @@ pub fn bords_de_bande(d: &tf_ops::suivre::Directrice, dmin: i64, dmax: i64) -> V
                 .map(|(rx, rz)| anneau(c, rx, rz, 0.0, TAU))
                 .collect()
         }
+        // Monter ne change pas la bande à plat : celle de la base, que
+        // `bords_releves` remonte.
+        Directrice::Montante { base, .. } => bords_de_bande(base, dmin, dmax),
     }
+}
+
+/// **Les bords de la bande, RELEVÉS à la hauteur du tracé** — en segments
+/// `([x, y, z], [x, y, z])`, `y` en blocs au-dessus du profil : chaque point
+/// d'un bord prend la hauteur que le champ du moteur donne à SA case (celle
+/// où l'aperçu le pose). Un point que le champ ne couvre pas — le bout d'un
+/// arc, arrondi juste hors de son angle, et les deux points du trait qui le
+/// ferme — prend celle du point couvert le plus PROCHE, sur n'importe quel
+/// bord : sinon le trait du bout d'un colimaçon retomberait au pied. Une
+/// hélice se dessine une fois par tour, un pas plus haut ; là où sa marche
+/// retombe — au départ —, le trait rejoint le tour SUIVANT au lieu de
+/// redescendre : l'hélice se lit d'un seul tenant. À plat, tout est à 0.
+pub fn bords_releves(
+    d: &tf_ops::suivre::Directrice,
+    dmin: i64,
+    dmax: i64,
+) -> Vec<([f64; 3], [f64; 3])> {
+    let champ = d.champ();
+    let (tours, pas) = champ.repetitions();
+    let (tours, pas) = (i64::from(tours), pas as f64);
+    let bords = bords_de_bande(d, dmin, dmax);
+    let lu: Vec<Vec<Option<i64>>> = bords
+        .iter()
+        .map(|bord| {
+            bord.iter()
+                .map(|p| {
+                    champ
+                        .ecart(p[0].round() as i64, p[1].round() as i64)
+                        .map(|e| e.y)
+                })
+                .collect()
+        })
+        .collect();
+    let connus: Vec<([f64; 2], i64)> = bords
+        .iter()
+        .zip(&lu)
+        .flat_map(|(bord, h)| bord.iter().zip(h).filter_map(|(&p, h)| h.map(|y| (p, y))))
+        .collect();
+    let le_plus_proche = |p: [f64; 2]| {
+        connus
+            .iter()
+            .min_by(|a, b| {
+                let d = |q: [f64; 2]| (q[0] - p[0]).powi(2) + (q[1] - p[1]).powi(2);
+                d(a.0).total_cmp(&d(b.0))
+            })
+            .map_or(0, |c| c.1)
+    };
+    let mut v = Vec::new();
+    for (bord, h) in bords.iter().zip(&lu) {
+        let h: Vec<f64> = bord
+            .iter()
+            .zip(h)
+            .map(|(&p, y)| y.unwrap_or_else(|| le_plus_proche(p)) as f64)
+            .collect();
+        let au = |i: usize, dy: f64| [bord[i][0], h[i] + dy, bord[i][1]];
+        for i in 1..bord.len() {
+            let saut = h[i] - h[i - 1];
+            for k in 0..tours {
+                let dy = k as f64 * pas;
+                // Seule une hélice saute — au départ ; une rampe se dessine
+                // d'un bout à l'autre.
+                if pas == 0.0 || saut.abs() * 2.0 <= pas {
+                    v.push((au(i - 1, dy), au(i, dy)));
+                } else if k + 1 < tours {
+                    // Le départ : on passe au tour suivant, dans le sens
+                    // où la marche monte.
+                    let (a, b) = if saut < 0.0 {
+                        (dy, dy + pas)
+                    } else {
+                        (dy + pas, dy)
+                    };
+                    v.push((au(i - 1, a), au(i, b)));
+                }
+            }
+        }
+    }
+    v
 }
 
 /// Une polyligne décalée de `d` à DROITE du sens de marche (`d < 0` : à

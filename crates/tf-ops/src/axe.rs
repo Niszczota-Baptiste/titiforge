@@ -597,10 +597,16 @@ impl Bornes {
     /// La boîte monde de ces colonnes, sur la hauteur de `sel` — refusée si
     /// elle sort des coordonnées, ou ne se matérialiserait pas.
     pub(crate) fn boite(self, sel: &BBox) -> Result<BBox, Erreur> {
+        self.boite_entre(i64::from(sel.min.y), i64::from(sel.max.y))
+    }
+
+    /// La boîte monde de ces colonnes, de la couche `bas` à la couche
+    /// `haut` — refusée de même.
+    pub(crate) fn boite_entre(self, bas: i64, haut: i64) -> Result<BBox, Erreur> {
         let c = |v: i64| i32::try_from(v).map_err(|_| Erreur::HorsDesCoordonnees);
         let b = BBox::new(
-            BlockPos::new(c(self.0[0])?, sel.min.y, c(self.0[2])?),
-            BlockPos::new(c(self.0[1])?, sel.max.y, c(self.0[3])?),
+            BlockPos::new(c(self.0[0])?, c(bas)?, c(self.0[2])?),
+            BlockPos::new(c(self.0[1])?, c(haut)?, c(self.0[3])?),
         );
         verifier_materialisable(&b, OCTETS_COPIE)?;
         Ok(b)
@@ -638,11 +644,20 @@ impl Arrivee {
         self.presse.blocs[i] = s;
     }
 
-    /// Un coffre posé en `colonne`, `y` : le même, à sa nouvelle case.
+    /// Ce qui est déjà posé en `colonne`, `y`.
+    pub(crate) fn lire(&self, colonne: usize, y: u32) -> StateId {
+        self.presse.blocs[y as usize * self.aire() + colonne]
+    }
+
+    /// Un coffre posé en `colonne`, `y` : le même, à sa nouvelle case — à
+    /// la place de celui qu'un bloc posé avant y avait mis : une case n'a
+    /// qu'un coffre.
     pub(crate) fn suivre(&mut self, colonne: usize, y: u32, e: &Entite) {
         let sx = self.presse.taille[0] as usize;
+        let case = [(colonne % sx) as i32, y as i32, (colonne / sx) as i32];
+        self.presse.entites.retain(|f| f.case != case);
         self.presse.entites.push(Entite {
-            case: [(colonne % sx) as i32, y as i32, (colonne / sx) as i32],
+            case,
             nbt: e.nbt.clone(),
             champs: e.champs,
         });

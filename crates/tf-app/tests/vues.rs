@@ -16,13 +16,15 @@ use commun::{semer, Jetable};
 use tf_app::etat::{Etat, PlanDeReference, Reaction, VueElevation, VuePlan, DEMI_PLAN, PLAN_Y};
 use tf_app::gestes::{Action, Niveau, Touche};
 use tf_app::vues::{self, Cadrage, Lecture, Vues, NOM_MAX, PRINCIPALE, VUES_MAX};
-use tf_render::controles::{Vue, PENTE_MAX};
+use tf_render::controles::{Orbite, Vue, DISTANCE_ORBITE, PENTE_MAX};
 use tf_world::selection::Direction;
 use tf_world::{Fermeture, Seance};
 
 /// Un cadrage reconnaissable à son numéro : deux numéros différents ne
 /// donnent jamais le même, sur aucun champ. Un impair est en plan, un pair
-/// (sauf 0) en élévation — jamais les deux, ce que la coque ne fait pas.
+/// (sauf 0) en élévation — jamais les deux, ce que la coque ne fait pas. Un
+/// sur cinq (2, 7…) est en ORBITE : son vol en est alors la conséquence,
+/// comme dans la coque.
 fn cadrage(k: i32) -> Cadrage {
     let f = k as f32;
     let regards = [
@@ -31,12 +33,21 @@ fn cadrage(k: i32) -> Cadrage {
         Direction::PlusZ,
         Direction::MoinsX,
     ];
+    let (cap, pente) = (0.1 * f, -0.05 * f);
+    let orbite = (k % 5 == 2).then_some(Orbite {
+        pivot: [f * 3.0 + 0.125, 60.0 + f, f * 2.0 - 0.5],
+        distance: 3.0 + f,
+    });
     Cadrage {
-        vol: Vue {
-            position: [f * 10.0 + 0.25, 64.0 + f, -f * 7.5],
-            cap: 0.1 * f,
-            pente: -0.05 * f,
+        vol: match orbite {
+            Some(o) => o.vue(cap, pente),
+            None => Vue {
+                position: [f * 10.0 + 0.25, 64.0 + f, -f * 7.5],
+                cap,
+                pente,
+            },
         },
+        orbite,
         plan: (k % 2 == 1).then_some(VuePlan {
             centre: [f, -f],
             demi: 16.0 + f,
@@ -329,6 +340,9 @@ fn bits(c: &Cadrage) -> Vec<u32> {
         v.extend([e.centre[0], e.centre[1], e.centre[2], e.demi].map(f32::to_bits));
         v.extend(e.regard().pas().map(|p| p as u32));
     }
+    if let Some(o) = c.orbite {
+        v.extend([o.pivot[0], o.pivot[1], o.pivot[2], o.distance].map(f32::to_bits));
+    }
     v
 }
 
@@ -371,6 +385,7 @@ fn quatre_vues_variees() -> Vues {
             cap: std::f32::consts::PI * 7.0,
             pente: PENTE_MAX,
         },
+        orbite: None,
         plan: Some(VuePlan {
             centre: [f32::MAX, f32::MIN_POSITIVE],
             demi: DEMI_PLAN.1,
@@ -398,6 +413,7 @@ fn quatre_vues_variees() -> Vues {
         c.iter().any(|c| c.reference.y == PLAN_Y.0),
         "la borne basse"
     );
+    assert!(c.iter().any(|c| c.orbite.is_some()), "une vue en orbite");
     let elevations: Vec<VueElevation> = c.iter().filter_map(|c| c.elevation).collect();
     assert!(
         elevations.iter().any(|e| e.demi == DEMI_PLAN.0),
@@ -438,11 +454,11 @@ fn le_fichier_rend_les_memes_vues_au_bit_pres() {
 
 /// Le texte, champ `champ` de la ligne `ligne` remplacé — les champs d'une
 /// ligne de vue : 0 « vue », 1 épinglée, 2 à 4 la position, 5 cap, 6 pente,
-/// 7 plan, 8 référence active, 9 sa hauteur, 10 coupe, 11 élévation, 12 le
-/// nom.
+/// 7 plan, 8 référence active, 9 sa hauteur, 10 coupe, 11 élévation, 12
+/// orbite, 13 le nom.
 fn changer(t: &str, ligne: usize, champ: usize, valeur: &str) -> String {
     let mut lignes: Vec<String> = t.lines().map(str::to_string).collect();
-    let mut champs: Vec<String> = lignes[ligne].splitn(13, ' ').map(str::to_string).collect();
+    let mut champs: Vec<String> = lignes[ligne].splitn(14, ' ').map(str::to_string).collect();
     champs[champ] = valeur.to_string();
     lignes[ligne] = champs.join(" ");
     lignes.join("\n") + "\n"
@@ -458,7 +474,8 @@ fn au_moindre_doute_le_fichier_ne_se_relit_pas() {
     assert_eq!(vues::decoder(&t), Some(v.clone()), "le témoin se relit");
     // Les lignes : 0 l'en-tête, 1 l'active, 2 à 4 les vues, 5 la fin. La
     // vue 1 (ligne 3) a un plan : son champ 7 a quatre nombres ; la vue 2
-    // (ligne 4), une élévation : son champ 11 en a quatre et un regard.
+    // (ligne 4), une élévation — son champ 11 en a quatre et un regard — et
+    // une orbite, son champ 12.
     // TÉMOINS : changer un champ pour une valeur juste se relit — sans eux,
     // un décodeur qui refuserait tout passerait ce test.
     for (ligne, champ, valeur) in [
@@ -466,7 +483,8 @@ fn au_moindre_doute_le_fichier_ne_se_relit_pas() {
         (4, 11, "-"),
         (3, 11, "-"),
         (4, 7, "-"),
-        (3, 12, "Un nom"),
+        (4, 12, "-"),
+        (3, 13, "Un nom"),
     ] {
         assert!(
             vues::decoder(&changer(&t, ligne, champ, valeur)).is_some(),
@@ -476,23 +494,23 @@ fn au_moindre_doute_le_fichier_ne_se_relit_pas() {
     let mut fautes: Vec<(String, String)> = vec![
         (
             "version à venir".into(),
-            t.replace("titiforge-vues 2", "titiforge-vues 3"),
+            t.replace("titiforge-vues 3", "titiforge-vues 4"),
         ),
         (
             "version zéro".into(),
-            t.replace("titiforge-vues 2", "titiforge-vues 0"),
+            t.replace("titiforge-vues 3", "titiforge-vues 0"),
         ),
         (
             "version illisible".into(),
-            t.replace("titiforge-vues 2", "titiforge-vues deux"),
+            t.replace("titiforge-vues 3", "titiforge-vues trois"),
         ),
         (
             "version collée".into(),
-            t.replace("titiforge-vues 2", "titiforge-vues2"),
+            t.replace("titiforge-vues 3", "titiforge-vues3"),
         ),
         (
             "en-tête".into(),
-            t.replace("titiforge-vues 2", "titiforge 2"),
+            t.replace("titiforge-vues 3", "titiforge 3"),
         ),
         (
             "active hors liste".into(),
@@ -508,7 +526,7 @@ fn au_moindre_doute_le_fichier_ne_se_relit_pas() {
         ("ligne inconnue".into(), t.replace("fin\n", "vue?\nfin\n")),
         (
             "aucune vue".into(),
-            "titiforge-vues 2\nactive 0\nfin\n".into(),
+            "titiforge-vues 3\nactive 0\nfin\n".into(),
         ),
     ];
     for (nom, champ, valeur) in [
@@ -532,12 +550,52 @@ fn au_moindre_doute_le_fichier_ne_se_relit_pas() {
         // Une élévation JUSTE, sur une vue en plan : les deux à la fois ne
         // sortent d'aucune bascule.
         ("plan et élévation", 11, "1,2,3,16,nord"),
-        ("nom vide", 12, ""),
-        ("nom à blanc devant", 12, " Vue 2"),
-        ("nom déjà pris", 12, "principale"),
-        ("nom trop long", 12, &"x".repeat(NOM_MAX + 1)),
+        ("nom vide", 13, ""),
+        ("nom à blanc devant", 13, " Vue 2"),
+        ("nom déjà pris", 13, "principale"),
+        ("nom trop long", 13, &"x".repeat(NOM_MAX + 1)),
     ] {
         fautes.push((nom.into(), changer(&t, 3, champ, valeur)));
+    }
+    // Les fautes d'orbite se prennent sur la vue qui en a une. Un œil qui
+    // n'est pas derrière son pivot ne sort d'aucun geste ; une distance hors
+    // bornes non plus, même avec l'œil qui va avec — calculé ici.
+    let o = v.liste()[2].cadrage.orbite.expect("la vue 2 est en orbite");
+    let (cap, pente) = (v.liste()[2].cadrage.vol.cap, v.liste()[2].cadrage.vol.pente);
+    let [ox, oy, oz] = o.pivot;
+    for (nom, valeur) in [
+        ("orbite à trois nombres", format!("{ox},{oy},{oz}")),
+        (
+            "orbite à cinq nombres",
+            format!("{ox},{oy},{oz},{},1", o.distance),
+        ),
+        ("orbite NaN", format!("NaN,{oy},{oz},{}", o.distance)),
+        ("orbite infinie", format!("{ox},{oy},{oz},inf")),
+        (
+            "œil qui n'est pas derrière son pivot",
+            format!("{},{oy},{oz},{}", ox + 1.0, o.distance),
+        ),
+        (
+            "œil plus loin que l'orbite",
+            format!("{ox},{oy},{oz},{}", o.distance * 2.0),
+        ),
+    ] {
+        fautes.push((nom.into(), changer(&t, 4, 12, &valeur)));
+    }
+    for (nom, distance) in [
+        ("orbite trop proche", DISTANCE_ORBITE.0 * 0.5),
+        ("orbite trop lointaine", DISTANCE_ORBITE.1 * 2.0),
+    ] {
+        let hors = Orbite {
+            pivot: o.pivot,
+            distance,
+        };
+        let w = hors.vue(cap, pente);
+        let mut x = changer(&t, 4, 12, &format!("{ox},{oy},{oz},{distance}"));
+        for (k, c) in w.position.iter().enumerate() {
+            x = changer(&x, 4, 2 + k, &c.to_string());
+        }
+        fautes.push((nom.into(), x));
     }
     // Les fautes d'élévation se prennent sur la vue qui N'A PAS de plan :
     // sur l'autre, elles seraient refusées pour une autre raison.
@@ -625,13 +683,42 @@ fn un_fichier_de_la_version_1_se_relit_encore() {
     assert!(tour.cadrage.coupe_3d);
     assert!(v.liste().iter().all(|x| x.cadrage.elevation.is_none()));
     let t = vues::encoder(&v);
-    assert!(t.starts_with("titiforge-vues 2\n"), "{t}");
+    assert!(t.starts_with("titiforge-vues 3\n"), "{t}");
     assert_eq!(vues::decoder(&t), Some(v), "réécrit, il se relit pareil");
     // Une ligne de la version 2 sous un en-tête de version 1 garde son
     // élévation dans le NOM — « - Tour » —, et une de la version 1 sous un
     // en-tête de version 2 ne se lit pas : son nom n'est pas une élévation.
     assert_eq!(
         vues::decoder(&v1.replace("titiforge-vues 1", "titiforge-vues 2")),
+        None
+    );
+}
+
+/// **Un fichier de la version 2 se relit encore** — écrit avant que les
+/// vues retiennent l'orbite : ses vues n'en ont aucune, leur élévation
+/// reste, et il se RÉÉCRIT en version 3. Tapé tel que l'encodeur de la
+/// version 2 l'écrivait.
+#[test]
+fn un_fichier_de_la_version_2_se_relit_encore() {
+    let v2 = "titiforge-vues 2\nactive 0\n\
+              vue 0 0.5 70 0.5 0 0 - 0 64 0 - Principale\n\
+              vue 0 1 2 3 0.1 -0.05 - 1 10 0 4,65,6,16,sud Cour\n\
+              fin\n";
+    let v = vues::decoder(v2).expect("la version 2 se relit");
+    assert_eq!(noms(&v), ["Principale", "Cour"]);
+    assert!(v.liste().iter().all(|x| x.cadrage.orbite.is_none()));
+    let e = v.liste()[1].cadrage.elevation.expect("son élévation reste");
+    assert_eq!(
+        (e.centre, e.demi, e.regard()),
+        ([4.0, 65.0, 6.0], 16.0, Direction::PlusZ)
+    );
+    let t = vues::encoder(&v);
+    assert!(t.starts_with("titiforge-vues 3\n"), "{t}");
+    assert_eq!(vues::decoder(&t), Some(v), "réécrit, il se relit pareil");
+    // Une ligne de la version 2 sous un en-tête de version 3 ne se lit pas :
+    // son nom n'est pas une orbite.
+    assert_eq!(
+        vues::decoder(&v2.replace("titiforge-vues 2", "titiforge-vues 3")),
         None
     );
 }

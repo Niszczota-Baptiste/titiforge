@@ -13,9 +13,9 @@ use std::sync::Arc;
 
 use tf_ops::catalogue::{self, Descripteur, Params, Saisie, Valeur};
 use tf_ops::ensemble::Arete;
-use tf_ops::suivre::Directrice;
+use tf_ops::suivre::{Directrice, Montee};
 use tf_ops::{Ensemble, Forme};
-use tf_render::controles::{Mode, Vue};
+use tf_render::controles::{Mode, Orbite, Vue};
 use tf_world::coords::{BBox, BlockPos, Height};
 
 use crate::gamme::{self, Filtres, Gamme};
@@ -2043,6 +2043,13 @@ pub struct Etat {
     /// remet à zéro : un reste glissé vers l'ancien quart ne doit pas
     /// tourner la nouvelle.
     pub(crate) quart_de_tour: f32,
+    /// **L'orbite**, quand on l'a choisie (F7, ou un double-clic de molette) :
+    /// un point du monde devient le point fixe, et `vue` en est la
+    /// CONSÉQUENCE — l'œil sur la droite qui le traverse, à sa distance.
+    /// `None` : le vol, où le point fixe est l'œil. Elle ne vaut que dans la
+    /// vue 3D ; le plan et l'élévation la laissent intacte, et on la
+    /// retrouve en sortant.
+    pub orbite: Option<Orbite>,
     /// Couper AUSSI la vue 3D au-dessus du niveau, comme le plan : regarder
     /// dans un bâtiment sans lui ôter son toit.
     pub coupe_3d: bool,
@@ -2305,6 +2312,9 @@ pub struct Etat {
     /// Les côtés du polygone régulier, ramenés par `tf_ops::figure` entre
     /// `COTES_MIN` et `COTES_MAX`.
     pub cotes_du_polygone: u32,
+    /// **La montée d'un cercle ou d'un arc de Suivre** — sa fiche la règle :
+    /// un escalier en colimaçon autour d'une tour, une rampe qui tourne.
+    pub montee_de_suivre: gestes::MonteeDeSuivre,
     /// L'angle de l'arc, en degrés, ramené par `tf_ops::figure` entre
     /// `ANGLE_MIN` et `ANGLE_MAX`.
     pub angle_de_l_arc: u32,
@@ -2882,6 +2892,21 @@ impl Familles {
     }
 }
 
+/// **Le tracé de Suivre de ces points**, qui MONTE quand le plan n'avait pas
+/// la même hauteur à chaque clic : les hauteurs comptées depuis le premier
+/// point, où le profil est posé. Plat si elles sont égales, ou si les points
+/// n'ont pas tous la leur.
+fn trace_par_points(points: Vec<[i32; 2]>, hauteurs: Option<Vec<i32>>, fermee: bool) -> Directrice {
+    let base = Directrice::Polyligne { points, fermee };
+    match hauteurs {
+        Some(h) if h.iter().any(|&y| y != h[0]) => Directrice::Montante {
+            base: Box::new(base),
+            montee: Montee::Points(h.iter().map(|&y| y - h[0]).collect()),
+        },
+        _ => base,
+    }
+}
+
 impl Etat {
     /// L'état d'ouverture, cadré sur ce qu'on vient de charger.
     pub fn cadre(min: [f32; 3], max: [f32; 3], aspect: f32) -> Etat {
@@ -2892,9 +2917,11 @@ impl Etat {
             en_plan: None,
             en_elevation: None,
             quart_de_tour: 0.0,
+            orbite: None,
             coupe_3d: false,
             vues: crate::vues::Vues::principale(crate::vues::Cadrage {
                 vol: vue,
+                orbite: None,
                 plan: None,
                 elevation: None,
                 reference: PlanDeReference::default(),
@@ -3001,6 +3028,7 @@ impl Etat {
             volume_en_main: Default::default(),
             mode_de_trace: ModeDeTrace::default(),
             cotes_du_polygone: gestes::COTES_PAR_DEFAUT,
+            montee_de_suivre: gestes::MonteeDeSuivre::default(),
             angle_de_l_arc: gestes::ANGLE_PAR_DEFAUT,
             elements: crate::moteur::Elements::default(),
             type_mur: TypeEnMain::modele(Categorie::Mur, 0),
@@ -3031,7 +3059,7 @@ impl Etat {
     ///
     /// « Minecraft est fermé » se redemande : c'était vrai d'une AUTRE save.
     pub fn recadrer(&mut self, min: [f32; 3], max: [f32; 3], aspect: f32) {
-        self.vue = Vue::cadrer(min, max, aspect);
+        self.cadrer(min, max, aspect);
         // Le plan et l'élévation regardaient les coordonnées de l'ANCIEN
         // monde.
         self.en_plan = None;
@@ -4307,9 +4335,11 @@ impl Etat {
             e.zoomer(crans, ndc.unwrap_or([0.0, 0.0]), aspect);
             return;
         }
-        match &mut self.en_plan {
-            Some(p) => p.zoomer(crans, ndc.unwrap_or([0.0, 0.0]), aspect),
-            None => self.vue.deplacer(crans * pas, 0.0, 0.0),
+        match (&mut self.en_plan, &mut self.orbite) {
+            (Some(p), _) => p.zoomer(crans, ndc.unwrap_or([0.0, 0.0]), aspect),
+            // En orbite, rouler APPROCHE du pivot : il reste au centre.
+            (None, Some(o)) => o.approcher(&mut self.vue, crans),
+            (None, None) => self.vue.deplacer(crans * pas, 0.0, 0.0),
         }
     }
 
@@ -4334,9 +4364,10 @@ impl Etat {
             }
             return;
         }
-        match &mut self.en_plan {
-            Some(p) => p.cap += cap,
-            None => self.vue.tourner(cap, pente),
+        match (&mut self.en_plan, &self.orbite) {
+            (Some(p), _) => p.cap += cap,
+            (None, Some(o)) => o.tourner(&mut self.vue, cap, pente),
+            (None, None) => self.vue.tourner(cap, pente),
         }
     }
 
@@ -4348,9 +4379,14 @@ impl Etat {
             e.glisser(dx, dy, hauteur_px);
             return;
         }
-        match &mut self.en_plan {
-            Some(p) => p.glisser(dx, dy, hauteur_px),
-            None => self.vue.glisser(-dx * PAN_DU_VOL, dy * PAN_DU_VOL),
+        match (&mut self.en_plan, &mut self.orbite) {
+            (Some(p), _) => p.glisser(dx, dy, hauteur_px),
+            // En orbite, au pixel près : le point qu'on regarde suit la main.
+            (None, Some(o)) => {
+                let u = o.blocs_par_pixel(tf_render::Camera::default().fov, hauteur_px);
+                o.glisser(&mut self.vue, -dx * u, dy * u);
+            }
+            (None, None) => self.vue.glisser(-dx * PAN_DU_VOL, dy * PAN_DU_VOL),
         }
     }
 
@@ -4364,6 +4400,65 @@ impl Etat {
                 e.centre[k] += e.avant()[k] * blocs;
             }
         }
+    }
+
+    /// **Monte ou descend la COUCHE** d'un bloc — Page ↑, Page ↓, comme la
+    /// couche de Litematica : le plan de référence, et la coupe qu'il porte
+    /// un bloc et demi au-dessus. Le plan s'allume s'il dormait, et dans la
+    /// vue 3D la coupe aussi : changer de couche, c'est vouloir voir
+    /// l'intérieur à cette hauteur. En plan, l'image passe d'une couche à
+    /// l'autre ; en élévation, sa ligne de niveau monte ou descend. Un niveau
+    /// qui porte la nouvelle hauteur redevient l'actif, comme si on l'avait
+    /// choisi.
+    pub fn changer_couche(&mut self, de: i32) {
+        let y = hauteur_de_plan(self.plan.y.saturating_add(de));
+        let borne = y == self.plan.y && self.plan.actif;
+        self.plan = PlanDeReference { actif: true, y };
+        if self.en_plan.is_none() && self.en_elevation.is_none() {
+            self.coupe_3d = true;
+        }
+        let niveau = match self.niveau_du_plan() {
+            Some(i) => {
+                self.niveaux.actif = i;
+                format!(" — {}", self.niveaux.liste[i].nom)
+            }
+            None => String::new(),
+        };
+        self.message = if borne {
+            format!("couche y = {y}{niveau} : c'est la borne du monde")
+        } else {
+            format!(
+                "couche y = {y}{niveau} — coupée à y = {} (Page ↑ / Page ↓ : monter, \
+                 descendre ; F8 : sans coupe)",
+                y as f32 + COUPE_AU_DESSUS_DU_NIVEAU
+            )
+        };
+    }
+
+    /// **Coupe la vue 3D au-dessus de la couche, ou la découvre** — F8. La
+    /// coupe suit le plan de référence : s'il dormait, il s'allume là où on
+    /// l'avait laissé. Le plan et l'élévation ont leur propre coupe : la
+    /// bascule y est refusée en le disant, comme la case du menu y est
+    /// grisée.
+    pub fn basculer_coupe_3d(&mut self) {
+        if self.en_plan.is_some() || self.en_elevation.is_some() {
+            self.message = "la coupe de la vue 3D se règle dans la vue 3D — F5 ou F6 pour y \
+                            revenir"
+                .into();
+            return;
+        }
+        self.coupe_3d = !self.coupe_3d;
+        if !self.coupe_3d {
+            self.message = "vue 3D sans coupe (F8 : la couper au-dessus de la couche)".into();
+            return;
+        }
+        self.plan.actif = true;
+        self.message = format!(
+            "vue 3D coupée à y = {}, au-dessus de la couche y = {} (Page ↑ / Page ↓ : la \
+             monter, la descendre)",
+            self.plan.y as f32 + COUPE_AU_DESSUS_DU_NIVEAU,
+            self.plan.y
+        );
     }
 
     /// **Le vol au clavier** : avancer, aller de côté, monter. En plan, les
@@ -4389,7 +4484,103 @@ impl Etat {
                 p.centre[0] += (h[0] * avant + d[0] * droite) * v;
                 p.centre[1] += (h[1] * avant + d[1] * droite) * v;
             }
+            // **En orbite, le clavier ne vole pas** : c'est la souris seule qui
+            // tourne, glisse et approche — c'est ce qu'on a choisi.
+            None if self.orbite.is_some() => {
+                self.message = "en orbite, le clavier ne vole pas — la souris seule ; F7 : \
+                                vol libre"
+                    .into();
+            }
             None => self.vue.deplacer(avant, droite, haut),
+        }
+    }
+
+    // ── l'orbite ────────────────────────────────────────────────────────────
+
+    /// **Bascule entre le vol et l'orbite** — F7, ou le bouton du rail.
+    ///
+    /// Vers l'orbite : autour du point que la souris DÉSIGNE
+    /// ([`Etat::orbiter_autour_du_vise`]). Vers le vol : l'œil reste où
+    /// l'orbite l'a mené, le regard aussi — le clavier vole de nouveau,
+    /// depuis là. Le plan et l'élévation ont leur propre caméra : la bascule
+    /// y est refusée en le disant, plutôt que de changer une caméra qu'on ne
+    /// voit pas.
+    pub fn basculer_orbite(&mut self) {
+        if self.en_plan.is_some() || self.en_elevation.is_some() {
+            self.message = "l'orbite tourne dans la vue 3D — F5 ou F6 pour y revenir".into();
+            return;
+        }
+        if self.orbite.take().is_some() {
+            self.message = "vol libre — ZQSD, Espace et Maj volent de nouveau (F7 : orbite)".into();
+            return;
+        }
+        self.orbiter_autour_du_vise();
+    }
+
+    /// **Le point que la souris désigne**, pour y poser un pivot : le centre
+    /// du bloc visé, ou le point du plan de référence où le rayon s'arrête —
+    /// sa case est alors celle SOUS le plan.
+    pub fn point_vise(&self) -> Option<[f32; 3]> {
+        let c = self.vise.case?;
+        let y = if self.vise.sur_le_plan {
+            c.y as f32 + 1.0
+        } else {
+            c.y as f32 + 0.5
+        };
+        Some([c.x as f32 + 0.5, y, c.z as f32 + 0.5])
+    }
+
+    /// **Tourner autour du point visé** — le double-clic de molette, et F7
+    /// depuis le vol : l'œil recentre ce point SANS tourner
+    /// (`Orbite::autour`). Déjà en orbite, le pivot change. Rien sous la
+    /// souris, rien ne change : une orbite autour du vide n'aurait pas de
+    /// point fixe qu'on puisse voir. Hors de la vue 3D, rien non plus. Rend
+    /// vrai si un pivot a été pris.
+    pub fn orbiter_autour_du_vise(&mut self) -> bool {
+        if self.en_plan.is_some() || self.en_elevation.is_some() {
+            return false;
+        }
+        let (Some(p), Some(c)) = (self.point_vise(), self.vise.case) else {
+            self.message = "rien sous la souris pour tourner autour — viser un bloc, ou le \
+                            plan de référence"
+                .into();
+            return false;
+        };
+        let Some((o, v)) = Orbite::autour(&self.vue, p) else {
+            unreachable!("le centre d'une case est un point")
+        };
+        self.orbite = Some(o);
+        self.vue = v;
+        let ou = if self.vise.sur_le_plan {
+            format!("du plan en {} {} (y = {})", c.x, c.z, c.y + 1)
+        } else {
+            format!("du bloc {} {} {}", c.x, c.y, c.z)
+        };
+        self.message = format!(
+            "orbite autour {ou} — molette enfoncée : tourner autour · +Maj : glisser · rouler \
+             : approcher · double-clic de molette : un autre point · F7 : vol libre"
+        );
+        true
+    }
+
+    /// **Cadre une boîte** dans la vue 3D, comme à l'ouverture d'un monde.
+    /// En orbite, son centre devient le pivot : on tourne autour de ce
+    /// qu'on vient de cadrer.
+    pub fn cadrer(&mut self, min: [f32; 3], max: [f32; 3], aspect: f32) {
+        let centre = std::array::from_fn(|k| (min[k] + max[k]) * 0.5);
+        self.regarder(Vue::cadrer(min, max, aspect), centre);
+    }
+
+    /// **Pose une vue qui regarde `cible`** — un cadrage. En vol, c'est la
+    /// vue ; en orbite, `cible` devient le pivot, à la distance où la vue la
+    /// voit : la caméra garde le pilotage qu'on avait choisi.
+    pub(crate) fn regarder(&mut self, vue: Vue, cible: [f32; 3]) {
+        self.vue = vue;
+        if let Some(o) = &mut self.orbite {
+            if let Some((n, v)) = Orbite::autour(&vue, cible) {
+                *o = n;
+                self.vue = v;
+            }
         }
     }
 
@@ -7480,20 +7671,29 @@ impl Etat {
         }
         let souris = self.point_de_trace();
         if self.mode_de_trace != ModeDeTrace::Polyligne {
-            let a = self.premier_point_de_figure()?;
-            return gestes::directrice(self.mode_de_trace, a, souris?, self.reglage_de_figure());
+            let (a, b) = (self.premier_point_de_figure()?, souris?);
+            let d = gestes::directrice(self.mode_de_trace, a, b, self.reglage_de_figure())?;
+            return Some(d.and_then(|d| gestes::enrouler(d, self.montee_de_suivre, a, b)));
         }
         let mut points = self.polyligne.points.clone();
+        let mut hauteurs = self.polyligne.hauteurs().map(<[i32]>::to_vec);
         if let Some(q) = souris.filter(|q| points.last() != Some(q)) {
             points.push(q);
-        }
-        (points.len() >= 2).then(|| {
-            Directrice::Polyligne {
-                points,
-                fermee: false,
+            if let Some(h) = &mut hauteurs {
+                h.push(self.plan.y);
             }
-            .normaliser()
-        })
+        }
+        (points.len() >= 2).then(|| trace_par_points(points, hauteurs, false).normaliser())
+    }
+
+    /// **La hauteur d'où part le tracé de Suivre en cours**, en y : celle du
+    /// plan au premier clic d'une polyligne qui monte ; sinon le plan. La
+    /// vue y pose la hauteur 0 du tracé.
+    pub fn hauteur_de_depart_du_trace(&self) -> i32 {
+        match (self.mode_de_trace, self.polyligne.hauteurs()) {
+            (ModeDeTrace::Polyligne, Some([y, ..])) => *y,
+            _ => self.plan.y,
+        }
     }
 
     /// **La bande que `d` ferait balayer à la sélection** — `None` sans
@@ -7637,6 +7837,7 @@ impl Etat {
             let reglage = self.reglage_de_figure();
             if self.outil == Outil::Suivre {
                 if let Some(d) = gestes::directrice(self.mode_de_trace, a, p, reglage) {
+                    let d = d.and_then(|d| gestes::enrouler(d, self.montee_de_suivre, a, p));
                     return self.finir_directrice(d);
                 }
             } else if let Some(f) = gestes::figure(self.mode_de_trace, a, p, reglage) {
@@ -7644,6 +7845,7 @@ impl Etat {
             }
         } else if self.mode_de_trace != ModeDeTrace::Polyligne {
             self.polyligne.points.push(p);
+            self.polyligne.hauteurs.push(self.plan.y);
             let [u, v] = self.noms_du_trace();
             let suite = match self.mode_de_trace {
                 ModeDeTrace::Rectangle => {
@@ -7673,7 +7875,7 @@ impl Etat {
             self.message = format!("{nom} : {u} {}, {v} {} — {suite}", p[0], p[1]);
             return None;
         }
-        match self.polyligne.cliquer(p) {
+        match self.polyligne.cliquer(p, self.plan.y) {
             Clic::Ajoute => {
                 let [u, v] = self.noms_du_trace();
                 self.message = format!(
@@ -7846,6 +8048,7 @@ impl Etat {
         let reglage = self.reglage_de_figure();
         if self.outil == Outil::Suivre {
             let d = gestes::directrice_de_rayon(self.mode_de_trace, a, vers, r, reglage)?;
+            let d = d.and_then(|d| gestes::enrouler(d, self.montee_de_suivre, a, vers));
             return self.finir_directrice(d);
         }
         let f = gestes::figure_de_rayon(self.mode_de_trace, a, vers, r, reglage)?;
@@ -8848,11 +9051,11 @@ impl Etat {
             return None;
         }
         if self.outil == Outil::Suivre {
-            let points = self.polyligne.points.clone();
-            let d = Directrice::Polyligne {
-                points,
-                fermee: ferme,
-            };
+            let d = trace_par_points(
+                self.polyligne.points.clone(),
+                self.polyligne.hauteurs().map(<[i32]>::to_vec),
+                ferme,
+            );
             return self.finir_directrice(d.normaliser());
         }
         let c = self.categorie_de_l_outil()?;
@@ -8946,7 +9149,7 @@ impl Etat {
             };
             return true;
         }
-        if self.polyligne.points.pop().is_none() {
+        if self.polyligne.retirer().is_none() {
             return false;
         }
         // Le plan d'un volume tient à ses points : parti le dernier, la
@@ -9034,6 +9237,7 @@ impl Etat {
     pub fn cadrage(&self) -> crate::vues::Cadrage {
         crate::vues::Cadrage {
             vol: self.vue,
+            orbite: self.orbite,
             plan: self.en_plan,
             elevation: self.en_elevation,
             reference: self.plan,
@@ -9046,6 +9250,7 @@ impl Etat {
     /// choisi.
     fn prendre_cadrage(&mut self, c: crate::vues::Cadrage) {
         self.vue = c.vol;
+        self.orbite = c.orbite;
         self.en_plan = c.plan;
         self.en_elevation = c.elevation;
         self.quart_de_tour = 0.0;
@@ -9401,6 +9606,10 @@ impl Etat {
             Action::BasculerTrace => {
                 self.basculer_trace();
             }
+            Action::Orbite => self.basculer_orbite(),
+            Action::MonterCouche => self.changer_couche(1),
+            Action::DescendreCouche => self.changer_couche(-1),
+            Action::CouperLaVue => self.basculer_coupe_3d(),
         }
         Reaction::Prise
     }

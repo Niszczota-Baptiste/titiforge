@@ -743,6 +743,30 @@ fn en_vol_un_element_montre_est_dans_l_image() {
     );
 }
 
+/// **En orbite, un élément montré devient le PIVOT** : on tourne autour de
+/// ce qu'on vient de montrer, cadré entier comme en vol — la caméra garde le
+/// pilotage qu'on avait choisi.
+#[test]
+fn en_orbite_un_element_montre_devient_le_pivot() {
+    use tf_render::controles::Orbite;
+    for id in MONTRABLES {
+        let mut e = monde();
+        e.aspect_de_l_image = 1.5;
+        let (o, v) = Orbite::autour(&e.vue, [5.0, 70.0, 5.0]).unwrap();
+        e.orbite = Some(o);
+        e.vue = v;
+        e.aller_a(Destination::Element(id));
+        let b = emprise(&e, id);
+        let c = coins(b);
+        let centre: [f32; 3] = std::array::from_fn(|k| (c[0][k] + c[7][k]) / 2.0);
+        let o = e.orbite.expect("toujours en orbite");
+        assert_eq!(o.pivot, centre, "n° {id} : son centre est le pivot");
+        assert_eq!(e.vue, o.vue(e.vue.cap, e.vue.pente));
+        let cam = e.camera(&modele());
+        dans_l_image(&cam, b, 1.5).unwrap_or_else(|m| panic!("n° {id} : {m}"));
+    }
+}
+
 /// **En plan, un élément se montre au plan du niveau qui le PORTE** : un
 /// mur au niveau où il est posé, le plancher de l'étage à l'étage (il est sa
 /// dalle), la porte au sol, le toit aux combles — et la fenêtre haute, que

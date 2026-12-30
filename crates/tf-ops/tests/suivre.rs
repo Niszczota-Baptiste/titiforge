@@ -25,7 +25,9 @@ use tf_ops::elements::POINTS_MAX;
 use tf_ops::executer::{executer, CompteRendu, Options};
 use tf_ops::figure::{arc, cercle, ellipse, COTE_MAX, RAYON_MAX};
 use tf_ops::plan::Plan;
-use tf_ops::suivre::{Champ, Directrice, Ecart, BORD, COLONNES_MAX, TUILE};
+use tf_ops::suivre::{
+    Champ, Directrice, Ecart, Montee, BORD, COLONNES_MAX, HAUTEUR_MAX, PAS_MAX, TOURS_MAX, TUILE,
+};
 use tf_ops::symetrie::{Image, Manques, Symetrie};
 use tf_ops::trace::{dalle, mur};
 use tf_ops::{Masque, Motif};
@@ -74,7 +76,51 @@ fn polyligne_au_hasard(t: &mut Tirage) -> (Vec<[i32; 2]>, bool) {
     }
 }
 
+/// **Un tracé qui MONTE, au hasard** : une rampe — une hauteur de −20 à 20
+/// par point —, ou un cercle ou un arc qui s'enroule. Accepté par le
+/// normaliseur ; une rampe tirée toute plate redevient la polyligne.
+fn montante_au_hasard(t: &mut Tirage) -> Directrice {
+    let base = loop {
+        let d = directrice_au_hasard_plate(t);
+        if !matches!(d, Directrice::Ellipse { .. }) {
+            break d;
+        }
+    };
+    let montee = match &base {
+        Directrice::Polyligne { points, .. } => {
+            Montee::Points(points.iter().map(|_| t.entre(-20, 20) as i32).collect())
+        }
+        Directrice::Arc { .. } => Montee::Spirale {
+            pas: t.entre(1, 30) as u32,
+            tours: 1,
+            depuis: 0,
+            horaire: t.suivant().is_multiple_of(2),
+        },
+        _ => Montee::Spirale {
+            pas: t.entre(1, 30) as u32,
+            tours: t.entre(1, 4) as u32,
+            depuis: t.entre(0, 7) as u32,
+            horaire: t.suivant().is_multiple_of(2),
+        },
+    };
+    Directrice::Montante {
+        base: Box::new(base),
+        montee,
+    }
+    .normaliser()
+    .expect("un tracé qui monte au hasard se normalise")
+}
+
+/// Une directrice au hasard, des cinq genres — un sur cinq MONTE.
 fn directrice_au_hasard(t: &mut Tirage) -> Directrice {
+    if t.suivant().is_multiple_of(5) {
+        return montante_au_hasard(t);
+    }
+    directrice_au_hasard_plate(t)
+}
+
+/// Une directrice au hasard, des quatre genres plats.
+fn directrice_au_hasard_plate(t: &mut Tirage) -> Directrice {
     match t.suivant() % 4 {
         0 => {
             let (points, fermee) = polyligne_au_hasard(t);
@@ -228,6 +274,7 @@ fn au_coin_d_un_virage_serre_une_case_reste_de_son_cote() {
     let dehors = Ecart {
         d: -1,
         normale: (-10, -10),
+        y: 0,
     };
     assert_eq!(champ.ecart(14, 1), Some(dehors));
     let tuiles = champ.tuiles(-1, -1, COLONNES_MAX).unwrap();
@@ -263,6 +310,23 @@ fn reference(
     z: i64,
     exacte: bool,
 ) -> Option<Option<(i64, (i64, i64))>> {
+    reference_haute(points, &[], fermee, x, z, exacte).map(|r| r.map(|(d, n, _)| (d, n)))
+}
+
+/// [`reference`], et la HAUTEUR d'une rampe : `hauteurs` une par point (vide :
+/// à plat). Celle d'un tronçon se recalcule en flottants au pied de la
+/// perpendiculaire, arrondie au plus proche — `None` aussi quand elle est
+/// trop près d'un demi bloc pour que des flottants tranchent ; celle d'un
+/// coin est celle de son sommet.
+#[allow(clippy::type_complexity)]
+fn reference_haute(
+    points: &[[i32; 2]],
+    hauteurs: &[i32],
+    fermee: bool,
+    x: i64,
+    z: i64,
+    exacte: bool,
+) -> Option<Option<(i64, (i64, i64), i64)>> {
     // Une distance exacte au carré, `n / q` : assez petite ici pour des
     // produits croisés en i128.
     type Carre = (i128, i128);
@@ -279,6 +343,12 @@ fn reference(
         let [a, b] = points[i % n];
         (i64::from(a), i64::from(b))
     };
+    let haut = |i: usize| hauteurs.get(i % n).map_or(0, |&h| i64::from(h));
+    let au_plus_proche = |v: f64| -> Option<i64> {
+        let w = v + 0.5;
+        let f = w.floor();
+        (w - f > 1e-9 && f + 1.0 - w > 1e-9).then_some(f as i64)
+    };
     let f = |v: (i64, i64)| (v.0 as f64, v.1 as f64);
     let arrondir = |d: f64| -> Option<i64> {
         let r = d.abs();
@@ -286,7 +356,7 @@ fn reference(
     };
     // `c / √l2`, son carré exact.
     let carre = |c: i64, l2: i64| (i128::from(c).pow(2), i128::from(l2));
-    let mut candidats: Vec<(i64, (i64, i64), Carre)> = Vec::new();
+    let mut candidats: Vec<(i64, (i64, i64), Carre, Option<i64>)> = Vec::new();
     let nt = if fermee { n } else { n - 1 };
     for i in 0..nt {
         let (a, b) = (pt(i), pt(i + 1));
@@ -300,10 +370,12 @@ fn reference(
         let d = (tx * qz - tz * qx) / (tx * tx + tz * tz).sqrt();
         let k = arrondir(d)?;
         let c = t.0 * (z - a.1) - t.1 * (x - a.0);
+        let h = haut(i) as f64 + (haut(i + 1) - haut(i)) as f64 * s / (tx * tx + tz * tz);
         candidats.push((
             if d < 0.0 { -k } else { k },
             (-t.1, t.0),
             carre(c, t.0 * t.0 + t.1 * t.1),
+            au_plus_proche(h),
         ));
     }
     let sommets = if fermee { 0..n } else { 1..n - 1 };
@@ -329,23 +401,27 @@ fn reference(
             } else {
                 (du, u, cu)
             };
-            candidats.push((signe * k, (-t.1, t.0), c));
+            candidats.push((signe * k, (-t.1, t.0), c, Some(haut(i))));
         } else {
             let k = arrondir((qx * qx + qz * qz).sqrt())?;
             candidats.push((
                 signe * k,
                 (signe * q.0, signe * q.1),
                 (i128::from(q.0 * q.0 + q.1 * q.1), 1),
+                Some(haut(i)),
             ));
         }
     }
-    let mut meilleur: Option<(i64, (i64, i64), Carre)> = None;
+    let mut meilleur: Option<(i64, (i64, i64), Carre, Option<i64>)> = None;
     for c in candidats {
         if meilleur.is_none_or(|m| avant(c.0, c.2, m.0, m.2)) {
             meilleur = Some(c);
         }
     }
-    Some(meilleur.map(|(d, normale, _)| (d, normale)))
+    match meilleur {
+        None => Some(None),
+        Some((d, normale, _, h)) => Some(Some((d, normale, h?))),
+    }
 }
 
 /// **Case par case, la distance entière est celle des flottants** — sur
@@ -666,6 +742,8 @@ fn boite_de_la_bande(d: &Directrice, dmin: i64, dmax: i64) -> [i64; 4] {
             a[1].max(b[1]),
             dmax,
         ),
+        // Monter ne change pas la bande : celle de la base.
+        Directrice::Montante { base, .. } => boite_de_la_bande(base, dmin, dmax),
     }
 }
 
@@ -693,6 +771,10 @@ fn decaler(d: Directrice, dx: i32, dz: i32) -> Directrice {
             angle,
         },
         Directrice::Ellipse { a, b } => Directrice::Ellipse { a: p(a), b: p(b) },
+        Directrice::Montante { base, montee } => Directrice::Montante {
+            base: Box::new(decaler(*base, dx, dz)),
+            montee,
+        },
     }
 }
 
@@ -1147,6 +1229,582 @@ fn une_symetrie_reflete_le_trace() {
             a: [9, 0],
             b: [6, 6]
         }
+    );
+    // Un miroir RETOURNE le sens d'une hélice et envoie son départ sur son
+    // image ; une rampe garde ses hauteurs, point pour point.
+    let cercle = |x| Directrice::Cercle {
+        centre: [x, -4],
+        rayon: 7,
+    };
+    assert_eq!(
+        image(helice(cercle(30), 8, 2, 1, true)),
+        helice(cercle(-10), 8, 2, 3, false)
+    );
+    assert_eq!(
+        image(rampe(vec![[12, 5], [15, 9]], vec![0, 4], false)),
+        rampe(vec![[8, 5], [5, 9]], vec![0, 4], false)
+    );
+    let arc = |x, huitieme| Directrice::Arc {
+        centre: [x, 5],
+        rayon: 4,
+        huitieme,
+        angle: 90,
+    };
+    assert_eq!(
+        image(helice(arc(12, 1), 6, 1, 0, true)),
+        helice(arc(8, 3), 6, 1, 0, false)
+    );
+}
+
+/// **L'image d'une hélice monte en MIROIR** : chaque colonne de l'image est
+/// à la marche de la colonne qu'elle reflète — au bit près, seuils compris,
+/// parce que la table figée rend exactement le reflet d'un angle.
+#[test]
+fn une_helice_reflechie_monte_en_miroir() {
+    let s = Symetrie::nouvelle([21, 0, 1], true, false, 1).unwrap();
+    let d = descripteur("suivre").unwrap();
+    for (pas, depuis, horaire) in [(8, 1, true), (5, 6, false), (37, 0, true)] {
+        let t = helice(
+            Directrice::Cercle {
+                centre: [14, 3],
+                rayon: 9,
+            },
+            pas,
+            2,
+            depuis,
+            horaire,
+        );
+        let mut p = Params::new();
+        p.poser("trace", Valeur::Directrice(t.clone()));
+        let r = s.params(Image::MIROIR_X, d, &p, None, &mut Manques::default());
+        let Some(Valeur::Directrice(u)) = r.get("trace") else {
+            panic!("{r:?}")
+        };
+        let (a, b) = (t.champ(), u.champ());
+        for z in -10..=16 {
+            for x in 1..=27 {
+                assert_eq!(
+                    a.ecart(x, z).map(|e| (e.d, e.y)),
+                    b.ecart(20 - x, z).map(|e| (e.d, e.y)),
+                    "pas {pas}, ({x}, {z})"
+                );
+            }
+        }
+    }
+}
+
+// ── le tracé qui monte ──────────────────────────────────────────────────────
+
+fn rampe(points: Vec<[i32; 2]>, hauteurs: Vec<i32>, fermee: bool) -> Directrice {
+    Directrice::Montante {
+        base: Box::new(Directrice::Polyligne { points, fermee }),
+        montee: Montee::Points(hauteurs),
+    }
+}
+
+fn helice(base: Directrice, pas: u32, tours: u32, depuis: u32, horaire: bool) -> Directrice {
+    Directrice::Montante {
+        base: Box::new(base),
+        montee: Montee::Spirale {
+            pas,
+            tours,
+            depuis,
+            horaire,
+        },
+    }
+}
+
+/// **Une rampe monte le long de chaque tronçon, en entiers** : une colonne
+/// prend la hauteur du tracé au pied de sa perpendiculaire, arrondie au plus
+/// proche — un demi bloc pile vers le haut —, et sa distance ne change pas.
+/// Dans l'autre sens, la même rampe descend, des mêmes hauteurs aux mêmes
+/// endroits.
+#[test]
+fn une_rampe_monte_le_long_de_chaque_troncon() {
+    let plat = Directrice::Polyligne {
+        points: vec![[0, 0], [20, 0]],
+        fermee: false,
+    }
+    .champ();
+    let r = rampe(vec![[0, 0], [20, 0]], vec![0, 10], false).champ();
+    for x in 0..=20 {
+        for z in -4..=4 {
+            let (e, p) = (r.ecart(x, z).unwrap(), plat.ecart(x, z).unwrap());
+            assert_eq!((e.d, e.normale), (p.d, p.normale), "({x}, {z})");
+            assert_eq!(e.y, (x + 1) / 2, "({x}, {z}) : dix blocs sur vingt");
+        }
+    }
+    let r = rampe(vec![[20, 0], [0, 0]], vec![10, 0], false).champ();
+    for x in 0..=20 {
+        assert_eq!(r.ecart(x, 3).unwrap().y, (x + 1) / 2, "x = {x}");
+    }
+}
+
+/// **Case par case, la hauteur d'une rampe est celle des flottants** — sur
+/// deux cents polylignes tirées au hasard, ouvertes et fermées, une hauteur
+/// de −20 à 20 par point : la distance, la normale ET la hauteur. Une
+/// hauteur trop près d'un demi bloc pour que des flottants tranchent est
+/// sautée — l'arrondi d'un demi pile a son test, plus haut.
+#[test]
+fn la_hauteur_d_une_rampe_est_celle_des_flottants() {
+    let mut t = Tirage(29);
+    let (mut comparees, mut sautees, mut montent) = (0u32, 0u32, 0u32);
+    for _ in 0..200 {
+        let (points, fermee) = polyligne_au_hasard(&mut t);
+        let hauteurs: Vec<i32> = points.iter().map(|_| t.entre(-20, 20) as i32).collect();
+        let champ = rampe(points.clone(), hauteurs.clone(), fermee).champ();
+        for z in -35..=35 {
+            for x in -35..=35 {
+                let Some(voulu) = reference_haute(&points, &hauteurs, fermee, x, z, true) else {
+                    sautees += 1;
+                    continue;
+                };
+                let e = champ.ecart(x, z).map(|e| (e.d, e.normale, e.y));
+                assert_eq!(e, voulu, "({x}, {z}) — {points:?} {hauteurs:?}, {fermee}");
+                comparees += 1;
+                montent += u32::from(e.is_some_and(|e| e.2 != 0));
+            }
+        }
+    }
+    assert!(comparees > 1_000_000, "{comparees} cases comparées");
+    assert!(sautees < comparees / 100, "{sautees} cases sautées");
+    assert!(montent > comparees / 4, "{montent} cases hors du plat");
+}
+
+/// **Un coin prend la hauteur de son sommet, un palier se pose en deux points
+/// à la même hauteur** : le virage d'un rempart qui monte puis s'arrête —
+/// l'onglet au-dehors du coin, puis un coin trop serré, arrondi.
+#[test]
+fn un_coin_et_un_palier_prennent_la_hauteur_de_leurs_points() {
+    let r = rampe(vec![[0, 0], [10, 0], [10, 10]], vec![0, 4, 4], false).champ();
+    for (x, z) in [(11, -1), (12, -2), (13, -1), (11, -3)] {
+        assert_eq!(r.ecart(x, z).unwrap().y, 4, "l'onglet, en ({x}, {z})");
+    }
+    for z in 2..=10 {
+        for x in 9..=11 {
+            assert_eq!(r.ecart(x, z).unwrap().y, 4, "le palier, en ({x}, {z})");
+        }
+    }
+    for x in 0..=8 {
+        assert_eq!(
+            r.ecart(x, -1).unwrap().y,
+            (4 * x + 5) / 10,
+            "la rampe, en x = {x}"
+        );
+    }
+    let r = rampe(vec![[0, 0], [14, 0], [4, 10]], vec![2, 9, -3], false).champ();
+    for (x, z) in [(16, -1), (17, 0), (15, -3)] {
+        assert_eq!(
+            r.ecart(x, z).unwrap().y,
+            9,
+            "le coin arrondi, en ({x}, {z})"
+        );
+    }
+}
+
+/// **Un colimaçon monte d'une marche par seuil** : autour d'un cercle, la
+/// marche d'une colonne est le nombre de seuils qu'elle a passés depuis le
+/// départ, dans le sens de l'hélice — recalculée ici en flottants, par
+/// `atan2` ; une case trop près d'un seuil pour que des flottants tranchent
+/// est sautée. Le centre n'a pas de direction : il reste sur la première
+/// marche.
+#[test]
+fn un_colimacon_monte_d_une_marche_par_seuil() {
+    let cercle = Directrice::Cercle {
+        centre: [3, -2],
+        rayon: 12,
+    };
+    let mut comparees = 0;
+    for (pas, depuis, horaire) in [
+        (8, 0, true),
+        (8, 6, false),
+        (5, 3, true),
+        (16, 1, false),
+        (1, 2, true),
+        (37, 5, true),
+    ] {
+        let champ = helice(cercle.clone(), pas, 2, depuis, horaire).champ();
+        let depart = f64::from(depuis) * 45.0;
+        for z in -20..=16 {
+            for x in -15..=21 {
+                let Some(e) = champ.ecart(x, z) else {
+                    continue;
+                };
+                if e.d.abs() > 3 {
+                    continue;
+                }
+                let a = ((z + 2) as f64).atan2((x - 3) as f64).to_degrees();
+                let phi = if horaire { a - depart } else { depart - a }.rem_euclid(360.0);
+                let marches = f64::from(pas) * phi / 360.0;
+                if (marches - marches.round()).abs() < 1e-6 {
+                    continue;
+                }
+                assert_eq!(
+                    e.y,
+                    marches.floor() as i64,
+                    "pas {pas}, depuis {depuis}, horaire {horaire} : ({x}, {z})"
+                );
+                comparees += 1;
+            }
+        }
+    }
+    assert!(comparees > 1_000, "{comparees}");
+    let petit = helice(
+        Directrice::Cercle {
+            centre: [0, 0],
+            rayon: 1,
+        },
+        8,
+        1,
+        2,
+        true,
+    )
+    .champ();
+    assert_eq!(petit.ecart(0, 0).map(|e| (e.d, e.y)), Some((-1, 0)));
+}
+
+/// **Sur un seuil, la marche commence ; sur le départ, c'est la
+/// première** — les cas exacts, que des flottants ne trancheraient pas : un
+/// quart de tour tombe juste sur les cases d'un axe. Une hélice de quatre
+/// marches partie de l'est : l'est est la marche 0, le sud la 1 (horaire) ou
+/// le nord (antihoraire).
+#[test]
+fn sur_un_seuil_la_marche_commence() {
+    let cercle = Directrice::Cercle {
+        centre: [0, 0],
+        rayon: 6,
+    };
+    for (horaire, sud, ouest, nord) in [(true, 1, 2, 3), (false, 3, 2, 1)] {
+        let c = helice(cercle.clone(), 4, 1, 0, horaire).champ();
+        let marche = |x, z| c.ecart(x, z).unwrap().y;
+        for r in [1, 6, 9] {
+            assert_eq!(marche(r, 0), 0, "le départ, horaire {horaire}");
+            assert_eq!(marche(0, r), sud, "le sud, horaire {horaire}");
+            assert_eq!(marche(-r, 0), ouest, "l'ouest, horaire {horaire}");
+            assert_eq!(marche(0, -r), nord, "le nord, horaire {horaire}");
+        }
+    }
+}
+
+/// **Le champ d'une rampe reste TOTAL** : à un point sans hauteur — ce que
+/// le normaliseur refuse — il donne celle du précédent, comme on la tape.
+#[test]
+fn un_point_sans_hauteur_garde_celle_du_precedent() {
+    let r = rampe(vec![[0, 0], [10, 0], [20, 0]], vec![0, 4], false).champ();
+    for x in 10..=20 {
+        assert_eq!(r.ecart(x, 1).unwrap().y, 4, "x = {x}");
+    }
+    assert_eq!(r.hauteurs(), (0, 4));
+}
+
+/// **Un arc monte d'un bout à l'autre** : depuis le bout d'où il part — le
+/// premier dans le sens horaire, le second dans l'autre —, une marche par
+/// `1 / pas` de son angle ; la dernière s'arrête à l'autre bout.
+#[test]
+fn un_arc_monte_d_un_bout_a_l_autre() {
+    let arc = Directrice::Arc {
+        centre: [0, 0],
+        rayon: 10,
+        huitieme: 2,
+        angle: 90,
+    };
+    let mut comparees = 0;
+    for (pas, horaire) in [(6, true), (6, false), (1, true), (90, false), (7, true)] {
+        let champ = helice(arc.clone(), pas, 1, 0, horaire).champ();
+        let depart = if horaire { 45.0 } else { 135.0 };
+        let mut marches_vues = HashSet::new();
+        for z in -15..=15 {
+            for x in -15..=15 {
+                let Some(e) = champ.ecart(x, z) else {
+                    continue;
+                };
+                let a = (z as f64).atan2(x as f64).to_degrees();
+                let phi = if horaire { a - depart } else { depart - a };
+                let marches = f64::from(pas) * phi / 90.0;
+                if (marches - marches.round()).abs() < 1e-6 {
+                    continue;
+                }
+                let voulu = (marches.floor() as i64).min(i64::from(pas) - 1);
+                assert_eq!(e.y, voulu, "pas {pas}, horaire {horaire} : ({x}, {z})");
+                marches_vues.insert(e.y);
+                comparees += 1;
+            }
+        }
+        // Chaque marche a ses colonnes — sauf, d'un degré de large, celles
+        // qu'aucune case de ce carré ne tombe dedans.
+        if pas <= 7 {
+            assert_eq!(
+                marches_vues.len(),
+                pas as usize,
+                "pas {pas} : toutes les marches"
+            );
+        } else {
+            assert!(
+                marches_vues.len() * 4 > 3 * pas as usize,
+                "pas {pas} : {marches_vues:?}"
+            );
+        }
+    }
+    assert!(comparees > 500, "{comparees}");
+}
+
+/// **Ce qu'un champ dit de sa hauteur** : la plus basse et la plus haute où
+/// le profil se pose — tours compris —, et combien de fois il s'y répète.
+#[test]
+fn un_champ_dit_ses_hauteurs_et_ses_tours() {
+    let cercle = Directrice::Cercle {
+        centre: [0, 0],
+        rayon: 5,
+    };
+    assert_eq!(cercle.champ().hauteurs(), (0, 0));
+    assert_eq!(cercle.champ().repetitions(), (1, 0));
+    let plat = Directrice::Polyligne {
+        points: vec![[0, 0], [9, 0]],
+        fermee: false,
+    };
+    assert_eq!(plat.champ().hauteurs(), (0, 0));
+    let r = rampe(vec![[0, 0], [10, 0], [10, 10]], vec![3, -7, 12], false).champ();
+    assert_eq!((r.hauteurs(), r.repetitions()), ((-7, 12), (1, 0)));
+    let c = helice(cercle, 8, 3, 0, true).champ();
+    assert_eq!((c.hauteurs(), c.repetitions()), ((0, 23), (3, 8)));
+    let a = helice(
+        Directrice::Arc {
+            centre: [0, 0],
+            rayon: 5,
+            huitieme: 0,
+            angle: 180,
+        },
+        6,
+        1,
+        0,
+        false,
+    )
+    .champ();
+    assert_eq!((a.hauteurs(), a.repetitions().0), ((0, 5), 1));
+}
+
+/// **Un tracé qui monte se lit et s'écrit** : une hauteur par `@`, gardée
+/// par les points qui suivent ; une hélice par ses mots, dans n'importe quel
+/// ordre après le pas — et Display écrit la forme la plus courte, qui se
+/// relit.
+#[test]
+fn un_trace_qui_monte_se_lit_et_s_ecrit() {
+    let cercle = Directrice::Cercle {
+        centre: [5, 5],
+        rayon: 10,
+    };
+    let arc = Directrice::Arc {
+        centre: [5, 5],
+        rayon: 10,
+        huitieme: 2,
+        angle: 120,
+    };
+    for (texte, voulu) in [
+        (
+            "0,0 10,0@4 20,0",
+            rampe(vec![[0, 0], [10, 0], [20, 0]], vec![0, 4, 4], false),
+        ),
+        (
+            "0,0@2 10,0@-3 10,10 fermé",
+            rampe(vec![[0, 0], [10, 0], [10, 10]], vec![2, -3, -3], true),
+        ),
+        (
+            "cercle 5,5 10 monte 8",
+            helice(cercle.clone(), 8, 1, 0, true),
+        ),
+        (
+            "Cercle 5,5 10 MONTE 8 tours 3 depuis nord antihoraire",
+            helice(cercle.clone(), 8, 3, 6, false),
+        ),
+        (
+            "cercle 5,5 10 monte 8 antihoraire tour 2 horaire",
+            helice(cercle.clone(), 8, 2, 0, true),
+        ),
+        (
+            "arc 5,5 10 120 sud monte 6",
+            helice(arc.clone(), 6, 1, 0, true),
+        ),
+        (
+            "0,0@0 10,0",
+            Directrice::Polyligne {
+                points: vec![[0, 0], [10, 0]],
+                fermee: false,
+            },
+        ),
+    ] {
+        assert_eq!(Directrice::lire(texte), Ok(voulu), "« {texte} »");
+    }
+    for (d, texte) in [
+        (
+            rampe(
+                vec![[0, 0], [10, 0], [20, 0], [20, 5]],
+                vec![0, 4, 4, 1],
+                false,
+            ),
+            "0,0 10,0@4 20,0 20,5@1",
+        ),
+        (
+            helice(cercle.clone(), 8, 3, 6, false),
+            "cercle 5,5 10 monte 8 tours 3 depuis nord antihoraire",
+        ),
+        (helice(cercle, 8, 1, 0, true), "cercle 5,5 10 monte 8"),
+        (
+            helice(arc, 6, 1, 0, false),
+            "arc 5,5 10 120 sud monte 6 antihoraire",
+        ),
+    ] {
+        assert_eq!(d.to_string(), texte);
+        assert_eq!(Directrice::lire(texte), Ok(d));
+    }
+    for (texte, attendu) in [
+        ("0,0 10,0 monte 4", "monte par ses points"),
+        ("0,0 10,0@haut", "« haut » n'est pas une hauteur"),
+        ("cercle 5,5 10 monte", "« monte N"),
+        ("cercle 5,5 10 monte 8 tours", "« monte N"),
+        ("cercle 5,5 10 monte 8 depuis", "« monte N"),
+        ("cercle 5,5 10 monte 8 vite", "« vite »"),
+        ("cercle 5,5 10 monte -8", "n'est pas un nombre de blocs"),
+        (
+            "cercle 5,5 10 monte 8 tours deux",
+            "n'est pas un nombre de tours",
+        ),
+        (
+            "cercle 5,5 10 monte 8 depuis haut",
+            "n'est pas une direction",
+        ),
+    ] {
+        let e = Directrice::lire(texte).expect_err(texte);
+        assert!(e.contains(attendu), "« {texte} » : {e}");
+    }
+}
+
+/// **Le normaliseur refuse ce qu'un tracé qui monte ne peut pas être**, en le
+/// nommant — et range ce qui se range : les points répétés partent avec leur
+/// hauteur, la direction se ramène à son huitième, et une rampe toute plate
+/// redevient la polyligne.
+#[test]
+fn le_normaliseur_refuse_ce_qui_ne_monte_pas() {
+    let cercle = |rayon| Directrice::Cercle {
+        centre: [0, 0],
+        rayon,
+    };
+    let arc = Directrice::Arc {
+        centre: [0, 0],
+        rayon: 5,
+        huitieme: 0,
+        angle: 90,
+    };
+    let ellipse = Directrice::Ellipse {
+        a: [0, 0],
+        b: [9, 5],
+    };
+    let monte = |base: Directrice, montee: Montee| Directrice::Montante {
+        base: Box::new(base),
+        montee,
+    };
+    let points = |h: Vec<i32>| Montee::Points(h);
+    let un_tour = Montee::Spirale {
+        pas: 4,
+        tours: 1,
+        depuis: 0,
+        horaire: true,
+    };
+    let deux = vec![[0, 0], [10, 0]];
+    for (d, attendu) in [
+        (rampe(deux.clone(), vec![0], false), "une hauteur par point"),
+        (
+            rampe(deux.clone(), vec![0, HAUTEUR_MAX + 1], false),
+            "une hauteur va de",
+        ),
+        (
+            rampe(deux.clone(), vec![-HAUTEUR_MAX - 1, 0], false),
+            "une hauteur va de",
+        ),
+        (
+            rampe(vec![[0, 0], [0, 0], [10, 0]], vec![0, 3, 3], false),
+            "à la verticale en 0,0",
+        ),
+        (
+            rampe(
+                vec![[0, 0], [10, 0], [10, 10], [0, 0]],
+                vec![1, 2, 3, 4],
+                true,
+            ),
+            "à la verticale en 0,0",
+        ),
+        (
+            rampe(vec![[0, 0], [0, 0]], vec![2, 2], false),
+            "au moins 2 points",
+        ),
+        (helice(cercle(5), 0, 1, 0, true), "de 1 à"),
+        (helice(cercle(5), PAS_MAX + 1, 1, 0, true), "de 1 à"),
+        (helice(cercle(5), 8, 0, 0, true), "tours"),
+        (helice(cercle(5), 8, TOURS_MAX + 1, 0, true), "tours"),
+        (helice(cercle(0), 8, 1, 0, true), "un rayon va de 1"),
+        (
+            helice(arc.clone(), 8, 2, 0, true),
+            "un arc ne fait qu'un tour",
+        ),
+        (
+            helice(arc.clone(), 8, 1, 3, true),
+            "un arc part de son bout",
+        ),
+        (
+            monte(ellipse.clone(), un_tour.clone()),
+            "une ellipse ne monte pas",
+        ),
+        (
+            monte(ellipse, points(vec![1, 2])),
+            "une ellipse ne monte pas",
+        ),
+        (
+            monte(rampe(deux.clone(), vec![0, 1], false), points(vec![0, 1])),
+            "ne monte qu'une fois",
+        ),
+        (
+            monte(
+                Directrice::Polyligne {
+                    points: deux.clone(),
+                    fermee: false,
+                },
+                un_tour,
+            ),
+            "monte par ses points",
+        ),
+        (monte(cercle(5), points(vec![1])), "en s'enroulant"),
+    ] {
+        let e = d.clone().normaliser().expect_err(&d.to_string());
+        assert!(e.contains(attendu), "{d:?} : {e}");
+    }
+    assert_eq!(
+        rampe(
+            vec![[0, 0], [0, 0], [10, 0], [10, 10], [0, 0]],
+            vec![1, 1, 2, 3, 1],
+            true
+        )
+        .normaliser(),
+        Ok(rampe(vec![[0, 0], [10, 0], [10, 10]], vec![1, 2, 3], true))
+    );
+    assert_eq!(
+        rampe(deux.clone(), vec![0, 0], false).normaliser(),
+        Ok(Directrice::Polyligne {
+            points: deux,
+            fermee: false
+        })
+    );
+    assert_eq!(
+        helice(cercle(5), 8, 2, 11, false).normaliser(),
+        Ok(helice(cercle(5), 8, 2, 3, false))
+    );
+    for (pas, tours) in [(1, 1), (PAS_MAX, TOURS_MAX)] {
+        let d = helice(cercle(5), pas, tours, 0, true);
+        assert_eq!(d.clone().normaliser(), Ok(d), "les bornes sont permises");
+    }
+    let d = rampe(vec![[0, 0], [9, 0]], vec![-HAUTEUR_MAX, HAUTEUR_MAX], false);
+    assert_eq!(
+        d.clone().normaliser(),
+        Ok(d),
+        "les hauteurs limites sont permises"
     );
 }
 
@@ -1732,5 +2390,321 @@ fn suivre_une_ellipse_pose_les_gradins_d_une_arene() {
             AIR
         };
         assert_eq!(s, voulu, "{c:?}");
+    }
+}
+
+// ── le tracé qui monte, sur un monde ────────────────────────────────────────
+
+const OR: &str = "minecraft:gold_block";
+
+/// Les hauteurs de l'or dans la colonne `(x, z)` d'un relevé, de bas en haut.
+fn ors(
+    vu: &BTreeMap<BlockPos, String>,
+    x: i32,
+    z: i32,
+    ys: std::ops::RangeInclusive<i32>,
+) -> Vec<i32> {
+    ys.filter(|&y| vu[&BlockPos::new(x, y, z)] == OR).collect()
+}
+
+/// **Une rampe pose le profil de plus en plus haut** : chaque colonne de la
+/// bande prend la case du profil à sa distance, décalée de la hauteur du
+/// tracé là où elle le regarde — dix blocs sur vingt. Le profil reste où il
+/// est.
+#[test]
+fn une_rampe_pose_le_profil_de_plus_en_plus_haut() {
+    let st = monde();
+    poser(&st, boite((0, -63, -6), (24, -30, 6)), AIR);
+    poser_en(&st, (5, -60, 3), OR);
+    let sel = boite((5, -60, 3), (5, -60, 3));
+    let trace = rampe(vec![[0, 0], [20, 0]], vec![0, 10], false);
+    suivre(&st, &sel, trace, &Options::default()).unwrap();
+    let vu = noms(&st, &boite((0, -63, 3), (20, -40, 3)));
+    for x in 0..=20 {
+        let mut voulu = vec![-60 + (x + 1) / 2];
+        if x == 5 {
+            voulu.insert(0, -60);
+        }
+        assert_eq!(ors(&vu, x, 3, -63..=-40), voulu, "x = {x}");
+    }
+}
+
+/// **Un colimaçon fait ses tours** : chaque colonne de l'anneau reçoit le
+/// profil une fois par tour, un pas plus haut chaque fois, sur la marche que
+/// son angle lui donne — et rien hors de l'anneau.
+#[test]
+fn un_colimacon_fait_ses_tours() {
+    let st = monde();
+    let (cx, cz, r) = (100, 100, 6);
+    poser(&st, boite((90, -63, 90), (110, -20, 110)), AIR);
+    poser_en(&st, (cx + r, -60, cz), OR);
+    let sel = boite((cx + r, -60, cz), (cx + r, -60, cz));
+    let trace = helice(
+        Directrice::Cercle {
+            centre: [cx, cz],
+            rayon: r as u32,
+        },
+        4,
+        3,
+        0,
+        true,
+    );
+    let champ = trace.champ();
+    suivre(&st, &sel, trace, &Options::default()).unwrap();
+    let vu = noms(&st, &boite((90, -63, 90), (110, -40, 110)));
+    let mut colonnes = 0;
+    for z in 90..=110 {
+        for x in 90..=110 {
+            let o = ors(&vu, x, z, -63..=-40);
+            match champ.ecart(i64::from(x), i64::from(z)) {
+                Some(e) if e.d == 0 => {
+                    let voulu: Vec<i32> = (0..3).map(|k| -60 + e.y as i32 + 4 * k).collect();
+                    assert_eq!(o, voulu, "({x}, {z})");
+                    colonnes += 1;
+                }
+                _ => assert!(o.is_empty(), "({x}, {z}) hors de l'anneau : {o:?}"),
+            }
+        }
+    }
+    assert!(colonnes > 30, "{colonnes}");
+}
+
+/// **L'air d'un tour ne mange pas le bloc d'un autre** : un profil plus haut
+/// que le pas de l'hélice fait se recouvrir ses tours — le plus haut
+/// l'emporte, sauf son air, qui ne tient jamais la place d'un bloc. Ici de
+/// l'air sous de l'or, un bloc par tour, l'air POSÉ (« avec l'air ») : trois
+/// ors l'un sur l'autre — et l'air du premier tour creuse bien la brique
+/// sous lui.
+#[test]
+fn l_air_d_un_tour_ne_mange_pas_le_bloc_d_un_autre() {
+    let st = monde();
+    let (cx, cz, r) = (100, 100, 6);
+    poser(&st, boite((90, -63, 90), (110, -20, 110)), AIR);
+    poser(&st, boite((90, -63, 90), (110, -60, 110)), BRIQUES);
+    poser_en(&st, (cx + r, -60, cz), AIR);
+    poser_en(&st, (cx + r, -59, cz), OR);
+    let sel = boite((cx + r, -60, cz), (cx + r, -59, cz));
+    let trace = helice(
+        Directrice::Cercle {
+            centre: [cx, cz],
+            rayon: r as u32,
+        },
+        1,
+        3,
+        0,
+        true,
+    );
+    let champ = trace.champ();
+    let avec_air = Options {
+        avec_air: true,
+        ..Options::default()
+    };
+    suivre(&st, &sel, trace, &avec_air).unwrap();
+    let vu = noms(&st, &boite((90, -63, 90), (110, -40, 110)));
+    let mut colonnes = 0;
+    for z in 90..=110 {
+        for x in 90..=110 {
+            if champ
+                .ecart(i64::from(x), i64::from(z))
+                .is_some_and(|e| e.d == 0)
+            {
+                assert_eq!(ors(&vu, x, z, -63..=-40), vec![-59, -58, -57], "({x}, {z})");
+                assert_eq!(
+                    vu[&BlockPos::new(x, -60, z)],
+                    AIR,
+                    "({x}, {z}) : l'air creuse"
+                );
+                colonnes += 1;
+            }
+        }
+    }
+    assert!(colonnes > 30, "{colonnes}");
+}
+
+/// **Ce qui monte au-delà du monde est rogné, pas refusé** — comme le prisme
+/// d'un volume tiré vers le ciel : le profil se pose là où il tient. Ici, le
+/// terrain s'arrête à y = 0 : un bloc par colonne, trente sur trente, et ce
+/// qui passerait au-dessus n'est écrit nulle part.
+#[test]
+fn une_rampe_qui_sort_du_monde_est_rognee() {
+    let st = monde();
+    poser(&st, boite((0, -20, 3), (30, -1, 3)), AIR);
+    poser_en(&st, (5, -10, 3), OR);
+    let sel = boite((5, -10, 3), (5, -10, 3));
+    let trace = rampe(vec![[0, 0], [30, 0]], vec![0, 30], false);
+    suivre(&st, &sel, trace, &Options::default()).expect("rogné, pas refusé");
+    let vu = noms(&st, &boite((0, -20, 3), (30, -1, 3)));
+    for x in 0..=30 {
+        let mut voulu: Vec<i32> = Some(-10 + x).filter(|&y| y < 0).into_iter().collect();
+        if x == 5 {
+            voulu.insert(0, -10);
+        }
+        assert_eq!(ors(&vu, x, 3, -20..=-1), voulu, "x = {x}");
+    }
+}
+
+/// **Un colimaçon trop haut se refuse AVANT d'écrire** : une région entière,
+/// sur toute la hauteur que l'hélice monte, ne se matérialiserait pas — rien
+/// n'est écrit.
+#[test]
+fn un_colimacon_trop_haut_se_refuse_avant_d_ecrire() {
+    let st = monde();
+    let regard = boite((90, -64, 90), (110, -1, 110));
+    let avant = noms(&st, &regard);
+    let sel = boite((106, -60, 100), (106, -50, 100));
+    let trace = helice(
+        Directrice::Cercle {
+            centre: [100, 100],
+            rayon: 6,
+        },
+        PAS_MAX,
+        TOURS_MAX,
+        0,
+        true,
+    );
+    let e = suivre(&st, &sel, trace, &Options::default()).unwrap_err();
+    assert!(matches!(e, Erreur::TropGros { .. }), "{e}");
+    assert_eq!(noms(&st, &regard), avant, "rien n'est écrit");
+}
+
+/// **Les coffres montent avec le profil** : un coffre répété le long d'une
+/// rampe est à la hauteur de sa case — cinq blocs sur vingt-cinq —, et
+/// l'original reste où il était.
+#[test]
+fn les_coffres_montent_avec_le_profil() {
+    let st = monde_peuple();
+    let [x, y, z] = Terrain::case_coffre(5, 5, 0);
+    let sel = boite((x, y, z), (x, y, z));
+    let trace = rampe(vec![[70, z], [95, z]], vec![0, 5], false);
+    let cr = suivre(&st, &sel, trace, &Options::default()).unwrap();
+    assert_eq!(cr.entites_copiees, 26);
+    let mut i = Interner::new();
+    let rangee = boite((65, y, z), (100, y + 5, z));
+    let p = copier(&st, &SURFACE, Folder::Region, &rangee, &mut i).unwrap();
+    let mut coffres: Vec<(i32, i32)> = p
+        .entites
+        .iter()
+        .filter(|e| String::from_utf8_lossy(&e.nbt).contains("Coffre 5/5#"))
+        .map(|e| (rangee.min.x + e.case[0], rangee.min.y + e.case[1]))
+        .collect();
+    coffres.sort();
+    let mut voulu: Vec<(i32, i32)> = (70..=95)
+        .map(|c| (c, y + (2 * (c - 70) + 5) / 10))
+        .collect();
+    voulu.push((x, y));
+    voulu.sort();
+    voulu.dedup();
+    assert_eq!(coffres, voulu);
+}
+
+/// **Deux coffres ne partagent jamais une case** : sur une hélice d'un bloc
+/// par tour, le coffre du bas d'un tour tombe sur la case du coffre du haut
+/// du tour d'avant — il le REMPLACE, contenu compris, au lieu de s'y ajouter.
+#[test]
+fn deux_coffres_ne_partagent_jamais_une_case() {
+    use tf_ops::edition::{coller, Pas};
+    let st = monde_peuple();
+    let mut i = Interner::new();
+    let air = i.intern(AIR);
+    let (cx, cz, r) = (100, 100, 6);
+    poser(&st, boite((90, -50, 90), (110, -38, 110)), AIR);
+    // Deux coffres réels, l'un sur l'autre sur l'anneau : celui du chunk
+    // 5/5 en bas, celui du chunk 6/6 en haut.
+    for (k, (a, b)) in [(5, 5), (6, 6)].into_iter().enumerate() {
+        let [x, y, z] = Terrain::case_coffre(a, b, 0);
+        let p = copier(
+            &st,
+            &SURFACE,
+            Folder::Region,
+            &boite((x, y, z), (x, y, z)),
+            &mut i,
+        )
+        .unwrap();
+        assert_eq!(p.entites.len(), 1);
+        let pas = Pas {
+            d: [0; 3],
+            avec_air: false,
+            air,
+            compter: false,
+        };
+        coller(
+            &st,
+            &SURFACE,
+            Folder::Region,
+            &p,
+            BlockPos::new(cx + r, -45 + k as i32, cz),
+            pas,
+            &i,
+        )
+        .unwrap();
+    }
+    let sel = boite((cx + r, -45, cz), (cx + r, -44, cz));
+    let trace = helice(
+        Directrice::Cercle {
+            centre: [cx, cz],
+            rayon: r as u32,
+        },
+        1,
+        2,
+        0,
+        true,
+    );
+    let champ = trace.champ();
+    let cr = suivre(&st, &sel, trace, &Options::default()).unwrap();
+    let regard = boite((90, -46, 90), (110, -42, 110));
+    let p = copier(&st, &SURFACE, Folder::Region, &regard, &mut i).unwrap();
+    let mut colonnes = 0;
+    for z in 90..=110 {
+        for x in 90..=110 {
+            if !champ
+                .ecart(i64::from(x), i64::from(z))
+                .is_some_and(|e| e.d == 0)
+            {
+                continue;
+            }
+            let ici = |y: i32| -> Vec<String> {
+                p.entites
+                    .iter()
+                    .filter(|e| e.case == [x - regard.min.x, y - regard.min.y, z - regard.min.z])
+                    .map(|e| String::from_utf8_lossy(&e.nbt).into_owned())
+                    .collect()
+            };
+            let milieu = ici(-44);
+            assert_eq!(milieu.len(), 1, "({x}, {z}) : un seul coffre au milieu");
+            assert!(
+                milieu[0].contains("Coffre 5/5#"),
+                "le bas du second tour l'emporte"
+            );
+            assert_eq!(ici(-45).len(), 1);
+            assert!(ici(-43)[0].contains("Coffre 6/6#"));
+            colonnes += 1;
+        }
+    }
+    assert!(colonnes > 30, "{colonnes}");
+    // Le compte rendu compte des COFFRES, pas des poses : trois par
+    // colonne — le remplacé n'en est pas un.
+    assert_eq!(cr.entites_copiees, 3 * colonnes);
+}
+
+/// **Une rampe qui DESCEND pose le profil de plus en plus bas** : des
+/// hauteurs négatives — dix blocs sous le profil au bout —, et l'arrivée
+/// descend avec elles.
+#[test]
+fn une_rampe_qui_descend_pose_le_profil_de_plus_en_plus_bas() {
+    let st = monde();
+    poser(&st, boite((0, -63, -6), (24, -30, 6)), AIR);
+    poser_en(&st, (5, -45, 3), OR);
+    let sel = boite((5, -45, 3), (5, -45, 3));
+    let trace = rampe(vec![[0, 0], [20, 0]], vec![0, -10], false);
+    suivre(&st, &sel, trace, &Options::default()).unwrap();
+    let vu = noms(&st, &boite((0, -63, 3), (20, -40, 3)));
+    for x in 0..=20 {
+        // Un demi pile s'arrondit vers le HAUT : −2,5 donne −2.
+        let mut voulu = vec![-45 - x / 2];
+        if x == 5 {
+            voulu.push(-45);
+        }
+        voulu.sort();
+        assert_eq!(ors(&vu, x, 3, -63..=-40), voulu, "x = {x}");
     }
 }

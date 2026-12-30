@@ -530,7 +530,7 @@ impl Etat {
             .unwrap_or(tf_render::camera::TROIS_QUARTS);
         let min = std::array::from_fn(|k| centre[k] - demi[k]);
         let max = std::array::from_fn(|k| centre[k] + demi[k]);
-        self.vue = Vue::cadrer_depuis(min, max, aspect, vers);
+        self.regarder(Vue::cadrer_depuis(min, max, aspect, vers), centre);
     }
 
     /// **Le plan qui montre une boîte** : le niveau le plus BAS dont la

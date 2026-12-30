@@ -1,6 +1,8 @@
 //! Ce que coûte SUIVRE un tracé à l'échelle d'une ville — une muraille
-//! carrée autour d'elle, une muraille en diagonale, une tour ronde — et ce
-//! qu'elle paie : le temps, la mémoire de POINTE, les chunks décodés.
+//! carrée autour d'elle, une muraille en diagonale, une tour ronde, puis deux
+//! tracés qui MONTENT : un escalier en colimaçon de quatre tours autour d'une
+//! tour, une rampe en diagonale — et ce qu'il paie : le temps, la mémoire de
+//! POINTE, les chunks décodés.
 //!
 //! Une muraille n'écrit que son tour ; la question est de savoir si elle paie
 //! la VILLE qu'elle entoure. Le monde fait 4 × 4 régions de terrain, le
@@ -20,7 +22,7 @@ use tf_ops::catalogue::{construire, Params, Valeur};
 use tf_ops::edition::appliquer;
 use tf_ops::executer::{executer, Options};
 use tf_ops::plan::Plan;
-use tf_ops::suivre::Directrice;
+use tf_ops::suivre::{Directrice, Montee};
 use tf_ops::{Masque, Motif};
 use tf_world::coords::{BBox, BlockPos, RegionPos};
 use tf_world::source::{Dimension, Folder, MemorySource};
@@ -85,7 +87,7 @@ fn main() {
 
     // Un profil de sept sur dix, en travers du tracé — `(x, z)` est la case
     // du profil SUR le tracé, `le_long_de_x` dit s'il s'étend en x ou en z.
-    let scenarios: [(&str, Directrice, (i32, i32), bool); 3] = [
+    let scenarios: [(&str, Directrice, (i32, i32), bool); 5] = [
         (
             "muraille carrée de 1 800",
             Directrice::Polyligne {
@@ -113,6 +115,37 @@ fn main() {
             (1524, 1024),
             true,
         ),
+        // Les tracés qui MONTENT, à la suite : les trois lignes d'avant
+        // restent comparables d'une mesure à l'autre.
+        (
+            "colimaçon de rayon 40, 4 tours de 24",
+            Directrice::Montante {
+                base: Box::new(Directrice::Cercle {
+                    centre: [1024, 1024],
+                    rayon: 40,
+                }),
+                montee: Montee::Spirale {
+                    pas: 24,
+                    tours: 4,
+                    depuis: 0,
+                    horaire: true,
+                },
+            },
+            (1064, 1024),
+            true,
+        ),
+        (
+            "rampe en diagonale de 1 800, 60 blocs de montée",
+            Directrice::Montante {
+                base: Box::new(Directrice::Polyligne {
+                    points: vec![[100, 100], [1900, 1900]],
+                    fermee: false,
+                }),
+                montee: Montee::Points(vec![0, 60]),
+            },
+            (1000, 1000),
+            true,
+        ),
     ];
 
     println!(
@@ -120,10 +153,16 @@ fn main() {
     );
     println!("|---|---:|---:|---:|---:|---:|");
     for (nom, trace, (x, z), le_long_de_x) in scenarios {
+        // Un tracé qui monte part du bas du terrain : ce qu'il monte doit
+        // tenir dans les sections que le terrain porte (jusqu'à y = 63).
+        let (y0, y1) = match trace {
+            Directrice::Montante { .. } => (-60, -51),
+            _ => (40, 49),
+        };
         let sel = if le_long_de_x {
-            boite((x - 3, 40, z), (x + 3, 49, z))
+            boite((x - 3, y0, z), (x + 3, y1, z))
         } else {
-            boite((x, 40, z - 3), (x, 49, z + 3))
+            boite((x, y0, z - 3), (x, y1, z + 3))
         };
         let mut temps = Vec::new();
         let mut pointe = None;

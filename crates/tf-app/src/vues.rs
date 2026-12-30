@@ -10,7 +10,9 @@
 //!
 //! **Une vue retient ce dont l'IMAGE dépend**, et rien d'autre : le vol, le
 //! plan ou l'élévation s'il y en a une d'active, le plan de référence et la
-//! coupe. Une vue « Étage »
+//! coupe — plus l'ORBITE et son pivot, qui ne changent pas l'image mais ce
+//! que la souris en fera : on y revient avec la caméra qu'on avait. Une vue
+//! « Étage »
 //! en plan coupe donc à l'étage, quel que soit le niveau qu'on a pris
 //! entre-temps — c'est la règle de Revit, où chaque vue a SON plan de
 //! travail. L'outil, la sélection, le bloc en main ne sont pas des
@@ -23,7 +25,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::etat::{PlanDeReference, VueElevation, VuePlan, DEMI_PLAN, PLAN_Y};
-use tf_render::controles::{Vue, PENTE_MAX};
+use tf_render::controles::{Orbite, Vue, DISTANCE_ORBITE, PENTE_MAX};
 use tf_world::selection::Direction;
 
 /// **Le fichier des vues d'un monde** : `<données>/titiforge/vues/`, sous la
@@ -45,17 +47,20 @@ pub const VUES_MAX: usize = 20;
 /// d'Axiom.
 pub const PRINCIPALE: &str = "Principale";
 
-/// L'en-tête du fichier, et sa VERSION : la 2 porte l'élévation. Une version
-/// plus ancienne se relit encore ; une plus récente, jamais — ses lignes
-/// diraient des choses qu'on ne sait pas tenir.
+/// L'en-tête du fichier, et sa VERSION : la 2 porte l'élévation, la 3
+/// l'orbite. Une version plus ancienne se relit encore ; une plus récente,
+/// jamais — ses lignes diraient des choses qu'on ne sait pas tenir.
 const ENTETE: &str = "titiforge-vues";
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 
 /// **Ce qu'une vue retient** : tout ce dont l'image dépend.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Cadrage {
     /// Le vol : où est l'œil, où il regarde.
     pub vol: Vue,
+    /// L'orbite si on l'avait choisie : `vol` en est alors la conséquence,
+    /// exactement (`Orbite::vue`) — le fichier l'exige.
+    pub orbite: Option<Orbite>,
     /// Le plan s'il est actif — il a son propre cadrage, et le vol reste
     /// là où on l'a laissé (voir [`VuePlan`]).
     pub plan: Option<VuePlan>,
@@ -296,10 +301,17 @@ pub fn encoder(v: &Vues) -> String {
                 format!("{cx},{cy},{cz},{},{}", e.demi, e.regard().nom())
             }
         };
+        let orbite = match c.orbite {
+            None => "-".to_string(),
+            Some(o) => {
+                let [ox, oy, oz] = o.pivot;
+                format!("{ox},{oy},{oz},{}", o.distance)
+            }
+        };
         let [px, py, pz] = c.vol.position;
         let _ = writeln!(
             s,
-            "vue {} {px} {py} {pz} {} {} {plan} {} {} {} {elevation} {}",
+            "vue {} {px} {py} {pz} {} {} {plan} {} {} {} {elevation} {orbite} {}",
             u8::from(x.epinglee),
             c.vol.cap,
             c.vol.pente,
@@ -363,7 +375,7 @@ pub fn decoder(texte: &str) -> Option<Vues> {
 
 fn vue_de_ligne(l: &str, version: u32) -> Option<VueEnregistree> {
     // Le nom prend le reste de la ligne : un champ de plus par version.
-    let champs = if version >= 2 { 12 } else { 11 };
+    let champs = 10 + version as usize;
     let mut t = l.strip_prefix("vue ")?.splitn(champs, ' ');
     let mut champ = || t.next();
     let booleen = |s: Option<&str>| match s? {
@@ -433,6 +445,37 @@ fn vue_de_ligne(l: &str, version: u32) -> Option<VueEnregistree> {
     if plan.is_some() && elevation.is_some() {
         return None;
     }
+    let vol = Vue {
+        position: [x, y, z],
+        cap,
+        pente,
+    };
+    let orbite = match version {
+        1 | 2 => None,
+        _ => match champ()? {
+            "-" => None,
+            o => {
+                let f: Vec<f32> = o.split(',').map(fini).collect::<Option<_>>()?;
+                let [ox, oy, oz, distance] = f[..] else {
+                    return None;
+                };
+                if !(DISTANCE_ORBITE.0..=DISTANCE_ORBITE.1).contains(&distance) {
+                    return None;
+                }
+                let o = Orbite {
+                    pivot: [ox, oy, oz],
+                    distance,
+                };
+                // Le vol est la CONSÉQUENCE de l'orbite, au bit près : un œil
+                // qui n'est pas derrière son pivot ne sort d'aucun geste, et
+                // le premier geste le ferait sauter ailleurs.
+                if o.vue(cap, pente) != vol {
+                    return None;
+                }
+                Some(o)
+            }
+        },
+    };
     let nom = champ()?;
     if verifier_nom(nom).ok()? != nom {
         return None;
@@ -440,11 +483,8 @@ fn vue_de_ligne(l: &str, version: u32) -> Option<VueEnregistree> {
     Some(VueEnregistree {
         nom: nom.to_string(),
         cadrage: Cadrage {
-            vol: Vue {
-                position: [x, y, z],
-                cap,
-                pente,
-            },
+            vol,
+            orbite,
             plan,
             elevation,
             reference: PlanDeReference { actif, y: hauteur },

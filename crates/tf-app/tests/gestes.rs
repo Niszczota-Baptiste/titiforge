@@ -153,17 +153,21 @@ fn un_clic_sur_le_dernier_point_finit_sur_le_premier_ferme() {
     let (a, b, c) = ([0, 0], [8, 0], [8, 6]);
     let mut p = Polyligne::default();
     assert_eq!(p.suivant([3, 1]), [3, 1], "sans point, rien ne contraint");
-    assert_eq!(p.cliquer(a), Clic::Ajoute);
-    assert_eq!(p.cliquer(a), Clic::Finit, "le même point : le tracé part");
+    assert_eq!(p.cliquer(a, 0), Clic::Ajoute);
+    assert_eq!(
+        p.cliquer(a, 0),
+        Clic::Finit,
+        "le même point : le tracé part"
+    );
     assert_eq!(p.points, vec![a]);
-    assert_eq!(p.cliquer(b), Clic::Ajoute);
+    assert_eq!(p.cliquer(b, 0), Clic::Ajoute);
     // Deux points ne ferment rien : revenir au premier est un aller-retour.
     let mut deux = p.clone();
-    assert_eq!(deux.cliquer(a), Clic::Ajoute);
+    assert_eq!(deux.cliquer(a, 0), Clic::Ajoute);
     assert_eq!(deux.points, vec![a, b, a]);
-    assert_eq!(p.cliquer(c), Clic::Ajoute);
-    assert_eq!(p.clone().cliquer(a), Clic::Ferme);
-    assert_eq!(p.clone().cliquer(c), Clic::Finit);
+    assert_eq!(p.cliquer(c, 0), Clic::Ajoute);
+    assert_eq!(p.clone().cliquer(a, 0), Clic::Ferme);
+    assert_eq!(p.clone().cliquer(c, 0), Clic::Finit);
     // Le suivant est contraint par le DERNIER point.
     assert_eq!(p.suivant([20, 7]), [20, 6]);
 }
@@ -836,6 +840,10 @@ fn toutes_les_actions() -> Vec<Action> {
         | Action::VueEnElevation
         | Action::RangerPlan
         | Action::NouvelleVue
+        | Action::Orbite
+        | Action::MonterCouche
+        | Action::DescendreCouche
+        | Action::CouperLaVue
         | Action::Case(_)
         | Action::Vue(_)
         | Action::Outil(_)
@@ -860,6 +868,10 @@ fn toutes_les_actions() -> Vec<Action> {
         Action::VueEnElevation,
         Action::RangerPlan,
         Action::NouvelleVue,
+        Action::Orbite,
+        Action::MonterCouche,
+        Action::DescendreCouche,
+        Action::CouperLaVue,
     ]
     .into_iter()
     .map(temoin)
@@ -950,10 +962,19 @@ fn les_lettres_de_la_table_sont_en_minuscules() {
     assert_eq!(raccourci_de(Action::Vider).unwrap().combinaison(), "Suppr");
 }
 
+/// Ce qui se répète touche tenue : annuler, refaire, retirer un point — et
+/// la couche, qu'on fait défiler comme dans Litematica.
 #[test]
-fn seuls_annuler_refaire_et_retirer_un_point_se_repetent() {
+fn seuls_annuler_refaire_retirer_un_point_et_la_couche_se_repetent() {
     for a in toutes_les_actions() {
-        let attendu = matches!(a, Action::Annuler | Action::Refaire | Action::RetirerPoint);
+        let attendu = matches!(
+            a,
+            Action::Annuler
+                | Action::Refaire
+                | Action::RetirerPoint
+                | Action::MonterCouche
+                | Action::DescendreCouche
+        );
         assert_eq!(a.se_repete(), attendu, "{a:?}");
     }
 }
@@ -1798,4 +1819,106 @@ fn les_mots_du_pot_sont_ceux_que_le_moteur_relit() {
         }
     }
     assert_eq!(vus, 4 * 2 * 2 * 6);
+}
+
+// ── Suivre : la polyligne qui monte, et l'enroulement ───────────────────────
+
+/// **Une polyligne retient la hauteur de chaque clic** — et la rend tant que
+/// chaque point a la sienne ; retirer un point retire sa hauteur ; un point
+/// posé autrement, sans hauteur, rend le tracé plat.
+#[test]
+fn une_polyligne_retient_la_hauteur_de_chaque_clic() {
+    use tf_app::gestes::{Clic, Polyligne};
+    let mut p = Polyligne::default();
+    assert_eq!(p.cliquer([0, 0], 64), Clic::Ajoute);
+    assert_eq!(p.cliquer([5, 0], 67), Clic::Ajoute);
+    assert_eq!(
+        p.cliquer([5, 0], 70),
+        Clic::Finit,
+        "le dernier point recliqué"
+    );
+    assert_eq!(p.hauteurs(), Some(&[64, 67][..]));
+    assert_eq!(p.retirer(), Some([5, 0]));
+    assert_eq!(p.hauteurs(), Some(&[64][..]));
+    p.points.push([9, 9]);
+    assert_eq!(p.hauteurs(), None, "un point sans hauteur");
+    assert_eq!(p.retirer(), Some([9, 9]));
+    assert_eq!(p.hauteurs(), Some(&[64][..]));
+    p.retirer();
+    assert_eq!(p.retirer(), None);
+}
+
+/// **`enrouler` fait monter un cercle ou un arc, et rien d'autre** : un
+/// cercle part de la direction de son second point, un arc de son bout, en
+/// un tour ; un polygone, un rectangle, une ellipse restent plats ; un pas
+/// nul ne change rien ; un pas hors des bornes est refusé avec les mots du
+/// moteur.
+#[test]
+fn enrouler_fait_monter_un_cercle_ou_un_arc() {
+    use tf_app::gestes::{enrouler, MonteeDeSuivre};
+    use tf_ops::suivre::{Directrice, Montee, PAS_MAX};
+    let m = MonteeDeSuivre {
+        pas: 6,
+        tours: 3,
+        horaire: false,
+    };
+    let cercle = Directrice::Cercle {
+        centre: [5, 5],
+        rayon: 7,
+    };
+    let enroule = |base: Directrice, tours, depuis| Directrice::Montante {
+        base: Box::new(base),
+        montee: Montee::Spirale {
+            pas: 6,
+            tours,
+            depuis,
+            horaire: false,
+        },
+    };
+    for (b, depuis) in [
+        ([12, 5], 0),
+        ([10, 10], 1),
+        ([5, 12], 2),
+        ([-2, 5], 4),
+        ([5, -2], 6),
+    ] {
+        assert_eq!(
+            enrouler(cercle.clone(), m, [5, 5], b),
+            Ok(enroule(cercle.clone(), 3, depuis)),
+            "{b:?}"
+        );
+    }
+    let arc = Directrice::Arc {
+        centre: [5, 5],
+        rayon: 7,
+        huitieme: 3,
+        angle: 120,
+    };
+    assert_eq!(
+        enrouler(arc.clone(), m, [5, 5], [0, 9]),
+        Ok(enroule(arc, 1, 0))
+    );
+    for plat in [
+        Directrice::Polyligne {
+            points: vec![[0, 0], [5, 0], [5, 5]],
+            fermee: true,
+        },
+        Directrice::Ellipse {
+            a: [0, 0],
+            b: [9, 4],
+        },
+    ] {
+        assert_eq!(enrouler(plat.clone(), m, [0, 0], [9, 9]), Ok(plat));
+    }
+    let zero = MonteeDeSuivre { pas: 0, ..m };
+    assert_eq!(
+        enrouler(cercle.clone(), zero, [5, 5], [12, 5]),
+        Ok(cercle.clone())
+    );
+    let trop = MonteeDeSuivre {
+        pas: PAS_MAX + 1,
+        ..m
+    };
+    let e = enrouler(cercle, trop, [5, 5], [12, 5]).unwrap_err();
+    assert!(e.contains("blocs par tour"), "{e}");
 }

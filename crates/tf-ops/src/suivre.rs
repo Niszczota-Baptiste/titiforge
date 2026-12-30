@@ -34,6 +34,25 @@
 //!   à 2 : 1. Le vrai décalage d'une ellipse n'est pas une ellipse, et sa
 //!   distance demanderait de résoudre une quartique.
 //!
+//! ## Un tracé qui MONTE
+//!
+//! [`Directrice::Montante`] : une directrice horizontale — qui donne les
+//! distances, inchangées — et la HAUTEUR que le profil prend le long d'elle.
+//! Chaque colonne de la bande se décale d'autant, et rien d'autre ne change.
+//!
+//! - **Une rampe** ([`Montee::Points`]) : une hauteur par point d'une
+//!   polyligne. Une colonne prend celle du point du tracé au pied de sa
+//!   perpendiculaire — `ha + (hb − ha) · s / l2`, un RATIONNEL arrondi au
+//!   bloc, sans racine — et un coin celle de son sommet : un palier se pose
+//!   en donnant deux points de suite à la même hauteur.
+//! - **Un colimaçon** ([`Montee::Spirale`]) : autour d'un cercle, `pas`
+//!   blocs par tour, sur plusieurs tours ; le long d'un arc, d'un bout à
+//!   l'autre. Une MARCHE par seuil, le j-ième à `j / pas` de l'étendue — des
+//!   angles RATIONNELS, tournés par la trigonométrie figée d'`axe.rs` —, et
+//!   la marche d'une colonne se lit par produits vectoriels, en entiers,
+//!   comme l'arc décide de ce qu'il contient. Chaque tour pose le profil une
+//!   fois de plus, `pas` blocs plus haut.
+//!
 //! Sur un tronçon en biais, une couche n'a pas toujours un bloc d'épaisseur
 //! — à 45°, les distances valent `m / √2` et s'arrondissent en 0, 1, 1, 2,
 //! 3, 4, 4… —, mais la LARGEUR du profil est gardée : c'est la distance
@@ -66,7 +85,8 @@ use tf_world::source::{Dimension, Folder, RegionSource};
 use tf_world::staging::{RegionStore, Staging};
 
 use crate::axe::{
-    quart_entre, rayon_arrondi, sauter, Arrivee, Bornes, CaseDuProfil, Extrait, Tour, Tournes,
+    quart_entre, rayon_arrondi, sauter, Angle, Arrivee, Bornes, CaseDuProfil, Extrait, Tour,
+    Tournes,
 };
 use crate::catalogue::sans_accent;
 use crate::edition::{
@@ -100,7 +120,38 @@ pub const HUITIEMES: [&str; 8] = [
 /// sortiraient de 128 bits.
 const DISTANCE_MAX: i64 = 1 << 26;
 
-/// **Le chemin que suit le profil**, horizontal, en colonnes `[x, z]`.
+/// La plus grande hauteur qu'un point de rampe prenne au-dessus — ou
+/// au-dessous — du profil : la hauteur du monde.
+pub const HAUTEUR_MAX: i32 = 384;
+
+/// Le plus qu'une hélice monte par tour, en blocs : la hauteur du monde.
+pub const PAS_MAX: u32 = 384;
+
+/// Le plus de tours qu'une hélice fasse.
+pub const TOURS_MAX: u32 = 64;
+
+/// **Comment un tracé MONTE** ([`Directrice::Montante`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Montee {
+    /// **Une hauteur par point** d'une polyligne, en blocs au-dessus du profil
+    /// (au-dessous si elle est négative) : chaque tronçon monte de l'un à
+    /// l'autre, un coin prend la hauteur de son sommet.
+    Points(Vec<i32>),
+    /// **Une hélice** : autour d'un cercle, `pas` blocs par tour sur `tours`
+    /// tours, en partant de la direction `depuis` (un huitième, comme un
+    /// arc) ; le long d'un arc, `pas` blocs d'un bout à l'autre — un seul
+    /// tour, et l'arc part de son bout. `horaire` : dans le sens de `Rot90`,
+    /// l'est vers le sud vu d'en haut.
+    Spirale {
+        pas: u32,
+        tours: u32,
+        depuis: u32,
+        horaire: bool,
+    },
+}
+
+/// **Le chemin que suit le profil**, horizontal, en colonnes `[x, z]` — ou
+/// qui MONTE ([`Directrice::Montante`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Directrice {
     /// Des points reliés par des segments ; fermée, le dernier revient au
@@ -119,13 +170,24 @@ pub enum Directrice {
     /// L'ellipse de la figure (`figure::ellipse`), par deux coins opposés de
     /// sa boîte.
     Ellipse { a: [i32; 2], b: [i32; 2] },
+    /// **Un tracé qui MONTE** : une directrice horizontale — `base`, qui
+    /// donne les distances — et la hauteur que le profil prend le long
+    /// d'elle : une rampe, un escalier en colimaçon.
+    Montante {
+        base: Box<Directrice>,
+        montee: Montee,
+    },
 }
 
 impl Directrice {
     /// **Une directrice TAPÉE**, dans la syntaxe qu'elle affiche :
     /// `0,0 10,0 10,10 fermé`, `cercle 5,5 10`, `arc 5,5 10 120 sud`,
-    /// `ellipse 0,0 20,10`. Les mots se tapent sans accent ; ce qui ne se
-    /// lit pas est refusé en disant la syntaxe attendue.
+    /// `ellipse 0,0 20,10`. Un tracé qui MONTE : une rampe donne la hauteur de
+    /// ses points, `0,0 10,0@4 20,0` — un point sans `@` garde celle du
+    /// précédent, le premier part de 0 — ; un cercle ou un arc s'enroule,
+    /// `cercle 5,5 10 monte 8 tours 3 depuis nord antihoraire` — un tour,
+    /// l'est et le sens horaire sans eux. Les mots se tapent sans accent ; ce
+    /// qui ne se lit pas est refusé en disant la syntaxe attendue.
     ///
     /// Seule la SYNTAXE se juge ici : un demi-tour, un rayon trop grand se
     /// lisent, et c'est le normaliseur du catalogue qui les refuse
@@ -140,7 +202,12 @@ impl Directrice {
                 "un tracé : des points « x,z », ou « cercle », « arc », « ellipse »",
             ));
         };
-        Ok(match sans_accent(tete).as_str() {
+        // Ce qui suit « monte » dit comment une courbe s'enroule.
+        let (reste, montee) = match reste.iter().position(|m| sans_accent(m) == "monte") {
+            Some(i) => (&reste[..i], Some(spirale(&reste[i + 1..])?)),
+            None => (reste, None),
+        };
+        let base = match sans_accent(tete).as_str() {
             "cercle" => match reste {
                 [c, r] => Directrice::Cercle {
                     centre: point(c)?,
@@ -169,15 +236,45 @@ impl Directrice {
                 }
             },
             _ => {
-                let (fermee, points) = match mots.split_last() {
+                if montee.is_some() {
+                    return Err(String::from(
+                        "une polyligne monte par ses points : « x,z@hauteur »",
+                    ));
+                }
+                let (fermee, mots) = match mots.split_last() {
                     Some((m, avant)) if sans_accent(m) == "ferme" => (true, avant),
                     _ => (false, &mots[..]),
                 };
-                Directrice::Polyligne {
-                    points: points.iter().map(|m| point(m)).collect::<Result<_, _>>()?,
-                    fermee,
+                let (mut points, mut hauteurs, mut h) = (Vec::new(), Vec::new(), 0);
+                for m in mots {
+                    let q = match m.split_once('@') {
+                        Some((q, t)) => {
+                            h = t
+                                .parse()
+                                .map_err(|_| format!("« {t} » n'est pas une hauteur en blocs"))?;
+                            q
+                        }
+                        None => m,
+                    };
+                    points.push(point(q)?);
+                    hauteurs.push(h);
                 }
+                let base = Directrice::Polyligne { points, fermee };
+                if hauteurs.iter().any(|&h| h != 0) {
+                    return Ok(Directrice::Montante {
+                        base: Box::new(base),
+                        montee: Montee::Points(hauteurs),
+                    });
+                }
+                base
             }
+        };
+        Ok(match montee {
+            Some(montee) => Directrice::Montante {
+                base: Box::new(base),
+                montee,
+            },
+            None => base,
         })
     }
 
@@ -191,6 +288,13 @@ impl Directrice {
     /// ont un rayon de 1 à [`RAYON_MAX`], une ellipse des côtés d'au plus
     /// [`COTE_MAX`] — les plafonds des figures que la coque trace —, et ses
     /// coins se rangent du plus petit au plus grand.
+    ///
+    /// Un tracé qui monte garde une hauteur par point, que les points
+    /// répétés emportent ; il refuse de monter à la VERTICALE (deux hauteurs
+    /// au même point) et, tout plat, redevient la polyligne qu'il est. Une
+    /// hélice monte de 1 à [`PAS_MAX`] blocs par tour, sur 1 à [`TOURS_MAX`]
+    /// tours — un seul pour un arc, qui part de son bout. Une ellipse ne
+    /// monte pas.
     pub fn normaliser(self) -> Result<Directrice, String> {
         let dans_le_monde = |[x, z]: [i32; 2]| {
             if x.unsigned_abs() > BORD.unsigned_abs() || z.unsigned_abs() > BORD.unsigned_abs() {
@@ -266,6 +370,7 @@ impl Directrice {
                     angle,
                 }
             }
+            Directrice::Montante { base, montee } => normaliser_montante(*base, montee)?,
             Directrice::Ellipse { a, b } => {
                 dans_le_monde(a)?;
                 dans_le_monde(b)?;
@@ -293,6 +398,16 @@ impl Directrice {
         &self,
         point: impl Fn([i32; 2]) -> [i32; 2],
         vecteur: impl Fn(i64, i64) -> (i64, i64),
+    ) -> Directrice {
+        self.image_par(&point, &vecteur)
+    }
+
+    /// [`Directrice::image`], par des fonctions que la base d'un tracé qui
+    /// monte reprend telles quelles.
+    fn image_par(
+        &self,
+        point: &dyn Fn([i32; 2]) -> [i32; 2],
+        vecteur: &dyn Fn(i64, i64) -> (i64, i64),
     ) -> Directrice {
         match self {
             Directrice::Polyligne { points, fermee } => Directrice::Polyligne {
@@ -327,6 +442,38 @@ impl Directrice {
                 a: point(*a),
                 b: point(*b),
             },
+            // Un miroir retourne le SENS d'une hélice : son image monte dans
+            // l'autre, depuis l'image de son départ.
+            Directrice::Montante { base, montee } => Directrice::Montante {
+                base: Box::new(base.image_par(point, vecteur)),
+                montee: match montee {
+                    Montee::Points(h) => Montee::Points(h.clone()),
+                    &Montee::Spirale {
+                        pas,
+                        tours,
+                        depuis,
+                        horaire,
+                    } => {
+                        let ((ax, az), (bx, bz)) = (vecteur(1, 0), vecteur(0, 1));
+                        let d = DIRECTIONS[depuis as usize % 8];
+                        let v = vecteur(d.0, d.1);
+                        Montee::Spirale {
+                            pas,
+                            tours,
+                            // Un arc part de son bout, qui suit l'arc : il
+                            // n'a pas de départ à refléter.
+                            depuis: match **base {
+                                Directrice::Arc { .. } => depuis,
+                                _ => DIRECTIONS
+                                    .iter()
+                                    .position(|&d| d == v)
+                                    .map_or(depuis, |i| i as u32),
+                            },
+                            horaire: horaire != (ax * bz - az * bx < 0),
+                        }
+                    }
+                },
+            },
         }
     }
 
@@ -336,71 +483,12 @@ impl Directrice {
     /// distincts n'a de distance nulle part.
     pub fn champ(&self) -> Champ {
         match self {
-            Directrice::Polyligne { points, fermee } => {
-                let p: Vec<(i64, i64)> = sans_doublons(points, *fermee)
-                    .iter()
-                    .map(|&[x, z]| (i64::from(x), i64::from(z)))
-                    .collect();
-                let n = p.len();
-                // Moins de deux points distincts : aucun tronçon, donc aucune
-                // distance — le normaliseur l'a refusé, le champ reste total.
-                if n < 2 {
-                    return Champ(Genre::Polyligne {
-                        candidats: Vec::new(),
-                    });
-                }
-                let troncon = |i: usize| {
-                    let (a, b) = (p[i], p[(i + 1) % n]);
-                    let t = (b.0 - a.0, b.1 - a.1);
-                    Troncon {
-                        a,
-                        t,
-                        l2: i128::from(t.0).pow(2) + i128::from(t.1).pow(2),
-                    }
-                };
-                let nt = if *fermee { n } else { n - 1 };
-                let mut candidats: Vec<Candidat> =
-                    (0..nt).map(|i| Candidat::Troncon(troncon(i))).collect();
-                let sommets = if *fermee { 0..n } else { 1..n - 1 };
-                for i in sommets {
-                    let (entrant, sortant) = (troncon((i + n - 1) % n), troncon(i));
-                    let (u, w) = (entrant.t, sortant.t);
-                    let tour =
-                        i128::from(u.0) * i128::from(w.1) - i128::from(u.1) * i128::from(w.0);
-                    // Deux tronçons alignés : leurs bandes se touchent sur la
-                    // perpendiculaire au sommet, et le coin ne répondrait
-                    // jamais — `p · u > 0` et `p · w < 0` s'excluent quand `w`
-                    // prolonge `u`, et le demi-tour est refusé par le
-                    // normaliseur. Garde de coût, sans effet sur le résultat.
-                    if tour == 0 {
-                        continue;
-                    }
-                    let j = Jointure {
-                        v: p[i],
-                        u,
-                        w,
-                        lu: entrant.l2,
-                        lw: sortant.l2,
-                        // Le DEHORS du coin : à gauche d'un virage à droite.
-                        signe: -(tour.signum() as i64),
-                    };
-                    let ps = i128::from(u.0) * i128::from(w.0) + i128::from(u.1) * i128::from(w.1);
-                    // Au plus 120° : cos ≥ −½, soit `4 (u·w) |u·w| ≥ −|u|² |w|²`
-                    // — toujours vrai d'un produit scalaire positif. L'égalité,
-                    // 120° pile, n'existe pas entre vecteurs ENTIERS : leur
-                    // tangente est rationnelle, celle de 120° vaut −√3.
-                    candidats.push(if 4 * ps * ps.abs() >= -(j.lu * j.lw) {
-                        Candidat::Onglet(j)
-                    } else {
-                        Candidat::Rond(j)
-                    });
-                }
-                Champ(Genre::Polyligne { candidats })
-            }
+            Directrice::Polyligne { points, fermee } => champ_polyligne(points, &[], *fermee),
             Directrice::Cercle { centre, rayon } => Champ(Genre::Cercle {
                 centre: (i64::from(centre[0]), i64::from(centre[1])),
                 rayon: i64::from(*rayon),
                 arc: None,
+                spirale: None,
             }),
             Directrice::Arc {
                 centre,
@@ -411,6 +499,7 @@ impl Directrice {
                 centre: (i64::from(centre[0]), i64::from(centre[1])),
                 rayon: i64::from(*rayon),
                 arc: Some(AngleDArc::nouveau(*huitieme, *angle)),
+                spirale: None,
             }),
             Directrice::Ellipse { a, b } => Champ(Genre::Ellipse {
                 x0: i64::from(a[0].min(b[0])),
@@ -418,8 +507,132 @@ impl Directrice {
                 sx: i64::from(a[0].abs_diff(b[0])) + 1,
                 sz: i64::from(a[1].abs_diff(b[1])) + 1,
             }),
+            Directrice::Montante { base, montee } => match (&**base, montee) {
+                (Directrice::Polyligne { points, fermee }, Montee::Points(h)) => {
+                    champ_polyligne(points, h, *fermee)
+                }
+                (
+                    courbe @ (Directrice::Cercle { .. } | Directrice::Arc { .. }),
+                    &Montee::Spirale {
+                        pas,
+                        tours,
+                        depuis,
+                        horaire,
+                    },
+                ) => {
+                    let Champ(Genre::Cercle {
+                        centre, rayon, arc, ..
+                    }) = courbe.champ()
+                    else {
+                        unreachable!("un cercle et un arc ont le champ d'un cercle")
+                    };
+                    // En demi-degrés : le départ d'un cercle est son huitième,
+                    // celui d'un arc le bout d'où il monte ; un tour, ou l'arc.
+                    let (depart, etendue) = match *courbe {
+                        Directrice::Arc {
+                            huitieme, angle, ..
+                        } => {
+                            let (h, a) = (90 * i64::from(huitieme), i64::from(angle));
+                            (if horaire { h - a } else { h + a }, 2 * a)
+                        }
+                        _ => (90 * i64::from(depuis), 720),
+                    };
+                    Champ(Genre::Cercle {
+                        centre,
+                        rayon,
+                        arc,
+                        spirale: Some(Spirale::nouvelle(depart, etendue, pas, tours, horaire)),
+                    })
+                }
+                // Ce que le normaliseur refuse monte comme sa base : le champ
+                // reste total.
+                (base, _) => base.champ(),
+            },
         }
     }
+}
+
+/// **Le champ d'une polyligne**, et la hauteur de chacun de ses points —
+/// aucune : à plat. Les points répétés partent avec leur hauteur ; un point
+/// sans hauteur garde celle du précédent, comme on le tape.
+fn champ_polyligne(points: &[[i32; 2]], hauteurs: &[i32], fermee: bool) -> Champ {
+    let mut v: Vec<((i64, i64), i64)> = Vec::with_capacity(points.len());
+    let mut h = 0;
+    for (i, &[x, z]) in points.iter().enumerate() {
+        h = hauteurs.get(i).map_or(h, |&g| i64::from(g));
+        let q = (i64::from(x), i64::from(z));
+        if v.last().map(|w| w.0) != Some(q) {
+            v.push((q, h));
+        }
+    }
+    while fermee && v.len() > 1 && v[0].0 == v[v.len() - 1].0 {
+        v.pop();
+    }
+    let p: Vec<(i64, i64)> = v.iter().map(|w| w.0).collect();
+    let hauteur = |i: usize| v[i % v.len()].1;
+    let n = p.len();
+    // Moins de deux points distincts : aucun tronçon, donc aucune
+    // distance — le normaliseur l'a refusé, le champ reste total.
+    if n < 2 {
+        return Champ(Genre::Polyligne {
+            candidats: Vec::new(),
+            hauteurs: (0, 0),
+        });
+    }
+    let troncon = |i: usize| {
+        let (a, b) = (p[i], p[(i + 1) % n]);
+        let t = (b.0 - a.0, b.1 - a.1);
+        Troncon {
+            a,
+            t,
+            l2: i128::from(t.0).pow(2) + i128::from(t.1).pow(2),
+            ha: hauteur(i),
+            hb: hauteur(i + 1),
+        }
+    };
+    let nt = if fermee { n } else { n - 1 };
+    let mut candidats: Vec<Candidat> = (0..nt).map(|i| Candidat::Troncon(troncon(i))).collect();
+    let sommets = if fermee { 0..n } else { 1..n - 1 };
+    for i in sommets {
+        let (entrant, sortant) = (troncon((i + n - 1) % n), troncon(i));
+        let (u, w) = (entrant.t, sortant.t);
+        let tour = i128::from(u.0) * i128::from(w.1) - i128::from(u.1) * i128::from(w.0);
+        // Deux tronçons alignés : leurs bandes se touchent sur la
+        // perpendiculaire au sommet, et le coin ne répondrait jamais —
+        // `p · u > 0` et `p · w < 0` s'excluent quand `w` prolonge `u`, et le
+        // demi-tour est refusé par le normaliseur. Garde de coût, sans effet
+        // sur le résultat.
+        if tour == 0 {
+            continue;
+        }
+        let j = Jointure {
+            v: p[i],
+            u,
+            w,
+            lu: entrant.l2,
+            lw: sortant.l2,
+            // Le DEHORS du coin : à gauche d'un virage à droite.
+            signe: -(tour.signum() as i64),
+            h: hauteur(i),
+        };
+        let ps = i128::from(u.0) * i128::from(w.0) + i128::from(u.1) * i128::from(w.1);
+        // Au plus 120° : cos ≥ −½, soit `4 (u·w) |u·w| ≥ −|u|² |w|²` —
+        // toujours vrai d'un produit scalaire positif. L'égalité, 120° pile,
+        // n'existe pas entre vecteurs ENTIERS : leur tangente est
+        // rationnelle, celle de 120° vaut −√3.
+        candidats.push(if 4 * ps * ps.abs() >= -(j.lu * j.lw) {
+            Candidat::Onglet(j)
+        } else {
+            Candidat::Rond(j)
+        });
+    }
+    let (bas, haut) = v
+        .iter()
+        .fold((i64::MAX, i64::MIN), |(b, t), w| (b.min(w.1), t.max(w.1)));
+    Champ(Genre::Polyligne {
+        candidats,
+        hauteurs: (bas, haut),
+    })
 }
 
 /// **Le tracé VIDE** : ce qu'un champ montre avant qu'on tape. Le normaliseur
@@ -461,7 +674,193 @@ impl std::fmt::Display for Directrice {
                 HUITIEMES[*huitieme as usize % 8]
             ),
             Directrice::Ellipse { a, b } => write!(f, "ellipse {} {}", p(*a), p(*b)),
+            Directrice::Montante { base, montee } => match (&**base, montee) {
+                // Une hauteur s'écrit là où elle CHANGE : le premier point
+                // part de 0, chacun garde celle du précédent.
+                (Directrice::Polyligne { points, fermee }, Montee::Points(h)) => {
+                    let mut avant = 0;
+                    let mots: Vec<String> = points
+                        .iter()
+                        .enumerate()
+                        .map(|(i, &q)| {
+                            let hi = h.get(i).copied().unwrap_or(avant);
+                            let m = if hi == avant {
+                                p(q)
+                            } else {
+                                format!("{}@{hi}", p(q))
+                            };
+                            avant = hi;
+                            m
+                        })
+                        .collect();
+                    write!(
+                        f,
+                        "{}{}",
+                        mots.join(" "),
+                        if *fermee { " fermé" } else { "" }
+                    )
+                }
+                (
+                    base,
+                    Montee::Spirale {
+                        pas,
+                        tours,
+                        depuis,
+                        horaire,
+                    },
+                ) => {
+                    write!(f, "{base} monte {pas}")?;
+                    if *tours != 1 {
+                        write!(f, " tours {tours}")?;
+                    }
+                    if depuis % 8 != 0 {
+                        write!(f, " depuis {}", HUITIEMES[*depuis as usize % 8])?;
+                    }
+                    if !horaire {
+                        write!(f, " antihoraire")?;
+                    }
+                    Ok(())
+                }
+                // Ce que le normaliseur refuse s'écrit comme sa base.
+                (base, Montee::Points(_)) => write!(f, "{base}"),
+            },
         }
+    }
+}
+
+/// **Ce qui suit « monte »** : `pas [tours T] [depuis direction]
+/// [horaire|antihoraire]`, dans n'importe quel ordre après le pas. La
+/// syntaxe seule : le normaliseur juge les bornes, et ce qu'un arc refuse.
+fn spirale(mots: &[&str]) -> Result<Montee, String> {
+    let syntaxe = "une montée : « monte N [tours T] [depuis direction] [antihoraire] »";
+    let mut it = mots.iter();
+    let pas = entier(it.next().ok_or(syntaxe)?, "un nombre de blocs")?;
+    let (mut tours, mut depuis, mut horaire) = (1, 0, true);
+    while let Some(m) = it.next() {
+        match sans_accent(m).as_str() {
+            "tours" | "tour" => {
+                tours = entier(it.next().ok_or(syntaxe)?, "un nombre de tours")?;
+            }
+            "depuis" => depuis = huitieme(it.next().ok_or(syntaxe)?)?,
+            "horaire" => horaire = true,
+            "antihoraire" => horaire = false,
+            _ => return Err(format!("« {m} » : {syntaxe}")),
+        }
+    }
+    Ok(Montee::Spirale {
+        pas,
+        tours,
+        depuis,
+        horaire,
+    })
+}
+
+/// **Le normaliseur d'un tracé qui monte** ([`Directrice::normaliser`]).
+fn normaliser_montante(base: Directrice, montee: Montee) -> Result<Directrice, String> {
+    match (base, montee) {
+        (Directrice::Polyligne { points, fermee }, Montee::Points(hauteurs)) => {
+            if hauteurs.len() != points.len() {
+                return Err(format!(
+                    "un tracé qui monte a une hauteur par point — {} points, {} hauteurs",
+                    points.len(),
+                    hauteurs.len()
+                ));
+            }
+            if let Some(h) = hauteurs
+                .iter()
+                .find(|h| h.unsigned_abs() > HAUTEUR_MAX as u32)
+            {
+                return Err(format!(
+                    "une hauteur va de -{HAUTEUR_MAX} à {HAUTEUR_MAX} blocs — {h} demandé"
+                ));
+            }
+            let verticale = |q: [i32; 2], a: i32, b: i32| {
+                format!(
+                    "le tracé monte à la verticale en {},{} — de {a} à {b} : un point n'a \
+                     qu'une hauteur",
+                    q[0], q[1]
+                )
+            };
+            // Les points répétés partent avec leur hauteur.
+            let mut v: Vec<([i32; 2], i32)> = Vec::with_capacity(points.len());
+            for (q, h) in points.into_iter().zip(hauteurs) {
+                match v.last() {
+                    Some(&(r, g)) if r == q => {
+                        if g != h {
+                            return Err(verticale(q, g, h));
+                        }
+                    }
+                    _ => v.push((q, h)),
+                }
+            }
+            while fermee && v.len() > 1 && v[0].0 == v[v.len() - 1].0 {
+                let (q, h) = v.pop().expect("plus d'un point");
+                if h != v[0].1 {
+                    return Err(verticale(q, h, v[0].1));
+                }
+            }
+            let (points, hauteurs): (Vec<[i32; 2]>, Vec<i32>) = v.into_iter().unzip();
+            let base = Directrice::Polyligne { points, fermee }.normaliser()?;
+            // Tout plat, c'est la polyligne : une seule écriture par tracé.
+            if hauteurs.iter().all(|&h| h == 0) {
+                return Ok(base);
+            }
+            Ok(Directrice::Montante {
+                base: Box::new(base),
+                montee: Montee::Points(hauteurs),
+            })
+        }
+        (
+            base @ (Directrice::Cercle { .. } | Directrice::Arc { .. }),
+            Montee::Spirale {
+                pas,
+                tours,
+                depuis,
+                horaire,
+            },
+        ) => {
+            if !(1..=PAS_MAX).contains(&pas) {
+                return Err(format!(
+                    "une hélice monte de 1 à {PAS_MAX} blocs par tour — {pas} demandé"
+                ));
+            }
+            if !(1..=TOURS_MAX).contains(&tours) {
+                return Err(format!(
+                    "une hélice fait de 1 à {TOURS_MAX} tours — {tours} demandé"
+                ));
+            }
+            let arc = matches!(base, Directrice::Arc { .. });
+            if arc && tours != 1 {
+                return Err(String::from(
+                    "un arc ne fait qu'un tour : il monte d'un bout à l'autre",
+                ));
+            }
+            if arc && depuis % 8 != 0 {
+                return Err(String::from(
+                    "un arc part de son bout : « depuis » est pour un cercle",
+                ));
+            }
+            Ok(Directrice::Montante {
+                base: Box::new(base.normaliser()?),
+                montee: Montee::Spirale {
+                    pas,
+                    tours,
+                    depuis: depuis % 8,
+                    horaire,
+                },
+            })
+        }
+        (Directrice::Ellipse { .. }, _) => Err(String::from(
+            "une ellipse ne monte pas — un cercle ou un arc s'enroulent, une polyligne monte \
+             par ses points",
+        )),
+        (Directrice::Montante { .. }, _) => Err(String::from("un tracé ne monte qu'une fois")),
+        (Directrice::Polyligne { .. }, Montee::Spirale { .. }) => Err(String::from(
+            "une polyligne monte par ses points : « x,z@hauteur »",
+        )),
+        (_, Montee::Points(_)) => Err(String::from(
+            "un cercle ou un arc monte en s'enroulant : « monte N »",
+        )),
     }
 }
 
@@ -534,12 +933,14 @@ fn scalaire(u: [i64; 2], w: [i64; 2]) -> i128 {
 // ── le champ ───────────────────────────────────────────────────────────────
 
 /// **L'écart d'une colonne au tracé** : sa distance signée, arrondie au
-/// bloc, et la NORMALE — la direction où la distance croît, dont les états
-/// tournent.
+/// bloc, la NORMALE — la direction où la distance croît, dont les états
+/// tournent — et la HAUTEUR du tracé là où la colonne le regarde, en blocs
+/// au-dessus du profil (0 sur un tracé plat).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Ecart {
     pub d: i64,
     pub normale: (i64, i64),
+    pub y: i64,
 }
 
 /// Le champ de distances d'une directrice ([`Directrice::champ`]).
@@ -547,24 +948,32 @@ pub struct Champ(Genre);
 
 enum Genre {
     /// Les CANDIDATS d'une polyligne — ses tronçons, puis ses coins, dans cet
-    /// ordre : à distance égale, le premier l'emporte.
-    Polyligne { candidats: Vec<Candidat> },
-    /// Un cercle ; coupé par l'angle d'un arc s'il y en a un.
+    /// ordre : à distance égale, le premier l'emporte —, et la plus basse et
+    /// la plus haute de ses hauteurs.
+    Polyligne {
+        candidats: Vec<Candidat>,
+        hauteurs: (i64, i64),
+    },
+    /// Un cercle ; coupé par l'angle d'un arc s'il y en a un ; qui monte en
+    /// hélice s'il en a une.
     Cercle {
         centre: (i64, i64),
         rayon: i64,
         arc: Option<AngleDArc>,
+        spirale: Option<Spirale>,
     },
     /// L'ellipse de la boîte de coin `(x0, z0)` et de côtés `sx × sz`.
     Ellipse { x0: i64, z0: i64, sx: i64, sz: i64 },
 }
 
-/// Un tronçon `a → a + t`, et `|t|²`.
+/// Un tronçon `a → a + t`, `|t|²`, et la hauteur de ses deux bouts.
 #[derive(Debug, Clone, Copy)]
 struct Troncon {
     a: (i64, i64),
     t: (i64, i64),
     l2: i128,
+    ha: i64,
+    hb: i64,
 }
 
 /// Le coin en `v` entre le tronçon qui arrive (`u`) et celui qui part
@@ -577,6 +986,93 @@ struct Jointure {
     lu: i128,
     lw: i128,
     signe: i64,
+    /// La hauteur du sommet : celle de toute colonne que le coin prend.
+    h: i64,
+}
+
+/// **Les marches d'une hélice** : son départ, et les SEUILS où elle monte
+/// d'un bloc — en virgule fixe, par la table figée d'`axe.rs` —, dans son
+/// sens. Une direction est sur la marche du nombre de seuils qu'elle a
+/// passés, en partant du départ : une recherche dichotomique, en entiers.
+#[derive(Debug, Clone)]
+struct Spirale {
+    depart: [i64; 2],
+    seuils: Vec<[i64; 2]>,
+    horaire: bool,
+    /// Ce qu'un tour monte, et combien de tours (un seul pour un arc).
+    pas: i64,
+    tours: u32,
+}
+
+impl Spirale {
+    /// L'hélice qui part de `depart` et monte de `pas` blocs sur `etendue`
+    /// — deux angles en DEMI-degrés, ce qu'il faut pour le bout d'un arc
+    /// d'angle impair. Le seuil j est à `j · etendue / pas` du départ, pour
+    /// j de 1 à `pas − 1` : la dernière marche s'arrête au bout de
+    /// l'étendue, là où la suivante commencerait.
+    fn nouvelle(depart: i64, etendue: i64, pas: u32, tours: u32, horaire: bool) -> Spirale {
+        let n = i64::from(pas);
+        let sens = if horaire { 1 } else { -1 };
+        let direction = |num: i64, den: i64| {
+            let r = Angle::fraction(num, den)
+                .expect("un dénominateur positif")
+                .rotation();
+            [r.cos, r.sin]
+        };
+        Spirale {
+            depart: direction(depart, 2),
+            seuils: (1..n)
+                .map(|j| direction(depart * n + sens * etendue * j, 2 * n))
+                .collect(),
+            horaire,
+            pas: n,
+            tours,
+        }
+    }
+
+    /// Le produit vectoriel `a × b`, compté dans le sens de l'hélice :
+    /// positif quand `b` est EN AVANCE sur `a`.
+    fn avance(&self, a: [i64; 2], b: [i64; 2]) -> i128 {
+        let c = i128::from(a[0]) * i128::from(b[1]) - i128::from(a[1]) * i128::from(b[0]);
+        if self.horaire {
+            c
+        } else {
+            -c
+        }
+    }
+
+    /// Le demi-tour où tombe une direction, en partant du départ : le
+    /// premier, `[0°, 180°)`, ou le second. Dans un même demi-tour, le
+    /// produit vectoriel range deux directions ; d'un demi-tour à l'autre,
+    /// la première l'emporte.
+    ///
+    /// La dichotomie de [`Spirale::marche`] ne compare en fait que des
+    /// directions à moins d'un demi-tour l'une de l'autre — sa première
+    /// sonde tombe au demi-tour ou au-delà, puis elle se rapproche de la
+    /// direction cherchée —, si bien qu'une coupure en `[0°, 90°)` ne
+    /// changerait rien de visible : mutant ÉQUIVALENT, tant que la recherche
+    /// sonde dans cet ordre. La coupure au demi-tour est gardée parce
+    /// qu'elle est juste QUEL QUE SOIT l'ordre : un décompte linéaire des
+    /// seuils la demande.
+    fn second_demi_tour(&self, a: [i64; 2]) -> bool {
+        let c = self.avance(self.depart, a);
+        let devant = i128::from(self.depart[0]) * i128::from(a[0])
+            + i128::from(self.depart[1]) * i128::from(a[1])
+            > 0;
+        !(c > 0 || (c == 0 && devant))
+    }
+
+    /// **La marche de la direction `v`** : le nombre de seuils passés — ou
+    /// atteints : un seuil commence sa marche.
+    fn marche(&self, v: (i64, i64)) -> i64 {
+        let v = [v.0, v.1];
+        let moitie = self.second_demi_tour(v);
+        self.seuils
+            .partition_point(|&s| match (moitie, self.second_demi_tour(s)) {
+                (a, b) if a != b => a,
+                _ => self.avance(s, v) >= 0,
+            }) as i64
+    }
 }
 
 /// Ce qui peut donner sa distance à une colonne d'une polyligne.
@@ -746,10 +1242,16 @@ impl Troncon {
         }
         let c = tx * pz - tz * px;
         let distance = Distance::de(c, self.l2);
+        // La hauteur au pied de la perpendiculaire : `ha + (hb − ha) s / l2`,
+        // arrondie au plus proche — un demi pile vers le haut. Un rationnel :
+        // la longueur du tronçon, irrationnelle, n'y entre pas.
+        let monte = i128::from(self.hb - self.ha) * s;
+        let y = self.ha + (2 * monte + self.l2).div_euclid(2 * self.l2) as i64;
         Some((
             Ecart {
                 d: distance.bloc as i64 * c.signum() as i64,
                 normale: (-self.t.1, self.t.0),
+                y,
             },
             distance,
         ))
@@ -829,6 +1331,7 @@ impl Jointure {
             Ecart {
                 d: self.signe * distance.bloc as i64,
                 normale: (-t.1, t.0),
+                y: self.h,
             },
             distance,
         ))
@@ -847,6 +1350,7 @@ impl Jointure {
             Ecart {
                 d: self.signe * distance.bloc as i64,
                 normale: (self.signe * v.0, self.signe * v.1),
+                y: self.h,
             },
             distance,
         ))
@@ -907,7 +1411,7 @@ impl Champ {
     /// coins.
     pub fn ecart(&self, x: i64, z: i64) -> Option<Ecart> {
         match &self.0 {
-            Genre::Polyligne { candidats } => {
+            Genre::Polyligne { candidats, .. } => {
                 let mut meilleur: Option<Proposition> = None;
                 for p in candidats.iter().filter_map(|c| c.proposer(x, z)) {
                     if meilleur.is_none_or(|m| p.1.avant(m.1)) {
@@ -916,7 +1420,12 @@ impl Champ {
                 }
                 meilleur.map(|(e, _)| e)
             }
-            Genre::Cercle { centre, rayon, arc } => {
+            Genre::Cercle {
+                centre,
+                rayon,
+                arc,
+                spirale,
+            } => {
                 let v = (x - centre.0, z - centre.1);
                 if let Some(a) = arc {
                     if v == (0, 0) || !a.contient([v.0, v.1]) {
@@ -926,6 +1435,12 @@ impl Champ {
                 Some(Ecart {
                     d: rayon_arrondi(v.0, v.1) as i64 - rayon,
                     normale: v,
+                    // Le centre n'a pas de direction : il reste sur la
+                    // première marche.
+                    y: spirale
+                        .as_ref()
+                        .filter(|_| v != (0, 0))
+                        .map_or(0, |s| s.marche(v)),
                 })
             }
             Genre::Ellipse { x0, z0, sx, sz } => ecart_ellipse(*x0, *z0, *sx, *sz, x, z),
@@ -937,8 +1452,32 @@ impl Champ {
     /// [`Champ::ecart`] : la coque y mesure ce qu'un aperçu peut payer.
     pub fn sources(&self) -> usize {
         match &self.0 {
-            Genre::Polyligne { candidats } => candidats.len(),
+            Genre::Polyligne { candidats, .. } => candidats.len(),
             _ => 1,
+        }
+    }
+
+    /// **La plus basse et la plus haute hauteur où le profil se pose**, en
+    /// blocs au-dessus de lui, tours compris : `(0, 0)` pour un tracé plat.
+    /// L'arrivée d'une région s'y mesure avant d'écrire.
+    pub fn hauteurs(&self) -> (i64, i64) {
+        match &self.0 {
+            Genre::Polyligne { hauteurs, .. } => *hauteurs,
+            Genre::Cercle {
+                spirale: Some(s), ..
+            } => (0, s.pas * i64::from(s.tours) - 1),
+            _ => (0, 0),
+        }
+    }
+
+    /// **Combien de fois chaque colonne reçoit le profil, et de combien plus
+    /// haut à chaque fois** : les tours d'une hélice — `(1, 0)` sinon.
+    pub fn repetitions(&self) -> (u32, i64) {
+        match &self.0 {
+            Genre::Cercle {
+                spirale: Some(s), ..
+            } => (s.tours, s.pas),
+            _ => (1, 0),
         }
     }
 
@@ -959,7 +1498,7 @@ impl Champ {
         dans: [i64; 4],
     ) -> Box<dyn Iterator<Item = (i64, i64, i64)> + '_> {
         match &self.0 {
-            Genre::Polyligne { candidats } => {
+            Genre::Polyligne { candidats, .. } => {
                 let w = dmin.abs().max(dmax.abs());
                 match &candidats[i] {
                     Candidat::Troncon(t) => Box::new(t.rangees(w, dans)),
@@ -1061,7 +1600,7 @@ impl Champ {
         let dans = rectangle(tuile);
         let dedans = |e: &Ecart| (dmin..=dmax).contains(&e.d);
         let candidats = match &self.0 {
-            Genre::Polyligne { candidats } if sources.len() > 1 => candidats,
+            Genre::Polyligne { candidats, .. } if sources.len() > 1 => candidats,
             // Seule à proposer des colonnes ici — un cercle, un arc, une
             // ellipse n'en ont qu'une —, une source n'a personne pour les lui
             // disputer, et ses rangées ne se recouvrent pas : pas de carte.
@@ -1072,7 +1611,9 @@ impl Champ {
                     for (z, x0, x1) in self.rangees(i, dmin, dmax, dans) {
                         v.extend((x0..=x1).filter_map(|x| {
                             let e = match genre {
-                                Genre::Polyligne { candidats } => candidats[i].proposer(x, z)?.0,
+                                Genre::Polyligne { candidats, .. } => {
+                                    candidats[i].proposer(x, z)?.0
+                                }
                                 _ => self.ecart(x, z)?,
                             };
                             dedans(&e).then_some(((x, z), e))
@@ -1146,6 +1687,7 @@ fn ecart_ellipse(x0: i64, z0: i64, sx: i64, sz: i64, x: i64, z: i64) -> Option<E
     Some(Ecart {
         d: avec,
         normale: reduire(gx * b * b, gz * a * a),
+        y: 0,
     })
 }
 
@@ -1222,12 +1764,20 @@ pub(crate) fn suivre<S: RegionSource, O: RegionStore>(
                 colonnes,
                 plafond: COLONNES_MAX,
             })?;
-    // Et une région ENTIÈRE, à la hauteur du profil, doit se matérialiser :
-    // l'arrivée d'une tuile n'en sort pas. Après la première écriture, plus
-    // rien ne peut refuser que l'écriture elle-même.
+    // Et une région ENTIÈRE, à la hauteur du profil et de ce que le tracé
+    // monte, doit se matérialiser : l'arrivée d'une tuile n'en sort pas.
+    // Après la première écriture, plus rien ne peut refuser que l'écriture
+    // elle-même.
+    let (bas, haut) = champ.hauteurs();
+    let (tours, pas_du_tour) = champ.repetitions();
+    let c = |v: i64| i32::try_from(v).map_err(|_| Erreur::HorsDesCoordonnees);
     let region = BBox::new(
-        BlockPos::new(0, sel.min.y, 0),
-        BlockPos::new(TUILE as i32 - 1, sel.max.y, TUILE as i32 - 1),
+        BlockPos::new(0, c(i64::from(sel.min.y) + bas)?, 0),
+        BlockPos::new(
+            TUILE as i32 - 1,
+            c(i64::from(sel.max.y) + haut)?,
+            TUILE as i32 - 1,
+        ),
     );
     verifier_materialisable(&region, OCTETS_COPIE)?;
 
@@ -1266,6 +1816,7 @@ pub(crate) fn suivre<S: RegionSource, O: RegionStore>(
     let mut total = RapportRegion::default();
     for (&tuile, sources) in &tuiles {
         let mut bornes = Bornes::VIDES;
+        let (mut y0, mut y1) = (i64::MAX, i64::MIN);
         let carte: Vec<((i64, i64), Ecart)> = champ
             .bande_dans(dmin, dmax, tuile, sources)
             .into_iter()
@@ -1273,33 +1824,52 @@ pub(crate) fn suivre<S: RegionSource, O: RegionStore>(
             // garder élargirait l'arrivée pour rien. Garde de coût, sans
             // effet sur ce qui s'écrit.
             .filter(|(_, e)| porte[(e.d - dmin) as usize])
-            .inspect(|&((x, z), _)| bornes.prendre(x, z))
+            .inspect(|&((x, z), e)| {
+                bornes.prendre(x, z);
+                (y0, y1) = (y0.min(e.y), y1.max(e.y));
+            })
             .collect();
         if carte.is_empty() {
             continue;
         }
         // Ni hors des coordonnées — le plafond tient toute colonne de la
-        // bande à moins de cent millions de blocs du tracé —, ni trop grosse :
-        // une région entière se matérialise, vérifié avant d'écrire.
+        // bande à moins de cent millions de blocs du tracé, la montée dans
+        // les bornes de la région —, ni trop grosse : une région entière se
+        // matérialise, vérifié avant d'écrire.
+        let dernier_tour = i64::from(tours - 1) * pas_du_tour;
         let boite = bornes
-            .boite(sel)
+            .boite_entre(
+                i64::from(sel.min.y) + y0,
+                i64::from(sel.max.y) + y1 + dernier_tour,
+            )
             .expect("une tuile tient dans les coordonnées et se matérialise");
         let mut arr = Arrivee::vide(&boite, vide);
-        for y in 0..sy {
-            for &((x, z), e) in &carte {
-                let Some(p) = profil[(e.d - dmin) as usize][y as usize] else {
-                    continue;
-                };
-                let d = arr.colonne(x, z);
-                let q = quart_entre(p.depuis, e.normale);
-                arr.poser(d, y, tournes.etat(q, p.etat, interner, regle));
-                // Un coffre posé sur de l'air n'a pas de bloc qui le porte :
-                // il ne se répète pas.
-                if !p.bati {
-                    continue;
-                }
-                if let Some(ent) = ext.entite(p.colonne, y) {
-                    arr.suivre(d, y, ent);
+        // Chaque tour pose le profil entier, un pas plus haut que le
+        // précédent ; là où deux tours se recouvrent — un profil plus haut
+        // que le pas —, le plus haut l'emporte, sauf son air.
+        for k in 0..i64::from(tours) {
+            for y in 0..sy {
+                for &((x, z), e) in &carte {
+                    let Some(p) = profil[(e.d - dmin) as usize][y as usize] else {
+                        continue;
+                    };
+                    let d = arr.colonne(x, z);
+                    let h = (i64::from(y) + e.y - y0 + k * pas_du_tour) as u32;
+                    // L'air ne tient jamais la place d'un bloc qu'un autre
+                    // tour vient de poser.
+                    if !p.bati && arr.lire(d, h) != vide {
+                        continue;
+                    }
+                    let q = quart_entre(p.depuis, e.normale);
+                    arr.poser(d, h, tournes.etat(q, p.etat, interner, regle));
+                    // Un coffre posé sur de l'air n'a pas de bloc qui le
+                    // porte : il ne se répète pas.
+                    if !p.bati {
+                        continue;
+                    }
+                    if let Some(ent) = ext.entite(p.colonne, y) {
+                        arr.suivre(d, h, ent);
+                    }
                 }
             }
         }

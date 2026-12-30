@@ -6222,3 +6222,261 @@ fn les_bords_de_la_bande_sont_ceux_du_champ_du_moteur() {
         }
     }
 }
+
+// ── Suivre, le tracé qui monte ──────────────────────────────────────────────
+
+fn rampe(points: &[[i32; 2]], hauteurs: &[i32], fermee: bool) -> Directrice {
+    Directrice::Montante {
+        base: Box::new(ligne(points, fermee)),
+        montee: tf_ops::suivre::Montee::Points(hauteurs.to_vec()),
+    }
+}
+
+/// **Changer de couche entre deux clics fait MONTER le tracé** : chaque point
+/// garde la hauteur du plan à son clic, comptée depuis le premier — trois
+/// Page ↑, trois blocs. L'aperçu le dit avant le clic qui finit, part de la
+/// hauteur du premier point, et retirer un point retire sa hauteur.
+#[test]
+fn suivre_monte_quand_la_couche_change_entre_deux_clics() {
+    let mut e = suivre_avec([0, 60, 3], [0, 64, 3]);
+    cliquer(&mut e, 0, 0);
+    for _ in 0..3 {
+        e.touche(Touche::PageHaut, false, false);
+    }
+    assert_eq!(e.plan.y, 67);
+    e.vise.au_niveau = Some([8, 0]);
+    let voulu = rampe(&[[0, 0], [8, 0]], &[0, 3], false);
+    assert_eq!(e.directrice_en_cours(), Some(Ok(voulu.clone())));
+    assert_eq!(
+        e.hauteur_de_depart_du_trace(),
+        64,
+        "la hauteur du premier clic"
+    );
+    cliquer(&mut e, 8, 0);
+    // Un point de plus, sur la même couche, puis retiré : sa hauteur part
+    // avec lui.
+    cliquer(&mut e, 8, 6);
+    assert_eq!(e.polyligne.hauteurs, vec![64, 67, 67]);
+    assert!(e.retirer_point());
+    assert_eq!(e.polyligne.hauteurs, vec![64, 67]);
+    let c = cliquer(&mut e, 8, 0).unwrap_or_else(|| panic!("{}", e.message));
+    assert_eq!(trace_de(&c).0, voulu);
+    // Sans changer de couche, le tracé reste plat.
+    let mut e = suivre_avec([0, 60, 3], [0, 64, 3]);
+    cliquer(&mut e, 0, 0);
+    cliquer(&mut e, 8, 0);
+    let c = cliquer(&mut e, 8, 0).unwrap();
+    assert_eq!(trace_de(&c).0, ligne(&[[0, 0], [8, 0]], false));
+    assert_eq!(
+        e.hauteur_de_depart_du_trace(),
+        e.plan.y,
+        "sans tracé : le plan"
+    );
+}
+
+/// **Un cercle de Suivre s'enroule depuis le point qu'on clique** — la
+/// montée de la fiche, ses tours et son sens ; un arc monte d'un bout à
+/// l'autre, en un tour ; un polygone reste plat ; zéro, c'est à plat. Un
+/// rayon tapé part vers la souris.
+#[test]
+fn un_cercle_de_suivre_s_enroule_depuis_le_point_clique() {
+    use tf_app::gestes::MonteeDeSuivre;
+    use tf_ops::suivre::Montee;
+    let mut e = suivre_avec([9, 60, 0], [9, 64, 0]);
+    e.choisir_mode_de_trace(ModeDeTrace::Cercle);
+    e.montee_de_suivre = MonteeDeSuivre {
+        pas: 8,
+        tours: 2,
+        horaire: false,
+    };
+    cliquer(&mut e, 0, 0);
+    // L'aperçu s'enroule déjà, vers la souris : ce que le clic enverra.
+    e.vise.au_niveau = Some([0, -9]);
+    let apercu = e.directrice_en_cours();
+    let c = cliquer(&mut e, 0, -9).unwrap_or_else(|| panic!("{}", e.message));
+    assert_eq!(apercu, Some(Ok(trace_de(&c).0)), "l'aperçu est le clic");
+    let cercle = Directrice::Cercle {
+        centre: [0, 0],
+        rayon: 9,
+    };
+    let spirale = |pas, tours, depuis, horaire| Montee::Spirale {
+        pas,
+        tours,
+        depuis,
+        horaire,
+    };
+    assert_eq!(
+        trace_de(&c).0,
+        Directrice::Montante {
+            base: Box::new(cercle.clone()),
+            montee: spirale(8, 2, 6, false),
+        },
+        "au nord, dans le sens antihoraire"
+    );
+    // Un rayon tapé : le départ est vers la souris.
+    cliquer(&mut e, 0, 0);
+    e.vise.au_niveau = Some([3, 40]);
+    for t in [Touche::Chiffre(9), Touche::Entree] {
+        e.touche(t, false, false);
+    }
+    let c = e.demande.take().unwrap_or_else(|| panic!("{}", e.message));
+    assert_eq!(
+        trace_de(&c).0,
+        Directrice::Montante {
+            base: Box::new(cercle),
+            montee: spirale(8, 2, 2, false),
+        },
+        "vers le sud"
+    );
+    // L'arc : un tour, depuis son bout.
+    e.choisir_mode_de_trace(ModeDeTrace::Arc);
+    e.angle_de_l_arc = 120;
+    cliquer(&mut e, 0, 0);
+    let c = cliquer(&mut e, 9, 2).unwrap_or_else(|| panic!("{}", e.message));
+    let Directrice::Montante { montee, .. } = trace_de(&c).0 else {
+        panic!("l'arc monte")
+    };
+    assert_eq!(montee, spirale(8, 1, 0, false));
+    // Un polygone reste plat, et zéro aussi.
+    e.choisir_mode_de_trace(ModeDeTrace::Polygone);
+    cliquer(&mut e, 0, 0);
+    let c = cliquer(&mut e, 9, 2).unwrap_or_else(|| panic!("{}", e.message));
+    assert!(matches!(trace_de(&c).0, Directrice::Polyligne { .. }));
+    e.choisir_mode_de_trace(ModeDeTrace::Cercle);
+    e.montee_de_suivre.pas = 0;
+    cliquer(&mut e, 0, 0);
+    let c = cliquer(&mut e, 0, -9).unwrap();
+    assert!(matches!(trace_de(&c).0, Directrice::Cercle { .. }));
+}
+
+/// **Les bords d'une bande qui monte sont relevés par le champ du moteur** :
+/// chaque bout de segment à la hauteur que le champ donne à sa case ; à plat,
+/// les segments de `bords_de_bande` à zéro ; une hélice d'un seul tenant —
+/// aucun trait ne redescend d'un tour, chaque tour un pas plus haut.
+#[test]
+fn les_bords_d_une_bande_qui_monte_sont_releves() {
+    use tf_app::scene::{bords_de_bande, bords_releves};
+    use tf_ops::suivre::Montee;
+    // À plat : les mêmes segments, à zéro.
+    let d = ligne(&[[0, 0], [12, 0], [12, 10]], false);
+    let plats: Vec<([f64; 3], [f64; 3])> = bords_de_bande(&d, -2, 3)
+        .iter()
+        .flat_map(|l| {
+            l.windows(2)
+                .map(|w| ([w[0][0], 0.0, w[0][1]], [w[1][0], 0.0, w[1][1]]))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    assert_eq!(bords_releves(&d, -2, 3), plats);
+    // Une rampe : chaque segment des bords, à la hauteur du champ, case par
+    // case — et TOUS : une rampe ne saute pas.
+    let r = rampe(&[[0, 0], [12, 0], [12, 10]], &[0, 6, 2], false);
+    let champ = r.champ();
+    assert_eq!(bords_releves(&r, -2, 3).len(), plats.len());
+    for (a, b) in bords_releves(&r, -2, 3) {
+        for p in [a, b] {
+            if let Some(e) = champ.ecart(p[0].round() as i64, p[2].round() as i64) {
+                assert_eq!(p[1], e.y as f64, "{p:?}");
+            }
+            assert!((0.0..=6.0).contains(&p[1]), "{p:?}");
+        }
+    }
+    // Une hélice de trois tours, huit par tour.
+    let h = Directrice::Montante {
+        base: Box::new(Directrice::Cercle {
+            centre: [0, 0],
+            rayon: 10,
+        }),
+        montee: Montee::Spirale {
+            pas: 8,
+            tours: 3,
+            depuis: 2,
+            horaire: true,
+        },
+    };
+    let s = bords_releves(&h, -1, 1);
+    let plats = bords_de_bande(&h, -1, 1)
+        .iter()
+        .map(|l| l.len() - 1)
+        .sum::<usize>();
+    assert!(
+        s.len() >= 3 * plats - 2 && s.len() <= 3 * plats,
+        "{} pour {plats}",
+        s.len()
+    );
+    for (a, b) in &s {
+        assert!(
+            (b[1] - a[1]).abs() <= 4.0,
+            "un trait qui saute : {a:?} → {b:?}"
+        );
+        assert!((0.0..24.0).contains(&a[1]) && (0.0..24.0).contains(&b[1]));
+    }
+    let hauts = s.iter().filter(|(a, _)| a[1] >= 16.0).count();
+    assert!(hauts * 4 > s.len(), "le troisième tour existe : {hauts}");
+}
+
+/// **Les bouts d'un arc qui monte restent à leur hauteur** : arrondis juste
+/// hors de l'angle, ses derniers points et les deux traits qui le ferment
+/// n'ont pas de hauteur au champ — ils prennent celle du point couvert le
+/// plus proche. Le long de l'arc, la hauteur monte dans le sens de
+/// l'hélice, du pied à la dernière marche ; chaque trait de bout est à la
+/// hauteur des bords qu'il relie : celui du départ au pied, l'autre en haut.
+#[test]
+fn les_bouts_d_un_arc_qui_monte_restent_a_leur_hauteur() {
+    use tf_app::scene::{bords_de_bande, bords_releves};
+    use tf_ops::suivre::Montee;
+    for (angle, huitieme, horaire) in [
+        (120, 1, false),
+        (200, 6, true),
+        (45, 3, true),
+        (90, 2, false),
+    ] {
+        let pas = 6;
+        let d = Directrice::Montante {
+            base: Box::new(Directrice::Arc {
+                centre: [0, 0],
+                rayon: 12,
+                huitieme,
+                angle,
+            }),
+            montee: Montee::Spirale {
+                pas,
+                tours: 1,
+                depuis: 0,
+                horaire,
+            },
+        };
+        let cas = format!("arc {angle}° vers {huitieme}, horaire {horaire}");
+        // Les segments relevés, rangés par bord dans l'ordre de
+        // `bords_de_bande` : deux anneaux, puis deux traits de bout.
+        let bords = bords_de_bande(&d, -1, 2);
+        let s = bords_releves(&d, -1, 2);
+        let mut k = 0;
+        let mut hauteurs: Vec<Vec<f64>> = Vec::new();
+        for b in &bords {
+            let n = b.len() - 1;
+            let mut h: Vec<f64> = s[k..k + n].iter().map(|(a, _)| a[1]).collect();
+            h.push(s[k + n - 1].1[1]);
+            k += n;
+            hauteurs.push(h);
+        }
+        assert_eq!(k, s.len(), "{cas} : un segment par paire de points");
+        let (pied, haut) = (0.0, f64::from(pas - 1));
+        for h in &hauteurs[..2] {
+            // Dans l'ordre de l'anneau (l'angle croît, le sens horaire),
+            // la hauteur croît pour une hélice horaire.
+            let suit = |a: f64, b: f64| if horaire { a <= b } else { a >= b };
+            assert!(h.windows(2).all(|w| suit(w[0], w[1])), "{cas} : {h:?}");
+            let (debut, fin) = (h[0], h[h.len() - 1]);
+            assert_eq!(
+                (debut, fin),
+                if horaire { (pied, haut) } else { (haut, pied) },
+                "{cas} : {h:?}"
+            );
+        }
+        // Les traits de bout : au premier angle puis au second.
+        assert_eq!(hauteurs[2], vec![hauteurs[0][0], hauteurs[1][0]], "{cas}");
+        let derniers = |i: usize| hauteurs[i][hauteurs[i].len() - 1];
+        assert_eq!(hauteurs[3], vec![derniers(0), derniers(1)], "{cas}");
+    }
+}

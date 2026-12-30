@@ -95,15 +95,19 @@ pilotent pas pareil : en **Édition** gauche et droit posent les deux coins
 d'un VOLUME, comme WorldEdit ; en **Conception** ils désignent des ENTITÉS —
 face, arête, composant.
 
-**Le point fixe de la caméra est le JOUEUR, jamais le build**, et dans les
-deux modes : tourner fait pivoter le regard autour de l'œil, qui ne bouge pas.
-C'est ce que fait Minecraft, donc ce que la main de quiconque construit sait
-déjà faire. **La caméra ne dépend donc pas du mode** — seuls les boutons
-changent de sens.
+**Par défaut, le point fixe de la caméra est le JOUEUR, jamais le build**, et
+dans les deux modes : tourner fait pivoter le regard autour de l'œil, qui ne
+bouge pas. C'est ce que fait Minecraft, donc ce que la main de quiconque
+construit sait déjà faire. **L'ORBITE est l'autre pilotage, et elle se
+CHOISIT** (F7, ou un double-clic de molette) : le point que la souris désigne
+devient le point fixe, et la souris seule tourne autour, glisse et approche —
+la caméra de la CAO. Personne ne devine le pivot : c'est la main qui le
+désigne, et revenir au vol laisse l'œil là où l'orbite l'a mené. **La caméra
+ne dépend pas du mode** — seuls les boutons changent de sens.
 
 La répartition, et elle est FIXE : **molette ENFONCÉE** = tourner, molette +
-Maj = panoramique, molette roulée = avancer ; **gauche et droit restent aux
-outils**. C'est la caméra de SketchUp et la sélection de WorldEdit réunies
+Maj = panoramique, molette roulée = avancer (en orbite : approcher) ; **gauche
+et droit restent aux outils**, en vol comme en orbite. C'est la caméra de SketchUp et la sélection de WorldEdit réunies
 sans se marcher dessus — donner la caméra au clic droit coûterait l'un des
 deux coins, et c'est le geste que tout utilisateur de WorldEdit connaît par
 cœur. Le piège d'`ExeWorldEdit` — *un outil qui coupe la caméra entière
@@ -209,7 +213,7 @@ contre 11 718 ms pour le moteur JS. Voir `docs/RESULTATS.md`.
 ## Commandes
 
 ```bash
-cargo test            # tous les crates (2471 tests aujourd’hui)
+cargo test            # tous les crates (2520 tests aujourd’hui)
 cargo clippy --all-targets
 cargo fmt
 
@@ -322,8 +326,13 @@ cargo run --release -p tf-ops --example editer -- D:\monde-essai --sel "10,-60,1
 # horizontal ENTRE GUILLEMETS — des points (« ferme » au bout le boucle),
 # « cercle 16,30 12 », « arc 16,30 12 120 sud », « ellipse 0,0 40,24 »
 cargo run --release -p tf-ops --example editer -- D:\monde-essai --sel "30,-60,7,30,-40,13" --suivre "10,10 50,10 50,50 10,50 ferme"
+# … qui MONTE : une rampe par la hauteur de ses points (« @h », gardée par
+# les suivants), un cercle ou un arc qui s'enroule (« monte N [tours T]
+# [depuis direction] [antihoraire] »)
+cargo run --release -p tf-ops --example editer -- D:\monde-essai --sel "30,-60,7,30,-58,9" --suivre "10,8 40,8@12 40,40@20"
+cargo run --release -p tf-ops --example editer -- D:\monde-essai --sel "26,-60,30,28,-60,30" --suivre "cercle 20,30 6 monte 8 tours 3 depuis est"
 # ce qu'il coûte autour d'une VILLE — muraille carrée, en diagonale, tour
-# ronde : temps, mémoire de pointe, chunks décodés et écrits
+# ronde, colimaçon, rampe : temps, mémoire de pointe, chunks décodés et écrits
 cargo run --release -p tf-ops --example suivre
 # le REMPLISSAGE (//fill, //fillr) : ce qui est relié au départ et lui
 # ressemble, dans la sélection, qui le BORNE ; --choix etendue=bassin (ou
@@ -368,7 +377,8 @@ TF_PRES=1 cargo run --release -p tf-render --example capture -- ../titisite/publ
 
 # LA COQUE. Une fenêtre, un vol à la Minecraft (molette ENFONCÉE pour tourner,
 # +Maj panoramique, molette roulée pour avancer ; gauche et droit restent aux
-# outils), la visée SOUS LA SOURIS, la sélection à deux coins, l'accrochage.
+# outils) ou une ORBITE autour du point visé (F7, double-clic de molette), la
+# visée SOUS LA SOURIS, la sélection à deux coins, l'accrochage.
 # SANS ARGUMENT : l'installation de Minecraft trouvée sur la machine, et
 # l'ACCUEIL — les saves, les récents, un chemin, un dossier à glisser.
 cargo run --release -p tf-app
@@ -439,6 +449,10 @@ cargo run --release -p tf-app -- ../titisite/public/codex --capture sym.png --sy
 # l'ÉLÉVATION, sa coupe poussée de 100 blocs, et des NIVEAUX nommés (un nom
 # et sa hauteur ; l'étoile sur celui où l'on bâtit) : leurs lignes s'y tracent
 cargo run --release -p tf-app -- ../titisite/public/codex --capture niveaux.png --vue "elevation 100" --niveaux "Sol:-20;Étage 1:-10*;Toit:12"
+# l'ORBITE autour du bloc sous --curseur, tournée de tant de degrés ; la
+# COUCHE montée (ou descendue) de tant de blocs, comme autant de Page ↑
+cargo run --release -p tf-app -- ../titisite/public/codex --capture orbite.png --vue "orbite 60" --curseur 720,250
+cargo run --release -p tf-app -- ../titisite/public/codex --capture couche.png --vue "couche -6"
 # les VUES enregistrées, en onglets : des noms séparés par « ; », une étoile
 # à la fin épingle la vue
 cargo run --release -p tf-app -- ../titisite/public/codex --capture vues.png --vues "Tour nord;Pont*;Cour"
@@ -713,7 +727,16 @@ crates/
                puis se posent une RÉGION à la fois (`Champ::bande_dans`),
                chacune en un collage qui ne décode que ses chunks
                (`plan::Visee`) ; un profil que le tracé ne longe pas est
-               REFUSÉ (`HORS_DU_TRACE`)
+               REFUSÉ (`HORS_DU_TRACE`). Le tracé peut MONTER
+               (`Directrice::Montante`) : une RAMPE par la hauteur de ses
+               points — un rationnel au pied de la perpendiculaire, arrondi
+               au bloc, un coin à celle de son sommet —, ou une HÉLICE
+               autour d'un cercle ou le long d'un arc, une marche par
+               seuil, des angles rationnels tournés par la table figée
+               d'`axe.rs` et départagés par produits vectoriels ; chaque
+               tour repose le profil un pas plus haut, l'air d'un tour ne
+               mange pas le bloc d'un autre, deux coffres ne partagent pas
+               une case
   tf-formats/  .schem (Sponge v1–v3) ✅ · .litematic (v4–v7) ✅ · .nbt de
                structure ✅ — entre un fichier et le presse-papiers ; le
                .schematic d'avant 1.13 est refusé et NOMMÉ
@@ -732,6 +755,10 @@ crates/
                · fluides ✅ (lave opaque, eau translucide après le reste)
                · indirect, HZB
                pilotage ✅ : le JOUEUR est le point fixe (pur, sans écran)
+               ORBITE ✅ (`Orbite`) : un point CHOISI le devient — la vue
+               en est la conséquence (`Orbite::vue`), l'œil derrière le
+               pivot à sa distance ; tourner tourne le regard comme le vol,
+               approcher par un FACTEUR, glisser au pixel près
                viser ✅ : quel bloc, quelle FACE sous le curseur
                quadrillage ✅ : un calque de lignes, chunks et .mca,
                DÉCOUPÉ au champ de la caméra avant de partir au GPU
@@ -1129,7 +1156,29 @@ crates/
                  (`figure::sommets_du_polygone`) — une tour octogonale a huit
                  pans, pas des marches —, cercle, arc et ellipse par leur
                  courbe exacte (`gestes::directrice`). Une seule opération,
-                 répétée en symétrie
+                 répétée en symétrie. Le tracé MONTE : changer de couche
+                 entre deux clics (Page ↑ / Page ↓) donne une rampe — chaque
+                 point garde la hauteur du plan à son clic
+                 (`Polyligne::hauteurs`) —, et la fiche fait s'enrouler un
+                 cercle ou un arc (`MonteeDeSuivre`, `gestes::enrouler`),
+                 depuis le point de l'anneau cliqué ; la vue RELÈVE les bords
+                 de la bande par le champ du moteur (`scene::bords_releves`),
+                 l'hélice d'un seul tenant
+               · ORBITE ✅ (F7, double-clic de molette) : la caméra de la CAO,
+                 CHOISIE — le point sous la souris devient le pivot
+                 (`Etat::orbiter_autour_du_vise`), sans que le regard tourne ;
+                 la molette enfoncée tourne autour, +Maj glisse au pixel près,
+                 rouler approche, et le clavier ne vole plus. Revenir au vol
+                 laisse l'œil où l'orbite l'a mené ; le plan et l'élévation la
+                 laissent intacte ; une vue enregistrée la retient (format 3) ;
+                 un cadrage — l'ouverture, le navigateur — tourne autour de ce
+                 qu'il cadre (`Etat::regarder`). Une croix blanche marque le
+                 pivot (`scene::pivot_de_l_orbite`)
+               · LA COUCHE ✅ (Page ↑ / Page ↓, F8) : la couche de Litematica —
+                 le plan de référence monte ou descend d'un bloc, touche tenue
+                 comprise, et la vue 3D se coupe au-dessus (`changer_couche`) ;
+                 F8 coupe ou découvre la vue 3D (`basculer_coupe_3d`). Un
+                 niveau qui porte la nouvelle hauteur redevient l'actif
                · ÉCHAP N'EST JAMAIS « QUITTER » ✅ : il abandonne le geste en
                  cours ; sur rien, il DIT où l'on ferme (Fichier › Quitter,
                  Alt+F4). Aucune touche ne ferme la fenêtre
@@ -1207,7 +1256,8 @@ couvriront le même terrain.
 | Un statut de génération INACHEVÉE (une version du jeu en ajoute une étape) | `STATUTS_INCOMPLETS` (`tf-anvil/src/chunk.rs`) — et rien ailleurs : l'affichage, l'écriture, la copie, la garde du `//move` et les entités le lisent tous par `ChunkScan::incomplet`. Une fixture de chunk inachevé : `tf_bench::avec_statut` |
 | Un monde où l'on peut CRÉER des chunks (un autre préréglage vide, une autre dimension, un format d'avant 1.18) | `Niveau::monde_vide` (`tf-world/src/niveau.rs`) décide si le monde est vide, `Staging::monde_vide` pour quelle dimension, et `peut_creer` (`tf-ops/src/edition.rs`) est la SEULE règle que les opérations consultent — garde du `//move` comprise. Le chunk vient de `tf_anvil::chunk_vide`, relu par le décodeur gelé. Jamais un chunk créé ailleurs : dans un monde qui a du terrain, un chunk vide est un puits jusqu'au fond du monde |
 | Une VUE de plus (une coupe penchée, une axonométrie) | `Etat::camera` (`tf-app/src/etat.rs`), la SEULE qui fabrique la caméra : fenêtre, capture, visée et lasso la lisent, donc une vue neuve vise juste sans rien d'autre. Un rayon de pixel passe par `Camera::rayon`, jamais par l'œil — en orthogonale il ne part pas de l'œil. Sa coupe est une `Coupe` (`tf-render/src/camera.rs`) : les shaders ôtent `n · p > d`, la souris et le lasso lisent `Coupe::laisse_voir` — la même règle —, et une emprise se rogne par `Coupe::resserrer`, croisé à `laisse_voir` dans `tf-render/tests/coupe.rs`. Une vue EXCLUSIVE d'une autre (plan, élévation) : chacune vide l'autre en entrant, et `jamais_en_plan_et_en_elevation` le tient |
-| Un geste qui DÉPLACE la vue (clavier, souris) | `Etat::voler`, `glisser_vue`, `tourner_vue`, `molette`, `pousser_coupe` — chacun a son bras pour le vol, le plan et l'élévation, et la coque ne fait que les appeler. Son SENS se croise à la base de la caméra (`tests/plan.rs`, `tests/elevation.rs`, `tf-render/tests/controles.rs`), jamais à une constante |
+| Un geste qui DÉPLACE la vue (clavier, souris) | `Etat::voler`, `glisser_vue`, `tourner_vue`, `molette`, `pousser_coupe` — chacun a son bras pour le vol, l'ORBITE, le plan et l'élévation, et la coque ne fait que les appeler. Son SENS se croise à la base de la caméra (`tests/plan.rs`, `tests/elevation.rs`, `tests/orbite.rs`, `tf-render/tests/controles.rs`), jamais à une constante. En orbite, un geste passe par `Orbite` (`tf-render/src/controles.rs`), qui RECALCULE la vue depuis le pivot (`Orbite::vue`) : une vue qui dériverait du pivot ferait sauter le premier geste suivant, et une vue enregistrée l'exige au bit près |
+| Une chose qui CADRE la vue 3D (ouvrir un monde, montrer un élément) | `Etat::cadrer` ou `Etat::regarder` — jamais `etat.vue = …` : en orbite, la cible devient le pivot, sinon on tournerait autour de ce qu'on regardait avant le cadrage |
 | Ce que vise un rayon qui ne touche AUCUN bloc | `PlanDeReference` (`tf-app/src/etat.rs`) et `viser_plan` (`tf-render/src/viser.rs`). Un REPLI : un bloc gagne toujours. La touche a la forme d'une touche de bloc (`case`, `avant`, `face`), donc tout ce qui vise s'en sert sans le savoir ; ce qui ne doit pas agir sur le plan (casser, nommer) lit `SousLeCurseur::sur_le_plan` |
 | Un bloc plein d'eau SANS propriété qui le dise | `TOUJOURS_INONDES` (`tf-assets/src/fluides.rs`). Un bloc qui porte `waterlogged` — `minefield:*` compris — n'a rien à y faire : l'état le dit |
 | Une chose que la surface d'un fluide LIT (une case de plus, un voisin de plus) | d'abord la référence indépendante (`tf-mesh/tests/fluides.rs`, qui transcrit le jeu), puis la passe (`fluides.rs`) : c'est leur croisement qui tranche. Si elle lit à plus d'UN bloc, `voisines_fluides` (`chantier.rs`) doit s'élargir d'autant — les deux tests de remaillage avec de l'eau rougiront sinon |
@@ -1226,6 +1276,7 @@ couvriront le même terrain.
 | Une opération qui TOURNE d'un angle libre (une spirale, une hélice) | `tf-ops/src/axe.rs` : l'angle en `Angle` (des degrés RATIONNELS) et sa `Rotation` — jamais un `f64::sin` dans le moteur, deux machines rendraient deux mondes ; `la_table_des_sinus_est_figee` tient la série au bit près. Les blocs se TIRENT (`Axe::rangee`), la boîte d'arrivée est la préimage exacte (`Axe::enveloppe`) et se vérifie avant de lire ; les coffres se POUSSENT (`placer_coffres`) — tirés, un sur six se perdrait à 45°. Son aperçu : un bras de `scene::apercu_autour_d_un_axe`, avec les coins du moteur (`Axe::coins`) |
 | Une opération qui SAIT dans quels chunks elle écrit (un collage, une bande le long d'un tracé, un mur typé) | `plan::Visee` : elle l'enveloppe et PROMET à la jonction ses seuls chunks — hors de l'ensemble, un chunk n'est ni lu, ni créé, ni compté, et une région qui n'en porte aucun n'est pas ouverte. Une promesse, pas un conseil : l'opération ne doit rien avoir à écrire ailleurs, entités comprises. `Visee` transmet tout le reste méthode par méthode — une méthode ajoutée au trait `Operation` s'y ajoute — et `la_visee_ne_change_que_ce_qu_on_decode` (`tests/edition.rs`) croise le monde écrit avec et sans elle |
 | Un GENRE de tracé pour Suivre (une spline, un tracé qui monte) | `Directrice` (`tf-ops/src/suivre.rs`) : sa variante, sa lecture (`lire`) et son écriture (`Display`), qui se relisent l'une l'autre, ses bornes dans `normaliser`, son reflet dans `image` (la symétrie), puis son genre dans `champ` : sa distance SIGNÉE au bloc, en entiers, et ses RANGÉES pour `tuiles` et `bande_dans` — une bande se compte rangée par rangée et se refuse au-delà de `COLONNES_MAX` AVANT d'être regardée, jamais par sa boîte. Si deux de ses sources peuvent répondre à une case, la plus PROCHE à la distance exacte, jamais à l'arrondi (voir les pièges). `la_bande_est_exactement_la_recherche_directe` la croise case par case. Côté coque : son bras dans `gestes::directrice` (ce que deux clics envoient) et dans `scene::bords_de_bande`, croisé au champ du moteur (`les_bords_de_la_bande_sont_ceux_du_champ_du_moteur`) |
+| Une MONTÉE de Suivre (une hauteur par bout d'arc, une hélice elliptique) | `Montee` (`tf-ops/src/suivre.rs`) : sa variante, sa lecture (`lire`, `spirale`) et son écriture, ses bornes dans `normaliser_montante`, son reflet dans `image` — un miroir RETOURNE le sens d'une hélice —, puis sa hauteur dans l'`Ecart` que rend le champ (`Ecart::y`, en blocs au-dessus du profil), ses bornes dans `Champ::hauteurs` (l'arrivée s'y mesure AVANT d'écrire) et ses répétitions dans `Champ::repetitions`. Une hauteur se calcule en ENTIERS, jamais par un angle flottant : une hélice tourne ses seuils par la table figée d'`axe.rs`. Croisée à des flottants (`la_hauteur_d_une_rampe_est_celle_des_flottants`, `un_colimacon_monte_d_une_marche_par_seuil`) et ses cas exacts à part (`sur_un_seuil_la_marche_commence`). Côté coque : sa saisie (`Polyligne::hauteurs`, `MonteeDeSuivre`) et ses bords relevés (`scene::bords_releves`) |
 | Une ÉTENDUE de remplissage (une ressemblance, un bord) | `Etendue`, `Ressemblance` ou `Bord` (`tf-ops/src/remplissage.rs`) : la variante, son `nom` — le mot du catalogue, dont `ETENDUES`, `CRITERES_DE_REMPLISSAGE` et `BORDS` DÉRIVENT —, sa place dans `TOUTES` / `TOUS`, et son effet dans `region` (les pas, le plafond), en restant PUR. Puis son cas dans la diffusion LENTE de `tests/remplissage.rs` (`attendue`), qui la recalcule AUTREMENT : c'est leur croisement sur trois mille extraits qui tranche. Côté coque, la fiche du pot boucle sur `TOUTES` ; seule sa phrase s'écrit, dans `interface::aide_etendue`, que le compilateur exige |
 | Un réglage ou une source du TAMPON (un dossier entier, un décalage tiré) | `ReglageTampon` / `Source` (`tf-app/src/tampon.rs`, pur) et son champ dans `interface::fiche_tampon`. Ce qui change le TIRAGE passe par `tirer`, qui reste une fonction de (graine, numéro) — jamais un état qui avance, sinon l'aperçu et le clic se sépareraient — avec un SEL à lui, figé ; ce que le fil doit LIRE passe par `Commande::ChargerPlans` (`Chantier::garder_plan`), jamais par l'interface. `tests/tampon.rs` tient les parts du tirage, `ce_que_l_apercu_du_tampon_montre_est_ce_que_le_clic_envoie` (`tests/outils.rs`) le raccord |
 | Un geste qui doit se RÉPÉTER en symétrie | sa commande passe par `Etat::symetriser` là où l'état la CONSTRUIT — jamais dans un bouton —, son outil dans `Outil::repete_en_symetrie` (l'aperçu des images et la pastille le lisent), et si c'est une variante de `Commande` neuve, son bras dans `Chantier::symetrique` (`moteur.rs`) : sans lui, il part UNE fois. Ses images dans la vue : rien à écrire, `scene::images_de_symetrie` les tire de ses aperçus |

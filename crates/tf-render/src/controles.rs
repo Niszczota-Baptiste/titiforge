@@ -1,15 +1,20 @@
 //! Le pilotage de la caméra, et la répartition des boutons.
 //!
-//! **Le point fixe est le JOUEUR, jamais le build.** Tourner fait pivoter le
-//! regard autour de l'œil ; l'œil ne bouge pas. C'est ce que fait Minecraft,
-//! donc ce que la main de quiconque construit sait déjà faire — et une
-//! habitude de jeu ne se rééduque pas, elle se sert.
+//! **Par défaut, le point fixe est le JOUEUR, jamais le build.** Tourner fait
+//! pivoter le regard autour de l'œil ; l'œil ne bouge pas. C'est ce que fait
+//! Minecraft, donc ce que la main de quiconque construit sait déjà faire — et
+//! une habitude de jeu ne se rééduque pas, elle se sert.
 //!
-//! Une orbite autour d'un pivot posé sur le build a été écrite, puis retirée :
-//! c'est la convention de la CAO, pas celle d'un monde où l'on vole. Elle
-//! obligeait en plus à décider d'un pivot à chaque bascule de mode — le seul
-//! morceau de tout ce module qui était difficile à rendre juste. Pour tourner
-//! autour d'un bâtiment, on vole autour, exactement comme en jeu.
+//! **L'ORBITE est l'autre pilotage, et il se CHOISIT** ([`Orbite`]) : un point
+//! qu'on désigne devient le point fixe, et l'œil tourne autour à distance — la
+//! caméra de la CAO, à la souris seule. Une première orbite avait été écrite,
+//! puis retirée : elle était IMPOSÉE, et devait décider d'un pivot à chaque
+//! bascule de mode — le seul morceau de ce module qui était difficile à rendre
+//! juste. Ici personne ne devine : c'est la main qui désigne le point, et
+//! revenir au vol laisse l'œil exactement où l'orbite l'avait mené. Les
+//! boutons ne changent pas de rôle — la molette enfoncée tourne, avec Maj
+//! elle glisse, roulée elle avance (ou approche) ; gauche et droit restent aux
+//! outils.
 //!
 //! ## La répartition des boutons
 //!
@@ -46,11 +51,10 @@ use crate::camera::Camera;
 /// concevoir. C'est la distinction de `docs/VISION.md`, et elle survivra aux
 /// noms de ces trois logiciels.
 ///
-/// **La caméra ne dépend PAS du mode** : on vole dans les deux, le point fixe
-/// est le joueur dans les deux. Ce qui change est ce que font le clic gauche
-/// et le clic droit — un VOLUME d'un côté, des ENTITÉS de l'autre. C'est pour
-/// ça que le mode vit ici, avec la répartition des boutons, et pas dans la
-/// caméra.
+/// **La caméra ne dépend PAS du mode** : vol ou orbite est un choix à part,
+/// qui vaut dans les deux. Ce qui change est ce que font le clic gauche et le
+/// clic droit — un VOLUME d'un côté, des ENTITÉS de l'autre. C'est pour ça que
+/// le mode vit ici, avec la répartition des boutons, et pas dans la caméra.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Mode {
     /// Transformer ce qui existe. Gauche et droit posent les deux coins d'une
@@ -105,10 +109,12 @@ pub fn angles(d: [f32; 3]) -> (f32, f32) {
 
 /// Où est le joueur, et où il regarde. **Rien d'autre.**
 ///
-/// Pas de pivot, pas de rayon, pas de cible : le point fixe est l'œil. Tourner
-/// change les angles et laisse la position ; se déplacer change la position et
-/// laisse les angles. Les deux gestes sont indépendants, et c'est ce qui rend
-/// le pilotage prévisible.
+/// Pas de pivot, pas de rayon, pas de cible : en vol, le point fixe est
+/// l'œil. Tourner change les angles et laisse la position ; se déplacer change
+/// la position et laisse les angles. Les deux gestes sont indépendants, et
+/// c'est ce qui rend le pilotage prévisible. L'orbite ne l'enrichit pas : elle
+/// la CONTRAINT ([`Orbite::vue`]), donc tout ce qui lit une `Vue` — l'image, la
+/// visée, la résidence — n'a rien à savoir d'elle.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Vue {
     pub position: [f32; 3],
@@ -208,5 +214,102 @@ impl Vue {
             ],
             ..*modele
         }
+    }
+}
+
+/// Un cran de molette en orbite rapproche de 15 % : un FACTEUR, comme le zoom
+/// du plan — le geste est le même le nez sur une porte et au-dessus d'une
+/// ville (le piège du zoom à pas fixe, déjà payé).
+pub const FACTEUR_ORBITE: f32 = 0.85;
+
+/// Les distances de l'œil au pivot, en blocs : d'un bloc et demi — on
+/// regarde une porte — à deux mille — une ville entière, comme le plan.
+pub const DISTANCE_ORBITE: (f32, f32) = (1.5, 2048.0);
+
+/// **L'orbite : un point CHOISI est le point fixe**, et l'œil tourne autour,
+/// à distance.
+///
+/// Le pivot est toujours au CENTRE de l'image : l'œil est sur la droite qui
+/// le traverse, en arrière de `distance`. L'orbite ne porte donc que ce
+/// point et cette distance ; le cap et la pente restent ceux de la [`Vue`],
+/// qu'elle contraint — tourner autour tourne le REGARD dans le même sens que
+/// le vol, c'est l'œil qui suit.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Orbite {
+    pub pivot: [f32; 3],
+    /// Bornée par [`DISTANCE_ORBITE`].
+    pub distance: f32,
+}
+
+impl Orbite {
+    /// **L'orbite autour de `pivot`, depuis `vue`** : le regard ne change
+    /// pas, l'œil GLISSE jusqu'à mettre le pivot au centre de l'image, à la
+    /// distance qui les séparait — le double-clic de molette de SketchUp,
+    /// qui recentre sans tourner. Une rotation vers le point aurait pu passer
+    /// la verticale ; une translation garde une pente qui existait.
+    ///
+    /// `None` pour un pivot qui n'est pas un point : une caméra en `NaN`
+    /// affiche du noir, sans erreur.
+    pub fn autour(vue: &Vue, pivot: [f32; 3]) -> Option<(Orbite, Vue)> {
+        if !pivot.iter().all(|c| c.is_finite()) {
+            return None;
+        }
+        let d2: f32 = (0..3).map(|k| (pivot[k] - vue.position[k]).powi(2)).sum();
+        let o = Orbite {
+            pivot,
+            distance: d2.sqrt().clamp(DISTANCE_ORBITE.0, DISTANCE_ORBITE.1),
+        };
+        Some((o, o.vue(vue.cap, vue.pente)))
+    }
+
+    /// **La vue que l'orbite donne** à ce cap et cette pente — bornée, comme
+    /// toute pente : l'œil est derrière le pivot, à `distance`.
+    pub fn vue(&self, cap: f32, pente: f32) -> Vue {
+        let pente = pente.clamp(-PENTE_MAX, PENTE_MAX);
+        let d = direction(cap, pente);
+        Vue {
+            position: std::array::from_fn(|k| self.pivot[k] - d[k] * self.distance),
+            cap,
+            pente,
+        }
+    }
+
+    /// **Tourner autour** : le regard tourne comme en vol — glisser vers la
+    /// droite le tourne vers la droite —, et l'œil suit, sur sa sphère.
+    pub fn tourner(&self, vue: &mut Vue, d_cap: f32, d_pente: f32) {
+        vue.tourner(d_cap, d_pente);
+        *vue = self.vue(vue.cap, vue.pente);
+    }
+
+    /// **Approcher** de `crans` crans de molette — positif : plus près. Le
+    /// pivot ne bouge pas, il reste au centre.
+    pub fn approcher(&mut self, vue: &mut Vue, crans: f32) {
+        if !crans.is_finite() {
+            return;
+        }
+        self.distance = (self.distance * FACTEUR_ORBITE.powf(crans))
+            .clamp(DISTANCE_ORBITE.0, DISTANCE_ORBITE.1);
+        *vue = self.vue(vue.cap, vue.pente);
+    }
+
+    /// **Glisser** : le pivot et l'œil ensemble, dans le plan de l'écran, de
+    /// `droite` et `haut` en blocs — le panoramique du vol, que le pivot
+    /// accompagne. L'œil se RECALCULE depuis le pivot, comme après tout geste
+    /// d'orbite : la vue est toujours exactement celle de l'orbite, au bit
+    /// près, et une vue enregistrée peut l'exiger.
+    pub fn glisser(&mut self, vue: &mut Vue, droite: f32, haut: f32) {
+        let mut w = *vue;
+        w.glisser(droite, haut);
+        for k in 0..3 {
+            self.pivot[k] += w.position[k] - vue.position[k];
+        }
+        *vue = self.vue(vue.cap, vue.pente);
+    }
+
+    /// **Ce que vaut un pixel au pivot**, en blocs, dans une image de
+    /// `hauteur_px` au champ vertical `fov` : glissée d'autant, la main
+    /// emmène exactement le point qu'on regarde.
+    pub fn blocs_par_pixel(&self, fov: f32, hauteur_px: f32) -> f32 {
+        2.0 * self.distance * (fov * 0.5).tan() / hauteur_px.max(1.0)
     }
 }

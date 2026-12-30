@@ -458,7 +458,23 @@ TYPÉS, posés sur des NIVEAUX. Dans l'ordre :
    partira. Un profil que le tracé ne longe pas se refuse AVANT d'envoyer,
    et le tracé reste, pour qu'on le prolonge. Un polygone se suit par ses
    SOMMETS — une tour octogonale a huit pans, pas un escalier —, un cercle,
-   une ellipse et un arc par leur courbe exacte.
+   une ellipse et un arc par leur courbe exacte. ✅ Le tracé MONTE : Page ↑
+   ou Page ↓ entre deux clics fait une rampe — chaque point garde la hauteur
+   du plan à son clic —, et la fiche fait s'enrouler un cercle (un escalier
+   en colimaçon, tant de blocs par tour, sur des tours, dans un sens, depuis
+   le point de l'anneau cliqué) ou un arc (d'un bout à l'autre). La vue
+   relève les bords de la bande à la hauteur que le moteur leur donnera.
+31. ~~L'**orbite**~~ ✅ (la caméra de la CAO, à la souris seule) — F7, le
+   bouton du rail ou un double-clic de molette : le point sous la souris
+   devient le point fixe, sans que le regard tourne ; la molette enfoncée
+   tourne autour, avec Maj elle glisse, roulée elle approche ; le clavier
+   ne vole plus. Un double-clic prend un autre point, F7 rend le vol là où
+   l'orbite a mené l'œil. Une croix blanche marque le pivot ; une vue
+   enregistrée le retient.
+32. ~~La **couche**~~ ✅ (celle de Litematica) — Page ↑ et Page ↓ montent et
+   descendent le plan de référence d'un bloc, touche tenue comprise, et la
+   vue 3D se coupe au-dessus ; F8 coupe ou découvre la vue. Deux boutons du
+   rail : l'orbite et la coupe.
 
 Les phases du rendu (`docs/ROADMAP.md`, phase 8) continuent à côté : elles ne
 touchent pas à la coque.
