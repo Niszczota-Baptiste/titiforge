@@ -145,10 +145,14 @@ donc pas « itérer plus vite », c'est **ne pas itérer** :
 |---|---|---|
 | **Palette** | section entièrement couverte, correspondance valeur → valeur | O(palette) |
 | **Section** | section entièrement couverte, résultat uniforme | O(1) |
-| **Bloc** | bordure de sélection, ou opération qui lit vraiment chaque case | O(blocs), parallèle |
+| **Complément** | section que la SÉLECTION couvre au moins à moitié, correspondance valeur → valeur | O(cases hors sélection) |
+| **Bloc** | le reste des bordures, ou opération qui lit vraiment chaque case | O(blocs), parallèle |
 
 Mesuré sur 100 663 296 blocs : 0,26 ms par palette contre 26,8 ms par bloc
-contre 11 718 ms pour le moteur JS. Voir `docs/RESULTATS.md`.
+contre 11 718 ms pour le moteur JS. Voir `docs/RESULTATS.md`. Une sélection
+décalée d'un bloc — ce que dessine un utilisateur, qui ne tombe presque jamais
+sur un multiple de seize — passe par le complément : **7,7 ms au lieu de
+26,0**, et sur la chaîne complète elle coûte ce que coûte l'alignée.
 
 ## Invariants à ne jamais casser
 
@@ -213,7 +217,7 @@ contre 11 718 ms pour le moteur JS. Voir `docs/RESULTATS.md`.
 ## Commandes
 
 ```bash
-cargo test            # tous les crates (2520 tests aujourd’hui)
+cargo test            # tous les crates (2546 tests aujourd’hui)
 cargo clippy --all-targets
 cargo fmt
 
@@ -226,7 +230,7 @@ cargo bench -p tf-bench
 cargo run --release -p tf-bench --example profil_build     # ce que la fixture de BUILD produit
 cargo run --release -p tf-bench --example poids_editions   # ce qu'une opération fait réécrire
 cargo bench -p tf-mesh                                     # le maillage, passe par passe
-cargo bench -p tf-ops                                      # les trois étages, avec leurs COMPTES
+cargo bench -p tf-ops                                      # les étages, avec leurs COMPTES
 cargo run --release -p tf-ops --example compression        # ce que coûte chaque niveau
 # le parallèle et le séquentiel doivent rendre le MÊME octet :
 cargo run --release -p tf-ops --example empreinte
@@ -443,6 +447,8 @@ cargo run --release -p tf-app -- ../titisite/public/codex --capture tour.png --v
 # --curseur. Le mur en arc reste OUVERT, la dalle en prend le secteur
 cargo run --release -p tf-app -- ../titisite/public/codex --capture cercle.png --trace "cercle 0,0" --curseur 720,250
 cargo run --release -p tf-app -- ../titisite/public/codex --capture arc.png --trace "arc angle=120 0,0" --curseur 720,250
+# une COURBE : ses points posés, la souris en est le suivant
+cargo run --release -p tf-app -- ../titisite/public/codex --capture courbe.png --trace "courbe 0,0 12,9 24,0" --curseur 720,250
 # la SYMÉTRIE : le nœud en blocs (demi-blocs compris), puis ses miroirs (x, z)
 # et sa rotation (2, 4) ; avec un autre outil, ses aperçus se dédoublent
 cargo run --release -p tf-app -- ../titisite/public/codex --capture sym.png --symetrie "0.5,-10,0.5 x z" --forme "sphere 9" --curseur 720,250
@@ -517,7 +523,15 @@ crates/
                sélection ✅ : deux coins, `//expand`, la FACE qu'on attrape,
                et le POUSSER-TIRER (combien de blocs, et quelle TRANCHE)
                inférence ✅ : accrocher à ce qui est BÂTI, et DIRE à quoi
-  tf-ops/      3 étages ✅ · masques ✅ · motifs ✅ · staging+journal ✅
+  tf-ops/      4 étages ✅ · masques ✅ · motifs ✅ · staging+journal ✅
+               COMPLÉMENT ✅ (`Section::changer_dans`) : une section que la
+               sélection couvre au moins à moitié change par sa PALETTE, et
+               seules les cases du DEHORS qui portaient une entrée changée
+               sont repointées, sur place, vers un doublon qui garde l'ancien
+               état — ni dépack ni repack ; le compte vient des mots packés,
+               seize cases à la fois. Sa règle est UNE fonction de la section
+               (`complement_possible`), que le verdict lit sans rien dépacker
+               et que l'exécution relit
                CATALOGUE ✅ : ce que les opérations disent d'elles-mêmes —
                noms, paramètres, bornes, coût. Un hôte ne réécrit plus rien
                EXÉCUTEUR ✅ : un seul aiguillage, et le REJEU d'une entrée de
@@ -854,6 +868,24 @@ crates/
                  (`Etat::figure_en_cours`) ; Entrée vaut le clic ; une face
                  de volume rouverte revient à son PREMIER point, pas à des
                  sommets qu'on n'a pas cliqués
+               · COURBE ✅ (R, `ModeDeTrace::Courbe`) : un point par clic,
+                 comme la polyligne — le premier la ferme, le dernier ou
+                 Entrée la finit, et passer de l'une à l'autre garde les
+                 points —, et ce qui part est la courbe qui passe par
+                 CHACUN (`gestes::courbe`) : la Catmull-Rom centripète de
+                 l'outil Chemin, simplifiée tronçon par tronçon à 0,3 bloc
+                 (`TOLERANCE_COURBE`), chaque point cliqué restant un
+                 sommet exact. Les générateurs la reçoivent comme une
+                 polyligne : le mur la trace relié par les faces, donc
+                 étanche ; une dalle, un toit, une face de volume la
+                 prennent toujours FERMÉE ; Suivre la longe, et elle MONTE
+                 avec ses points, chaque sommet au prorata de la longueur
+                 de courbe. Une seule méthode de l'état la calcule pour
+                 partir (`Etat::lisser`), et les points en main restent
+                 ceux qu'on a CLIQUÉS — une face rouverte les rend. L'aperçu
+                 est la courbe qui partira, souris comprise, gardée tant
+                 que la souris ne change pas de case
+                 (`Etat::courbe_en_cours`, comptée)
                · TYPE DE MUR ✅ : la fiche « Type de mur » / « Type de dalle »
                  — un type EN MAIN (`TypeEnMain` : du monde, ou un modèle que
                  le premier tracé crée), des champs qui ne partent qu'à
@@ -1290,8 +1322,10 @@ couvriront le même terrain.
 | Ce que pèse la COULEUR d'un bloc (une face, une teinte, un autre espace de comparaison) | `couleur_du_modele` (`tf-assets/src/couleur.rs`) : en LINÉAIRE, chaque face pesée par son aire et ce que sa texture couvre — jamais une moyenne d'octets sRGB. Un espace de comparaison se croise à une voie INDÉPENDANTE (`la_voie_par_xyz_rend_la_table_d_ottosson`), jamais à ses propres constantes recopiées |
 | Un bloc dont l'OBJET n'est pas lui-même (une graine, un seau, un support mural) | `demande` (`tf-ops/src/nomenclature.rs`), pur : une règle sur les PROPRIÉTÉS si le jeu les y met (`half`, `part`, `type`, `candles`…) — elle vaudra pour `minefield:*` —, sinon une ligne des tables `minecraft:` (`AUTRE_OBJET`, `SANS_OBJET`…) ; un `minefield:*` reste son propre objet. La taille d'une pile : `taille_de_pile`. Ses cas dans `tests/nomenclature.rs`, qui disent ce qu'un JOUEUR réunirait |
 | Une section de l'inspecteur qu'il faut AMENER à l'écran | sa demande passe par `amener_jusqu_ici` (elle TIENT jusqu'à deux images immobiles) ou `place_depuis` (d'un coup), dans le `amener` différé d'`interface::inspecteur` — jamais un `scroll_to_rect` sur place : egui donne la demande à la première aire défilante qui se FERME, et une liste dessinée plus bas la volerait. Son test attend la demande SERVIE (une boucle bornée), jamais un nombre d'images |
+| Un tracé PAR POINTS (une B-spline, une main levée) | sa variante de `ModeDeTrace`, `par_points` qui le dit — c'est lui que l'état, la vue et la fiche lisent pour cliquer point par point, jamais `== Polyligne` —, sa place dans `TOUS` à côté de la polyligne, et son calcul dans `Etat::lisser`, la SEULE jonction entre les points cliqués et ce qui part (mur, dalle, toit, volume, Suivre) : les points en main restent ceux qu'on a cliqués. Son calcul pur dans `gestes.rs`, croisé à une formulation INDÉPENDANTE (`hermite_centripete`, `tests/gestes.rs`), et son aperçu par un mémo compté, comme `courbe_en_cours` |
 | Une FIGURE de tracé (une étoile, une spirale…) | son générateur dans `tf-ops/src/figure.rs` : des RANGÉES exactes, puis `polygone_des_rangees`, qui en fait le contour que la dalle et le mur relisent — jamais des sommets posés sur la courbe (voir les pièges). `verifier` (`tests/figure.rs`) exige la face exacte, l'anneau égal au bord en 8-voisinage et au plus quatre sommets par rangée ; un plafond de largeur qui tienne dans `POINTS_MAX`. Une figure OUVERTE (l'arc d'un mur) est une polyligne qu'un mur d'une case couvre EXACTEMENT, chaque case une fois (`verifier_arc`), et elle le dit dans `ModeDeTrace::fermee` : l'état n'envoie alors pas de mur fermé, et l'aperçu ne trace pas de corde. Puis sa variante de `ModeDeTrace` (`tf-app/src/gestes.rs`) : sa place dans `TOUS` — l'ordre de R —, `nom`, `depuis_le_centre`, `grandeur`, ses bras dans `figure` et `mesure_de_figure` (et `figure_de_rayon` si elle part d'un centre) ; son aide dans `interface::bascule_de_trace` et son conseil dans `interface::conseil_de_saisie`, que le compilateur exige. Un réglage qui ne se CLIQUE pas (des côtés, un angle) est un champ de `ReglageFigure`, rempli par `Etat::reglage_de_figure`, et son champ dans `bascule_de_trace`. L'état, l'aperçu et le volume n'ont rien d'autre à écrire |
 | Un outil qui TRACE sur une face quelconque (pas seulement sur le niveau) | `PlanDeVolume` (`tf-app/src/volume.rs`) : `dans_le_plan`, `coin` et `noms` prennent le repère de `tf_ops::trace::du_plan` — celui du générateur, sur les trois axes ; une seconde convention enverrait l'aperçu dans le mur d'à côté, et `le_repere_du_dessin_est_celui_du_generateur` les croise. La case visée vient de `SousLeCurseur::pour_le_volume` (`viser_frontiere` sur un plan fixé), et `Etat::vise_du_trace` la donne au tracé, longueurs tapées comprises |
+| Un ÉTAGE d'exécution (une autre façon de ne pas itérer) | sa variante d'`Etage` (`tf-ops/src/plan.rs`) À LA FIN, son rang dans `rang_etage` (`edition.rs`) et une case de plus à `RapportRegion::etages` — les premiers gardent leur rang, les hôtes les lisent par position —, son verdict dans `etage_et_couverture`, qui ne DÉPACKE rien et doit annoncer l'étage que `appliquer` prendra, puis son bras dans `appliquer`. Si sa règle porte sur la section, UNE fonction de `Section` que le verdict et l'exécution lisent tous les deux (`complement_possible`) : deux copies d'une règle divergent, et l'exécution refuserait ce que le verdict a promis. Son croisement au chemin lent, case par case et compte compris, sur des sections tirées au hasard (`le_complement_rend_le_monde_du_chemin_lent`), un bout en bout qui relit le fichier (`tests/edition.rs`), et son compte dans le bench (`compte_etages`) |
 | Un piège rencontré | ici, en disant ce qu'il a COÛTÉ et comment on l'a mesuré |
 
 ## Pièges déjà rencontrés
@@ -1626,10 +1660,15 @@ propres à ce dépôt.
   région pleine. Le comptage exact est donc une OPTION, jamais un service rendu
   d'office — et un rapport qui rend `None` est plus honnête qu'un chiffre qui a
   coûté trente fois le travail.
-- **Une sélection bordée d'un bloc coûte × 21.** Décalée d'un seul bloc, elle
-  fait tomber 2 892 sections sur 24 576 à l'étage bloc : 1,35 ms deviennent
-  28,9. Et une sélection d'utilisateur ne s'aligne presque jamais sur 16. C'est
-  là qu'ira la prochaine optimisation, pas ailleurs.
+- **Une sélection bordée d'un bloc coûtait × 21.** Décalée d'un seul bloc, elle
+  faisait tomber 2 892 sections sur 24 576 à l'étage bloc : 1,35 ms devenaient
+  28,9. Et une sélection d'utilisateur ne s'aligne presque jamais sur 16.
+  Réglé en deux temps, mesurés chacun (`cargo bench -p tf-ops --bench
+  etages`) : le pack par largeur (voir plus bas), 26,0 → 18,2 ms ; puis
+  l'étage COMPLÉMENT, **7,7 ms** — 1 196 sections y passent, aucune ne
+  reste à l'étage bloc. Sur la chaîne complète (`--bench edition`), la
+  sélection bordée coûte 95,4 ms et l'alignée 95,3 : la différence a
+  disparu dans la compression.
 - **Un tirage par bloc se fait dévorer par sa plomberie.** 18,6 ns par bloc
   contre 2,4 pour la même boucle sans tirage. La somme des poids se recalculait
   à CHAQUE bloc et le modulo était une division 64 bits, qui ne se pipeline
@@ -4086,3 +4125,42 @@ propres à ce dépôt.
   couche peut être à plus d'un bloc de sa ligne décalée, et l'aperçu ne
   promet de COUVRIR une couche que du côté où chaque coin s'ouvre d'au
   moins 90°.
+- **Une division par une largeur connue seulement à l'EXÉCUTION coûtait au
+  pack trois fois le dépack.** `pack` plaçait chaque indice par `n /
+  par_long` et `n % par_long`, une division par indice : 7,6 µs par section
+  de 5 bits, et c'était lui — pas la boucle de l'étage bloc — qui faisait
+  l'essentiel d'une sélection bordée. Long par long, la largeur en paramètre
+  de COMPILATION (seize instanciations, `format::sans_chevauchement`), les
+  décalages d'un long ne dépendent plus les uns des autres : mesuré sur
+  `cargo bench -p tf-ops --bench etages`, la sélection bordée 26,0 → 18,2 ms
+  à elle seule, le mélange pondéré −10 %, le comptage −39 % (44,6 →
+  27,2 ms). Croisé à toutes les largeurs au producteur indépendant de la
+  fixture, troncature comprise.
+- **Compter les entrées que le masque ACCEPTE, au lieu de celles qui
+  CHANGENT.** L'étage palette comptait toutes les cases des entrées
+  acceptées, y compris celles qui valaient DÉJÀ la cible :
+  `//replace pierre,terre pierre` annonçait la pierre comme changée. Le
+  monde était juste, le compte faux — et rien ne le voyait, parce qu'aucun
+  test n'avait de cible déjà dans la palette. C'est le croisement au hasard
+  du complément qui l'a trouvé, sur une autre opération que celle qu'il
+  testait : **873 cases annoncées pour 813**. La table du masque devient
+  celle des entrées qui changent, sans une allocation de plus.
+- **Une largeur PLAFONNÉE cache sa propre frontière.** `bits_for` plafonne à
+  12 bits, donc `bits_for(4097)` vaut encore 12. La première règle du
+  complément — « la largeur déduite ne change pas avec un doublon par
+  entrée » — acceptait donc une palette pleine de 4 096 entrées : le doublon
+  avait l'indice 4 096, qui ne tient pas dans 12 bits et débordait sur la
+  case voisine. Trouvé par un mutant SURVIVANT : la borne `4..=12` semblait
+  redondante, et chercher pourquoi elle l'était a montré le trou qu'elle ne
+  bouchait pas non plus. La règle compte des ENTRÉES (`palette + doublons ≤
+  2^bits`), et elle exige aussi une largeur de départ JUSTE : sinon une
+  section déjà fausse le restait sous une autre longueur — trouvé, celui-là,
+  par le croisement de la règle à l'exécution à chaque largeur.
+- **Un verdict qui annonce un étage que l'exécution quitte aussitôt.** Une
+  sélection qui MANQUE la section — toutes les sections d'un chunk au-dessus
+  et au-dessous d'elle — passait le verdict comme « étage bloc », puis
+  `appliquer` rendait `Rien` sans rien lire. Personne n'en payait le prix,
+  mais le bench comptait 1 696 sections « bloc » qui ne coûtaient rien, et
+  un compte d'étages faux est exactement ce que le bench existe pour éviter.
+  Le verdict dit maintenant `Rien`, et le croisement au hasard exige que le
+  verdict SOIT l'étage pris.

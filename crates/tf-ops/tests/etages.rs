@@ -358,7 +358,10 @@ fn une_selection_qui_manque_la_section_ne_fait_rien() {
         },
     );
     let plan = Plan::nouveau(Masque::Tout, Motif::Bloc(ROCHE)).en_comptant();
+    // Le verdict le dit d'avance, et c'est l'étage pris.
+    assert_eq!(plan.etage(&s, &loin, ORIGINE), Etage::Rien);
     let r = plan.appliquer(&mut s, &loin, ORIGINE);
+    assert_eq!(r.etage, Etage::Rien);
     assert_eq!(r.blocs, Some(0));
     assert_eq!(r.bornes, None);
     assert_eq!(etats(&s), avant);
@@ -378,8 +381,14 @@ fn un_indice_hors_palette_ne_tue_pas_le_processus() {
     s.repack(&idx);
 
     // L'étage BLOC, celui qui indexe la palette directement : une sélection
-    // qui ne couvre pas la section l'y force.
-    let bordee = BBox::new(
+    // qui couvre moins de la moitié de la section l'y force. Puis l'étage
+    // COMPLÉMENT, qui lit les mots packés : une sélection qui en couvre plus.
+    // La case 100 est dans les deux sélections, la 4000 hors des deux.
+    let un_tiers = BBox::new(
+        BlockPos { x: 0, y: 0, z: 0 },
+        BlockPos { x: 5, y: 15, z: 15 },
+    );
+    let presque_tout = BBox::new(
         BlockPos { x: 0, y: 0, z: 0 },
         BlockPos {
             x: 14,
@@ -388,19 +397,262 @@ fn un_indice_hors_palette_ne_tue_pas_le_processus() {
         },
     );
     let plan = Plan::nouveau(Masque::Tout, Motif::Bloc(ROCHE)).en_comptant();
-    let mut a = s.clone();
-    let r = plan.appliquer(&mut a, &bordee, ORIGINE);
-    assert_eq!(r.etage, Etage::Bloc);
-
-    // Et la case incomprise ressort À L'IDENTIQUE : ne pas paniquer ne suffit
-    // pas, il ne faut pas non plus la réécrire au hasard.
-    let apres = a.unpack();
-    assert_eq!(apres[100], 7, "l'indice incompris doit survivre tel quel");
-    assert_eq!(apres[4000], 3, "et celui-là aussi");
+    for (sel, etage) in [(un_tiers, Etage::Bloc), (presque_tout, Etage::Complement)] {
+        let mut a = s.clone();
+        let r = plan.appliquer(&mut a, &sel, ORIGINE);
+        assert_eq!(r.etage, etage);
+        // Et la case incomprise ressort À L'IDENTIQUE : ne pas paniquer ne
+        // suffit pas, il ne faut pas non plus la réécrire au hasard.
+        let apres = a.unpack();
+        assert_eq!(
+            apres[100], 7,
+            "{etage:?} : l'indice incompris survit tel quel"
+        );
+        assert_eq!(apres[4000], 3, "{etage:?} : et celui-là aussi");
+    }
 
     // Et l'étage PALETTE, qui construit sa table sur la palette.
     let plan = Plan::nouveau(Masque::Etat(TERRE), Motif::Bloc(ROCHE)).en_comptant();
     let mut b = s.clone();
     plan.appliquer(&mut b, &toute_la_section(), ORIGINE);
     assert_eq!(b.unpack()[100], 7, "l'étage palette ne touche aucun indice");
+}
+
+// ── l'étage complément ─────────────────────────────────────────────────────
+
+/// Un tirage déterministe, pour les croisements au hasard.
+struct Tirage(u64);
+
+impl Tirage {
+    fn suivant(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+    fn entre(&mut self, a: usize, b: usize) -> usize {
+        a + (self.suivant() % (b - a + 1) as u64) as usize
+    }
+}
+
+/// **Une sélection décalée d'un bloc passe par le complément**, et rend le
+/// monde du chemin lent, compte compris : les 3 840 cases couvertes changent
+/// par la palette, les 256 du dehors gardent leur état par un doublon.
+#[test]
+fn une_selection_decalee_d_un_bloc_passe_par_le_complement() {
+    let s = bariolee(&[PIERRE, TERRE, HERBE]);
+    let decalee = BBox::new(
+        BlockPos { x: 1, y: 0, z: 0 },
+        BlockPos {
+            x: 15,
+            y: 15,
+            z: 15,
+        },
+    );
+    let plan = Plan::nouveau(Masque::Etat(TERRE), Motif::Bloc(ROCHE)).en_comptant();
+    assert_eq!(plan.etage(&s, &decalee, ORIGINE), Etage::Complement);
+    let mut a = s.clone();
+    let r = plan.appliquer(&mut a, &decalee, ORIGINE);
+    assert_eq!(r.etage, Etage::Complement);
+    assert_eq!(croiser(s, decalee, ORIGINE, &plan), Etage::Complement);
+    // La palette garde sa largeur : le jeu la lit dans sa longueur.
+    assert_eq!(a.bits, bits_for(a.palette.len()));
+    assert_eq!(r.bornes, Some(decalee));
+}
+
+/// **Croisé au chemin lent sur des milliers de sections tirées au hasard** :
+/// palettes de 2 à 100 entrées — quatre à sept bits, donc des derniers longs à
+/// moitié pleins, où un champ vide vaut l'entrée 0 —, boîtes qui couvrent au
+/// moins la moitié de la section, masques et cibles de toutes sortes, une
+/// cible déjà dans la palette ou non. Le verdict de `etage` est l'étage pris,
+/// le monde est celui du chemin lent, le compte est exact.
+#[test]
+fn le_complement_rend_le_monde_du_chemin_lent() {
+    let mut t = Tirage(0x5eed_c0de);
+    let mut vus = [0usize; 5];
+    for _ in 0..3000 {
+        let n = match t.entre(0, 3) {
+            0 => t.entre(2, 16),
+            1 => t.entre(17, 32),
+            2 => t.entre(33, 64),
+            _ => t.entre(65, 100),
+        };
+        let palette: Vec<StateId> = (0..n).map(|_| t.entre(0, 12) as StateId).collect();
+        // Des cases surtout d'une entrée, parfois de toutes : des entrées
+        // rares, absentes, ou qui ne vivent que d'un côté de la boîte.
+        let dominante = t.entre(0, n - 1) as u16;
+        let idx: Vec<u16> = (0..VOL)
+            .map(|_| {
+                if t.entre(0, 3) == 0 {
+                    t.entre(0, n - 1) as u16
+                } else {
+                    dominante
+                }
+            })
+            .collect();
+        let s = section(&idx, &palette);
+        let mut coin = || {
+            let a = t.entre(0, 15) as i32;
+            let b = t.entre(0, 15) as i32;
+            (a.min(b), a.max(b))
+        };
+        let ((x0, x1), (y0, y1), (z0, z1)) = (coin(), coin(), coin());
+        let mut sel = BBox::new(
+            BlockPos {
+                x: x0,
+                y: y0,
+                z: z0,
+            },
+            BlockPos {
+                x: x1,
+                y: y1,
+                z: z1,
+            },
+        );
+        // Parfois une sélection qui MANQUE la section : rien à écrire, et le
+        // verdict doit le savoir aussi.
+        if t.entre(0, 9) == 0 {
+            sel = BBox::new(
+                BlockPos {
+                    x: x0,
+                    y: y0,
+                    z: 16 + z0,
+                },
+                BlockPos {
+                    x: x1,
+                    y: y1,
+                    z: 16 + z1,
+                },
+            );
+        } else if t.entre(0, 1) == 0 {
+            // Au moins la moitié de la section, souvent : élargie d'un côté.
+            sel = BBox::new(
+                BlockPos {
+                    x: x0.min(1),
+                    y: 0,
+                    z: 0,
+                },
+                BlockPos {
+                    x: 15,
+                    y: 15,
+                    z: z1.max(14),
+                },
+            );
+        }
+        let cible = t.entre(0, 14) as StateId;
+        let masque = match t.entre(0, 3) {
+            0 => Masque::Tout,
+            1 => Masque::Etat(palette[t.entre(0, n - 1)]),
+            2 => Masque::parmi(vec![palette[t.entre(0, n - 1)], palette[t.entre(0, n - 1)]]),
+            _ => Masque::Non(Box::new(Masque::Etat(palette[dominante as usize]))),
+        };
+        let plan = Plan::nouveau(masque, Motif::Bloc(cible)).en_comptant();
+        let verdict = plan.etage(&s, &sel, ORIGINE);
+        let mut a = s.clone();
+        let pris = plan.appliquer(&mut a, &sel, ORIGINE).etage;
+        assert_eq!(verdict, pris, "le verdict est l'étage pris");
+        assert_eq!(croiser(s, sel, ORIGINE, &plan), pris);
+        vus[match pris {
+            Etage::Rien => 0,
+            Etage::Section => 1,
+            Etage::Palette => 2,
+            Etage::Bloc => 3,
+            Etage::Complement => 4,
+        }] += 1;
+        if pris == Etage::Complement {
+            assert_eq!(
+                a.bits,
+                bits_for(a.palette.len()),
+                "la largeur que le jeu lira"
+            );
+        }
+    }
+    assert!(vus[4] > 500, "le complément a servi : {vus:?}");
+    assert!(vus[3] > 500, "l'étage bloc aussi : {vus:?}");
+}
+
+/// **Le complément ne salit pas une section où rien ne change** : la terre
+/// ne vit que DEHORS — dans la couche que la sélection laisse —, donc
+/// aucune case couverte ne change, et ni la palette ni un mot packé ne
+/// bougent ; le compte est zéro et l'opération n'a pas de bornes.
+#[test]
+fn le_complement_ne_salit_pas_une_section_ou_rien_ne_change() {
+    let idx: Vec<u16> = (0..VOL).map(|i| u16::from(i % 16 == 0)).collect();
+    let s = section(&idx, &[PIERRE, TERRE]);
+    let sans_x0 = BBox::new(
+        BlockPos { x: 1, y: 0, z: 0 },
+        BlockPos {
+            x: 15,
+            y: 15,
+            z: 15,
+        },
+    );
+    let plan = Plan::nouveau(Masque::Etat(TERRE), Motif::Bloc(ROCHE)).en_comptant();
+    let mut a = s.clone();
+    let r = plan.appliquer(&mut a, &sans_x0, ORIGINE);
+    assert_eq!(r.etage, Etage::Complement);
+    assert_eq!((r.blocs, r.bornes), (Some(0), None));
+    assert_eq!(a, s, "pas un octet de changé");
+    // Une entrée que plus aucune case ne porte ne change pas non plus.
+    let s = section(&vec![0; VOL], &[PIERRE, TERRE]);
+    let mut idx = vec![0u16; VOL];
+    idx[17] = 1;
+    let mut s2 = s.clone();
+    s2.repack(&idx);
+    s2.repack(&vec![0; VOL]);
+    let plan = Plan::nouveau(Masque::Tout, Motif::Bloc(PIERRE)).en_comptant();
+    let mut b = s2.clone();
+    let r = plan.appliquer(&mut b, &sans_x0, ORIGINE);
+    assert_eq!((r.etage, r.blocs), (Etage::Complement, Some(0)));
+    assert_eq!(b, s2);
+}
+
+/// **Une palette qui changerait de largeur retombe à l'étage bloc** : seize
+/// entrées sur quatre bits, et un doublon de plus en demanderait cinq — le
+/// jeu lirait la section de travers. Le monde reste celui du chemin lent.
+#[test]
+fn une_palette_pleine_retombe_a_l_etage_bloc() {
+    let palette: Vec<StateId> = (0..16).collect();
+    let idx: Vec<u16> = (0..VOL).map(|i| (i % 16) as u16).collect();
+    let s = section(&idx, &palette);
+    assert_eq!(s.bits, 4);
+    let decalee = BBox::new(
+        BlockPos { x: 0, y: 1, z: 0 },
+        BlockPos {
+            x: 15,
+            y: 15,
+            z: 15,
+        },
+    );
+    let plan = Plan::nouveau(Masque::Etat(3), Motif::Bloc(40)).en_comptant();
+    assert_eq!(croiser(s, decalee, ORIGINE, &plan), Etage::Bloc);
+}
+
+/// **Ce qui vaut déjà la cible ne compte pas comme un doublon à venir** : une
+/// palette de seize entrées sur quatre bits, et le masque n'accepte que
+/// l'entrée qui EST la cible. Rien ne change, donc aucun doublon ne viendra,
+/// et la section passe par le complément au lieu de l'étage bloc — qui
+/// relirait ses 3 840 cases pour n'en changer aucune.
+#[test]
+fn ce_qui_vaut_deja_la_cible_ne_compte_pas_comme_un_doublon() {
+    let palette: Vec<StateId> = (0..16).collect();
+    let idx: Vec<u16> = (0..VOL).map(|i| (i % 16) as u16).collect();
+    let s = section(&idx, &palette);
+    let decalee = BBox::new(
+        BlockPos { x: 1, y: 0, z: 0 },
+        BlockPos {
+            x: 15,
+            y: 15,
+            z: 15,
+        },
+    );
+    let plan = Plan::nouveau(Masque::Etat(7), Motif::Bloc(7)).en_comptant();
+    assert_eq!(plan.etage(&s, &decalee, ORIGINE), Etage::Complement);
+    let mut a = s.clone();
+    let r = plan.appliquer(&mut a, &decalee, ORIGINE);
+    assert_eq!(
+        (r.etage, r.blocs, r.bornes),
+        (Etage::Complement, Some(0), None)
+    );
+    assert_eq!(a, s);
 }

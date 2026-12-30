@@ -172,7 +172,8 @@ fn lancer() {
     // Le mode de la figure (sans accent : rectangle, ellipse, cercle,
     // polygone, arc), `cotes=N` et `angle=N` peuvent précéder les points :
     // les deux premiers sont alors le premier point et le second — la souris
-    // d'un clic. Un arc y prend sa part de tarte : une face est fermée.
+    // d'un clic. Un arc y prend sa part de tarte : une face est fermée. En
+    // « courbe », les points sont ceux que la courbe FERMÉE relie.
     let mut volume: Option<VolumeTape> = None;
     // Le TRACÉ en cours d'un mur, d'une dalle ou d'un toit (`--outil`, le
     // mur sinon) : `--trace "cercle 0,0"` — le mode (sans accent), `cotes=N`
@@ -374,8 +375,9 @@ fn lancer() {
                     {
                         Some(p) => points.push(p),
                         None => eprintln!(
-                            "--trace : « {mot} » n'est ni un mode (polyligne, rectangle, ellipse, \
-                             cercle, polygone, arc), ni cotes=N, ni angle=N, ni une colonne x,z"
+                            "--trace : « {mot} » n'est ni un mode (polyligne, courbe, rectangle, \
+                             ellipse, cercle, polygone, arc), ni cotes=N, ni angle=N, ni une \
+                             colonne x,z"
                         ),
                     }
                 }
@@ -1425,7 +1427,7 @@ fn capturer(
         etat.outil = tf_app::etat::Outil::Volume;
         etat.volume_en_main.plan = Some(plan);
         figure_du_volume.appliquer(&mut etat);
-        let figure = etat.mode_de_trace != tf_app::gestes::ModeDeTrace::Polyligne;
+        let figure = !etat.mode_de_trace.par_points();
         match (figure, &points[..]) {
             // Une figure : son premier point, puis le second par le chemin
             // du CLIC — celui qui la ferme à la main.

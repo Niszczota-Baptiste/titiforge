@@ -6,7 +6,9 @@
 //! monde — la visée est posée à la main, comme la souris la poserait.
 
 use tf_app::etat::{Bande, Etat, Note, Outil, Reaction, PLAN_Y};
-use tf_app::gestes::{Action, But, Combinaison, ModeDeTrace, OutilSelection, Sculpture, Touche};
+use tf_app::gestes::{
+    courbe, Action, But, Combinaison, ModeDeTrace, OutilSelection, Sculpture, Touche,
+};
 use tf_app::moteur::{ActionElement, Commande, Historique, LigneHistorique};
 use tf_ops::catalogue::Valeur;
 use tf_ops::elements::{self, Choix, Element, Gabarit, GabaritMur, Implantation, TypeElement};
@@ -931,8 +933,7 @@ fn points_du_trace(c: &Commande) -> (Vec<[i32; 2]>, Option<bool>) {
 #[test]
 fn un_mur_en_rectangle_part_au_second_coin_et_se_ferme() {
     let mut e = conception(Outil::Mur);
-    e.agir(Action::BasculerTrace);
-    assert_eq!(e.mode_de_trace, ModeDeTrace::Rectangle);
+    assert!(e.choisir_mode_de_trace(ModeDeTrace::Rectangle));
     assert!(cliquer(&mut e, 0, 0).is_none());
     assert_eq!(e.polyligne.points, vec![[0, 0]]);
     let c = cliquer(&mut e, 6, 4).expect("le second coin pose la pièce");
@@ -1036,15 +1037,19 @@ fn un_rectangle_refuse_garde_son_premier_coin() {
 }
 
 /// **La bascule ne jette rien en silence** : au milieu d'une polyligne de
-/// plusieurs points, elle refuse et dit quoi faire ; avec un seul point, ce
-/// point devient le premier coin.
+/// plusieurs points, elle passe à la COURBE, qui les garde tous — elle se
+/// clique pareil —, puis refuse d'aller plus loin et dit quoi faire ; avec
+/// un seul point, ce point devient le premier coin.
 #[test]
 fn la_bascule_refuse_de_jeter_une_polyligne() {
     let mut e = conception(Outil::Mur);
     cliquer(&mut e, 0, 0);
     cliquer(&mut e, 5, 0);
     assert_eq!(e.touche(Touche::Lettre('r'), false, false), Reaction::Prise);
-    assert_eq!(e.mode_de_trace, ModeDeTrace::Polyligne);
+    assert_eq!(e.mode_de_trace, ModeDeTrace::Courbe);
+    assert_eq!(e.polyligne.points.len(), 2);
+    assert_eq!(e.touche(Touche::Lettre('r'), false, false), Reaction::Prise);
+    assert_eq!(e.mode_de_trace, ModeDeTrace::Courbe);
     assert_eq!(e.polyligne.points.len(), 2);
     assert!(e.message.contains("finir ou abandonner"), "{}", e.message);
 
@@ -1387,7 +1392,10 @@ fn la_barre_dit_les_deux_clics_de_la_figure() {
         let mut e = conception(o);
         assert_eq!(e.legende(), o.legende(), "{o:?} en polyligne");
         let mut vues = std::collections::BTreeSet::new();
-        for m in ModeDeTrace::TOUS.into_iter().skip(1) {
+        // La courbe se clique comme la polyligne : la légende de l'outil.
+        e.choisir_mode_de_trace(ModeDeTrace::Courbe);
+        assert_eq!(e.legende(), o.legende(), "{o:?} en courbe");
+        for m in ModeDeTrace::TOUS.into_iter().filter(|m| !m.par_points()) {
             e.choisir_mode_de_trace(m);
             let l = e.legende().into_owned();
             let clics = m.deux_clics().expect("une figure a deux clics");
@@ -1422,6 +1430,7 @@ fn r_fait_le_tour_des_modes_et_garde_le_point_pose() {
     cliquer(&mut e, 0, 0);
     e.touche(Touche::Chiffre(4), false, false);
     for (m, mot) in [
+        (ModeDeTrace::Courbe, "tracé en courbe"),
         (ModeDeTrace::Rectangle, "rectangle"),
         (ModeDeTrace::Ellipse, "ellipse"),
         (ModeDeTrace::Cercle, "le centre"),
@@ -2517,7 +2526,7 @@ fn toit_de(forme: FormeToit, couverture: &str, debord: u32) -> Gabarit {
 fn un_toit_pose_ses_marches_sur_le_plan_et_son_debord_en_dessous() {
     let mut e = conception(Outil::Toit);
     assert!(e.plan.actif, "le toit est un outil de tracé");
-    e.agir(Action::BasculerTrace);
+    assert!(e.choisir_mode_de_trace(ModeDeTrace::Rectangle));
     assert!(cliquer(&mut e, 0, 0).is_none());
     let c = cliquer(&mut e, 9, 5).expect("le second coin pose le toit");
     let (points, base, o) = toit_du_trace(&c);
@@ -6479,4 +6488,203 @@ fn les_bouts_d_un_arc_qui_monte_restent_a_leur_hauteur() {
         let derniers = |i: usize| hauteurs[i][hauteurs[i].len() - 1];
         assert_eq!(hauteurs[3], vec![derniers(0), derniers(1)], "{cas}");
     }
+}
+
+// ── les tracés en courbe ────────────────────────────────────────────────────
+
+const NOEUDS: [[i32; 2]; 4] = [[0, 0], [12, 9], [24, 0], [36, 9]];
+
+/// **Un tracé en courbe part par la courbe qui passe par ses points** —
+/// celle de `gestes::courbe`, le seul calcul : ouverte quand on finit un
+/// mur sur son dernier point, fermée sur le premier ; une dalle et un toit
+/// la ferment toujours, finis où l'on voudra. Le rendu du MOTEUR couvre
+/// chaque point cliqué, et la courbe a bien des sommets entre eux.
+#[test]
+fn un_trace_en_courbe_part_par_sa_courbe() {
+    let ouverte = courbe(&NOEUDS, None, false).unwrap().0;
+    let fermee = courbe(&NOEUDS, None, true).unwrap().0;
+    assert!(ouverte.len() > NOEUDS.len(), "{ouverte:?}");
+    let mut e = conception(Outil::Mur);
+    assert!(e.choisir_mode_de_trace(ModeDeTrace::Courbe));
+    assert!(e.message.starts_with("tracé en courbe"), "{}", e.message);
+    for [x, z] in NOEUDS {
+        assert!(cliquer(&mut e, x, z).is_none(), "{}", e.message);
+        // Un point de courbe, pas le coin d'une figure.
+        if e.polyligne.points.len() == 1 {
+            assert!(e.message.starts_with("point 1 : x 0, z 0"), "{}", e.message);
+        }
+    }
+    assert_eq!(
+        e.polyligne.points,
+        NOEUDS.to_vec(),
+        "les points, pas la courbe"
+    );
+    let c = cliquer(&mut e, 36, 9).unwrap_or_else(|| panic!("{}", e.message));
+    assert_eq!(points_du_trace(&c), (ouverte, Some(false)));
+    let (_, r) = rendu_du_trace(&e, &c);
+    let couvertes: std::collections::BTreeSet<[i32; 2]> =
+        r.tout().cases().map(|q| [q.x, q.z]).collect();
+    for n in NOEUDS {
+        assert!(couvertes.contains(&n), "{n:?}");
+    }
+
+    let mut e = conception(Outil::Mur);
+    e.choisir_mode_de_trace(ModeDeTrace::Courbe);
+    for [x, z] in NOEUDS {
+        cliquer(&mut e, x, z);
+    }
+    let c = cliquer(&mut e, 0, 0).unwrap_or_else(|| panic!("{}", e.message));
+    assert_eq!(points_du_trace(&c), (fermee.clone(), Some(true)));
+
+    for o in [Outil::Dalle, Outil::Toit] {
+        let mut e = conception(o);
+        e.choisir_mode_de_trace(ModeDeTrace::Courbe);
+        for [x, z] in NOEUDS {
+            cliquer(&mut e, x, z);
+        }
+        let c = cliquer(&mut e, 36, 9).unwrap_or_else(|| panic!("{o:?} : {}", e.message));
+        assert_eq!(points_du_trace(&c).0, fermee, "{o:?} : fermée quand même");
+    }
+}
+
+/// **L'aperçu d'un tracé en courbe EST la courbe qui partira** : les points
+/// posés et la souris, au pied et au sommet du mur ; la souris sur le
+/// dernier point, c'est celle qu'Entrée envoie. Elle ne se recalcule que
+/// quand la souris change de case, et une dalle la montre fermée.
+#[test]
+fn l_apercu_d_un_trace_en_courbe_est_la_courbe_qui_partira() {
+    let mut e = conception(Outil::Mur);
+    e.choisir_mode_de_trace(ModeDeTrace::Courbe);
+    cliquer(&mut e, 0, 0);
+    assert!(
+        e.courbe_en_cours().is_none(),
+        "un point, la souris dessus : pas de courbe"
+    );
+    for [x, z] in &NOEUDS[1..3] {
+        cliquer(&mut e, *x, *z);
+    }
+    e.vise.au_niveau = Some(NOEUDS[3]);
+    let attendu = courbe(&NOEUDS, None, false).unwrap().0;
+    assert_eq!(e.courbe_en_cours().as_deref(), Some(&Ok(attendu.clone())));
+    let v = segments_de(&tf_app::scene::geste_en_cours(&e));
+    let h = 64.0 + e.type_mur.hauteur().expect("un mur a sa hauteur") as f32;
+    let y = 64.0_f32 + 0.03;
+    let p = |q: [i32; 2], y: f32| [q[0] as f32 + 0.5, y, q[1] as f32 + 0.5];
+    for w in attendu.windows(2) {
+        assert!(segment_present(&v, p(w[0], y), p(w[1], y)), "pied {w:?}");
+        assert!(segment_present(&v, p(w[0], h), p(w[1], h)), "sommet {w:?}");
+    }
+    assert!(
+        !segment_present(&v, p(attendu[attendu.len() - 1], y), p(attendu[0], y)),
+        "un mur ouvert n'a pas de fermeture"
+    );
+    let n = e.calculs_de_la_courbe();
+    let _ = e.courbe_en_cours();
+    let _ = tf_app::scene::geste_en_cours(&e);
+    assert_eq!(
+        e.calculs_de_la_courbe(),
+        n,
+        "la même souris ne la refait pas"
+    );
+    e.vise.au_niveau = Some([36, 10]);
+    let _ = e.courbe_en_cours();
+    assert_eq!(e.calculs_de_la_courbe(), n + 1, "une autre case, si");
+    // Le dernier point posé, la souris dessus : c'est l'aperçu qu'Entrée
+    // enverra — même la souris partie ailleurs : Entrée finit sur le dernier
+    // point, il ne prend pas la souris.
+    e.vise.au_niveau = Some(NOEUDS[3]);
+    cliquer(&mut e, NOEUDS[3][0], NOEUDS[3][1]);
+    let montre = e.courbe_en_cours().expect("une courbe en cours");
+    e.vise.au_niveau = Some([50, -7]);
+    assert_eq!(e.touche(Touche::Entree, false, false), Reaction::Prise);
+    let c = e.demande.take().unwrap_or_else(|| panic!("{}", e.message));
+    assert_eq!(Ok(points_du_trace(&c).0), *montre);
+
+    let mut e = conception(Outil::Dalle);
+    e.choisir_mode_de_trace(ModeDeTrace::Courbe);
+    for [x, z] in &NOEUDS[..3] {
+        cliquer(&mut e, *x, *z);
+    }
+    e.vise.au_niveau = Some(NOEUDS[3]);
+    let f = courbe(&NOEUDS, None, true).unwrap().0;
+    assert_eq!(e.courbe_en_cours().as_deref(), Some(&Ok(f.clone())));
+    let v = segments_de(&tf_app::scene::geste_en_cours(&e));
+    assert!(
+        segment_present(&v, p(f[f.len() - 1], y), p(f[0], y)),
+        "fermée"
+    );
+}
+
+/// **Suivre longe la courbe, et elle monte avec ses points** : chaque
+/// sommet prend la hauteur que la courbe lui donne entre deux points
+/// (`gestes::courbe`), comptée depuis le premier ; l'aperçu le dit avant le
+/// clic, et la vue la relève. Sans changer de couche, elle reste à plat.
+#[test]
+fn suivre_longe_une_courbe_qui_monte() {
+    let mut e = suivre_avec([0, 60, 3], [0, 64, 3]);
+    e.choisir_mode_de_trace(ModeDeTrace::Courbe);
+    cliquer(&mut e, 0, 0);
+    for _ in 0..4 {
+        e.touche(Touche::PageHaut, false, false);
+    }
+    cliquer(&mut e, 12, 8);
+    cliquer(&mut e, 24, 0);
+    let (p, h) = courbe(&[[0, 0], [12, 8], [24, 0]], Some(&[64, 68, 68]), false).unwrap();
+    let relatives: Vec<i32> = h.unwrap().iter().map(|y| y - 64).collect();
+    assert!(relatives.iter().any(|&y| y > 0 && y < 4), "{relatives:?}");
+    let voulu = rampe(&p, &relatives, false);
+    e.vise.au_niveau = Some([24, 0]);
+    assert_eq!(e.directrice_en_cours(), Some(Ok(voulu.clone())));
+    assert_eq!(e.hauteur_de_depart_du_trace(), 64);
+    // La vue la RELÈVE : chaque sommet à la hauteur qui partira.
+    let v = segments_de(&tf_app::scene::geste_en_cours(&e));
+    let a = |i: usize| {
+        [
+            p[i][0] as f32 + 0.5,
+            64.0 + relatives[i] as f32 + 0.03,
+            p[i][1] as f32 + 0.5,
+        ]
+    };
+    for i in 1..p.len() {
+        assert!(
+            segment_present(&v, a(i - 1), a(i)),
+            "le sommet {i} à sa hauteur"
+        );
+    }
+    let c = cliquer(&mut e, 24, 0).unwrap_or_else(|| panic!("{}", e.message));
+    assert_eq!(trace_de(&c).0, voulu);
+
+    let mut e = suivre_avec([0, 60, 3], [0, 64, 3]);
+    e.choisir_mode_de_trace(ModeDeTrace::Courbe);
+    for [x, z] in NOEUDS {
+        cliquer(&mut e, x, z);
+    }
+    let c = cliquer(&mut e, 0, 0).unwrap_or_else(|| panic!("{}", e.message));
+    assert_eq!(
+        trace_de(&c).0,
+        ligne(&courbe(&NOEUDS, None, true).unwrap().0, true)
+    );
+}
+
+/// **De la polyligne à la courbe, les points restent** : les deux se
+/// cliquent point par point. Vers une figure, refusé au-delà d'un point —
+/// une figure n'en a qu'un premier, et jeter les autres en silence serait
+/// perdre ce qu'on vient de cliquer.
+#[test]
+fn passer_de_la_polyligne_a_la_courbe_garde_les_points() {
+    let mut e = conception(Outil::Mur);
+    for [x, z] in [[0, 0], [10, 0], [10, 10]] {
+        cliquer(&mut e, x, z);
+    }
+    assert!(e.choisir_mode_de_trace(ModeDeTrace::Courbe));
+    assert_eq!(e.polyligne.points, vec![[0, 0], [10, 0], [10, 10]]);
+    assert!(!e.choisir_mode_de_trace(ModeDeTrace::Rectangle));
+    assert_eq!(e.mode_de_trace, ModeDeTrace::Courbe);
+    assert!(
+        e.message.contains("une figure n'a qu'un premier point"),
+        "{}",
+        e.message
+    );
+    assert!(e.choisir_mode_de_trace(ModeDeTrace::Polyligne));
+    assert_eq!(e.polyligne.points.len(), 3);
 }

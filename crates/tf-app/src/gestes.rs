@@ -426,14 +426,21 @@ pub enum ModeDeTrace {
     Cercle,
     Polygone,
     Arc,
+    /// **La courbe qui passe par chaque point cliqué** — une Catmull-Rom
+    /// centripète, celle de l'outil Chemin ([`courbe`]). Elle se clique comme
+    /// une polyligne, un point par clic, et part comme ELLE : le premier
+    /// point la ferme, le dernier la finit, Entrée aussi.
+    Courbe,
 }
 
 impl ModeDeTrace {
-    /// Dans l'ordre de la touche R : les deux figures par COINS, puis les
-    /// trois par CENTRE — passer de l'une à sa voisine garde au premier point
-    /// le sens qu'il avait.
-    pub const TOUS: [ModeDeTrace; 6] = [
+    /// Dans l'ordre de la touche R : les deux tracés par POINTS, puis les
+    /// deux figures par COINS, puis les trois par CENTRE — passer de l'une à
+    /// sa voisine garde au premier point le sens qu'il avait, et de la
+    /// polyligne à la courbe, TOUS les points.
+    pub const TOUS: [ModeDeTrace; 7] = [
         ModeDeTrace::Polyligne,
+        ModeDeTrace::Courbe,
         ModeDeTrace::Rectangle,
         ModeDeTrace::Ellipse,
         ModeDeTrace::Cercle,
@@ -449,19 +456,28 @@ impl ModeDeTrace {
             ModeDeTrace::Cercle => "Cercle",
             ModeDeTrace::Polygone => "Polygone",
             ModeDeTrace::Arc => "Arc",
+            ModeDeTrace::Courbe => "Courbe",
         }
     }
 
     /// Le suivant dans l'ordre de R ; après le dernier, le premier.
     pub const fn suivant(self) -> ModeDeTrace {
         match self {
-            ModeDeTrace::Polyligne => ModeDeTrace::Rectangle,
+            ModeDeTrace::Polyligne => ModeDeTrace::Courbe,
+            ModeDeTrace::Courbe => ModeDeTrace::Rectangle,
             ModeDeTrace::Rectangle => ModeDeTrace::Ellipse,
             ModeDeTrace::Ellipse => ModeDeTrace::Cercle,
             ModeDeTrace::Cercle => ModeDeTrace::Polygone,
             ModeDeTrace::Polygone => ModeDeTrace::Arc,
             ModeDeTrace::Arc => ModeDeTrace::Polyligne,
         }
+    }
+
+    /// **Le tracé se clique-t-il point par point ?** La polyligne et la
+    /// courbe : autant de clics qu'on veut, fermés sur le premier, finis sur
+    /// le dernier. Les figures n'en prennent que DEUX.
+    pub const fn par_points(self) -> bool {
+        matches!(self, ModeDeTrace::Polyligne | ModeDeTrace::Courbe)
     }
 
     /// Le premier point est un CENTRE — le cercle, le polygone et l'arc —,
@@ -486,17 +502,17 @@ impl ModeDeTrace {
     /// ou un rayon.
     pub const fn grandeur(self) -> Grandeur {
         match self {
-            ModeDeTrace::Polyligne => Grandeur::Longueur,
+            ModeDeTrace::Polyligne | ModeDeTrace::Courbe => Grandeur::Longueur,
             ModeDeTrace::Rectangle | ModeDeTrace::Ellipse => Grandeur::Dimensions,
             ModeDeTrace::Cercle | ModeDeTrace::Polygone | ModeDeTrace::Arc => Grandeur::Rayon,
         }
     }
 
     /// **Les deux clics d'une figure**, pour la barre d'état — `None` en
-    /// polyligne, dont les points n'ont pas de nombre.
+    /// polyligne et en courbe, dont les points n'ont pas de nombre.
     pub const fn deux_clics(self) -> Option<&'static str> {
         match self {
-            ModeDeTrace::Polyligne => None,
+            ModeDeTrace::Polyligne | ModeDeTrace::Courbe => None,
             ModeDeTrace::Rectangle => Some("un coin, puis le coin opposé"),
             ModeDeTrace::Ellipse => Some("un coin de sa boîte, puis l'opposé"),
             ModeDeTrace::Cercle => Some("le centre, puis un point de l'anneau"),
@@ -571,7 +587,7 @@ pub fn figure(
     );
     let rayon = u32::try_from(tf_ops::axe::rayon_arrondi(dx, dz)).unwrap_or(u32::MAX);
     match mode {
-        ModeDeTrace::Polyligne => None,
+        ModeDeTrace::Polyligne | ModeDeTrace::Courbe => None,
         ModeDeTrace::Rectangle => Some(Ok(rectangle(a, b))),
         ModeDeTrace::Ellipse => Some(figure::ellipse(a, b)),
         ModeDeTrace::Cercle | ModeDeTrace::Polygone | ModeDeTrace::Arc => {
@@ -599,7 +615,7 @@ pub fn mesure_de_figure(
     let cotes = reglage.cotes.clamp(COTES_MIN, COTES_MAX);
     let angle = reglage.angle.clamp(ANGLE_MIN, ANGLE_MAX);
     match mode {
-        ModeDeTrace::Polyligne => None,
+        ModeDeTrace::Polyligne | ModeDeTrace::Courbe => None,
         ModeDeTrace::Rectangle => Some(format!("rectangle : {} × {} blocs", l(0), l(1))),
         ModeDeTrace::Ellipse => Some(format!("ellipse : {} × {} blocs", l(0), l(1))),
         ModeDeTrace::Cercle => Some(format!(
@@ -680,7 +696,7 @@ pub fn directrice(
     ))
     .unwrap_or(u32::MAX);
     match mode {
-        ModeDeTrace::Polyligne => None,
+        ModeDeTrace::Polyligne | ModeDeTrace::Courbe => None,
         ModeDeTrace::Rectangle => {
             let points = rectangle(a, b);
             let fermee = points.len() > 2;
@@ -773,6 +789,116 @@ pub fn coin_tape(a: [i32; 2], vers: [i32; 2], lx: u32, lz: u32) -> Option<[i32; 
         serrer(depart as i64 + sens * (l as i64 - 1))
     };
     Some([cote(a[0], vers[0], lx), cote(a[1], vers[1], lz)])
+}
+
+/// **Des points de tracé, et la hauteur de chacun** quand le tracé en a
+/// une par point — ce qu'une rampe de Suivre emporte.
+pub type PointsDeTrace = (Vec<[i32; 2]>, Option<Vec<i32>>);
+
+/// **Ce qu'une courbe s'écarte au plus de la vraie**, en blocs, avant
+/// d'arrondir ses sommets à la case : assez fin pour qu'un mur suive l'arc
+/// sans pans visibles — un rayon de dix blocs fait des pans de cinq —,
+/// assez large pour qu'une courbe de cent blocs tienne en une vingtaine de
+/// sommets, que le document d'un élément garde sans peine.
+pub const TOLERANCE_COURBE: f64 = 0.3;
+
+/// **La COURBE qui passe par chaque nœud**, en points de tracé : la
+/// Catmull-Rom centripète de l'outil Chemin (`chemin::echantillonner`,
+/// pas de 1/8 de bloc), simplifiée tronçon par tronçon à
+/// [`TOLERANCE_COURBE`] (`chemin::indices_simplifies`) — chaque nœud reste
+/// un sommet, exact —, puis chaque sommet ramené à la case qui le contient.
+/// Les générateurs la reçoivent comme une polyligne cliquée : le mur la
+/// trace segment par segment relié par les faces (`trace::ligne_sol`),
+/// donc étanche, la dalle en prend l'intérieur, Suivre la longe.
+///
+/// `fermee` la boucle sur son premier nœud, lisse là aussi — il en faut
+/// trois distincts ; ouverte, ses bouts partent droit vers leur voisin.
+/// Moins de trois nœuds distincts : les nœuds tels quels, un segment ou un
+/// point — la courbe n'a rien à arrondir.
+///
+/// `hauteurs` — celle du plan à chaque clic — devient celle de chaque
+/// sommet, au prorata de la LONGUEUR de courbe depuis le nœud d'où part
+/// son tronçon, arrondie au bloc : une rampe qui tourne. Une courbe
+/// fermée revient à la hauteur de son premier nœud.
+pub fn courbe(
+    noeuds: &[[i32; 2]],
+    hauteurs: Option<&[i32]>,
+    fermee: bool,
+) -> Result<PointsDeTrace, String> {
+    use crate::chemin;
+    use tf_world::coords::BlockPos;
+    let hauteurs = hauteurs.filter(|h| h.len() == noeuds.len());
+    // Les nœuds DISTINCTS d'affilée, chacun avec sa hauteur : un clic
+    // répété n'est pas un tronçon de longueur nulle.
+    let mut n: Vec<([i32; 2], i32)> = Vec::with_capacity(noeuds.len());
+    // Une boucle qui repasse par son premier nœud : l'outil Chemin le
+    // retire lui-même (`chemin::echantillonner`), et le tronçon qui y
+    // revient prend la hauteur de ce dernier clic.
+    for (i, &p) in noeuds.iter().enumerate() {
+        if n.last().map(|&(q, _)| q) != Some(p) {
+            n.push((p, hauteurs.map_or(0, |h| h[i])));
+        }
+    }
+    // Moins de trois : rien à arrondir — une garde de coût, la courbe d'un
+    // segment est ce segment.
+    if n.len() < 3 {
+        let points = n.iter().map(|&(p, _)| p).collect();
+        return Ok((
+            points,
+            hauteurs.map(|_| n.iter().map(|&(_, h)| h).collect()),
+        ));
+    }
+    let bp: Vec<BlockPos> = n
+        .iter()
+        .map(|&([x, z], _)| BlockPos { x, y: 0, z })
+        .collect();
+    let reglage = chemin::ReglageChemin {
+        courbe: chemin::Courbe::CatmullRom,
+        boucle: fermee,
+        ..chemin::ReglageChemin::default()
+    };
+    let e = chemin::echantillonner(&bp, &reglage).map_err(|m| m.replace("chemin", "tracé"))?;
+    let case = |p: [f64; 3]| [p[0].floor() as i32, p[2].floor() as i32];
+    let mut points: Vec<[i32; 2]> = Vec::new();
+    let mut hs: Vec<i32> = Vec::new();
+    // Deux sommets gardés ne tombent pas dans la même case : la
+    // tolérance (0,3 bloc) est plus petite qu'une case, et une courbe entre
+    // des nœuds distincts d'au moins un bloc n'a pas de pli plus serré —
+    // `jamais_deux_sommets_pareils_d_affilee` le tient sur des milliers de
+    // courbes serrées tirées au hasard.
+    let mut poser = |c: [i32; 2], h: i32| {
+        points.push(c);
+        hs.push(h);
+    };
+    for (k, w) in e.atteints.windows(2).enumerate() {
+        let tronçon = &e.points[w[0]..=w[1]];
+        let (h0, h1) = (n[k].1, n[(k + 1) % n.len()].1);
+        // La longueur de courbe depuis le nœud, échantillon par échantillon.
+        let mut cumul = Vec::with_capacity(tronçon.len());
+        let mut l = 0.0f64;
+        for (i, p) in tronçon.iter().enumerate() {
+            if i > 0 {
+                let q = tronçon[i - 1];
+                l += ((p[0] - q[0]).powi(2) + (p[2] - q[2]).powi(2)).sqrt();
+            }
+            cumul.push(l);
+        }
+        let garder = chemin::indices_simplifies(tronçon, TOLERANCE_COURBE);
+        // Le dernier sommet d'un tronçon est le premier du suivant.
+        for &i in &garder[..garder.len() - 1] {
+            // Deux nœuds distincts : le tronçon a une longueur.
+            let h = (f64::from(h0) + f64::from(h1 - h0) * cumul[i] / l).round() as i32;
+            poser(case(tronçon[i]), h);
+        }
+    }
+    // Ouverte, elle finit sur son dernier nœud ; fermée, elle revient au
+    // premier, qui est déjà là : la fermeture le relie.
+    if !fermee {
+        let &(p, h) = n.last().expect("au moins trois nœuds");
+        poser(p, h);
+    }
+    let hs = hauteurs.map(|_| hs);
+    Ok((points, hs))
 }
 
 /// **Une polyligne en cours** — les points cliqués sur le niveau, en

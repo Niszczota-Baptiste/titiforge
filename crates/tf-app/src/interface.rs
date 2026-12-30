@@ -5177,7 +5177,7 @@ fn points_du_trace(ui: &mut Ui, e: &mut Etat) {
     ui.add_space(4.0);
     bascule_de_trace(ui, e);
     let mode = e.mode_de_trace;
-    let figure = mode != gestes::ModeDeTrace::Polyligne;
+    let figure = !mode.par_points();
     let n = e.polyligne.points.len();
     match e.polyligne.points.last().copied() {
         None => {
@@ -5203,14 +5203,33 @@ fn points_du_trace(ui: &mut Ui, e: &mut Etat) {
                 mesure_de_figure(ui, e, d);
             } else {
                 ui.label(format!("{n} point(s) — dernier : x {}, z {}", d[0], d[1]));
-                if let Some(q) = e.point_de_trace() {
-                    let (dx, dz) = (q[0] - d[0], q[1] - d[1]);
-                    let l = dx.unsigned_abs().max(dz.unsigned_abs()) + 1;
-                    ui.label(
-                        RichText::new(format!("segment : {l} blocs (x {dx:+}, z {dz:+})"))
+                match e.courbe_en_cours().as_deref() {
+                    // La courbe dit ce qui partira : ses sommets, ou pourquoi
+                    // elle ne partirait pas.
+                    Some(Ok(c)) => {
+                        ui.label(
+                            RichText::new(format!(
+                                "courbe jusqu'à la souris : {} sommet(s)",
+                                c.len()
+                            ))
                             .monospace()
                             .color(p.accent),
-                    );
+                        );
+                    }
+                    Some(Err(m)) => {
+                        ui.label(RichText::new(m).small().color(p.attention));
+                    }
+                    None => {
+                        if let Some(q) = e.point_de_trace() {
+                            let (dx, dz) = (q[0] - d[0], q[1] - d[1]);
+                            let l = dx.unsigned_abs().max(dz.unsigned_abs()) + 1;
+                            ui.label(
+                                RichText::new(format!("segment : {l} blocs (x {dx:+}, z {dz:+})"))
+                                    .monospace()
+                                    .color(p.accent),
+                            );
+                        }
+                    }
                 }
             }
             ui.label(if e.saisie.vide() {
@@ -5223,7 +5242,7 @@ fn points_du_trace(ui: &mut Ui, e: &mut Etat) {
                     mode.grandeur().nom(),
                     e.saisie.lisible(),
                     match mode {
-                        gestes::ModeDeTrace::Polyligne => "le point",
+                        gestes::ModeDeTrace::Polyligne | gestes::ModeDeTrace::Courbe => "le point",
                         gestes::ModeDeTrace::Rectangle => "la pièce",
                         _ => "la figure",
                     }
@@ -5355,7 +5374,7 @@ fn montee_de_suivre(ui: &mut Ui, e: &mut Etat) {
         ui.label(RichText::new(t).small().color(p.texte_3));
     };
     match e.mode_de_trace {
-        ModeDeTrace::Polyligne => aide(
+        ModeDeTrace::Polyligne | ModeDeTrace::Courbe => aide(
             ui,
             "Pour une rampe : Page ↑ ou Page ↓ entre deux clics — chaque point prend la \
              hauteur du plan à son clic, et le tracé monte de l'un à l'autre.",
@@ -5402,8 +5421,8 @@ fn montee_de_suivre(ui: &mut Ui, e: &mut Etat) {
         }
         _ => aide(
             ui,
-            "Ce tracé reste à plat : un cercle ou un arc s'enroulent, une polyligne monte \
-             par ses points.",
+            "Ce tracé reste à plat : un cercle ou un arc s'enroulent, une polyligne ou une \
+             courbe montent par leurs points.",
         ),
     }
 }
@@ -5420,6 +5439,10 @@ fn bascule_de_trace(ui: &mut Ui, e: &mut Etat) {
             let aide = aide_d_action(
                 match m {
                     gestes::ModeDeTrace::Polyligne => "Un point par clic",
+                    gestes::ModeDeTrace::Courbe => {
+                        "Un point par clic, et la courbe passe par chacun : un rempart qui \
+                         serpente, un bassin, une allée de jardin"
+                    }
                     gestes::ModeDeTrace::Rectangle => "Deux coins opposés : une pièce",
                     gestes::ModeDeTrace::Ellipse => {
                         "Deux coins de sa boîte : une arène — un carré donne un cercle"
@@ -5496,7 +5519,9 @@ fn mesure_de_figure(ui: &mut Ui, e: &Etat, depart: [i32; 2]) {
 /// Ce qu'on peut taper après le premier point, selon le mode.
 fn conseil_de_saisie(mode: gestes::ModeDeTrace) -> &'static str {
     match mode {
-        gestes::ModeDeTrace::Polyligne => "taper une longueur au clavier, puis Entrée",
+        gestes::ModeDeTrace::Polyligne | gestes::ModeDeTrace::Courbe => {
+            "taper une longueur au clavier, puis Entrée"
+        }
         gestes::ModeDeTrace::Rectangle => "taper « 5,3 » (ou « 5 » pour un carré), puis Entrée",
         gestes::ModeDeTrace::Ellipse => "taper « 21,15 » (ou « 21 » pour un cercle), puis Entrée",
         gestes::ModeDeTrace::Cercle | gestes::ModeDeTrace::Polygone | gestes::ModeDeTrace::Arc => {
@@ -5540,7 +5565,7 @@ fn fiche_volume(ui: &mut Ui, e: &mut Etat) {
             let mode = e.mode_de_trace;
             if let Some(&d) = e.polyligne.points.last() {
                 let n = e.polyligne.points.len();
-                if mode == gestes::ModeDeTrace::Polyligne {
+                if mode.par_points() {
                     ui.label(format!(
                         "{n} point(s) — dernier : {u} {}, {v} {}",
                         d[0], d[1]

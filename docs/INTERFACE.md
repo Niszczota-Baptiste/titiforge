@@ -475,6 +475,15 @@ TYPÉS, posés sur des NIVEAUX. Dans l'ordre :
    descendent le plan de référence d'un bloc, touche tenue comprise, et la
    vue 3D se coupe au-dessus ; F8 coupe ou découvre la vue. Deux boutons du
    rail : l'orbite et la coupe.
+33. ~~La **courbe**~~ ✅ (la *spline* des esquisses de Revit, la courbe de
+   SketchUp) — R passe de la polyligne à la courbe, qui se clique pareil :
+   un point par clic, le premier la ferme, le dernier ou Entrée la finit.
+   Ce qui part est la courbe lisse qui passe par CHAQUE point — la
+   Catmull-Rom centripète de l'outil Chemin, sans boucle ni rebroussement
+   —, pour le mur, la dalle, le toit, la face d'un volume et Suivre : un
+   rempart qui serpente, un bassin, une allée de jardin, une rampe qui
+   tourne en montant. La vue montre la courbe qui partira, souris
+   comprise ; la fiche compte ses sommets.
 
 Les phases du rendu (`docs/ROADMAP.md`, phase 8) continuent à côté : elles ne
 touchent pas à la coque.

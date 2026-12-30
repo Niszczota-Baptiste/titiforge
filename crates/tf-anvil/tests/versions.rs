@@ -101,6 +101,35 @@ fn pack_et_unpack_font_l_aller_retour_dans_les_deux_dispositions() {
     }
 }
 
+/// **Toutes les largeurs, tous les restes** : sans chevauchement, le pack
+/// rend les octets du producteur INDÉPENDANT — de 1 à 16 bits, pour 4 096
+/// indices (les blocs), 64 (les biomes) et des comptes qui laissent le
+/// dernier long à moitié plein —, le dépack rend les indices, et un tableau
+/// trop court rend des zéros après ce qu'il porte.
+#[test]
+fn le_pack_rend_les_octets_du_producteur_a_toutes_les_largeurs() {
+    let mut rng = fixture::Rng::new(9191);
+    for bits in 1..=16usize {
+        for count in [VOL, 64, 63, 100, 1] {
+            let idx: Vec<u16> = (0..count)
+                .map(|_| (rng.next() % (1u32 << bits)) as u16)
+                .collect();
+            let cas = format!("{bits} bits, {count} indices");
+            let data = pack(&idx, bits, Packing::NoStraddle);
+            assert_eq!(data, fixture::pack(&idx, bits), "{cas}");
+            let mut out = vec![0xffffu16; count];
+            unpack_into(&data, count, bits, Packing::NoStraddle, &mut out);
+            assert_eq!(out, idx, "{cas}");
+            let court = &data[..data.len() / 2];
+            let lus = (court.len() * (64 / bits)).min(count);
+            let mut out = vec![0xffffu16; count];
+            unpack_into(court, count, bits, Packing::NoStraddle, &mut out);
+            assert_eq!(out[..lus], idx[..lus], "{cas}, tronqué");
+            assert!(out[lus..].iter().all(|&v| v == 0), "{cas}, tronqué");
+        }
+    }
+}
+
 #[test]
 fn le_packing_avec_chevauchement_est_compatible_avec_l_implementation_independante() {
     // Être auto-cohérent ne prouve pas être compatible avec Minecraft : le

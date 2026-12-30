@@ -4,11 +4,11 @@
 
 use tf_app::etat::Outil;
 use tf_app::gestes::{
-    a_distance, action, boite_en_cases, coin_tape, contraindre, directrice, directrice_de_rayon,
-    figure, figure_de_rayon, mesure_de_figure, nom_court, raccourci_de, rectangle, Action, Barre,
-    But, Clic, Combinaison, Grandeur, ModeDeTrace, Niveaux, OutilSelection, Pinceau, Polyligne,
-    ReglageFigure, Saisie, Touche, TraitEnCours, ANGLE_PAR_DEFAUT, LETTRES_DE_VOL, RACCOURCIS,
-    SAISIE_MAX, TAN_22_5_MILLIEMES,
+    a_distance, action, boite_en_cases, coin_tape, contraindre, courbe, directrice,
+    directrice_de_rayon, figure, figure_de_rayon, mesure_de_figure, nom_court, raccourci_de,
+    rectangle, Action, Barre, But, Clic, Combinaison, Grandeur, ModeDeTrace, Niveaux,
+    OutilSelection, Pinceau, Polyligne, ReglageFigure, Saisie, Touche, TraitEnCours,
+    ANGLE_PAR_DEFAUT, LETTRES_DE_VOL, RACCOURCIS, SAISIE_MAX, TAN_22_5_MILLIEMES, TOLERANCE_COURBE,
 };
 use tf_ops::Ensemble;
 use tf_world::coords::{BBox, BlockPos};
@@ -346,8 +346,9 @@ fn arc_de(angle: u32, ligne: bool) -> ReglageFigure {
     }
 }
 
-/// **R fait le tour des modes, dans l'ordre de `TOUS`** : les deux figures
-/// par coins puis les trois par centre, et le dernier ramène au premier.
+/// **R fait le tour des modes, dans l'ordre de `TOUS`** : les deux tracés
+/// par points, les deux figures par coins puis les trois par centre, et le
+/// dernier ramène au premier.
 #[test]
 fn le_mode_de_trace_fait_le_tour_de_ses_valeurs() {
     let mut m = ModeDeTrace::default();
@@ -361,17 +362,19 @@ fn le_mode_de_trace_fait_le_tour_de_ses_valeurs() {
     assert_eq!(noms.len(), ModeDeTrace::TOUS.len(), "un nom chacun");
     for m in ModeDeTrace::TOUS {
         // Ce qu'on tape suit le PREMIER point : un centre attend un rayon,
-        // un coin des dimensions, une polyligne la longueur du segment.
-        let attendu = match (m == ModeDeTrace::Polyligne, m.depuis_le_centre()) {
+        // un coin des dimensions, une polyligne ou une courbe la longueur du
+        // segment.
+        let attendu = match (m.par_points(), m.depuis_le_centre()) {
             (true, _) => Grandeur::Longueur,
             (false, true) => Grandeur::Rayon,
             (false, false) => Grandeur::Dimensions,
         };
         assert_eq!(m.grandeur(), attendu, "{m:?}");
-        // Une figure part de deux points ; deux points de polyligne, non.
+        // Une figure part de deux points ; deux points de polyligne ou de
+        // courbe, non.
         assert_eq!(
             figure(m, [0, 0], [6, 2], cotes(8)).is_some(),
-            m != ModeDeTrace::Polyligne,
+            !m.par_points(),
             "{m:?}"
         );
     }
@@ -1921,4 +1924,399 @@ fn enrouler_fait_monter_un_cercle_ou_un_arc() {
     };
     let e = enrouler(cercle, trop, [5, 5], [12, 5]).unwrap_err();
     assert!(e.contains("blocs par tour"), "{e}");
+}
+
+// ── la courbe ──────────────────────────────────────────────────────────────
+
+/// **La Catmull-Rom centripète, écrite AUTREMENT** — sous sa forme de
+/// Hermite, tangentes calculées depuis les quatre points, et non par la
+/// pyramide de Barry et Goldman que l'outil Chemin évalue : les deux sont
+/// la même courbe, et ce n'est vrai que si les deux codes sont justes.
+/// En coordonnées de CENTRES de case (`p + 0,5`), le point `s` de [0, 1]
+/// du tronçon `q[1]` → `q[2]`.
+fn hermite_centripete(q: [[f64; 2]; 4], s: f64) -> [f64; 2] {
+    let d = |a: [f64; 2], b: [f64; 2]| ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt();
+    let t01 = d(q[0], q[1]).sqrt().max(1e-9);
+    let t12 = d(q[1], q[2]).sqrt().max(1e-9);
+    let t23 = d(q[2], q[3]).sqrt().max(1e-9);
+    let tangente = |k: usize| {
+        let pente = |a: [f64; 2], b: [f64; 2], t: f64| [(b[0] - a[0]) / t, (b[1] - a[1]) / t];
+        let (m1, m2, m3) = if k == 1 {
+            (
+                pente(q[0], q[1], t01),
+                pente(q[0], q[2], t01 + t12),
+                pente(q[1], q[2], t12),
+            )
+        } else {
+            (
+                pente(q[1], q[2], t12),
+                pente(q[1], q[3], t12 + t23),
+                pente(q[2], q[3], t23),
+            )
+        };
+        [t12 * (m1[0] - m2[0] + m3[0]), t12 * (m1[1] - m2[1] + m3[1])]
+    };
+    let (m1, m2) = (tangente(1), tangente(2));
+    let (s2, s3) = (s * s, s * s * s);
+    let h = [
+        2.0 * s3 - 3.0 * s2 + 1.0,
+        s3 - 2.0 * s2 + s,
+        -2.0 * s3 + 3.0 * s2,
+        s3 - s2,
+    ];
+    std::array::from_fn(|k| h[0] * q[1][k] + h[1] * m1[k] + h[2] * q[2][k] + h[3] * m2[k])
+}
+
+/// La vraie courbe, finement : les centres des nœuds, des voisins FANTÔMES
+/// aux bouts d'une courbe ouverte — le reflet du voisin réel.
+fn vraie_courbe(noeuds: &[[i32; 2]], fermee: bool) -> Vec<[f64; 2]> {
+    let c: Vec<[f64; 2]> = noeuds
+        .iter()
+        .map(|&[x, z]| [f64::from(x) + 0.5, f64::from(z) + 0.5])
+        .collect();
+    let n = c.len() as isize;
+    let point = |i: isize| -> [f64; 2] {
+        if fermee {
+            c[i.rem_euclid(n) as usize]
+        } else if i < 0 {
+            [2.0 * c[0][0] - c[1][0], 2.0 * c[0][1] - c[1][1]]
+        } else if i >= n {
+            let (a, b) = (c[n as usize - 1], c[n as usize - 2]);
+            [2.0 * a[0] - b[0], 2.0 * a[1] - b[1]]
+        } else {
+            c[i as usize]
+        }
+    };
+    let troncons = if fermee { n } else { n - 1 };
+    let mut v = Vec::new();
+    for i in 0..troncons {
+        let q = [point(i - 1), point(i), point(i + 1), point(i + 2)];
+        for k in 0..400 {
+            v.push(hermite_centripete(q, f64::from(k) / 400.0));
+        }
+    }
+    v.push(point(if fermee { 0 } else { n - 1 }));
+    v
+}
+
+fn distance_au_trace(p: [f64; 2], trace: &[[f64; 2]], fermee: bool) -> f64 {
+    let n = trace.len();
+    let segments = if fermee { n } else { n - 1 };
+    (0..segments.max(1))
+        .map(|i| {
+            let (a, b) = (trace[i], trace[(i + 1) % n]);
+            let ab = [b[0] - a[0], b[1] - a[1]];
+            let l2 = ab[0] * ab[0] + ab[1] * ab[1];
+            let t = if l2 > 0.0 {
+                (((p[0] - a[0]) * ab[0] + (p[1] - a[1]) * ab[1]) / l2).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            ((p[0] - a[0] - t * ab[0]).powi(2) + (p[1] - a[1] - t * ab[1]).powi(2)).sqrt()
+        })
+        .fold(f64::INFINITY, f64::min)
+}
+
+/// **La courbe passe par CHAQUE point cliqué, dans l'ordre, et ne s'écarte
+/// pas de la vraie** — celle que la forme de Hermite recalcule — de plus que
+/// sa tolérance et un demi-bloc d'arrondi par axe : chaque sommet est près
+/// de la vraie courbe, et chaque point de la vraie courbe près du tracé.
+/// Ouverte, elle part du premier point et finit sur le dernier ; fermée,
+/// elle part du premier, et sa fermeture y revient. Jamais deux sommets
+/// pareils d'affilée.
+#[test]
+fn la_courbe_passe_par_chaque_point_et_suit_la_vraie() {
+    let cas: Vec<Vec<[i32; 2]>> = vec![
+        vec![[0, 0], [10, 8], [20, 0], [30, 8]],
+        vec![[0, 0], [40, 3], [41, 30], [-5, 28]],
+        vec![[-12, -7], [3, -20], [25, 2], [6, 19], [-18, 11]],
+        vec![[0, 0], [2, 1], [60, 1], [61, 3]],
+        vec![
+            [100, 100],
+            [130, 90],
+            [170, 120],
+            [160, 170],
+            [110, 160],
+            [90, 130],
+        ],
+        // Des courbes SERRÉES : une épingle, un zigzag d'un bloc, une boucle
+        // de trois cases — là où deux sommets gardés tomberaient dans la
+        // même case.
+        vec![[0, 0], [10, 0], [0, 1]],
+        vec![[0, 0], [1, 10], [2, 0], [3, 10], [4, 0]],
+        vec![[0, 0], [3, 0], [3, 2], [0, 2]],
+        vec![[0, 0], [2, 1], [0, 2], [2, 3]],
+        vec![[5, 5], [30, 6], [6, 7], [31, 8]],
+    ];
+    let marge = TOLERANCE_COURBE + std::f64::consts::FRAC_1_SQRT_2 + 1e-9;
+    for noeuds in &cas {
+        for fermee in [false, true] {
+            let (points, h) = courbe(noeuds, None, fermee).unwrap();
+            assert!(h.is_none());
+            let mut suite = points.iter();
+            for n in noeuds {
+                assert!(
+                    suite.any(|p| p == n),
+                    "{noeuds:?} fermée {fermee} : le point {n:?} manque, ou pas dans l'ordre"
+                );
+            }
+            assert_eq!(points[0], noeuds[0]);
+            if fermee {
+                assert_ne!(
+                    points.last(),
+                    Some(&points[0]),
+                    "la fermeture relie, sans le répéter"
+                );
+            } else {
+                assert_eq!(points.last(), noeuds.last());
+            }
+            assert!(points.windows(2).all(|w| w[0] != w[1]), "{points:?}");
+            let centres: Vec<[f64; 2]> = points
+                .iter()
+                .map(|&[x, z]| [f64::from(x) + 0.5, f64::from(z) + 0.5])
+                .collect();
+            let vraie = vraie_courbe(noeuds, fermee);
+            for &c in &centres {
+                let d = distance_au_trace(c, &vraie, fermee);
+                assert!(
+                    d <= marge,
+                    "{noeuds:?} : un sommet à {d} de la vraie courbe"
+                );
+            }
+            for &v in &vraie {
+                let d = distance_au_trace(v, &centres, fermee);
+                assert!(d <= marge, "{noeuds:?} : la vraie courbe à {d} du tracé");
+            }
+        }
+    }
+}
+
+/// **Peu de sommets pour beaucoup de courbe** : huit points sur un cercle de
+/// quarante blocs — une arène ronde — tiennent en quelques dizaines de
+/// sommets, assez pour suivre le rond, assez peu pour qu'un élément les
+/// garde sans peine.
+#[test]
+fn une_courbe_garde_peu_de_sommets() {
+    let noeuds: Vec<[i32; 2]> = (0..8)
+        .map(|k| {
+            let a = f64::from(k) * std::f64::consts::TAU / 8.0;
+            [
+                (40.0 * a.cos()).round() as i32,
+                (40.0 * a.sin()).round() as i32,
+            ]
+        })
+        .collect();
+    let (points, _) = courbe(&noeuds, None, true).unwrap();
+    assert!(
+        (16..=96).contains(&points.len()),
+        "{} sommets pour un rond de 40",
+        points.len()
+    );
+}
+
+/// **Des points alignés restent une ligne** : la courbe n'a rien à arrondir,
+/// et part par les seuls points cliqués. Moins de trois points distincts
+/// partent tels quels — un clic répété ne compte pas —, et une courbe
+/// « fermée » sur deux points n'a rien à fermer.
+#[test]
+fn des_points_alignes_ou_trop_peu_ne_s_arrondissent_pas() {
+    let alignes = [[0, 0], [10, 0], [20, 0], [30, 0]];
+    for fermee in [false, true] {
+        let (p, _) = courbe(&alignes, None, fermee).unwrap();
+        if !fermee {
+            assert_eq!(p, alignes.to_vec());
+        }
+    }
+    let diagonale = [[0, 0], [7, 7], [14, 14]];
+    assert_eq!(
+        courbe(&diagonale, None, false).unwrap().0,
+        diagonale.to_vec()
+    );
+    assert_eq!(
+        courbe(&[[3, 4], [3, 4], [9, 1]], Some(&[1, 2, 5]), true).unwrap(),
+        (vec![[3, 4], [9, 1]], Some(vec![1, 5]))
+    );
+    assert_eq!(courbe(&[[3, 4]], None, false).unwrap().0, vec![[3, 4]]);
+    // Une boucle qui repasse par son premier point est la même boucle.
+    let triangle = [[0, 0], [20, 3], [8, 17]];
+    assert_eq!(
+        courbe(
+            &[triangle[0], triangle[1], triangle[2], triangle[0]],
+            None,
+            true
+        )
+        .unwrap()
+        .0,
+        courbe(&triangle, None, true).unwrap().0
+    );
+    assert_eq!(courbe(&[], None, false).unwrap().0, Vec::<[i32; 2]>::new());
+}
+
+/// **La hauteur suit la LONGUEUR de courbe** : chaque point garde la sienne
+/// exactement, et entre deux points elle va de l'une à l'autre sans revenir
+/// en arrière ni sortir de l'intervalle — une rampe qui tourne. Fermée, la
+/// dernière marche redescend vers le premier point. Des hauteurs qui ne
+/// sont pas une par point sont ignorées : la courbe ne les invente pas.
+#[test]
+fn la_hauteur_d_une_courbe_suit_sa_longueur() {
+    let noeuds = [[0, 0], [20, 10], [40, 0], [60, 10]];
+    let hauteurs = [0, 12, 12, -4];
+    let (points, h) = courbe(&noeuds, Some(&hauteurs), false).unwrap();
+    let h = h.expect("une hauteur par sommet");
+    assert_eq!(h.len(), points.len());
+    let rangs: Vec<usize> = noeuds
+        .iter()
+        .map(|n| points.iter().position(|p| p == n).expect("chaque point"))
+        .collect();
+    for (k, &i) in rangs.iter().enumerate() {
+        assert_eq!(h[i], hauteurs[k], "le point {k} garde sa hauteur");
+    }
+    for k in 0..3 {
+        let (lo, hi) = (
+            hauteurs[k].min(hauteurs[k + 1]),
+            hauteurs[k].max(hauteurs[k + 1]),
+        );
+        let tronçon = &h[rangs[k]..=rangs[k + 1]];
+        assert!(tronçon.iter().all(|y| (lo..=hi).contains(y)), "{tronçon:?}");
+        let monte = hauteurs[k + 1] >= hauteurs[k];
+        assert!(
+            tronçon
+                .windows(2)
+                .all(|w| if monte { w[0] <= w[1] } else { w[0] >= w[1] }),
+            "{tronçon:?}"
+        );
+    }
+    // Le premier tronçon monte de 12 sur une vingtaine de blocs : il passe
+    // par des hauteurs intermédiaires, il ne saute pas d'un coup.
+    assert!(
+        h[rangs[0]..rangs[1]].iter().any(|&y| y > 0 && y < 12),
+        "{h:?}"
+    );
+    let (pf, hf) = courbe(&noeuds[..3], Some(&hauteurs[..3]), true).unwrap();
+    let hf = hf.unwrap();
+    assert_eq!(pf[0], noeuds[0]);
+    assert!(
+        hf.last().copied().unwrap() >= 0 && hf.last().copied().unwrap() < 12,
+        "fermée, elle redescend vers le premier point : {hf:?}"
+    );
+    assert_eq!(courbe(&noeuds, Some(&[1, 2]), false).unwrap().1, None);
+}
+
+/// **Une courbe trop chargée se refuse en parlant de TRACÉ** — ses mots, pas
+/// ceux de l'outil Chemin dont elle emprunte la courbe.
+#[test]
+fn une_courbe_de_trop_de_points_se_refuse() {
+    let noeuds: Vec<[i32; 2]> = (0..65).map(|i| [i * 3, (i % 2) * 5]).collect();
+    let refus = courbe(&noeuds, None, false).unwrap_err();
+    assert!(
+        refus.contains("tracé") && !refus.contains("chemin"),
+        "{refus}"
+    );
+}
+
+/// **La courbe se clique point par point**, comme la polyligne : pas de
+/// « deux clics » à annoncer, une longueur à taper, et elle suit la
+/// polyligne dans l'ordre de R — passer de l'une à l'autre garde les points.
+#[test]
+fn la_courbe_se_clique_point_par_point() {
+    assert!(ModeDeTrace::Courbe.par_points() && ModeDeTrace::Polyligne.par_points());
+    assert_eq!(
+        ModeDeTrace::TOUS.iter().filter(|m| m.par_points()).count(),
+        2
+    );
+    assert_eq!(ModeDeTrace::Polyligne.suivant(), ModeDeTrace::Courbe);
+    assert_eq!(ModeDeTrace::Courbe.deux_clics(), None);
+    assert!(!ModeDeTrace::Courbe.depuis_le_centre());
+    assert_eq!(ModeDeTrace::Courbe.grandeur(), Grandeur::Longueur);
+    assert_eq!(ModeDeTrace::Courbe.nom(), "Courbe");
+}
+
+/// **La pente d'une rampe en courbe est constante le long de la courbe** :
+/// la hauteur de chaque sommet est celle de sa place en LONGUEUR — pas en
+/// nombre d'échantillons, que l'échantillonnage resserre où la courbe va
+/// vite. Mesurée sur la VRAIE courbe (la forme de Hermite), la place d'un
+/// sommet à une case et la tolérance près.
+#[test]
+fn la_pente_d_une_courbe_suit_sa_longueur() {
+    let noeuds = [[0, 0], [40, 30], [4, 60], [70, 80]];
+    let hauteurs = [0, 60, 60, 60];
+    let (points, h) = courbe(&noeuds, Some(&hauteurs), false).unwrap();
+    let h = h.unwrap();
+    let fin = points.iter().position(|p| *p == noeuds[1]).unwrap();
+    // Le premier tronçon de la vraie courbe, et sa longueur cumulée.
+    let c = |p: [i32; 2]| [f64::from(p[0]) + 0.5, f64::from(p[1]) + 0.5];
+    let fantome = [
+        2.0 * c(noeuds[0])[0] - c(noeuds[1])[0],
+        2.0 * c(noeuds[0])[1] - c(noeuds[1])[1],
+    ];
+    let q = [fantome, c(noeuds[0]), c(noeuds[1]), c(noeuds[2])];
+    let vraie: Vec<[f64; 2]> = (0..=4000)
+        .map(|k| hermite_centripete(q, f64::from(k) / 4000.0))
+        .collect();
+    let mut cumul = vec![0.0f64];
+    for w in vraie.windows(2) {
+        let d = ((w[1][0] - w[0][0]).powi(2) + (w[1][1] - w[0][1]).powi(2)).sqrt();
+        cumul.push(cumul.last().unwrap() + d);
+    }
+    let l = *cumul.last().unwrap();
+    let marge = 60.0 * (std::f64::consts::FRAC_1_SQRT_2 + TOLERANCE_COURBE) / l + 0.5 + 1e-9;
+    let mut pire = 0.0f64;
+    for i in 0..=fin {
+        let p = c(points[i]);
+        let k = (0..vraie.len())
+            .min_by(|&a, &b| {
+                let da = (vraie[a][0] - p[0]).powi(2) + (vraie[a][1] - p[1]).powi(2);
+                let db = (vraie[b][0] - p[0]).powi(2) + (vraie[b][1] - p[1]).powi(2);
+                da.total_cmp(&db)
+            })
+            .unwrap();
+        let voulu = 60.0 * cumul[k] / l;
+        let ecart = (f64::from(h[i]) - voulu).abs();
+        pire = pire.max(ecart);
+        assert!(
+            ecart <= marge,
+            "sommet {i} {:?} : hauteur {} pour {voulu:.2}",
+            points[i],
+            h[i]
+        );
+    }
+    assert!(
+        pire > 0.0 || fin < 3,
+        "un tronçon de soixante blocs de montée a des sommets entre deux"
+    );
+}
+
+/// **Jamais deux sommets pareils d'affilée**, ni une boucle qui répète son
+/// premier point à la fin — sur des milliers de courbes SERRÉES tirées au
+/// hasard (trois à six points dans un carré de deux à treize blocs,
+/// épingles et zigzags compris). Un sommet répété ferait un tronçon de
+/// longueur nulle, que Suivre refuserait ; la courbe ne fait pas de garde
+/// pour l'éviter, c'est ce test qui tient la propriété.
+#[test]
+fn jamais_deux_sommets_pareils_d_affilee() {
+    let mut x: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mut tirer = |n: u64| {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        (x % n) as i32
+    };
+    let mut courbes = 0;
+    for _ in 0..6000 {
+        let k = 3 + tirer(4) as usize;
+        let etendue = 2 + tirer(12) as u64;
+        let noeuds: Vec<[i32; 2]> = (0..k).map(|_| [tirer(etendue), tirer(etendue)]).collect();
+        for fermee in [false, true] {
+            let (p, _) = courbe(&noeuds, None, fermee).unwrap();
+            assert!(
+                p.windows(2).all(|w| w[0] != w[1]),
+                "{noeuds:?} fermée {fermee} : {p:?}"
+            );
+            if fermee && p.len() > 1 {
+                assert_ne!(p.last(), p.first(), "{noeuds:?} : {p:?}");
+            }
+            courbes += 1;
+        }
+    }
+    assert_eq!(courbes, 12_000);
 }

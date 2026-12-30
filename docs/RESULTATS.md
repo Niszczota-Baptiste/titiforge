@@ -450,6 +450,17 @@ bloc fait tomber 2 892 sections à l'étage bloc, et l'opération passe de 1,35 
 le chiffre qui dit où ira la prochaine optimisation : une section partiellement
 couverte dont la partie couverte est uniforme peut encore éviter le parcours.
 
+*Suite, mesurée plus tard sur une autre machine* (`cargo bench -p tf-ops
+--bench etages`). L'optimisation désignée a eu lieu, et le chiffre a d'abord
+démenti sa cible : la boucle de l'étage bloc n'était pas le poste principal,
+c'était le **pack** — une division par indice, par une largeur connue
+seulement à l'exécution. Long par long, la largeur fixée à la compilation :
+26,0 → 18,2 ms. Puis l'**étage complément** : une section que la sélection
+couvre au moins à moitié change par sa palette, et seules les cases du
+dehors sont repointées vers un doublon qui garde leur état — **7,7 ms**,
+1 196 sections y passent, aucune ne reste à l'étage bloc. Sur la chaîne
+complète, la sélection bordée coûte désormais ce que coûte l'alignée.
+
 **Le tirage par bloc était dominé par sa propre plomberie.** 18,6 ns par bloc au
 départ, contre 2,4 ns pour la même boucle sans tirage. Deux causes, mesurées
 séparément :

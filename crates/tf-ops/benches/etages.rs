@@ -65,8 +65,8 @@ fn joue(plan: &Plan, secs: &mut [Section], sel: &BBox) -> usize {
     n
 }
 
-fn compte_etages(plan: &Plan, secs: &[Section], sel: &BBox) -> [usize; 4] {
-    let mut c = [0usize; 4];
+fn compte_etages(plan: &Plan, secs: &[Section], sel: &BBox) -> [usize; 5] {
+    let mut c = [0usize; 5];
     for (i, s) in secs.iter().enumerate() {
         let pos = SectionPos {
             x: (i % 32) as i32,
@@ -78,6 +78,7 @@ fn compte_etages(plan: &Plan, secs: &[Section], sel: &BBox) -> [usize; 4] {
             Etage::Section => 1,
             Etage::Palette => 2,
             Etage::Bloc => 3,
+            Etage::Complement => 4,
         };
         c[k] += 1;
     }
@@ -118,9 +119,10 @@ fn bench(c: &mut Criterion) {
         ("remplacer, sélection bordée", &remplacer, &borde),
         ("cible absente", &absent, &sel),
     ] {
-        let [rien, section, palette, bloc] = compte_etages(p, &sections, s);
+        let [rien, section, palette, bloc, complement] = compte_etages(p, &sections, s);
         println!(
-            "{nom:32} rien {rien:5} · section {section:5} · palette {palette:5} · bloc {bloc:5}"
+            "{nom:32} rien {rien:5} · section {section:5} · palette {palette:5} · \
+             complément {complement:5} · bloc {bloc:5}"
         );
     }
 
@@ -178,9 +180,10 @@ fn bench(c: &mut Criterion) {
         ("sphère (formule)", &par_formule),
         ("sphère (ensemble)", &par_bits),
     ] {
-        let [rien, section, palette, bloc] = compte_etages(p, &sections, &sel);
+        let [rien, section, palette, bloc, complement] = compte_etages(p, &sections, &sel);
         println!(
-            "{nom:32} rien {rien:5} · section {section:5} · palette {palette:5} · bloc {bloc:5}"
+            "{nom:32} rien {rien:5} · section {section:5} · palette {palette:5} · \
+             complément {complement:5} · bloc {bloc:5}"
         );
     }
     for (nom, plan) in [

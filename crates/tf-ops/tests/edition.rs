@@ -690,7 +690,7 @@ fn l_etage_section_traverse_le_splice_et_se_relit() {
     let rap = appliquer_region(&st, &SURFACE, DOSSIER, ZERO, &sel, &plan, &interner).unwrap();
     assert_eq!(
         rap.etages[1],
-        rap.etages.iter().sum::<usize>() - rap.etages[0] - rap.etages[3],
+        rap.etages.iter().sum::<usize>() - rap.etages[0] - rap.etages[3] - rap.etages[4],
         "les sections couvertes doivent passer par l'étage SECTION"
     );
     assert!(rap.etages[1] > 0, "au moins une section en O(1)");
@@ -782,6 +782,65 @@ fn l_etage_bloc_fait_grandir_la_palette_et_se_relit() {
             "état {i} : {part:.3} au lieu d'un tiers"
         );
     }
+}
+
+/// **Une sélection décalée d'un bloc passe par l'étage complément, de bout en
+/// bout** : application, recollement, écriture, relecture. Les doublons
+/// d'entrées que l'étage laisse dans les palettes doivent traverser
+/// l'encodage et se relire ; chaque case relue est comparée à ce que le
+/// remplacement devait donner, dedans comme dehors, et le compte annoncé au
+/// compte relu.
+#[test]
+fn une_selection_decalee_passe_par_le_complement_et_se_relit() {
+    let (src, avant) = monde();
+    let mut interner = interner_de(&avant);
+    let pierre = interner.get("minecraft:stone").expect("la fixture en a");
+    let terre = interner.intern("minecraft:dirt");
+    let st = staging(src);
+    let sel = boite(1, -63, 1, 254, 126, 254);
+    let plan = Plan::nouveau(Masque::Etat(pierre), Motif::Bloc(terre)).en_comptant();
+    let rap = appliquer_region(&st, &SURFACE, DOSSIER, ZERO, &sel, &plan, &interner).unwrap();
+    assert!(
+        rap.etages[4] > 0,
+        "le complément a servi : {:?}",
+        rap.etages
+    );
+    assert_eq!(
+        rap.etages[3], 0,
+        "aucune section à l'étage bloc : {:?}",
+        rap.etages
+    );
+
+    let apres = st.read_region(&SURFACE, DOSSIER, ZERO).unwrap();
+    let mut lecteur = Lecteur::default();
+    let etats_avant = lecteur.etats(&avant);
+    let etats_apres = lecteur.etats(&apres);
+    let (p, t) = (
+        lecteur.table["minecraft:stone"],
+        lecteur.table["minecraft:dirt"],
+    );
+    assert_eq!(etats_avant.len(), etats_apres.len());
+    let mut changees = 0u64;
+    for ((index, sy, a), (index2, sy2, b)) in etats_avant.iter().zip(&etats_apres) {
+        assert_eq!((index, sy), (index2, sy2));
+        let (cx, cz) = (i32::from(*index % 32), i32::from(*index / 32));
+        for (i, (&va, &vb)) in a.iter().zip(b).enumerate() {
+            let pos = BlockPos {
+                x: cx * 16 + (i & 15) as i32,
+                y: i32::from(*sy) * 16 + (i >> 8) as i32,
+                z: cz * 16 + ((i >> 4) & 15) as i32,
+            };
+            let attendu = if sel.contains(pos) && va == p { t } else { va };
+            assert_eq!(vb, attendu, "{pos:?}");
+            changees += u64::from(va != vb);
+        }
+    }
+    assert!(changees > 0);
+    assert_eq!(
+        rap.blocs,
+        Some(changees),
+        "le compte annoncé est le compte relu"
+    );
 }
 
 #[test]

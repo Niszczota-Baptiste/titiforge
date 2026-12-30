@@ -3593,7 +3593,25 @@ fn volume_en_cours(e: &crate::etat::Etat, l: &mut Lignes) {
     let centre = |p: [i32; 2]| plan.coin(p[0] as f32 + 0.5, p[1] as f32 + 0.5, w0);
     let pts = &e.polyligne.points;
     let suivant = e.point_de_trace();
-    if e.mode_de_trace != crate::gestes::ModeDeTrace::Polyligne {
+    if let Some(c) = e.courbe_en_cours() {
+        // **La courbe de la face**, fermée — une face l'est toujours —, la
+        // souris comprise : c'est elle qui partira, donc elle bouge avec la
+        // souris tout entière, d'un trait d'élastique. Les points posés, en
+        // ambre : ce sont eux que la courbe ne quittera pas.
+        if let Ok(r) = c.as_ref() {
+            for w in r.windows(2) {
+                l.segment(centre(w[0]), centre(w[1]), elastique);
+            }
+            if r.len() > 2 {
+                l.segment(centre(r[r.len() - 1]), centre(r[0]), elastique);
+            }
+        }
+        for &p in pts {
+            let (u, v) = (p[0] as f32 + 0.25, p[1] as f32 + 0.25);
+            l.segment(plan.coin(u, v, w0), plan.coin(u + 0.5, v + 0.5, w0), ambre);
+            l.segment(plan.coin(u + 0.5, v, w0), plan.coin(u, v + 0.5, w0), ambre);
+        }
+    } else if !e.mode_de_trace.par_points() {
         // Une figure : son tour, fermé ; deux points : un segment, pas un
         // aller-retour ; un seul — la souris sur le premier coin — : rien.
         if let Some(Ok(r)) = e.figure_en_cours() {
@@ -3766,14 +3784,26 @@ fn trace_en_cours(e: &crate::etat::Etat, l: &mut Lignes) {
         }
     };
     // Les points d'un tracé de Suivre qui monte, à la hauteur du plan à leur
-    // clic, et l'élastique jusqu'à la souris, sur le plan d'aujourd'hui.
-    if let (Outil::Suivre, crate::gestes::ModeDeTrace::Polyligne, Some(h)) =
-        (e.outil, e.mode_de_trace, e.polyligne.hauteurs())
-    {
-        let a = |i: usize| centre(pts[i], h[i] as f32 + CHEVEU);
-        for i in 1..pts.len() {
+    // clic, et l'élastique jusqu'à la souris, sur le plan d'aujourd'hui. En
+    // courbe, la courbe des points posés, chaque sommet à SA hauteur — celle
+    // qui partira (`gestes::courbe`).
+    if let (Outil::Suivre, true, Some(h)) = (
+        e.outil,
+        e.mode_de_trace.par_points(),
+        e.polyligne.hauteurs(),
+    ) {
+        let (cp, ch) = match e.mode_de_trace {
+            crate::gestes::ModeDeTrace::Courbe => crate::gestes::courbe(pts, Some(h), false)
+                .ok()
+                .and_then(|(p, h)| Some((p, h?)))
+                .unwrap_or_else(|| (pts.clone(), h.to_vec())),
+            _ => (pts.clone(), h.to_vec()),
+        };
+        let a = |i: usize| centre(cp[i], ch[i] as f32 + CHEVEU);
+        for i in 1..cp.len() {
             l.segment(a(i - 1), a(i), ambre);
         }
+        let a = |i: usize| centre(pts[i], h[i] as f32 + CHEVEU);
         let suivant = e.point_de_trace();
         if let (Some(i), Some(q)) = (pts.len().checked_sub(1), suivant) {
             if q != pts[i] {
@@ -3790,7 +3820,7 @@ fn trace_en_cours(e: &crate::etat::Etat, l: &mut Lignes) {
     // debout avant d'être construite. Une figure courbe a des dizaines de
     // sommets, autant de montants seraient une forêt : son sommet suffit.
     // L'arc d'un mur reste OUVERT : le mur ne posera pas sa corde.
-    if e.mode_de_trace != crate::gestes::ModeDeTrace::Polyligne {
+    if !e.mode_de_trace.par_points() {
         if let Some(Ok(r)) = e.figure_en_cours() {
             let n = r.len();
             for w in r.windows(2) {
@@ -3841,19 +3871,34 @@ fn trace_en_cours(e: &crate::etat::Etat, l: &mut Lignes) {
         }
         return;
     }
-    for w in pts.windows(2) {
-        relier(w[0], w[1], ambre);
-    }
     let suivant = e.point_de_trace();
-    if let (Some(&d), Some(q)) = (pts.last(), suivant) {
-        if q != d {
-            relier(d, q, elastique);
+    if let Some(c) = e.courbe_en_cours() {
+        // **La courbe** jusqu'à la souris, telle qu'elle partira : la souris
+        // en est un point, donc toute la courbe la suit, d'un trait
+        // d'élastique — au sommet du mur aussi. Fermée pour une dalle ou un
+        // toit, qui le sont toujours.
+        if let Ok(r) = c.as_ref() {
+            for w in r.windows(2) {
+                relier(w[0], w[1], elastique);
+            }
+            if r.len() > 2 && matches!(e.outil, Outil::Dalle | Outil::Toit) {
+                relier(r[r.len() - 1], r[0], elastique);
+            }
         }
-    }
-    // Une dalle — et l'emprise d'un toit — est toujours fermée : sa
-    // fermeture se montre, légère.
-    if matches!(e.outil, Outil::Dalle | Outil::Toit) && pts.len() >= 3 {
-        relier(pts[pts.len() - 1], pts[0], elastique);
+    } else {
+        for w in pts.windows(2) {
+            relier(w[0], w[1], ambre);
+        }
+        if let (Some(&d), Some(q)) = (pts.last(), suivant) {
+            if q != d {
+                relier(d, q, elastique);
+            }
+        }
+        // Une dalle — et l'emprise d'un toit — est toujours fermée : sa
+        // fermeture se montre, légère.
+        if matches!(e.outil, Outil::Dalle | Outil::Toit) && pts.len() >= 3 {
+            relier(pts[pts.len() - 1], pts[0], elastique);
+        }
     }
     if let Some(h) = haut {
         for &p in pts {

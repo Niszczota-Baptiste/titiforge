@@ -303,3 +303,273 @@ fn l_empreinte_packee_reste_sous_un_octet_par_bloc() {
     let par_bloc = s.packed_bytes() as f64 / VOL as f64;
     assert!(par_bloc < 1.0, "{par_bloc:.2} o/bloc — on vise moins de 1");
 }
+
+// ── l'étage complément ─────────────────────────────────────────────────────
+
+/// Les états case par case, à la façon la plus bête.
+fn etats(s: &Section) -> Vec<u32> {
+    let idx = s.unpack();
+    idx.iter().map(|&i| s.palette[i as usize]).collect()
+}
+
+/// **Ce que `changer_dans` refuse, il le laisse INTACT** : une section
+/// homogène, l'ancien packing à cheval, une largeur hors du format, une
+/// palette qu'un doublon ferait changer de largeur — le jeu déduit la
+/// largeur de la longueur de la palette, il lirait la section de travers.
+#[test]
+fn changer_dans_refuse_ce_qu_il_ne_sait_pas_faire_et_n_y_touche_pas() {
+    let boite = [[1, 0, 0], [15, 15, 15]];
+    let homogene = Section::uniform(0, 7);
+    let mut a = homogene.clone();
+    assert_eq!(a.changer_dans(&[true], 9, boite), None);
+    assert_eq!(a, homogene);
+    // Homogène par sa PALETTE, avec un tableau quand même — de la longueur du
+    // format, rempli d'indices que la palette ne porte pas : le moteur la lit
+    // homogène, et lui ajouter un doublon ferait lire ces indices-là.
+    let mut bruitee = Section::uniform(0, 7);
+    bruitee.bits = 4;
+    bruitee.data = vec![0x0123_4567_89ab_cdefu64; 256].into();
+    let mut a = bruitee.clone();
+    assert_eq!(
+        a.changer_dans(&[true], 9, boite),
+        None,
+        "homogène par sa palette"
+    );
+    assert_eq!(a, bruitee);
+
+    let idx: Vec<u16> = (0..VOL).map(|i| (i % 3) as u16).collect();
+    let mut a_cheval = section_from(3, &idx);
+    a_cheval.packing = Packing::Straddle;
+    a_cheval.repack(&idx);
+    let mut a = a_cheval.clone();
+    assert_eq!(a.changer_dans(&[true, true, true], 9, boite), None);
+    assert_eq!(a, a_cheval);
+
+    let pleine = section_from(16, &(0..VOL).map(|i| (i % 16) as u16).collect::<Vec<_>>());
+    let mut change = vec![false; 16];
+    change[5] = true;
+    let mut a = pleine.clone();
+    assert_eq!(
+        a.changer_dans(&change, 99, boite),
+        None,
+        "17 entrées : cinq bits"
+    );
+    assert_eq!(a, pleine);
+
+    let mut large = section_from(3, &idx);
+    large.bits = 13;
+    let mut a = large.clone();
+    assert_eq!(a.changer_dans(&[true; 3], 9, boite), None, "treize bits");
+    assert_eq!(a, large);
+
+    // Un tableau d'un long trop court : le décodeur le refuse, une section
+    // construite à la main peut le porter.
+    let mut courte = section_from(3, &idx);
+    courte.data = courte.data[..courte.data.len() - 1].into();
+    let mut a = courte.clone();
+    assert_eq!(a.changer_dans(&[true; 3], 9, boite), None, "tableau court");
+    assert_eq!(a, courte);
+
+    // Rien à changer n'est pas un refus, même sur une section refusée.
+    let mut a = a_cheval.clone();
+    assert_eq!(a.changer_dans(&[false; 3], 9, boite), Some(0));
+    assert_eq!(a.changer_dans(&[true; 3], 1, boite).map(|_| ()), None);
+    let mut deja = a_cheval.clone();
+    deja.palette = vec![9, 9, 9];
+    let mut a = deja.clone();
+    assert_eq!(
+        a.changer_dans(&[true; 3], 9, boite),
+        Some(0),
+        "déjà la cible"
+    );
+    assert_eq!(a, deja);
+}
+
+/// **Ce que `complement_possible` accepte, `changer_dans` le fait, et
+/// juste** — à chaque largeur, aux deux bouts de chacune, et sur une section
+/// dont la largeur ne suit pas sa palette. C'est le contrat dont le plan
+/// dépend : son verdict lit la règle sans rien dépacker, et l'exécution ne
+/// doit jamais refuser ce qu'il a promis.
+#[test]
+fn ce_que_complement_possible_accepte_changer_dans_le_fait() {
+    let mut rng = Rng::new(4242);
+    let mut longueurs: Vec<usize> = vec![2, 3];
+    for b in 2..=12 {
+        longueurs.extend([(1usize << b) - 1, 1 << b, (1 << b) + 1]);
+    }
+    longueurs.retain(|&n| n <= MAX_PALETTE);
+    let boite = [[0, 0, 0], [15, 15, 7]];
+    let mut acceptees = 0;
+    for &n in &longueurs {
+        let idx: Vec<u16> = (0..VOL).map(|_| rng.below(n) as u16).collect();
+        let mut sections = vec![section_from(n, &idx)];
+        let mut decalee = section_from(n, &idx);
+        if decalee.bits < 12 {
+            decalee.bits += 1;
+            decalee.repack(&idx);
+            decalee.bits += 1;
+            decalee.data = vec![0u64; decalee.data.len()].into();
+            sections.push(decalee);
+        }
+        for s in sections {
+            for k in [1usize, 2] {
+                let mut change = vec![false; n];
+                change[..k.min(n)].iter_mut().for_each(|c| *c = true);
+                let k = k.min(n);
+                let possible = s.complement_possible(k);
+                let mut a = s.clone();
+                let rendu = a.changer_dans(&change, 1_000_000, boite);
+                assert_eq!(rendu.is_some(), possible, "{n} entrées sur {} bits", s.bits);
+                if possible {
+                    acceptees += 1;
+                    let mut attendu = etats(&s);
+                    let mut compte = 0;
+                    for (i, e) in attendu.iter_mut().enumerate() {
+                        if (i >> 8) < 16 && ((i >> 4) & 15) < 8 && (*e as usize) < k {
+                            *e = 1_000_000;
+                            compte += 1;
+                        }
+                    }
+                    assert_eq!(rendu, Some(compte), "{n} entrées");
+                    assert_eq!(etats(&a), attendu, "{n} entrées");
+                    assert_eq!(a.bits, bits_for(a.palette.len()), "{n} entrées");
+                } else {
+                    assert_eq!(a, s, "refusée, la section reste intacte");
+                }
+            }
+        }
+    }
+    assert!(acceptees > 30, "{acceptees} cas acceptés");
+}
+
+/// **Le compte va jusqu'au dernier long, et pas au-delà** : à cinq, six ou
+/// sept bits, 4 096 cases ne remplissent pas leur dernier long, et ses champs
+/// vides valent zéro — l'entrée 0. Ici l'entrée 0 change partout : le compte
+/// est exactement le nombre de cases couvertes qui la portent, croisé à une
+/// lecture case par case, et chaque case finit où elle doit.
+#[test]
+fn changer_dans_compte_juste_jusqu_au_dernier_long() {
+    let mut rng = Rng::new(31337);
+    for n in [17usize, 33, 65, 5, 100] {
+        let idx: Vec<u16> = (0..VOL)
+            .map(|_| {
+                if rng.below(3) == 0 {
+                    rng.below(n) as u16
+                } else {
+                    0
+                }
+            })
+            .collect();
+        let s = section_from(n, &idx);
+        let boite = [[0, 1, 0], [15, 15, 14]];
+        let mut change = vec![false; n];
+        change[0] = true;
+        let cible = 1000;
+        let mut attendu = etats(&s);
+        let mut compte = 0u64;
+        for y in 1..16 {
+            for z in 0..15 {
+                for x in 0..16 {
+                    let i = li(x, y, z);
+                    if idx[i] == 0 {
+                        attendu[i] = cible;
+                        compte += 1;
+                    }
+                }
+            }
+        }
+        let mut a = s.clone();
+        assert_eq!(
+            a.changer_dans(&change, cible, boite),
+            Some(compte),
+            "{n} entrées"
+        );
+        assert_eq!(etats(&a), attendu, "{n} entrées");
+        assert_eq!(a.bits, s.bits, "la largeur ne change pas");
+        assert_eq!(a.bits, bits_for(a.palette.len()));
+    }
+}
+
+/// **Un doublon seulement pour une entrée qui vit des DEUX côtés** : celle
+/// qui ne vit que dans la boîte change dans la palette, sur place ; celle qui
+/// ne vit que dehors ne bouge pas. Ni l'une ni l'autre n'allonge la palette —
+/// une entrée de trop ne changerait aucun bloc, mais rapprocherait la palette
+/// du seuil où sa largeur change.
+#[test]
+fn un_doublon_seulement_pour_une_entree_des_deux_cotes() {
+    // La boîte : x de 4 à 15. L'entrée 1 ne vit qu'en x = 8, l'entrée 2
+    // qu'en x = 0, l'entrée 3 en x = 2 ET en x = 12 ; le reste vaut 0.
+    let idx: Vec<u16> = (0..VOL)
+        .map(|i| match i % 16 {
+            8 => 1,
+            0 => 2,
+            2 | 12 => 3,
+            _ => 0,
+        })
+        .collect();
+    let s = section_from(4, &idx);
+    let boite = [[4, 0, 0], [15, 15, 15]];
+    let mut a = s.clone();
+    let rendu = a.changer_dans(&[false, true, true, false], 50, boite);
+    assert_eq!(rendu, Some(256), "les 256 cases de l'entrée 1");
+    assert_eq!(a.palette, vec![0, 50, 2, 3], "sur place, sans doublon");
+    assert_eq!(a.data, s.data, "pas un indice de touché");
+    // L'entrée 3, des deux côtés : un doublon, et seules ses cases du dehors
+    // y sont repointées.
+    let mut b = s.clone();
+    let rendu = b.changer_dans(&[false, false, false, true], 50, boite);
+    assert_eq!(rendu, Some(256), "les 256 cases de l'entrée 3 en x = 12");
+    assert_eq!(b.palette, vec![0, 1, 2, 50, 3]);
+    let apres = b.unpack();
+    for (i, (&v, &w)) in idx.iter().zip(apres.iter()).enumerate() {
+        let attendu = if i % 16 == 2 { 4 } else { v };
+        assert_eq!(w, attendu, "case {i}");
+    }
+}
+
+/// **Une palette pleine ne prend pas de doublon** : 4 096 entrées sur
+/// 12 bits, le plafond du format. Un doublon aurait l'indice 4 096, qui ne
+/// tient pas dans 12 bits — et `bits_for(4097)` vaut encore 12, puisqu'elle
+/// plafonne : c'est sur la LONGUEUR que la règle doit porter. Refusée, la
+/// section reste intacte ; une entrée de moins, le doublon tient.
+#[test]
+fn une_palette_pleine_ne_prend_pas_de_doublon() {
+    // L'entrée 0 vit des deux côtés de la boîte (x de 1 à 15) ; chaque autre
+    // entrée a au moins une case, pour que la palette soit vraiment pleine.
+    let idx: Vec<u16> = (0..VOL)
+        .map(|i| if i % 16 < 2 { 0 } else { i as u16 })
+        .collect();
+    let pleine = section_from(MAX_PALETTE, &idx);
+    assert_eq!(pleine.bits, 12);
+    let boite = [[1, 0, 0], [15, 15, 15]];
+    let mut change = vec![false; MAX_PALETTE];
+    change[0] = true;
+    assert!(!pleine.complement_possible(1));
+    let mut a = pleine.clone();
+    assert_eq!(a.changer_dans(&change, 9_999_999, boite), None);
+    assert_eq!(a, pleine);
+
+    let presque = section_from(
+        MAX_PALETTE - 1,
+        &idx.iter().map(|&v| v.min(4094)).collect::<Vec<_>>(),
+    );
+    let mut change = vec![false; MAX_PALETTE - 1];
+    change[0] = true;
+    assert!(presque.complement_possible(1));
+    let mut a = presque.clone();
+    assert_eq!(
+        a.changer_dans(&change, 9_999_999, boite),
+        Some(256),
+        "les cases de x = 1"
+    );
+    assert_eq!(a.palette.len(), MAX_PALETTE, "un doublon, et il tient");
+    let apres = etats(&a);
+    for (i, &e) in apres.iter().enumerate() {
+        let attendu = match i % 16 {
+            0 => 0,
+            1 => 9_999_999,
+            _ => u32::from(idx[i].min(4094)),
+        };
+        assert_eq!(e, attendu, "case {i}");
+    }
+}

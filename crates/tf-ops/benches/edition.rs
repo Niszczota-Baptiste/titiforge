@@ -76,6 +76,35 @@ fn bench(c: &mut Criterion) {
         )
     });
 
+    // ── La même chaîne, la sélection décalée d'un BLOC sur chaque face —
+    // ce que dessine un utilisateur, qui ne tombe presque jamais sur un
+    // multiple de seize. Ce qu'elle coûte de plus que la chaîne alignée est
+    // le prix des sections que la sélection ne couvre qu'en partie.
+    let borde = BBox::new(
+        BlockPos { x: 1, y: 1, z: 1 },
+        BlockPos {
+            x: 510,
+            y: 318,
+            z: 510,
+        },
+    );
+    g.bench_function("0_chaine_bordee", |b| {
+        b.iter_batched(
+            || {
+                let src = MemorySource::new();
+                src.put_region(SURFACE, DOSSIER, ZERO, brut.clone());
+                (Staging::new(src, MemorySource::new()), interner.clone())
+            },
+            |(st, inter)| {
+                let plan = Plan::nouveau(Masque::Etat(pierre), Motif::Bloc(terre));
+                let r =
+                    appliquer_region(&st, &SURFACE, DOSSIER, ZERO, &borde, &plan, &inter).unwrap();
+                black_box(r.patches.len())
+            },
+            BatchSize::LargeInput,
+        )
+    });
+
     // ── Les phases, séparément. Sans ça on optimise au hasard.
     g.bench_function("1_inflate", |b| {
         b.iter(|| {

@@ -80,25 +80,16 @@ pub fn detect_packing(count: usize, bits: usize, data_len: usize) -> Option<Pack
 pub fn unpack_into(data: &[u64], count: usize, bits: usize, packing: Packing, out: &mut [u16]) {
     debug_assert!(out.len() >= count);
     debug_assert!((1..=16).contains(&bits), "bits hors du domaine d'un u16");
-    out[..count].fill(0);
     let mask = (1u64 << bits) - 1;
 
     match packing {
-        Packing::NoStraddle => {
-            let per_long = 64 / bits;
-            let mut n = 0usize;
-            for &w in data.iter() {
-                if n >= count {
-                    break;
-                }
-                let up_to = per_long.min(count - n);
-                for k in 0..up_to {
-                    out[n] = ((w >> (k * bits)) & mask) as u16;
-                    n += 1;
-                }
-            }
-        }
+        // **Long par long, sans une division par indice**, et la largeur
+        // connue à la COMPILATION (`sans_chevauchement::depacker`) : les
+        // décalages d'un long ne dépendent plus les uns des autres, et la
+        // boucle se déroule. Les bornes se vérifient une fois par long.
+        Packing::NoStraddle => sans_chevauchement::depacker(data, bits, &mut out[..count]),
         Packing::Straddle => {
+            out[..count].fill(0);
             for (n, slot) in out[..count].iter_mut().enumerate() {
                 let off = n * bits;
                 let li = off / 64;
@@ -125,12 +116,11 @@ pub fn pack(idx: &[u16], bits: usize, packing: Packing) -> Vec<u64> {
     debug_assert!((1..=16).contains(&bits));
     let mut out = vec![0u64; longs_for(idx.len(), bits, packing)];
     match packing {
-        Packing::NoStraddle => {
-            let per_long = 64 / bits;
-            for (n, &v) in idx.iter().enumerate() {
-                out[n / per_long] |= (v as u64) << ((n % per_long) * bits);
-            }
-        }
+        // Long par long, comme le dépack, la largeur connue à la compilation.
+        // La division par une largeur connue seulement à l'exécution, une par
+        // indice, coûtait au pack trois fois le dépack — mesuré, 7,6 µs par
+        // section de 5 bits.
+        Packing::NoStraddle => sans_chevauchement::packer(idx, bits, &mut out),
         Packing::Straddle => {
             for (n, &v) in idx.iter().enumerate() {
                 let off = n * bits;
@@ -144,6 +134,73 @@ pub fn pack(idx: &[u16], bits: usize, packing: Packing) -> Vec<u64> {
         }
     }
     out
+}
+
+/// **Le format 1.16+, une largeur par instanciation.** `B` connu à la
+/// compilation, chaque indice d'un long a son décalage à lui — `k × B` — au
+/// lieu d'attendre que le précédent ait décalé le mot : seize opérations
+/// indépendantes, que le processeur mène de front, au lieu d'une chaîne. Les
+/// seize largeurs du `u16` sont instanciées ; une largeur hors de ce domaine
+/// est refusée en amont (`debug_assert`).
+mod sans_chevauchement {
+    /// Dépacke dans `out`, qui a exactement le compte voulu. Un tableau trop
+    /// court laisse des cases que rien n'a écrites : elles valent zéro.
+    pub(super) fn depacker(data: &[u64], bits: usize, out: &mut [u16]) {
+        macro_rules! largeurs {
+            ($($b:literal)*) => {
+                match bits {
+                    $($b => depacker_en::<$b>(data, out),)*
+                    _ => unreachable!("une largeur de 1 à 16 bits"),
+                }
+            };
+        }
+        largeurs!(1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16)
+    }
+
+    fn depacker_en<const B: usize>(data: &[u64], out: &mut [u16]) {
+        let par_long = 64 / B;
+        let masque = (1u64 << B) - 1;
+        let lire = |w: u64, morceau: &mut [u16]| {
+            for (k, case) in morceau.iter_mut().enumerate() {
+                *case = ((w >> (k * B)) & masque) as u16;
+            }
+        };
+        let pleins = (out.len() / par_long).min(data.len());
+        let (tete, reste) = out.split_at_mut(pleins * par_long);
+        for (morceau, &w) in tete.chunks_exact_mut(par_long).zip(data) {
+            lire(w, morceau);
+        }
+        let mut suite = data[pleins..].iter();
+        for morceau in reste.chunks_mut(par_long) {
+            match suite.next() {
+                Some(&w) => lire(w, morceau),
+                None => morceau.fill(0),
+            }
+        }
+    }
+
+    /// Packe `idx` dans `out`, qui a la longueur du format et vaut zéro.
+    pub(super) fn packer(idx: &[u16], bits: usize, out: &mut [u64]) {
+        macro_rules! largeurs {
+            ($($b:literal)*) => {
+                match bits {
+                    $($b => packer_en::<$b>(idx, out),)*
+                    _ => unreachable!("une largeur de 1 à 16 bits"),
+                }
+            };
+        }
+        largeurs!(1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16)
+    }
+
+    fn packer_en<const B: usize>(idx: &[u16], out: &mut [u64]) {
+        for (w, morceau) in out.iter_mut().zip(idx.chunks(64 / B)) {
+            let mut acc = 0u64;
+            for (k, &v) in morceau.iter().enumerate() {
+                acc |= u64::from(v) << (k * B);
+            }
+            *w = acc;
+        }
+    }
 }
 
 // ── DataVersion : conservé, jamais décisionnaire ────────────────────────────

@@ -183,12 +183,13 @@ fn main() {
             .expect("opération applicable");
         let ms = t0.elapsed().as_secs_f64() * 1000.0;
         println!(
-            "\n┌ {etiquette}\n│ {ms:.0} ms · {} chunks touchés · {} blocs · étages rien {} · section {} · palette {} · bloc {}",
+            "\n┌ {etiquette}\n│ {ms:.0} ms · {} chunks touchés · {} blocs · étages rien {} · section {} · palette {} · complément {} · bloc {}",
             rap.patches.len(),
             rap.blocs.unwrap_or(0),
             rap.etages[0],
             rap.etages[1],
             rap.etages[2],
+            rap.etages[4],
             rap.etages[3]
         );
         if rap.patches.is_empty() {

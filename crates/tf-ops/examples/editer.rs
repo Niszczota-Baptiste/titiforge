@@ -1057,11 +1057,13 @@ fn main() {
     }
 
     println!(
-        "\n{ms:.0} ms · {} chunks modifiés · étages : rien {} · section {} · palette {} · bloc {}",
+        "\n{ms:.0} ms · {} chunks modifiés · étages : rien {} · section {} · palette {} · \
+         complément {} · bloc {}",
         rap.patches.len(),
         rap.etages[0],
         rap.etages[1],
         rap.etages[2],
+        rap.etages[4],
         rap.etages[3]
     );
     match rap.blocs {

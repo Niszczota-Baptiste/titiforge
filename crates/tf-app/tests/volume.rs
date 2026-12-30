@@ -1054,8 +1054,7 @@ fn changer_d_outil_lache_la_face_et_garde_le_reglage() {
 #[test]
 fn en_rectangle_deux_coins_ferment_la_face() {
     let mut e = volume();
-    assert!(e.basculer_trace());
-    assert_eq!(e.mode_de_trace, ModeDeTrace::Rectangle);
+    assert!(e.choisir_mode_de_trace(ModeDeTrace::Rectangle));
     cliquer(&mut e, [0, 0], SOL);
     assert!(e.message.contains("coin 1 : x 0, z 0"), "{}", e.message);
     cliquer(&mut e, [5, 3], SOL);
@@ -1069,7 +1068,7 @@ fn en_rectangle_deux_coins_ferment_la_face() {
     // Refusé — tout entier au-dessus du monde —, il garde son premier coin.
     let haut = e.hauteur_du_monde().max_y + 5;
     let mut e = volume();
-    e.basculer_trace();
+    e.choisir_mode_de_trace(ModeDeTrace::Rectangle);
     cliquer(&mut e, [0, haut], MUR_EST);
     cliquer(&mut e, [3, haut + 2], MUR_EST);
     assert!(e.message.contains("hors du monde"), "{}", e.message);
@@ -1077,7 +1076,7 @@ fn en_rectangle_deux_coins_ferment_la_face() {
     assert!(e.volume_en_main.poussee.is_none());
 
     let mut e = volume();
-    e.basculer_trace();
+    e.choisir_mode_de_trace(ModeDeTrace::Rectangle);
     cliquer(&mut e, [0, 0], SOL);
     montrer(&mut e, [9, 9], SOL);
     for t in [
@@ -1518,7 +1517,7 @@ fn en_tracant_l_apercu_montre_le_trace() {
 fn en_rectangle_l_elastique_est_le_rectangle() {
     let c = |q| centre(SOL, q);
     let mut e = volume();
-    e.basculer_trace();
+    assert!(e.choisir_mode_de_trace(ModeDeTrace::Rectangle));
     cliquer(&mut e, [0, 0], SOL);
     let cotes = |coins: &[[i32; 2]]| -> Vec<Trait> {
         let n = coins.len();
@@ -1725,4 +1724,112 @@ fn le_fil_range_le_prisme_par_la_meme_regle() {
     .err()
     .unwrap();
     assert_eq!(geant.cases().err(), Some(refus.to_string()));
+}
+
+/// **Une face tracée en courbe se ferme sur sa courbe** : celle de
+/// `gestes::courbe`, toujours fermée — une face l'est toujours —, que le
+/// prisme compte et que le pousser-tirer envoie. Les points cliqués
+/// restent ceux du tracé : rouvrir la face les rend, pas les sommets de la
+/// courbe, qu'on n'a pas cliqués.
+#[test]
+fn une_face_en_courbe_se_ferme_sur_sa_courbe() {
+    let noeuds = [[0, 0], [14, 2], [16, 12], [2, 14]];
+    let f = tf_app::gestes::courbe(&noeuds, None, true).unwrap().0;
+    let monde = (-64, 319);
+    let attendu = prisme(&f, SOL.axe(), 0, 0, monde).unwrap().cases();
+    let mut e = volume();
+    assert!(e.choisir_mode_de_trace(ModeDeTrace::Courbe));
+    for q in noeuds {
+        assert!(cliquer(&mut e, q, SOL).is_none(), "{}", e.message);
+    }
+    assert!(cliquer(&mut e, noeuds[0], SOL).is_none());
+    let x = e.volume_en_main.poussee.as_ref().expect("fermée");
+    assert_eq!(x.cases, attendu, "les cases de la courbe fermée");
+    assert_eq!(e.polyligne.points, noeuds.to_vec());
+    e.touche(Touche::Chiffre(3), false, false);
+    assert_eq!(e.touche(Touche::Entree, false, false), Reaction::Prise);
+    let c = e.demande.take().unwrap_or_else(|| panic!("{}", e.message));
+    let Commande::Geste {
+        trace: Trace::Prisme { points, .. },
+        ..
+    } = c
+    else {
+        panic!("pas un prisme : {c:?}");
+    };
+    assert_eq!(points, f, "le prisme de la courbe");
+
+    // Rouverte, la face rend ses points cliqués.
+    let mut e = volume();
+    e.choisir_mode_de_trace(ModeDeTrace::Courbe);
+    for q in noeuds {
+        cliquer(&mut e, q, SOL);
+    }
+    cliquer(&mut e, noeuds[0], SOL);
+    assert!(e.retirer_point());
+    assert!(e.volume_en_main.poussee.is_none());
+    assert_eq!(e.polyligne.points, noeuds.to_vec());
+}
+
+/// **Entrée ferme une face en courbe sur ses points**, la souris ailleurs :
+/// une face par points se ferme comme elle se ferme au clic, sans prendre
+/// la souris. L'aperçu de la face montre sa courbe, fermée.
+#[test]
+fn entree_ferme_une_face_en_courbe() {
+    let noeuds = [[0, 0], [14, 2], [16, 12], [2, 14]];
+    let f = tf_app::gestes::courbe(&noeuds, None, true).unwrap().0;
+    let mut e = volume();
+    e.choisir_mode_de_trace(ModeDeTrace::Courbe);
+    for q in noeuds {
+        cliquer(&mut e, q, SOL);
+    }
+    montrer(&mut e, [30, 30], SOL);
+    let v = segments(&geste_en_cours(&e));
+    let au = |q: [i32; 2]| {
+        SOL.coin(
+            q[0] as f32 + 0.5,
+            q[1] as f32 + 0.5,
+            SOL.frontiere as f32 + 0.03,
+        )
+    };
+    let present = |a: [f32; 3], b: [f32; 3]| {
+        v.iter().any(|&(p, q, _)| {
+            let proche = |u: [f32; 3], w: [f32; 3]| (0..3).all(|k| (u[k] - w[k]).abs() < 0.02);
+            (proche(p, a) && proche(q, b)) || (proche(p, b) && proche(q, a))
+        })
+    };
+    let g = tf_app::gestes::courbe(
+        &[noeuds[0], noeuds[1], noeuds[2], noeuds[3], [30, 30]],
+        None,
+        true,
+    )
+    .unwrap()
+    .0;
+    assert!(
+        present(au(g[g.len() - 1]), au(g[0])),
+        "fermée, souris comprise"
+    );
+    // Chaque point cliqué marqué d'une croix : ce sont eux que la courbe ne
+    // quittera pas, et qu'on retire au clic droit.
+    let w = SOL.frontiere as f32 + 0.03;
+    for q in noeuds {
+        let (u, v) = (q[0] as f32 + 0.25, q[1] as f32 + 0.25);
+        assert!(
+            present(SOL.coin(u, v, w), SOL.coin(u + 0.5, v + 0.5, w)),
+            "croix en {q:?}"
+        );
+        assert!(
+            present(SOL.coin(u + 0.5, v, w), SOL.coin(u, v + 0.5, w)),
+            "croix en {q:?}"
+        );
+    }
+    assert_eq!(e.touche(Touche::Entree, false, false), Reaction::Prise);
+    let x = e
+        .volume_en_main
+        .poussee
+        .as_ref()
+        .expect("fermée par Entrée");
+    assert_eq!(
+        x.cases,
+        prisme(&f, SOL.axe(), 0, 0, (-64, 319)).unwrap().cases()
+    );
 }

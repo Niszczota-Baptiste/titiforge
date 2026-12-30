@@ -55,6 +55,12 @@ pub enum Etage {
     Palette,
     /// O(blocs) : il faut lire chaque case.
     Bloc,
+    /// O(complément) : une section que la sélection ne couvre qu'en partie,
+    /// et une opération qui s'exprime sur la palette — les entrées changent
+    /// dans la palette, et seules les cases HORS de la sélection sont
+    /// repointées vers un doublon qui garde leur état
+    /// (`Section::changer_dans`). Ni dépack, ni repack.
+    Complement,
 }
 
 /// Ce qu'une opération a fait à une section.
@@ -402,8 +408,23 @@ impl Plan {
         if couverture == Couverture::Dehors {
             return (Etage::Rien, couverture);
         }
-        if !sel.covers_section(pos) || couverture == Couverture::Partielle {
+        // Une sélection qui MANQUE la section n'y écrit rien, quoi que dise
+        // la forme : le verdict le dit, au lieu d'annoncer un étage bloc que
+        // `appliquer` quitte aussitôt. C'est le cas de toutes les sections
+        // d'un chunk au-dessus et au-dessous de la sélection.
+        let bordee = if sel.covers_section(pos) {
+            None
+        } else {
+            match sel.clip_to_section(pos) {
+                Some(zone) => Some(zone),
+                None => return (Etage::Rien, Couverture::Dehors),
+            }
+        };
+        if couverture == Couverture::Partielle {
             return (Etage::Bloc, couverture);
+        }
+        if let Some(zone) = bordee {
+            return (self.etage_borde(section, zone), couverture);
         }
         let etage = match self.motif.uniforme() {
             None => Etage::Bloc,
@@ -411,6 +432,38 @@ impl Plan {
             Some(_) => Etage::Palette,
         };
         (etage, couverture)
+    }
+
+    /// **L'étage d'une section que la SÉLECTION ne couvre qu'en partie** — la
+    /// forme, elle, la contient entière. Le complément quand il paie et
+    /// qu'il est sûr de s'appliquer, l'étage bloc sinon.
+    ///
+    /// Il paie quand la sélection couvre au moins la MOITIÉ de la section :
+    /// il coûte ce qui est dehors, l'étage bloc ce qui est dedans. Il
+    /// s'applique à une opération dont le motif est uniforme — la palette dit
+    /// tout —, sur une section que `Section::complement_possible` accepte :
+    /// la règle que `changer_dans` relit, donc il ne refusera jamais ce que
+    /// ce verdict accepte, et `etage` dit vrai sans rien dépacker.
+    fn etage_borde(&self, section: &Section, zone: LocalBox) -> Etage {
+        let Some(cible) = self.motif.uniforme() else {
+            return Etage::Bloc;
+        };
+        let couverts = (zone.x1 - zone.x0 + 1) * (zone.y1 - zone.y0 + 1) * (zone.z1 - zone.z0 + 1);
+        if 2 * couverts < VOL {
+            return Etage::Bloc;
+        }
+        let table = self.masque.table(&section.palette);
+        let changent = section
+            .palette
+            .iter()
+            .enumerate()
+            .filter(|&(i, &e)| table[i] && e != cible)
+            .count();
+        if section.complement_possible(changent) {
+            Etage::Complement
+        } else {
+            Etage::Bloc
+        }
     }
 
     /// Applique l'opération à une section.
@@ -430,13 +483,20 @@ impl Plan {
             }
             Etage::Palette => {
                 let cible = self.motif.uniforme().expect("l'étage palette l'exige");
-                let table = self.masque.table(&section.palette);
+                // La table du masque devient celle des entrées qui CHANGENT :
+                // une entrée qui valait déjà la cible est acceptée et ne
+                // change rien — la compter annonçait des cases qui n'avaient
+                // pas bougé (trouvé par le croisement au hasard du
+                // complément : 873 annoncées pour 813).
+                let mut changent = self.masque.table(&section.palette);
                 // **Sans dédoublonnage** : on écrase l'entrée sur place. La
                 // longueur ne bouge pas, donc `bits` non plus, donc aucun des
                 // 4 096 indices n'est touché.
                 let mut touchees = false;
-                for (i, e) in section.palette.iter_mut().enumerate() {
-                    if table[i] && *e != cible {
+                for (change, e) in changent.iter_mut().zip(section.palette.iter_mut()) {
+                    if *change && *e == cible {
+                        *change = false;
+                    } else if *change {
                         *e = cible;
                         touchees = true;
                     }
@@ -448,7 +508,7 @@ impl Plan {
                     // Le coût qu'on vient d'éviter, payé sciemment.
                     let idx = section.unpack();
                     idx.iter()
-                        .filter(|&&v| table.get(v as usize).copied().unwrap_or(false))
+                        .filter(|&&v| changent.get(v as usize).copied().unwrap_or(false))
                         .count() as u64
                 });
                 Rapport {
@@ -457,6 +517,22 @@ impl Plan {
                     bornes: touchees
                         .then(|| bornes_de(sel, pos, LocalBox::PLEINE))
                         .flatten(),
+                }
+            }
+            Etage::Complement => {
+                let cible = self.motif.uniforme().expect("l'étage complément l'exige");
+                let zone = sel
+                    .clip_to_section(pos)
+                    .expect("l'étage complément l'exige");
+                let table = self.masque.table(&section.palette);
+                let boite = [[zone.x0, zone.y0, zone.z0], [zone.x1, zone.y1, zone.z1]];
+                let blocs = section
+                    .changer_dans(&table, cible, boite)
+                    .expect("le verdict de l'étage garantit qu'il s'applique");
+                Rapport {
+                    etage,
+                    blocs: Some(blocs),
+                    bornes: (blocs > 0).then(|| bornes_de(sel, pos, zone)).flatten(),
                 }
             }
             Etage::Bloc => {

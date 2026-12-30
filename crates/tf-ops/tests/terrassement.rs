@@ -1276,8 +1276,8 @@ fn un_chunk_que_rien_ne_change_n_est_pas_reecrit() {
     assert_eq!(cr.rapport.patches.len(), 2, "deux chunks écrits");
     assert_eq!(
         cr.rapport.etages,
-        [1, 0, 0, 2],
-        "rien, section, palette, bloc"
+        [1, 0, 0, 2, 0],
+        "rien, section, palette, bloc, complément"
     );
     assert_eq!(surface(&st, 2, 2, &mut i), 2);
     assert_eq!(surface(&st, 40, 2, &mut i), 2);

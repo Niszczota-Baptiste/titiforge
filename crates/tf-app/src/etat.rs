@@ -679,6 +679,18 @@ struct MemoChemin {
     echantillonnages: u64,
 }
 
+/// La courbe que l'aperçu d'un tracé en courbe trace, ou ce qui l'en
+/// empêche — partagée entre le mémo et qui la lit.
+pub type CourbeDeLApercu = Arc<Result<Vec<[i32; 2]>, String>>;
+
+/// **La courbe de l'aperçu d'un tracé en courbe, gardée** : ses points
+/// (souris comprise), fermée ou non, et ce qu'ils ont donné.
+#[derive(Debug, Clone, Default)]
+struct MemoCourbe {
+    dernier: Option<(Vec<[i32; 2]>, bool, CourbeDeLApercu)>,
+    calculs: u64,
+}
+
 /// **La BANDE qu'un tracé de Suivre ferait balayer**, lue sur les colonnes
 /// de la sélection — une bande AU PLUS : le moteur ne compte que celles qui
 /// portent quelque chose, et la sienne y est contenue.
@@ -2256,6 +2268,9 @@ pub struct Etat {
     /// La bande de l'aperçu de Suivre, remesurée seulement quand le tracé ou
     /// la sélection changent.
     memo_bande: std::cell::RefCell<MemoBande>,
+    /// La courbe de l'aperçu d'un tracé en courbe, recalculée seulement
+    /// quand ses points — souris comprise — changent.
+    memo_courbe: std::cell::RefCell<MemoCourbe>,
     /// Le pinceau — celui de la sélection, celui qui peint et celui qui
     /// sculpte.
     pub pinceau: Pinceau,
@@ -2994,6 +3009,7 @@ impl Etat {
             noeuds_chemin: Vec::new(),
             dernier_chemin: Vec::new(),
             memo_chemin: Default::default(),
+            memo_courbe: Default::default(),
             memo_bande: Default::default(),
             pinceau: Pinceau::default(),
             lissage: catalogue::descripteur(Sculpture::Lisser.op())
@@ -7670,7 +7686,7 @@ impl Etat {
             return None;
         }
         let souris = self.point_de_trace();
-        if self.mode_de_trace != ModeDeTrace::Polyligne {
+        if !self.mode_de_trace.par_points() {
             let (a, b) = (self.premier_point_de_figure()?, souris?);
             let d = gestes::directrice(self.mode_de_trace, a, b, self.reglage_de_figure())?;
             return Some(d.and_then(|d| gestes::enrouler(d, self.montee_de_suivre, a, b)));
@@ -7683,7 +7699,74 @@ impl Etat {
                 h.push(self.plan.y);
             }
         }
-        (points.len() >= 2).then(|| trace_par_points(points, hauteurs, false).normaliser())
+        if points.len() < 2 {
+            return None;
+        }
+        Some(
+            self.lisser(points, hauteurs, false)
+                .map(|(p, h)| trace_par_points(p, h, false))
+                .and_then(Directrice::normaliser),
+        )
+    }
+
+    /// **Les points d'un tracé par points, tels qu'ils partent** : tels
+    /// quels en polyligne ; en COURBE, la courbe qui passe par eux
+    /// (`gestes::courbe`), leurs hauteurs suivant. Le seul endroit où la
+    /// courbe se calcule pour partir — le mur, la dalle, le toit, le volume
+    /// et Suivre le lisent tous.
+    fn lisser(
+        &self,
+        points: Vec<[i32; 2]>,
+        hauteurs: Option<Vec<i32>>,
+        fermee: bool,
+    ) -> Result<gestes::PointsDeTrace, String> {
+        if self.mode_de_trace == ModeDeTrace::Courbe {
+            gestes::courbe(&points, hauteurs.as_deref(), fermee)
+        } else {
+            Ok((points, hauteurs))
+        }
+    }
+
+    /// **Les points du tracé en cours, tels qu'ils partent** (`lisser`) : en
+    /// courbe, `fermee` la boucle sur son premier point.
+    pub fn points_du_trace(&self, fermee: bool) -> Result<Vec<[i32; 2]>, String> {
+        self.lisser(self.polyligne.points.clone(), None, fermee)
+            .map(|(p, _)| p)
+    }
+
+    /// **La courbe que le prochain clic poserait** : les points posés, puis la
+    /// souris comme un point de plus — fermée pour une surface (dalle, toit,
+    /// volume), qui l'est toujours ; ouverte pour un mur. Gardée tant que ni
+    /// ses points ni la souris ne changent de case : l'aperçu la relit à
+    /// chaque image. `None` hors du mode courbe, ou avant deux points.
+    pub fn courbe_en_cours(&self) -> Option<CourbeDeLApercu> {
+        if self.mode_de_trace != ModeDeTrace::Courbe {
+            return None;
+        }
+        let mut points = self.polyligne.points.clone();
+        if let Some(q) = self.point_de_trace().filter(|q| points.last() != Some(q)) {
+            points.push(q);
+        }
+        if points.len() < 2 {
+            return None;
+        }
+        let fermee = !matches!(self.outil, Outil::Mur | Outil::Suivre);
+        let mut m = self.memo_courbe.borrow_mut();
+        if let Some((p, f, c)) = &m.dernier {
+            if *p == points && *f == fermee {
+                return Some(c.clone());
+            }
+        }
+        let c = Arc::new(gestes::courbe(&points, None, fermee).map(|(p, _)| p));
+        m.calculs += 1;
+        m.dernier = Some((points, fermee, c.clone()));
+        Some(c)
+    }
+
+    /// Combien de fois la courbe de l'aperçu a été recalculée — ce qui doit
+    /// rester rare se compte.
+    pub fn calculs_de_la_courbe(&self) -> u64 {
+        self.memo_courbe.borrow().calculs
     }
 
     /// **La hauteur d'où part le tracé de Suivre en cours**, en y : celle du
@@ -7691,7 +7774,7 @@ impl Etat {
     /// vue y pose la hauteur 0 du tracé.
     pub fn hauteur_de_depart_du_trace(&self) -> i32 {
         match (self.mode_de_trace, self.polyligne.hauteurs()) {
-            (ModeDeTrace::Polyligne, Some([y, ..])) => *y,
+            (m, Some([y, ..])) if m.par_points() => *y,
             _ => self.plan.y,
         }
     }
@@ -7763,8 +7846,8 @@ impl Etat {
         }
     }
 
-    /// **Passe au mode de tracé suivant** (R) : polyligne, rectangle,
-    /// ellipse, cercle, polygone, arc.
+    /// **Passe au mode de tracé suivant** (R) : polyligne, courbe,
+    /// rectangle, ellipse, cercle, polygone, arc.
     pub fn basculer_trace(&mut self) -> bool {
         self.choisir_mode_de_trace(self.mode_de_trace.suivant())
     }
@@ -7774,7 +7857,7 @@ impl Etat {
     /// autres en silence serait perdre ce qu'on vient de cliquer. Un point
     /// seul reste, et devient le coin ou le centre de la figure.
     pub fn choisir_mode_de_trace(&mut self, m: ModeDeTrace) -> bool {
-        if self.mode_de_trace == ModeDeTrace::Polyligne && self.polyligne.points.len() > 1 {
+        if self.mode_de_trace.par_points() && !m.par_points() && self.polyligne.points.len() > 1 {
             self.message = "finir ou abandonner la polyligne avant de tracer une figure — une \
                             figure n'a qu'un premier point"
                 .into();
@@ -7784,6 +7867,9 @@ impl Etat {
         self.saisie = gestes::Saisie::default();
         self.message = match m {
             ModeDeTrace::Polyligne => "tracé par points".into(),
+            ModeDeTrace::Courbe => "tracé en courbe : un point par clic, la courbe passe par \
+                                    chacun — le premier la ferme, le dernier ou Entrée la finit"
+                .into(),
             ModeDeTrace::Rectangle => {
                 "tracé en rectangle : deux coins opposés, ou « 5,3 » puis Entrée".into()
             }
@@ -7843,7 +7929,7 @@ impl Etat {
             } else if let Some(f) = gestes::figure(self.mode_de_trace, a, p, reglage) {
                 return self.finir_figure(a, f);
             }
-        } else if self.mode_de_trace != ModeDeTrace::Polyligne {
+        } else if !self.mode_de_trace.par_points() {
             self.polyligne.points.push(p);
             self.polyligne.hauteurs.push(self.plan.y);
             let [u, v] = self.noms_du_trace();
@@ -8112,13 +8198,14 @@ impl Etat {
         // rangées d'une face n'en dépendent pas, sauf la hauteur du monde,
         // qui ôte d'un mur ce qui en sort.
         let h = self.hauteur_du_monde();
-        let face = match tf_ops::trace::prisme(
-            &self.polyligne.points,
-            plan.axe(),
-            0,
-            0,
-            (h.min_y, h.max_y),
-        ) {
+        let points = match self.points_du_trace(true) {
+            Ok(p) => p,
+            Err(e) => {
+                self.message = e;
+                return false;
+            }
+        };
+        let face = match tf_ops::trace::prisme(&points, plan.axe(), 0, 0, (h.min_y, h.max_y)) {
             Ok(f) => f,
             Err(e) => {
                 self.message = e.to_string();
@@ -8203,7 +8290,7 @@ impl Etat {
         }
         // Une figure n'a que son premier point : Entrée fait ce que ferait
         // le clic, vers la souris.
-        if self.mode_de_trace != ModeDeTrace::Polyligne {
+        if !self.mode_de_trace.par_points() {
             return self.cliquer_volume();
         }
         self.fermer_volume(None);
@@ -8251,7 +8338,13 @@ impl Etat {
             return None;
         };
         let monde = self.hauteur_du_monde();
-        let points = self.polyligne.points.clone();
+        let points = match self.points_du_trace(true) {
+            Ok(p) => p,
+            Err(e) => {
+                self.message = e;
+                return None;
+            }
+        };
         match tf_ops::trace::prisme(
             &points,
             plan.axe(),
@@ -9051,19 +9144,30 @@ impl Etat {
             return None;
         }
         if self.outil == Outil::Suivre {
-            let d = trace_par_points(
-                self.polyligne.points.clone(),
-                self.polyligne.hauteurs().map(<[i32]>::to_vec),
-                ferme,
-            );
-            return self.finir_directrice(d.normaliser());
+            let d = self
+                .lisser(
+                    self.polyligne.points.clone(),
+                    self.polyligne.hauteurs().map(<[i32]>::to_vec),
+                    ferme,
+                )
+                .map(|(p, h)| trace_par_points(p, h, ferme))
+                .and_then(Directrice::normaliser);
+            return self.finir_directrice(d);
         }
         let c = self.categorie_de_l_outil()?;
         let monde = self.hauteur_du_monde();
         let y = self.plan.y;
         // Une ouverture ne se trace pas : elle se perce d'un clic.
         let h = hauteur_sur_le_plan(c, y)?;
-        let points = self.polyligne.points.clone();
+        // Une surface est toujours fermée : sa courbe aussi, lisse jusque
+        // sur son premier point. Un mur, lui, part comme on l'a fini.
+        let points = match self.points_du_trace(ferme || c != Categorie::Mur) {
+            Ok(p) => p,
+            Err(e) => {
+                self.message = e;
+                return None;
+            }
+        };
         let implantation = match c {
             Categorie::Mur => Implantation::Mur {
                 points,
@@ -9572,9 +9676,7 @@ impl Etat {
                     self.poser_chemin()
                 } else if !self.saisie.vide() {
                     self.appliquer_longueur()
-                } else if self.mode_de_trace != ModeDeTrace::Polyligne
-                    && !self.polyligne.points.is_empty()
-                {
+                } else if !self.mode_de_trace.par_points() && !self.polyligne.points.is_empty() {
                     // Une figure n'a que son premier point : Entrée fait ce
                     // que ferait le clic, vers la souris.
                     self.cliquer_trace()

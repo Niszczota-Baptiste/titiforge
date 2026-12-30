@@ -466,7 +466,7 @@ fn l_etage_palette_rend_ce_que_la_regle_dit_case_par_case() {
         Some(n),
         "le compte annoncé est le compte RÉEL"
     );
-    let [_, section, palette, bloc] = cr.rapport.etages;
+    let [_, section, palette, bloc, _] = cr.rapport.etages;
     assert_eq!((section, bloc), (0, 0), "{:?}", cr.rapport.etages);
     assert!(palette > 0, "l'étage palette doit avoir servi");
     // Le bilan, en noms.
@@ -783,7 +783,7 @@ fn un_damier_qui_couvre_sa_section_ne_renomme_que_ses_cases() {
     assert_eq!(cr.rapport.blocs, Some(n));
     assert_eq!(
         cr.rapport.etages,
-        [0, 0, 0, 1],
+        [0, 0, 0, 1, 0],
         "une section, à l'étage bloc"
     );
 }

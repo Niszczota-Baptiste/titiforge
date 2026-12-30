@@ -52,7 +52,8 @@ pub struct RapportRegion {
     /// Les correctifs à pousser dans le journal, un par chunk modifié.
     pub patches: Vec<ChunkPatch>,
     /// Combien de sections sont passées par chaque étage, dans l'ordre
-    /// `rien`, `section`, `palette`, `bloc`.
+    /// `rien`, `section`, `palette`, `bloc`, `complément` — le dernier venu
+    /// en dernier, pour que les quatre premiers gardent leur rang.
     ///
     /// **Une opération de portée `Colonne` compte des CHUNKS, pas des
     /// sections** : elle décide pour le chunk entier d'un seul mouvement, et
@@ -63,7 +64,7 @@ pub struct RapportRegion {
     /// Public et rendu d'office : le prototype a annoncé une fois un chemin
     /// rapide que la mesure a démenti. Un rapport qui ne dit pas par où c'est
     /// passé ne permet pas de le vérifier.
-    pub etages: [usize; 4],
+    pub etages: [usize; 5],
     /// Blocs modifiés, si le plan comptait.
     pub blocs: Option<u64>,
     /// Ce que l'opération a écrit, en coordonnées monde.
@@ -588,7 +589,7 @@ struct Fait {
     index: u16,
     /// Absent quand l'opération n'a rien écrit dans ce chunk.
     ecrit: Option<(ChunkPatch, Vec<u8>)>,
-    etages: [usize; 4],
+    etages: [usize; 5],
     blocs: Option<u64>,
     bornes: Option<BBox>,
     entites_posees: u64,
@@ -659,7 +660,7 @@ fn un_chunk(
     let mut fait = Fait {
         index: t.index,
         ecrit: None,
-        etages: [0; 4],
+        etages: [0; 5],
         blocs: op.compte().then_some(0),
         bornes: None,
         entites_posees: 0,
@@ -886,6 +887,7 @@ fn rang_etage(e: Etage) -> usize {
         Etage::Section => 1,
         Etage::Palette => 2,
         Etage::Bloc => 3,
+        Etage::Complement => 4,
     }
 }
 

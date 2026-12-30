@@ -660,8 +660,18 @@ fn trait_fin(noeuds: &[BlockPos], r: &ReglageChemin) -> Result<Vec<Case>, String
 /// teste chaque case contre chaque segment : cent fois moins de segments,
 /// cent fois moins de tests.
 pub fn simplifier(points: &[[f64; 3]], tolerance: f64) -> Vec<[f64; 3]> {
+    indices_simplifies(points, tolerance)
+        .into_iter()
+        .map(|i| points[i])
+        .collect()
+}
+
+/// **Les indices que [`simplifier`] garde**, croissants, le premier et le
+/// dernier compris : ce qui sait d'où vient chaque sommet gardé — sa place
+/// le long de la courbe, la hauteur qui lui revient.
+pub fn indices_simplifies(points: &[[f64; 3]], tolerance: f64) -> Vec<usize> {
     if points.len() <= 2 {
-        return points.to_vec();
+        return (0..points.len()).collect();
     }
     let mut garder = vec![false; points.len()];
     garder[0] = true;
@@ -682,12 +692,7 @@ pub fn simplifier(points: &[[f64; 3]], tolerance: f64) -> Vec<[f64; 3]> {
             pile.push((pire, j));
         }
     }
-    points
-        .iter()
-        .zip(garder)
-        .filter(|(_, g)| *g)
-        .map(|(p, _)| *p)
-        .collect()
+    (0..points.len()).filter(|&i| garder[i]).collect()
 }
 
 fn distance_au_segment(c: [f64; 3], a: [f64; 3], b: [f64; 3]) -> f64 {

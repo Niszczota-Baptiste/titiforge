@@ -367,4 +367,189 @@ impl Section {
             .filter(|&&v| changed_ids.get(v as usize).copied().unwrap_or(false))
             .count()
     }
+
+    // ── ÉTAGE COMPLÉMENT ────────────────────────────────────────────────────
+
+    /// **Les entrées `change` deviennent `cible` DANS la boîte `dedans`
+    /// seulement** — bornes incluses, de 0 à 15 — sans dépacker la section.
+    ///
+    /// C'est l'étage palette d'une section que la sélection ne couvre qu'en
+    /// partie : les entrées changent dans la PALETTE, et seules les cases
+    /// HORS de la boîte qui portaient l'une d'elles sont repointées, sur
+    /// place, vers un DOUBLON qui garde l'ancien état. Une sélection décalée
+    /// d'un bloc ne laisse hors d'une section que 256 cases sur 4 096 : on
+    /// paie celles-là, pas les 3 840 autres, et ni dépack ni repack.
+    ///
+    /// Le compte est EXACT et rendu d'office : chaque entrée se compte sur les
+    /// mots packés, seize cases à la fois (`compter_entree`), puis on ôte ce
+    /// que le complément en porte. Une entrée sans case dans la boîte ne
+    /// change pas — ni la palette, ni un octet : une opération qui ne change
+    /// rien ne salit pas la section.
+    ///
+    /// `None`, et la section INTACTE, quand l'étage ne s'applique pas
+    /// (`complement_possible`) : l'appelant prend alors l'étage bloc. Rien à
+    /// changer n'est pas un refus : `Some(0)`, sur n'importe quelle section.
+    pub fn changer_dans(
+        &mut self,
+        change: &[bool],
+        cible: StateId,
+        dedans: [[usize; 3]; 2],
+    ) -> Option<u64> {
+        // Les entrées qui CHANGENT : demandées, et pas déjà la cible.
+        let entrees: Vec<u16> = (0..self.palette.len())
+            .filter(|&i| change.get(i).copied().unwrap_or(false) && self.palette[i] != cible)
+            .map(|i| i as u16)
+            .collect();
+        if entrees.is_empty() {
+            return Some(0);
+        }
+        if !self.complement_possible(entrees.len()) {
+            return None;
+        }
+        macro_rules! largeurs {
+            ($($b:literal)*) => {
+                match self.bits {
+                    $($b => complement::changer::<$b>(self, &entrees, cible, dedans),)*
+                    _ => None,
+                }
+            };
+        }
+        largeurs!(4 5 6 7 8 9 10 11 12)
+    }
+
+    /// **Ce que l'étage complément exige de la section**, pour `changent`
+    /// entrées qui changent : le format 1.16+, une section qui n'est pas
+    /// homogène, un tableau de la longueur du format, une largeur qui est
+    /// celle que le jeu déduit de la palette, et assez de place dans cette
+    /// largeur pour `changent` doublons de plus — le pire cas, un par entrée.
+    /// La palette finit entre les deux longueurs, donc sa largeur déduite
+    /// reste la même et chaque indice y tient.
+    ///
+    /// La place se compte en ENTRÉES, pas en largeur déduite : `bits_for`
+    /// plafonne à 12 bits, donc `bits_for(4097)` vaut encore 12 — une palette
+    /// pleine de 4 096 entrées acceptait un doublon d'indice 4 096, qui ne
+    /// tient pas dans 12 bits et débordait sur la case voisine.
+    ///
+    /// C'est la SEULE règle : le verdict de l'étage la lit sans rien
+    /// dépacker, `changer_dans` la relit, et ils ne peuvent pas se
+    /// contredire.
+    pub fn complement_possible(&self, changent: usize) -> bool {
+        !self.is_uniform()
+            && self.packing == format::Packing::NoStraddle
+            && bits_for(self.palette.len()) == self.bits
+            && self.palette.len() + changent <= 1usize << self.bits
+            && self.data.len()
+                == format::longs_for(VOL, usize::from(self.bits), format::Packing::NoStraddle)
+    }
+}
+
+/// L'étage complément, une largeur par instanciation : la place d'une case
+/// dans son long est une division par une CONSTANTE.
+mod complement {
+    use super::{Section, StateId, VOL};
+
+    /// Le motif « `v` dans chaque champ » d'un long de `B` bits, et les
+    /// champs valides : le dernier long d'une section peut en avoir moins.
+    fn champs<const B: usize>(nb: usize) -> u64 {
+        (0..nb).fold(0u64, |m, k| m | (1u64 << (k * B)))
+    }
+
+    /// **Combien de cases portent l'entrée `v`**, seize à la fois : un champ
+    /// est nul après le XOR avec le motif de `v`, et la somme `(x & L) + L`
+    /// allume le bit haut de chaque champ non nul sans que la retenue ne
+    /// passe au voisin — `L` est la moitié basse de chaque champ, et deux
+    /// moitiés basses ne débordent jamais du champ. Les champs vides du
+    /// dernier long ne comptent pas.
+    fn compter_entree<const B: usize>(data: &[u64], v: u16) -> u32 {
+        let par_long = 64 / B;
+        let un = champs::<B>(par_long);
+        let motif = un * u64::from(v);
+        let bas = un * ((1u64 << (B - 1)) - 1);
+        let haut = un << (B - 1);
+        let mut n = 0u32;
+        for (l, &w) in data.iter().enumerate() {
+            let valides = VOL.saturating_sub(l * par_long).min(par_long);
+            let haut = if valides == par_long {
+                haut
+            } else {
+                champs::<B>(valides) << (B - 1)
+            };
+            let x = w ^ motif;
+            let y = (x & bas) + bas;
+            n += (!(y | x | bas) & haut).count_ones();
+        }
+        n
+    }
+
+    fn lire<const B: usize>(data: &[u64], i: usize) -> u16 {
+        let par_long = 64 / B;
+        ((data[i / par_long] >> ((i % par_long) * B)) & ((1u64 << B) - 1)) as u16
+    }
+
+    fn ecrire<const B: usize>(data: &mut [u64], i: usize, v: u16) {
+        let par_long = 64 / B;
+        let decalage = (i % par_long) * B;
+        let w = &mut data[i / par_long];
+        *w = (*w & !(((1u64 << B) - 1) << decalage)) | (u64::from(v) << decalage);
+    }
+
+    /// `entrees` changent, et `complement_possible` a dit oui.
+    pub(super) fn changer<const B: usize>(
+        s: &mut Section,
+        entrees: &[u16],
+        cible: StateId,
+        [d0, d1]: [[usize; 3]; 2],
+    ) -> Option<u64> {
+        let mut place = vec![usize::MAX; s.palette.len()];
+        for (k, &e) in entrees.iter().enumerate() {
+            place[e as usize] = k;
+        }
+        // Le complément : les cases hors de la boîte qui portent une entrée
+        // qui change.
+        let mut dehors = vec![0u32; entrees.len()];
+        let mut a_repointer: Vec<(u16, usize)> = Vec::new();
+        for y in 0..16 {
+            for z in 0..16 {
+                let rangee_dedans = (d0[1]..=d1[1]).contains(&y) && (d0[2]..=d1[2]).contains(&z);
+                for x in 0..16 {
+                    if rangee_dedans && (d0[0]..=d1[0]).contains(&x) {
+                        continue;
+                    }
+                    let i = (y << 8) | (z << 4) | x;
+                    let v = lire::<B>(&s.data, i) as usize;
+                    if let Some(&k) = place.get(v).filter(|&&k| k != usize::MAX) {
+                        dehors[k] += 1;
+                        a_repointer.push((i as u16, k));
+                    }
+                }
+            }
+        }
+        let dedans: Vec<u32> = entrees
+            .iter()
+            .zip(&dehors)
+            .map(|(&e, &h)| compter_entree::<B>(&s.data, e) - h)
+            .collect();
+        let n: u64 = dedans.iter().map(|&c| u64::from(c)).sum();
+        // Un doublon pour chaque entrée qui change dedans ET garde des cases
+        // dehors ; celles qui n'ont rien dedans ne bougent pas — si aucune
+        // n'a rien dedans, rien ne bouge, et pas un octet n'est écrit.
+        let mut doublon = vec![u16::MAX; entrees.len()];
+        for (k, &e) in entrees.iter().enumerate() {
+            if dedans[k] > 0 && dehors[k] > 0 {
+                doublon[k] = s.palette.len() as u16;
+                s.palette.push(s.palette[e as usize]);
+            }
+        }
+        for &(i, k) in &a_repointer {
+            if doublon[k] != u16::MAX {
+                ecrire::<B>(&mut s.data, i as usize, doublon[k]);
+            }
+        }
+        for (k, &e) in entrees.iter().enumerate() {
+            if dedans[k] > 0 {
+                s.palette[e as usize] = cible;
+            }
+        }
+        Some(n)
+    }
 }

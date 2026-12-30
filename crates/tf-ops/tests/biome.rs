@@ -236,10 +236,10 @@ fn poser_un_biome_ne_touche_pas_aux_blocs() {
     assert_eq!(r.blocs, None, "aucun bloc compté : il n'y en a pas");
     // La section traversée compte comme `Rien` — c'est exact, elle n'a rien
     // eu à faire. Ce qui compte, c'est qu'AUCUNE n'ait pris un étage qui
-    // écrit : section, palette ou bloc.
+    // écrit : section, palette, bloc ou complément.
     assert_eq!(
         &r.etages[1..],
-        &[0, 0, 0],
+        &[0, 0, 0, 0],
         "aucune section n'est passée par un étage qui ÉCRIT des blocs : {:?}",
         r.etages
     );
