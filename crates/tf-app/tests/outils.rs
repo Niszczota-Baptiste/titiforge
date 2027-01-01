@@ -4587,10 +4587,10 @@ fn ctrl_gauche_choisit_l_element_vise_et_le_vide_le_lache() {
     viser(&mut e, 8, 65, 0);
     e.choisir_element_vise();
     assert_eq!(choisi(&e), Some(2));
-    assert!(e.montrer_element, "l'inspecteur va à sa fiche");
+    assert!(e.montrer_element, "sa fiche passe devant");
     assert_eq!(
         e.message,
-        "choisi : le mur n° 2 « Briques » — ses propriétés sont dans l'inspecteur"
+        "choisi : le mur n° 2 « Briques » — ses propriétés sont dans la fenêtre Élément"
     );
     assert_eq!(e.etat_de_l_element(), Some(EtatDeLElement::AJour));
     assert!(e.demande.is_none(), "choisir n'envoie rien");
@@ -4690,7 +4690,7 @@ fn rechoisir_garde_les_champs_et_changer_d_element_le_dit() {
     assert!(e.choisir_element(4));
     assert_eq!(
         e.message,
-        "choisi : la dalle n° 4 « Plancher » — ses propriétés sont dans l'inspecteur"
+        "choisi : la dalle n° 4 « Plancher » — ses propriétés sont dans la fenêtre Élément"
     );
     e.choisir_element(2);
     champs(&mut e).regler_hauteur(70);
@@ -4698,10 +4698,10 @@ fn rechoisir_garde_les_champs_et_changer_d_element_le_dit() {
     assert!(e.choisir_element(2));
     assert_eq!(champs(&mut e).hauteur(), Some(70), "ce qu'on a tapé reste");
     assert_eq!(
-        e.message, "choisi : le mur n° 2 « Briques » — ses propriétés sont dans l'inspecteur",
+        e.message, "choisi : le mur n° 2 « Briques » — ses propriétés sont dans la fenêtre Élément",
         "et le message ne le dit pas oublié"
     );
-    assert!(e.montrer_element, "mais l'inspecteur y retourne");
+    assert!(e.montrer_element, "mais sa fiche repasse devant");
 
     assert!(e.choisir_element(4));
     assert_eq!(
@@ -4805,7 +4805,7 @@ fn on_ne_choisit_que_ce_qu_on_regarde() {
     assert!(e.montrer_element);
     assert!(
         e.message
-            .ends_with(" — choisi, sa fiche est dans l'inspecteur"),
+            .ends_with(" — choisi, sa fiche est dans la fenêtre Élément"),
         "{}",
         e.message
     );

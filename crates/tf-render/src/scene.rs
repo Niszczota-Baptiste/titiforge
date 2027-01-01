@@ -675,19 +675,26 @@ impl Scene {
         enc: &mut wgpu::CommandEncoder,
         couleur: &wgpu::TextureView,
         profondeur: &wgpu::TextureView,
+        zone: Zone,
+        effacer: bool,
     ) {
+        // **Effacer efface TOUTE la cible**, quelle que soit la zone : c'est la
+        // règle de la passe, pas du viewport. La première vue d'une image
+        // efface donc, les suivantes GARDENT ce que les autres ont dessiné. La
+        // profondeur, elle, s'efface à chaque vue : celle d'une autre vue ne
+        // veut rien dire ici.
+        let load = if effacer {
+            wgpu::LoadOp::Clear(FOND)
+        } else {
+            wgpu::LoadOp::Load
+        };
         let mut passe = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("quads"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: couleur,
                 resolve_target: None,
                 ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color {
-                        r: 0.055,
-                        g: 0.075,
-                        b: 0.086,
-                        a: 1.0,
-                    }),
+                    load,
                     store: wgpu::StoreOp::Store,
                 },
             })],
@@ -702,6 +709,17 @@ impl Scene {
             timestamp_writes: None,
             occlusion_query_set: None,
         });
+        // La vue ne couvre que SA zone : le viewport y envoie l'image, les
+        // ciseaux garantissent qu'aucun pixel n'en sort.
+        passe.set_viewport(
+            zone.x as f32,
+            zone.y as f32,
+            zone.largeur as f32,
+            zone.hauteur as f32,
+            0.0,
+            1.0,
+        );
+        passe.set_scissor_rect(zone.x, zone.y, zone.largeur, zone.hauteur);
         passe.set_pipeline(&self.pipeline);
         passe.set_bind_group(0, &self.commune, &[]);
         passe.set_bind_group(1, &self.liaison_origines, &[]);
@@ -782,12 +800,47 @@ impl Scene {
         hauteur: u32,
         camera: &Camera,
     ) -> Compte {
+        self.dessiner_zone(
+            couleur,
+            profondeur,
+            (largeur, hauteur),
+            Zone::entiere(largeur, hauteur),
+            camera,
+            true,
+        )
+    }
+
+    /// **Dessine une vue dans une ZONE de la cible** — une des vues de la
+    /// fenêtre, à la place que la disposition lui donne. Le rapport d'image
+    /// est celui de la ZONE : une vue étroite n'est pas une vue écrasée.
+    /// `effacer` : la première vue d'une image efface la cible entière, les
+    /// suivantes gardent ce qui est déjà dessiné.
+    ///
+    /// **Une soumission par vue**, et c'est voulu : la caméra et les lignes
+    /// découpées s'écrivent par `write_buffer`, qui s'exécute à la
+    /// soumission SUIVANTE. Deux vues enregistrées dans un même encodeur
+    /// verraient toutes les deux la caméra de la dernière.
+    ///
+    /// Une zone vide ne dessine rien ; une zone qui déborde de la cible est
+    /// rognée — wgpu refuse un viewport qui en sort.
+    pub fn dessiner_zone(
+        &self,
+        couleur: &wgpu::TextureView,
+        profondeur: &wgpu::TextureView,
+        cible: (u32, u32),
+        zone: Zone,
+        camera: &Camera,
+        effacer: bool,
+    ) -> Compte {
+        let Some(zone) = zone.dans(cible.0, cible.1) else {
+            return Compte::default();
+        };
         let mut enc = self
             .appareil
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("scène"),
             });
-        self.dessiner(&mut enc, couleur, profondeur, largeur, hauteur, camera);
+        self.dessiner(&mut enc, couleur, profondeur, zone, camera, effacer);
         self.queue.submit([enc.finish()]);
         self.compte()
     }
@@ -802,15 +855,15 @@ impl Scene {
         enc: &mut wgpu::CommandEncoder,
         couleur: &wgpu::TextureView,
         profondeur: &wgpu::TextureView,
-        largeur: u32,
-        hauteur: u32,
+        zone: Zone,
         camera: &Camera,
+        effacer: bool,
     ) {
-        let gpu = camera.gpu(largeur as f32 / hauteur.max(1) as f32);
+        let gpu = camera.gpu(zone.largeur as f32 / zone.hauteur.max(1) as f32);
         self.queue
             .write_buffer(&self.camera, 0, bytemuck::bytes_of(&gpu));
         self.decouper_lignes(&gpu);
-        self.passe(enc, couleur, profondeur);
+        self.passe(enc, couleur, profondeur, zone, effacer);
     }
 
     fn compte(&self) -> Compte {
@@ -824,25 +877,96 @@ impl Scene {
     }
 
     pub fn rendre(&self, cible: &Cible, camera: &Camera) -> (Vec<u8>, Compte) {
+        let zone = Zone::entiere(cible.largeur, cible.hauteur);
+        self.rendre_zones(cible, &[(zone, *camera)])
+    }
+
+    /// **Rend plusieurs vues dans une cible**, chacune dans sa zone — ce que
+    /// la fenêtre dessine quand la disposition porte plusieurs vues, et ce
+    /// que la capture montre donc. Sans vue, la cible est seulement effacée.
+    /// Le compte est la SOMME de ce que chaque vue a demandé.
+    pub fn rendre_zones(&self, cible: &Cible, vues: &[(Zone, Camera)]) -> (Vec<u8>, Compte) {
+        let mut total = Compte::default();
+        let mut effacer = true;
+        for (zone, camera) in vues {
+            let Some(zone) = zone.dans(cible.largeur, cible.hauteur) else {
+                continue;
+            };
+            let mut enc = self
+                .appareil
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("scène"),
+                });
+            self.dessiner(
+                &mut enc,
+                &cible.couleur,
+                &cible.profondeur,
+                zone,
+                camera,
+                effacer,
+            );
+            self.queue.submit([enc.finish()]);
+            effacer = false;
+            let c = self.compte();
+            total.appels_de_dessin += c.appels_de_dessin;
+            total.instances += c.instances;
+        }
         let mut enc = self
             .appareil
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("scène"),
             });
-        self.dessiner(
-            &mut enc,
-            &cible.couleur,
-            &cible.profondeur,
-            cible.largeur,
-            cible.hauteur,
-            camera,
-        );
+        if effacer {
+            // Aucune vue : une passe qui ne fait QU'effacer, pour que la cible
+            // ait le fond de la scène et pas ce qu'elle tenait avant. Pas
+            // `passe`, qui dessinerait la scène avec la dernière caméra
+            // écrite — une vue fantôme, attrapée par le test.
+            effacer_seulement(&mut enc, &cible.couleur, &cible.profondeur);
+        }
         cible.copier(&mut enc);
         self.queue.submit([enc.finish()]);
 
-        (cible.relire(&self.appareil), self.compte())
+        (cible.relire(&self.appareil), total)
     }
 }
+
+/// **Une passe qui efface et ne dessine rien** — le fond de la scène.
+pub fn effacer_seulement(
+    enc: &mut wgpu::CommandEncoder,
+    couleur: &wgpu::TextureView,
+    profondeur: &wgpu::TextureView,
+) {
+    let _ = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("fond"),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view: couleur,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Clear(FOND),
+                store: wgpu::StoreOp::Store,
+            },
+        })],
+        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+            view: profondeur,
+            depth_ops: Some(wgpu::Operations {
+                load: wgpu::LoadOp::Clear(1.0),
+                store: wgpu::StoreOp::Store,
+            }),
+            stencil_ops: None,
+        }),
+        timestamp_writes: None,
+        occlusion_query_set: None,
+    });
+}
+
+/// Le fond de la scène, en LINÉAIRE — la cible est en sRGB, l'octet relu se
+/// mesure (voir `tests/fluides.rs`).
+pub const FOND: wgpu::Color = wgpu::Color {
+    r: 0.055,
+    g: 0.075,
+    b: 0.086,
+    a: 1.0,
+};
 
 fn liaison_commune(
     device: &wgpu::Device,
@@ -1198,6 +1322,45 @@ pub fn profondeur(app: &Appareil, largeur: u32, hauteur: u32) -> wgpu::TextureVi
             view_formats: &[],
         })
         .create_view(&wgpu::TextureViewDescriptor::default())
+}
+
+/// **Une ZONE d'une cible, en pixels** — là où une vue se dessine quand la
+/// fenêtre en porte plusieurs, ou des panneaux autour d'elle. L'origine est
+/// en haut à gauche, comme celle des pixels de la souris.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Zone {
+    pub x: u32,
+    pub y: u32,
+    pub largeur: u32,
+    pub hauteur: u32,
+}
+
+impl Zone {
+    /// Toute une cible.
+    pub fn entiere(largeur: u32, hauteur: u32) -> Zone {
+        Zone {
+            x: 0,
+            y: 0,
+            largeur,
+            hauteur,
+        }
+    }
+
+    /// **La zone rognée à une cible de cette taille** — `None` s'il n'en
+    /// reste rien. wgpu refuse un viewport qui sort de sa cible, et une vue
+    /// de zéro pixel n'a rien à montrer.
+    pub fn dans(self, largeur: u32, hauteur: u32) -> Option<Zone> {
+        let x = self.x.min(largeur);
+        let y = self.y.min(hauteur);
+        let l = self.largeur.min(largeur - x);
+        let h = self.hauteur.min(hauteur - y);
+        (l > 0 && h > 0).then_some(Zone {
+            x,
+            y,
+            largeur: l,
+            hauteur: h,
+        })
+    }
 }
 
 pub struct Cible {

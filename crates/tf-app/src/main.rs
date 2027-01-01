@@ -119,6 +119,12 @@ fn lancer() {
     // La BIBLIOTHÈQUE dépliée (`--plans`), et le rangement ouvert sur un nom
     // (`--ranger "tours/donjon"`, après `--importer`).
     let mut plans = false;
+    // Les favoris, les palettes nommées, les fenêtres mises devant, et les
+    // vues de plus — ce que la nouvelle disposition sait montrer.
+    let mut favoris: Vec<String> = Vec::new();
+    let mut palettes_tapees: Vec<(String, Vec<String>)> = Vec::new();
+    let mut fenetres: Vec<tf_app::disposition::Fenetre> = Vec::new();
+    let mut vues_de_plus: Vec<String> = Vec::new();
     // Le NAVIGATEUR DE PROJET déplié (`--projet`), et sa recherche si un
     // texte suit (`--projet "etage"`).
     let mut projet: Option<String> = None;
@@ -285,6 +291,42 @@ fn lancer() {
             // Coller en main et son contour d'arrivée.
             "--importer" => a_importer = args.next(),
             "--plans" => plans = true,
+            // `--favoris "stone;dirt;oak_planks"` : des étoiles posées.
+            "--favoris" => {
+                favoris.extend(
+                    args.next()
+                        .unwrap_or_default()
+                        .split(';')
+                        .filter_map(|t| tf_ops::catalogue::cle_de_bloc(t).ok()),
+                );
+            }
+            // `--palette "Sable:sand,sandstone,smooth_sandstone"` : une palette
+            // nommée, autant de fois qu'on veut.
+            "--palette" => {
+                let t = args.next().unwrap_or_default();
+                match t.split_once(':') {
+                    Some((nom, blocs)) => palettes_tapees.push((
+                        nom.trim().to_string(),
+                        blocs
+                            .split(',')
+                            .filter_map(|b| tf_ops::catalogue::cle_de_bloc(b).ok())
+                            .collect(),
+                    )),
+                    None => eprintln!("palette : « nom:bloc,bloc » attendu, reçu « {t} »"),
+                }
+            }
+            // `--fenetre catalogue` : la fenêtre mise devant les autres
+            // onglets de sa feuille — son nom de fichier (`bloc-actif`…).
+            "--fenetre" => {
+                let t = args.next().unwrap_or_default();
+                match serde_json::from_str::<tf_app::disposition::Fenetre>(&format!("\"{t}\"")) {
+                    Ok(f) => fenetres.push(f),
+                    Err(_) => eprintln!("fenêtre inconnue : « {t} »"),
+                }
+            }
+            // `--vue-de-plus plan` : une vue de plus à côté de la principale,
+            // en plan, en élévation ou en 3D.
+            "--vue-de-plus" => vues_de_plus.push(args.next().unwrap_or_default()),
             "--choisir" => choisir = args.next(),
             "--nomenclature" => nomenclature = true,
             "--projet" => {
@@ -856,6 +898,11 @@ fn lancer() {
                     familles: ouvert.assets.familles(),
                     couleurs: ouvert.assets.couleurs(),
                     vignettes: ouvert.assets.vignettes(),
+                    proprietes: ouvert.assets.proprietes(),
+                    favoris,
+                    palettes: palettes_tapees,
+                    fenetres,
+                    vues_de_plus,
                     bloc: bloc_tape,
                     operation,
                     params: params_tapes,
@@ -940,6 +987,15 @@ struct AMontrer {
     couleurs: std::sync::Arc<tf_assets::couleur::Couleurs>,
     /// L'icône des blocs du pack — la barre de blocs et le sélecteur.
     vignettes: tf_app::vignettes::Vignettes,
+    /// Les propriétés d'état que le pack déclare — la fenêtre « Bloc actif ».
+    proprietes: std::sync::Arc<tf_app::palettes::Proprietes>,
+    /// Des favoris posés, des palettes nommées.
+    favoris: Vec<String>,
+    palettes: Vec<(String, Vec<String>)>,
+    /// Des fenêtres à mettre devant les autres onglets de leur feuille.
+    fenetres: Vec<tf_app::disposition::Fenetre>,
+    /// Des vues de plus, et ce qu'elles montrent (`plan`, `elevation`, `3d`).
+    vues_de_plus: Vec<String>,
     bloc: Option<String>,
     /// L'opération dont la fiche s'affiche, et ce qu'on a tapé dans ses
     /// champs de bloc.
@@ -1270,6 +1326,11 @@ fn capturer(
         gamme,
         couleurs,
         vignettes,
+        proprietes,
+        favoris,
+        palettes,
+        fenetres,
+        vues_de_plus,
     } = montrer;
     let app = match Appareil::ouvrir() {
         Ok(a) => a,
@@ -1297,14 +1358,28 @@ fn capturer(
         etat.plan.hauteur(),
         niveau.as_ref().and_then(|n| n.ou_regarder()),
     );
-    if let Some((a, b)) = cadre {
-        etat.cadrer(a, b, aspect);
-    }
     let (min, max) = cadre.unwrap_or((m.min, m.max));
     // La capture dit la VÉRITÉ de ce qui est ouvert : une image qui montrerait
     // des boutons actifs sur une fixture non éditable serait une image fausse.
     etat.editable = editable;
     etat.choisir_mode(mode);
+    // **Les fenêtres se rangent d'abord** — deux passes : la vue n'a pas le
+    // rapport d'image de la capture entière, et c'est le SIEN qui cadre, qui
+    // vise et qui rend. Le même contexte sert jusqu'à la dernière passe :
+    // l'arbre des fenêtres et ses tailles s'y souviennent d'une passe à
+    // l'autre, comme dans la fenêtre.
+    let ctx = contexte_de_capture(&etat);
+    let mut sorties = vec![
+        passe_d_interface(&ctx, &mut etat, larg, haut),
+        passe_d_interface(&ctx, &mut etat, larg, haut),
+    ];
+    let zone = zone_de_la_vue(&etat, larg, haut);
+    let aspect = zone.largeur as f32 / zone.hauteur.max(1) as f32;
+    println!(
+        "vue : {} × {} à ({}, {})",
+        zone.largeur, zone.hauteur, zone.x, zone.y
+    );
+    etat.cadrer(min, max, aspect);
     // Une sélection de démonstration : l'interface n'a rien à montrer sans
     // elle, et un panneau vide ne dit pas ce qu'il saurait dire. Posée en
     // SAILLIE au-dessus du build, parce qu'un contour noyé dans trois cents
@@ -1341,6 +1416,20 @@ fn capturer(
     // dessinées : elle les ATTEND, la fenêtre non.
     vignettes.attendre();
     etat.vignettes = vignettes;
+    etat.proprietes = proprietes;
+    for f in &favoris {
+        etat.palettes.basculer_favori(f);
+    }
+    for (nom, blocs) in &palettes {
+        match etat.palettes.nouvelle(nom) {
+            Ok(i) => {
+                for b in blocs {
+                    etat.palettes.ajouter(i, b);
+                }
+            }
+            Err(m) => eprintln!("palette « {nom} » : {m}"),
+        }
+    }
     if let Some(op) = operation {
         if etat.atelier.choisir(&op) {
             for (k, v) in &params {
@@ -1647,7 +1736,14 @@ fn capturer(
     // Le plan et l'élévation se cadrent sur ce que le VOL regardait et
     // désignait, comme F5 et F6 dans la fenêtre : c'est la même fonction,
     // pas une copie — et, comme dans la fenêtre, après une visée de vol.
-    let ndc = curseur.map_or([0.0, 0.0], |p| tf_render::ndc_du_pixel(p, [larg, haut]));
+    // Le curseur se lit dans le cadre de la VUE, comme la souris de la
+    // fenêtre ; sans `--curseur`, au centre de la vue.
+    let ndc = curseur.map_or([0.0, 0.0], |p| {
+        tf_render::ndc_du_pixel(
+            [p[0] - zone.x as f32, p[1] - zone.y as f32],
+            [zone.largeur.max(1), zone.hauteur.max(1)],
+        )
+    });
     let vol = etat.camera(&modele_camera(m));
     etat.relever_vise(&vol, aspect, Some(ndc), 256.0, &m.solide());
     match vue {
@@ -1670,6 +1766,38 @@ fn capturer(
             println!("  {}", etat.message);
         }
     }
+    // Les vues de plus partent de ce que la principale montre, puis
+    // basculent ; la principale redevient l'active — c'est elle qui vise.
+    for quoi in &vues_de_plus {
+        let Some(id) = etat.ouvrir_une_vue(false) else {
+            break;
+        };
+        etat.activer_vue(id);
+        match sans_accent(quoi).as_str() {
+            "plan" => etat.basculer_plan(),
+            "elevation" => etat.basculer_elevation(),
+            _ => {}
+        }
+        etat.activer_vue(tf_app::disposition::VUE_PRINCIPALE);
+    }
+    for f in &fenetres {
+        let mode = etat.mode;
+        etat.disposition.montrer(mode, *f);
+    }
+    if !vues_de_plus.is_empty() {
+        // La vue principale vient de céder la moitié de sa place : son cadre
+        // change, et la visée se lit dans le nouveau.
+        sorties.push(passe_d_interface(&ctx, &mut etat, larg, haut));
+        sorties.push(passe_d_interface(&ctx, &mut etat, larg, haut));
+    }
+    let zone = zone_de_la_vue(&etat, larg, haut);
+    let aspect = zone.largeur as f32 / zone.hauteur.max(1) as f32;
+    let ndc = curseur.map_or([0.0, 0.0], |p| {
+        tf_render::ndc_du_pixel(
+            [p[0] - zone.x as f32, p[1] - zone.y as f32],
+            [zone.largeur.max(1), zone.hauteur.max(1)],
+        )
+    });
     let camera = etat.camera(&modele_camera(m));
     etat.relever_vise(&camera, aspect, Some(ndc), 256.0, &m.solide());
     etat.nommer_vise(|c| m.etat_en(c.x, c.y, c.z));
@@ -1741,14 +1869,46 @@ fn capturer(
     }
     sc.poser_lignes(&calque.lignes);
 
-    let (pixels, compte) = sc.rendre(&cible, &camera);
+    // ── l'interface : ses dernières passes — un DÉFILEMENT demandé ne se voit
+    // qu'à la troisième, parce qu'une zone défilante place son contenu AVANT
+    // de lire où on lui a demandé d'aller. Capturer plus tôt donne une image
+    // que l'utilisateur ne voit jamais.
+    if let Some(id) = focus {
+        ctx.memory_mut(|mm| mm.request_focus(id));
+    }
+    for _ in 0..3 {
+        sorties.push(passe_d_interface(&ctx, &mut etat, larg, haut));
+    }
+    // ── la scène, vue par vue, dans les cadres de la DERNIÈRE passe
+    let modele = modele_camera(m);
+    let vues: Vec<(tf_render::Zone, tf_render::Camera)> = etat
+        .cadres_des_vues
+        .iter()
+        .filter_map(|(id, c)| Some((zone_de(*c), etat.camera_de(*id, &modele)?)))
+        .collect();
+    let (pixels, compte) = sc.rendre_zones(&cible, &vues);
     println!(
-        "viewport : {} appels de dessin, {} instances",
-        compte.appels_de_dessin, compte.instances
+        "viewport : {} vue(s), {} appels de dessin, {} instances",
+        vues.len(),
+        compte.appels_de_dessin,
+        compte.instances
     );
+    // Le CADRE de chaque vue, en points : ce que la disposition laisse à la
+    // scène — la mesure que cite la documentation, rejouable.
+    for (id, c) in &etat.cadres_des_vues {
+        println!(
+            "  vue {} « {} » : {:.0} × {:.0} points à ({:.0}, {:.0})",
+            id,
+            etat.nom_de_vue(*id),
+            c[2],
+            c[3],
+            c[0],
+            c[1]
+        );
+    }
 
     // ── l'interface par-dessus, dans la MÊME texture
-    let pixels = dessiner_interface(&app, &mut etat, larg, haut, pixels, focus);
+    let pixels = composer_interface(&app, &ctx, sorties, larg, haut, pixels);
 
     ecrire_png(sortie, larg, haut, &pixels);
     println!("→ {sortie}");
@@ -1770,36 +1930,44 @@ fn modele_camera(m: &scene::Monde) -> tf_render::Camera {
     }
 }
 
-/// Dessine egui dans une texture et le compose sur l'image du viewport.
-///
-/// egui rend dans SA propre cible puis on mélange : deux passes dans la même
-/// texture demanderaient de partager un format et une profondeur, et le
-/// viewport a déjà les siens. Composer en mémoire est plus simple et
-/// exactement aussi vérifiable.
-fn dessiner_interface(
-    app: &Appareil,
-    etat: &mut Etat,
-    larg: u32,
-    haut: u32,
-    fond: Vec<u8>,
-    focus: Option<egui::Id>,
-) -> Vec<u8> {
+/// Un cadre de l'état en zone de pixels — la capture est à l'échelle 1, et
+/// la règle est celle de la fenêtre (`interface::zone_de`).
+fn zone_de(c: [f32; 4]) -> tf_render::Zone {
+    interface::zone_de(c, 1.0)
+}
+
+/// La zone de la vue active, ou l'image entière si aucune passe ne l'a
+/// placée.
+fn zone_de_la_vue(etat: &Etat, larg: u32, haut: u32) -> tf_render::Zone {
+    etat.cadre_de_l_active()
+        .map_or(tf_render::Zone::entiere(larg, haut), zone_de)
+}
+
+/// **Le contexte egui de la capture** — le MÊME habit que la fenêtre, par la
+/// même fonction : une capture habillée autrement serait une image fausse
+/// de ce qu'on livre.
+fn contexte_de_capture(etat: &Etat) -> egui::Context {
     let ctx = egui::Context::default();
     ctx.set_pixels_per_point(1.0);
-    // Le MÊME habit que la fenêtre, par la même fonction : une capture
-    // habillée autrement serait une image fausse de ce qu'on livre.
     tf_app::habit::installer(&ctx, etat.habit);
-    // Aucune animation : la capture ne dessine que trois images, et tout ce
-    // qui apparaît en fondu — une fenêtre, une liste de propositions — y
-    // sortait à moitié transparent. Le défilement non plus : l'inspecteur
-    // qui descend jusqu'à la bibliothèque s'arrêterait à mi-chemin.
+    // Aucune animation : la capture ne dessine que quelques images, et tout
+    // ce qui apparaît en fondu — une fenêtre, une liste de propositions — y
+    // sortait à moitié transparent. Le défilement non plus : une fenêtre qui
+    // descend jusqu'à l'assistant de dégradé s'arrêterait à mi-chemin.
     ctx.style_mut(|s| {
         s.animation_time = 0.0;
         s.scroll_animation = egui::style::ScrollAnimation::none();
     });
-    if let Some(id) = focus {
-        ctx.memory_mut(|m| m.request_focus(id));
-    }
+    ctx
+}
+
+/// Une passe de l'interface, à la taille de la capture.
+fn passe_d_interface(
+    ctx: &egui::Context,
+    etat: &mut Etat,
+    larg: u32,
+    haut: u32,
+) -> egui::FullOutput {
     let entree = egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(
             egui::pos2(0.0, 0.0),
@@ -1807,24 +1975,23 @@ fn dessiner_interface(
         )),
         ..Default::default()
     };
-    // TROIS passes : egui est immédiat. Les panneaux qui se mesurent n'ont
-    // leur taille définitive qu'au second tour ; et un DÉFILEMENT demandé au
-    // premier — l'inspecteur qui descend jusqu'à la bibliothèque — ne se voit
-    // qu'au troisième, parce qu'une zone défilante place son contenu AVANT de
-    // lire où on lui a demandé d'aller. Mesuré : à deux passes, `--plans`
-    // capturait l'inspecteur en haut, la bibliothèque sous le pli. Capturer
-    // plus tôt donne une image que l'utilisateur ne voit jamais.
-    let premiere = ctx.run(entree.clone(), |ctx| interface::dessiner(ctx, etat));
-    let deuxieme = ctx.run(entree.clone(), |ctx| interface::dessiner(ctx, etat));
-    let sortie = ctx.run(entree, |ctx| interface::dessiner(ctx, etat));
+    ctx.run(entree, |ctx| interface::dessiner(ctx, etat))
+}
 
+/// **Compose egui sur l'image du viewport.** egui rend dans SA propre cible
+/// puis on mélange : deux passes dans la même texture demanderaient de
+/// partager un format et une profondeur, et le viewport a déjà les siens.
+/// Composer en mémoire est plus simple et exactement aussi vérifiable.
+fn composer_interface(
+    app: &Appareil,
+    ctx: &egui::Context,
+    sorties: Vec<egui::FullOutput>,
+    larg: u32,
+    haut: u32,
+    fond: Vec<u8>,
+) -> Vec<u8> {
     let mut peintre =
         egui_wgpu::Renderer::new(&app.device, tf_render::scene::FORMAT, None, 1, false);
-    let primitives = ctx.tessellate(sortie.shapes, 1.0);
-    let desc = egui_wgpu::ScreenDescriptor {
-        size_in_pixels: [larg, haut],
-        pixels_per_point: 1.0,
-    };
     let mut enc = app
         .device
         .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -1835,15 +2002,19 @@ fn dessiner_interface(
     // toutes les images suivantes référencer une texture qui n'a jamais été
     // montée. egui-wgpu ne s'en plaint pas — il ne dessine simplement rien, et
     // l'image reste parfaitement plausible.
-    for (id, delta) in premiere
-        .textures_delta
-        .set
-        .iter()
-        .chain(deuxieme.textures_delta.set.iter())
-        .chain(sortie.textures_delta.set.iter())
-    {
-        peintre.update_texture(&app.device, &app.queue, *id, delta);
+    for sortie in &sorties {
+        for (id, delta) in &sortie.textures_delta.set {
+            peintre.update_texture(&app.device, &app.queue, *id, delta);
+        }
     }
+    let Some(derniere) = sorties.into_iter().last() else {
+        return fond;
+    };
+    let primitives = ctx.tessellate(derniere.shapes, 1.0);
+    let desc = egui_wgpu::ScreenDescriptor {
+        size_in_pixels: [larg, haut],
+        pixels_per_point: 1.0,
+    };
     peintre.update_buffers(&app.device, &app.queue, &mut enc, &primitives, &desc);
 
     let cible = Cible::nouvelle(app, larg, haut);

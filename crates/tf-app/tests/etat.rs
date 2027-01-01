@@ -2665,3 +2665,14 @@ fn le_repere_du_metre_suit_la_camera() {
     // l'est (+Z est au sud, et le sud est à droite d'un regard vers l'est).
     assert!(r[0] > 0.0, "{r:?}");
 }
+
+/// **Un tirage en main garde SA vue** : la poignée suit la souris par la
+/// caméra qui l'a attrapée — le rayon d'une autre vue viserait ailleurs.
+#[test]
+fn un_tirage_en_main_garde_sa_vue() {
+    let (mut e, cam) = devant_un_cube();
+    assert!(e.peut_changer_de_vue(), "témoin");
+    assert!(e.cliquer_tirer(&cam, 1.0, CENTRE).is_none());
+    assert!(e.tirage.is_some());
+    assert!(!e.peut_changer_de_vue());
+}

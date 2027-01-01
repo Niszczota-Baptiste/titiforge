@@ -32,6 +32,14 @@ pollster = "0.3"
 # egui (epaint s'en sert pour ses propres glyphes) : la même version, rien de
 # neuf à compiler.
 ab_glyph = "0.2"
+# Les FENÊTRES de l'interface, qu'on déplace, regroupe en onglets, ferme et
+# rouvre — les *windows* d'Axiom. La version qui suit egui 0.29 : une autre
+# tirerait un second egui, et ses types ne se mélangeraient pas aux nôtres.
+# `serde` pour garder la disposition d'une séance à l'autre.
+egui_dock = { version = "0.14", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+# Déjà là par `tf-assets` : rien de neuf à compiler.
+serde_json = "1"
 
 # La fenêtre est OPTIONNELLE, et c'est le point : la coque doit savoir se
 # dessiner dans une TEXTURE. Un morceau d'interface qui n'existe que derrière

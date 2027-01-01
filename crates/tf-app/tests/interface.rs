@@ -350,6 +350,78 @@ fn entree_complete_sans_remplacer_ce_qui_est_deja_un_bloc() {
     );
 }
 
+/// **Un identifiant exact tapé avec son état est RECONNU**, pas « inconnu » :
+/// `oak_stairs[facing=east]` ne ressemble à aucun nom du pack, et la liste
+/// des propositions disait « aucun bloc connu ne répond » sous un bloc que
+/// le champ allait garder tel quel. Le témoin : un nom qui n'existe pas le
+/// dit toujours.
+#[test]
+fn un_bloc_tape_avec_son_etat_est_reconnu() {
+    use tf_app::interface::champ_de_bloc;
+    let n = Nuancier::new(["minecraft:stone", "minecraft:oak_stairs"]);
+    let lire = |texte: &str| -> Vec<String> {
+        let ctx = egui::Context::default();
+        let id = egui::Id::new("essai-bloc");
+        let mut s = texte.to_string();
+        let aide = Aide {
+            nuancier: &n,
+            vise: None,
+            vignettes: &Default::default(),
+            couleurs: &Default::default(),
+            points: Default::default(),
+        };
+        ctx.memory_mut(|m| m.request_focus(id));
+        let mut v = Vec::new();
+        for _ in 0..2 {
+            let sortie = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    champ_de_bloc(ui, id, &mut s, aide, 200.0);
+                });
+            });
+            v = textes_et_rognures(&sortie)
+                .into_iter()
+                .map(|(t, _, _)| t)
+                .collect();
+        }
+        v
+    };
+    let etat = lire("oak_stairs[facing=east]");
+    assert!(
+        etat.iter().any(|t| t.starts_with("bloc reconnu")),
+        "{etat:?}"
+    );
+    assert!(
+        !etat.iter().any(|t| t == "aucun bloc connu ne répond"),
+        "{etat:?}"
+    );
+    let inconnu = lire("rien_de_tel[facing=east]");
+    assert!(
+        inconnu.iter().any(|t| t == "aucun bloc connu ne répond"),
+        "témoin : {inconnu:?}"
+    );
+    assert!(!inconnu.iter().any(|t| t.starts_with("bloc reconnu")));
+    let debut = lire("oak_st");
+    assert!(
+        debut.iter().any(|t| t == "minecraft:oak_stairs"),
+        "témoin : des propositions — {debut:?}"
+    );
+    assert!(
+        !debut
+            .iter()
+            .any(|t| t == "aucun bloc connu ne répond" || t.starts_with("bloc reconnu")),
+        "des propositions ne se doublent d'aucune phrase : {debut:?}"
+    );
+    let exact = lire("stone");
+    assert!(
+        exact.iter().any(|t| t == "minecraft:stone"),
+        "témoin : un bloc connu ET des propositions — {exact:?}"
+    );
+    assert!(
+        !exact.iter().any(|t| t.starts_with("bloc reconnu")),
+        "la phrase ne remplace que l'absence de proposition : {exact:?}"
+    );
+}
+
 /// **La fiche de l'outil Composant se dessine** — avec un document, une
 /// définition choisie et une instance sous le réticule, et avec un document
 /// illisible. Sans fenêtre : c'est l'interface entière qui passe.
@@ -556,7 +628,7 @@ fn texte_affiche(e: &mut Etat) -> String {
 /// du plan, et la déduire donnerait un plan d'un bloc trop haut. Il ne
 /// propose pas non plus de casser : sous le plan, il n'y a que de l'air.
 #[test]
-fn l_inspecteur_dit_la_hauteur_du_plan_vu_d_en_dessous() {
+fn sous_le_curseur_dit_la_hauteur_du_plan_vu_d_en_dessous() {
     let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
     e.plan = tf_app::etat::PlanDeReference { actif: true, y: 64 };
     let d_en_dessous = tf_render::Camera {
@@ -603,43 +675,46 @@ fn textes_places(
     v
 }
 
-/// **Les titres de section suivent l'allure du thème** : en casse de phrase
-/// chez Apple, en capitales sur le site — la même phrase, écrite une fois à
-/// l'appel. Un titre écrit en capitales à la source ne pourrait pas
-/// redevenir « Sélection ».
+/// **Les titres des fenêtres suivent l'allure du thème** : en casse de phrase
+/// chez Apple et sur l'ardoise, en capitales sur le site — la même phrase,
+/// écrite une fois. Un titre écrit en capitales à la source ne pourrait pas
+/// redevenir « Sélection ». L'onglet porte son icône devant.
 #[test]
 fn les_titres_de_section_suivent_l_allure_du_theme() {
     use tf_app::habit::Theme;
     for (theme, attendu, refuse) in [
-        (Theme::Ardoise, "Sélection", "SÉLECTION"),
-        (Theme::Graphite, "Sélection", "SÉLECTION"),
-        (Theme::Nuit, "SÉLECTION", "Sélection"),
+        (Theme::Ardoise, "  Sélection", "  SÉLECTION"),
+        (Theme::Graphite, "  Sélection", "  SÉLECTION"),
+        (Theme::Nuit, "  SÉLECTION", "  Sélection"),
     ] {
         let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
         e.habit = theme;
         let t = texte_affiche(&mut e);
-        assert!(t.lines().any(|l| l == attendu), "{theme:?} : {t}");
-        assert!(!t.lines().any(|l| l == refuse), "{theme:?} : {t}");
+        assert!(t.lines().any(|l| l.ends_with(attendu)), "{theme:?} : {t}");
+        assert!(!t.lines().any(|l| l.ends_with(refuse)), "{theme:?} : {t}");
     }
 }
 
 /// **Un clic sur la rangée du titre replie et déplie une section** — la
 /// rangée entière, pas seulement le chevron : c'est la cible que la main
-/// vise. « Échanges » est repliée d'abord : on ne l'ouvre pas à chaque geste.
+/// vise. Dans les options du Mur, « Type de mur » est ouverte d'abord.
 #[test]
 fn un_clic_sur_le_titre_deplie_puis_replie_la_section() {
+    use tf_app::etat::Outil;
     let ctx = egui::Context::default();
     // Sans animation : le dépliage est complet à l'image même du clic.
     ctx.style_mut(|s| s.animation_time = 0.0);
     let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
-    let format = ".schem (Sponge v2)";
-    let montre = |v: &[(String, egui::Rect)]| v.iter().any(|(t, _)| t == format);
+    e.choisir_outil(Outil::Mur);
+    let contenu = "remplissage";
+    let montre = |v: &[(String, egui::Rect)]| v.iter().any(|(t, _)| t == contenu);
 
+    textes_places(&ctx, &mut e, egui::RawInput::default());
     let avant = textes_places(&ctx, &mut e, egui::RawInput::default());
-    assert!(!montre(&avant), "Échanges est repliée d'abord");
+    assert!(montre(&avant), "« Type de mur » est ouverte d'abord");
     let (_, titre) = avant
         .iter()
-        .find(|(t, _)| t == "Échanges")
+        .find(|(t, _)| t == "Type de mur")
         .expect("le titre de la section est affiché");
     let pos = titre.center();
     let cliquer = |ctx: &egui::Context, e: &mut Etat| {
@@ -661,10 +736,10 @@ fn un_clic_sur_le_titre_deplie_puis_replie_la_section() {
         textes_places(ctx, e, egui::RawInput::default())
     };
     assert!(
-        montre(&cliquer(&ctx, &mut e)),
-        "un clic sur le titre la déplie"
+        !montre(&cliquer(&ctx, &mut e)),
+        "un clic sur le titre la replie"
     );
-    assert!(!montre(&cliquer(&ctx, &mut e)), "un second la replie");
+    assert!(montre(&cliquer(&ctx, &mut e)), "un second la déplie");
     assert!(e.demande.is_none(), "replier n'envoie rien au moteur");
 }
 
@@ -1116,14 +1191,14 @@ fn la_fiche_du_pot_dit_ce_qu_elle_va_remplir() {
     assert!(e.demande.is_none(), "dessiner n'envoie rien");
 }
 
-/// **Ctrl+P amène la bibliothèque sous les yeux.** Sous l'historique et la
-/// fiche d'une opération, elle est sous le pli de l'écran, et un champ qui
-/// prend la main sans se montrer reçoit un nom tapé à l'aveugle. Le TÉMOIN —
-/// le même écran sans Ctrl+P — prouve qu'elle y était bien cachée : sans
-/// lui, un écran trop grand ferait passer le test sans rien prouver. Les
-/// animations sont celles de la fenêtre, laissées finir.
+/// **Ctrl+P met la bibliothèque DEVANT.** Derrière l'historique — ou fermée
+/// d'un clic sur sa croix —, un champ qui prend la main sans se montrer
+/// recevrait un nom tapé à l'aveugle. Le TÉMOIN — le même écran sans Ctrl+P
+/// — prouve qu'elle y était bien cachée : sans lui, une disposition qui la
+/// montre déjà ferait passer le test sans rien prouver.
 #[test]
-fn ctrl_p_fait_defiler_l_inspecteur_jusqu_a_la_bibliotheque() {
+fn ctrl_p_met_la_bibliotheque_devant() {
+    use tf_app::disposition::Fenetre;
     use tf_app::gestes::Action;
     use tf_app::moteur::PressePapiers;
     let hauteur = 700.0;
@@ -1134,7 +1209,7 @@ fn ctrl_p_fait_defiler_l_inspecteur_jusqu_a_la_bibliotheque() {
         )),
         ..Default::default()
     };
-    for ctrl_p in [false, true] {
+    for (ctrl_p, fermee) in [(false, false), (true, false), (true, true)] {
         let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
         e.editable = true;
         e.plans.racine = Some("/biblio".into());
@@ -1146,112 +1221,83 @@ fn ctrl_p_fait_defiler_l_inspecteur_jusqu_a_la_bibliotheque() {
             remarques: Vec::new(),
             version: 1,
         });
+        if fermee {
+            assert!(e.disposition.fermer(e.mode, Fenetre::Bibliotheque));
+        }
         if ctrl_p {
             e.agir(Action::RangerPlan);
         }
         let ctx = egui::Context::default();
         let mut vus = Vec::new();
-        // Une demi-seconde d'images : le pli s'ouvre en un douzième de
-        // seconde, le défilement en trois dixièmes au plus.
-        for _ in 0..30 {
+        for _ in 0..3 {
             vus = textes_places(&ctx, &mut e, ecran());
         }
-        let ou = |cherche: &str| {
-            vus.iter()
-                .find(|(t, _)| t.contains(cherche))
-                .map(|(_, r)| *r)
-        };
-        let titre = ou("Bibliothèque");
+        let montree = e.disposition.visible(e.mode, Fenetre::Bibliotheque);
+        let champ = vus
+            .iter()
+            .find(|(t, _)| t.contains("porte.schem"))
+            .map(|(_, r)| *r);
         if !ctrl_p {
             assert!(
-                titre.is_none(),
-                "témoin : la bibliothèque se voit déjà ({titre:?}) — l'écran ne prouve rien"
+                !montree && champ.is_none(),
+                "témoin : la bibliothèque se voit déjà ({champ:?}) — l'écran ne prouve rien"
             );
             continue;
         }
-        for cherche in ["Bibliothèque", "porte.schem"] {
-            let r = ou(cherche).unwrap_or_else(|| panic!("« {cherche} » reste sous le pli"));
-            assert!(
-                r.min.y >= 0.0 && r.max.y <= hauteur,
-                "« {cherche} » hors de l'écran : {r:?}"
-            );
-        }
+        assert!(montree, "fermée : {fermee} — Ctrl+P la met devant");
+        let r = champ.unwrap_or_else(|| panic!("le nom du plan reste caché (fermée : {fermee})"));
+        assert!(
+            r.min.y >= 0.0 && r.max.y <= hauteur,
+            "le nom du plan hors de l'écran : {r:?}"
+        );
         assert!(e.plans.a_ranger.is_some(), "le rangement reste ouvert");
     }
 }
 
-/// **À l'aise, le rail garde sa taille ; serré, il tient dans sa hauteur ;
-/// trop serré, il défile — jamais il ne déborde.** Balayé au point près,
-/// sur les nombres de boutons des deux modes et au-delà, et sur quatre
-/// planchers : boutons et écarts rétrécissent ENSEMBLE et en proportion,
-/// l'écart ne passe jamais sous deux points, le bouton jamais sous le
-/// plancher, rien ne grandit quand l'écran rapetisse — et le rail ne défile
-/// que quand le plancher et l'écart minimal ne tiennent plus, pas avant :
-/// défiler alors qu'il y avait la place cachait la pipette pour rien.
+/// **La grille des outils compte ses colonnes** : une au moins, une de plus
+/// à chaque bouton et son écart, jamais une qui ne tiendrait pas.
 #[test]
-fn la_mesure_du_rail_tient_dans_sa_hauteur() {
-    use tf_app::interface::{MesureRail, BOUTON_RAIL, ICONE_RAIL_MIN, RESERVE_RAIL};
-    let (ecart_normal, ecart_min) = (6.0f32, 2.0f32);
-    assert_eq!(
-        MesureRail::pour(4000.0, 22, 18.0),
-        MesureRail {
-            bouton: BOUTON_RAIL,
-            ecart: ecart_normal,
-            icone: 19.0,
-            defiler: false
-        }
-    );
-    for n in [9, 22, 30] {
-        // 40 : un plancher au-dessus de la taille normale n'est QUE la
-        // taille normale — sinon l'écart prendrait toute la place laissée.
-        for brut in [10.0f32, 18.0, 24.0, 27.0, 40.0] {
-            let plancher = brut.min(BOUTON_RAIL);
-            let mut avant = (0.0f32, 0.0f32);
-            for h in 100..1800 {
-                let h = h as f32;
-                let m = MesureRail::pour(h, n, brut);
-                let tient = n as f32 * (plancher + ecart_min) + RESERVE_RAIL <= h;
-                assert_eq!(
-                    m.defiler, !tient,
-                    "{n} boutons, plancher {plancher}, {h} : {m:?}"
-                );
-                if m.defiler {
-                    assert_eq!(
-                        (m.bouton, m.ecart, m.icone),
-                        (plancher, ecart_min, ICONE_RAIL_MIN)
-                    );
-                    continue;
-                }
-                let total = n as f32 * (m.bouton + m.ecart) + RESERVE_RAIL;
-                assert!(total <= h + 1e-3, "{n} boutons à {h} : {total} — {m:?}");
-                assert!(
-                    m.bouton >= plancher && m.bouton <= BOUTON_RAIL,
-                    "{h} : {m:?}"
-                );
-                assert!(
-                    m.ecart >= ecart_min && m.ecart <= ecart_normal,
-                    "{h} : {m:?}"
-                );
-                assert!((ICONE_RAIL_MIN..=19.0).contains(&m.icone), "{h} : {m:?}");
-                if m.bouton > plancher && m.ecart > ecart_min {
-                    assert!(
-                        (m.ecart * BOUTON_RAIL - m.bouton * ecart_normal).abs() < 1e-3,
-                        "{h} : ils ne rétrécissent pas ensemble — {m:?}"
-                    );
-                }
-                assert!(
-                    m.bouton >= avant.0 - 1e-4 && m.ecart >= avant.1 - 1e-4,
-                    "{n} boutons, plancher {plancher} : il rapetisse à {h} en grandissant — {m:?}"
-                );
-                avant = (m.bouton, m.ecart);
-            }
-        }
+fn la_grille_des_outils_compte_ses_colonnes() {
+    use tf_app::interface::{colonnes_d_outils, BOUTON_OUTIL, ECART_OUTIL};
+    assert_eq!(colonnes_d_outils(0.0), 1, "étroite, c'est le rail");
+    assert_eq!(colonnes_d_outils(BOUTON_OUTIL), 1);
+    let mut avant = 1;
+    for k in 1..12usize {
+        let juste = k as f32 * BOUTON_OUTIL + (k - 1) as f32 * ECART_OUTIL;
+        assert_eq!(
+            colonnes_d_outils(juste),
+            k,
+            "{k} colonnes tiennent en {juste}"
+        );
+        assert_eq!(
+            colonnes_d_outils(juste - 0.5),
+            (k - 1).max(1),
+            "un demi-point de moins, une colonne de moins"
+        );
+        assert!(colonnes_d_outils(juste) >= avant);
+        avant = colonnes_d_outils(juste);
     }
 }
 
-/// Les icônes du RAIL, chacune rognée à ce qu'elle laisse voir — image
-/// faite.
-fn icones_du_rail(
+/// Le cadre de la vue active à la dernière image, en points.
+fn cadre_de_la_vue(e: &Etat) -> egui::Rect {
+    tf_app::interface::rect_de(e.cadre_de_l_active().expect("la vue s'est placée"))
+}
+
+/// Le corps de la fenêtre `f` à la dernière image — là où son contenu s'est
+/// dessiné — lu dans l'arbre même qu'egui_dock a rangé.
+fn corps_de(e: &Etat, f: tf_app::disposition::Fenetre) -> Option<egui::Rect> {
+    let d = e.disposition.du_mode(e.mode);
+    let (s, n, _) = d.find_tab(&f)?;
+    match &d[s][n] {
+        egui_dock::Node::Leaf { viewport, .. } => Some(*viewport),
+        _ => None,
+    }
+}
+
+/// Les icônes dessinées dans la fenêtre Outils, chacune rognée à ce qu'elle
+/// laisse voir — image faite.
+fn icones_des_outils(
     ctx: &egui::Context,
     e: &mut Etat,
     entree: egui::RawInput,
@@ -1269,120 +1315,78 @@ fn icones_du_rail(
         }
     }
     let sortie = ctx.run(entree, |ctx| tf_app::interface::dessiner(ctx, e));
-    let rail = egui::containers::panel::PanelState::load(ctx, egui::Id::new("outils"))
-        .expect("le rail est un panneau")
-        .rect;
+    let corps = corps_de(e, tf_app::disposition::Fenetre::Outils).expect("la fenêtre Outils");
     let mut v = Vec::new();
     for s in &sortie.shapes {
         recueillir(&s.shape, s.clip_rect, &mut v);
     }
-    v.retain(|(_, r)| rail.contains(r.center()));
+    // Une icône est UN caractère : les étiquettes de la fenêtre n'en sont
+    // pas.
+    v.retain(|(t, r)| corps.contains(r.center()) && t.chars().count() == 1);
     v
 }
 
-/// **Le rail ne se chevauche jamais, et sur l'écran d'un portable il
-/// montre TOUT.** À 900 points de haut, les dix-sept outils de Conception
-/// passaient sous les boutons de vue — le mètre et la pipette dessous, les
-/// quadrillages dessus — et aucun test ne le voyait : un écran de test
-/// egui fait dix mille points. Le rail se mesure maintenant avant de se
-/// dessiner (`MesureRail`) ; ici on regarde ce qu'il DESSINE : aucune icône
-/// n'en recouvre une autre, les boutons de vue sont toujours là, et dès 600
-/// points de haut aucun outil n'est hors d'atteinte et rien ne s'ajoute,
-/// dans les deux thèmes et les deux modes — bien en deçà d'un écran de
-/// 1366 × 768. « Hors d'atteinte » : un groupe d'outils est déplié (toutes
-/// ses icônes) ou replié (une seule) ; et sur un grand écran, rien ne se
-/// replie. « Rien ne s'ajoute » : un bouton que la mesure ignore est un
-/// bouton de trop — c'est ce qui est arrivé au premier bouton d'élévation.
+/// **La grille des outils montre chaque outil du mode, une fois, sans qu'un
+/// bouton en recouvre un autre** — au Monde les outils de sélection d'abord,
+/// puis la pipette ; dans chaque thème et chaque
+/// mode, du portable au grand écran. Et dès 768 points de haut — un écran de
+/// 1366 × 768 —, TOUT est à l'écran sans défiler : c'est ce que le rail
+/// d'avant garantissait, à force de replis ; la grille le tient par ses
+/// colonnes.
 #[test]
-fn le_rail_ne_se_chevauche_jamais() {
+fn la_grille_des_outils_montre_chaque_outil_une_fois() {
     use egui_phosphor::regular as icone;
     use tf_app::etat::GroupeOutils;
     use tf_app::gestes::OutilSelection;
     use tf_app::habit::Theme;
-    use tf_app::interface::{icone_outil, icone_selection, BoutonDeVue};
+    use tf_app::interface::{icone_outil, icone_selection};
     use tf_render::controles::Mode;
-    let vues = BoutonDeVue::TOUS.map(BoutonDeVue::icone);
     for theme in Theme::TOUS {
         for mode in [Mode::Edition, Mode::Conception] {
-            // Les groupes du mode — au Monde, d'abord chaque outil de
-            // sélection, seul : il ne se replie pas.
-            let mut groupes: Vec<Vec<&str>> = Vec::new();
+            let mut attendues: Vec<&str> = Vec::new();
             if mode == Mode::Edition {
-                groupes.extend(
-                    OutilSelection::TOUS
-                        .iter()
-                        .map(|&o| vec![icone_selection(o)]),
-                );
+                attendues.extend(OutilSelection::TOUS.map(icone_selection));
             }
-            groupes.extend(GroupeOutils::du_mode(mode).iter().map(|g| {
-                g.outils()
-                    .iter()
-                    .map(|&o| icone_outil(o))
-                    .collect::<Vec<_>>()
-            }));
-            let mut autres = vec![icone::EYEDROPPER];
-            autres.extend(vues);
-            for hauteur in [
-                480.0, 520.0, 560.0, 600.0, 640.0, 700.0, 760.0, 864.0, 900.0, 1080.0,
-            ] {
+            for g in GroupeOutils::du_mode(mode) {
+                attendues.extend(g.outils().iter().map(|&o| icone_outil(o)));
+            }
+            attendues.push(icone::EYEDROPPER);
+            for (largeur, hauteur) in [(1366.0, 768.0), (1400.0, 900.0), (1920.0, 1080.0)] {
                 let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
                 e.habit = theme;
-                e.mode = mode;
+                e.choisir_mode(mode);
                 let ctx = egui::Context::default();
                 let ecran = || egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
                         egui::Pos2::ZERO,
-                        egui::vec2(1400.0, hauteur),
+                        egui::vec2(largeur, hauteur),
                     )),
                     ..Default::default()
                 };
                 // Les panneaux se mesurent à la première image.
                 let mut icones = Vec::new();
                 for _ in 0..3 {
-                    icones = icones_du_rail(&ctx, &mut e, ecran());
+                    icones = icones_des_outils(&ctx, &mut e, ecran());
                 }
-                let cas = format!("{theme:?}, {mode:?}, {hauteur} points");
-                icones.sort_by(|a, b| a.1.min.y.total_cmp(&b.1.min.y));
-                for p in icones.windows(2) {
-                    assert!(
-                        p[0].1.max.y <= p[1].1.min.y + 0.5,
-                        "{cas} : {:?} recouvre {:?}",
-                        p[0].1,
-                        p[1].1
-                    );
+                let cas = format!("{theme:?}, {mode:?}, {largeur} × {hauteur}");
+                for a in &attendues {
+                    let n = icones.iter().filter(|(t, _)| t == a).count();
+                    // Une icône peut servir deux fois (la pipette n'en a pas
+                    // d'autre) : on compte ce qu'on ATTEND.
+                    let voulu = attendues.iter().filter(|x| *x == a).count();
+                    assert_eq!(n, voulu, "{cas} : {a:?} manque ou se répète");
                 }
-                for v in vues {
-                    assert!(
-                        icones.iter().any(|(t, _)| t == v),
-                        "{cas} : un bouton de vue manque"
-                    );
-                }
-                if hauteur >= 600.0 {
-                    let vue = |a: &str| icones.iter().filter(|(t, _)| t == a).count();
-                    for a in &autres {
-                        assert_eq!(vue(a), 1, "{cas} : {a:?} manque ou se répète");
-                    }
-                    let mut attendu = autres.len();
-                    let mut replies = 0;
-                    for g in &groupes {
-                        let n: usize = g.iter().map(|a| vue(a)).sum();
+                assert_eq!(
+                    icones.len(),
+                    attendues.len(),
+                    "{cas} : la grille dessine des icônes qu'on n'attend pas"
+                );
+                for (i, (_, a)) in icones.iter().enumerate() {
+                    for (_, b) in &icones[i + 1..] {
                         assert!(
-                            n == g.len() || n == 1,
-                            "{cas} : un groupe de {} outils en montre {n}",
-                            g.len()
+                            !a.shrink(0.5).intersects(b.shrink(0.5)),
+                            "{cas} : {a:?} recouvre {b:?}"
                         );
-                        if n < g.len() {
-                            replies += 1;
-                        }
-                        attendu += n;
-                    }
-                    assert_eq!(
-                        icones.len(),
-                        attendu,
-                        "{cas} : le rail dessine des icônes qu'on n'attend pas"
-                    );
-                    if hauteur >= 900.0 {
-                        assert_eq!(replies, 0, "{cas} : un grand écran ne replie rien");
                     }
                 }
             }
@@ -1390,13 +1394,69 @@ fn le_rail_ne_se_chevauche_jamais() {
     }
 }
 
-/// **Les groupes d'outils couvrent chaque outil, une fois, dans l'ordre** :
-/// déplié, le rail de chaque mode est exactement la suite de SES outils. Un
-/// groupe n'a qu'un mode — celui de tous ses outils —, les groupes d'un mode
-/// sont ceux qui portent ce mode, et l'ordre de repli d'un mode nomme chacun
-/// de ses groupes qui a quelque chose à replier — une fois —, et aucun autre.
+/// **Un clic dans la grille prend l'outil** — par `agir`, comme sa lettre :
+/// un outil du Monde le met en main, un outil de sélection rend la main à la
+/// sélection, et le bouton de l'outil en main se remplit d'accent.
 #[test]
-fn les_groupes_d_outils_redonnent_le_rail() {
+fn un_clic_dans_la_grille_prend_l_outil() {
+    use tf_app::etat::Outil;
+    use tf_app::gestes::OutilSelection;
+    use tf_app::interface::{icone_outil, icone_selection};
+    let ctx = egui::Context::default();
+    ctx.style_mut(|s| s.animation_time = 0.0);
+    let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
+    let ecran = || egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1400.0, 900.0),
+        )),
+        ..Default::default()
+    };
+    let mut v = Vec::new();
+    for _ in 0..3 {
+        v = icones_des_outils(&ctx, &mut e, ecran());
+    }
+    let ou = |v: &[(String, egui::Rect)], ic: &str| {
+        v.iter()
+            .find(|(t, _)| t == ic)
+            .map(|(_, r)| r.center())
+            .expect("l'icône est dans la grille")
+    };
+    let cliquer = |ctx: &egui::Context, e: &mut Etat, pos: egui::Pos2| {
+        for presse in [true, false] {
+            let mut entree = ecran();
+            entree.events = vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: presse,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ];
+            textes_places(ctx, e, entree);
+        }
+    };
+    cliquer(&ctx, &mut e, ou(&v, icone_outil(Outil::Casser)));
+    assert!(e.tient(Outil::Casser), "Casser en main");
+    for _ in 0..2 {
+        v = icones_des_outils(&ctx, &mut e, ecran());
+    }
+    cliquer(
+        &ctx,
+        &mut e,
+        ou(&v, icone_selection(OutilSelection::Baguette)),
+    );
+    assert_eq!(e.outil_en_main(), None, "la main revient à la sélection");
+    assert_eq!(e.outil_selection, OutilSelection::Baguette);
+}
+
+/// **Les groupes d'outils couvrent chaque outil, une fois, dans l'ordre** :
+/// la grille de chaque mode est exactement la suite de SES outils. Un groupe
+/// n'a qu'un mode — celui de tous ses outils —, et les groupes d'un mode
+/// sont ceux qui portent ce mode.
+#[test]
+fn les_groupes_d_outils_redonnent_la_grille() {
     use tf_app::etat::{GroupeOutils, Outil};
     use tf_render::controles::Mode;
     let a_plat: Vec<Outil> = GroupeOutils::TOUS
@@ -1413,189 +1473,15 @@ fn les_groupes_d_outils_redonnent_le_rail() {
             "{o:?} n'est pas dans le mode de son groupe"
         );
     }
-    let rang = |g: &GroupeOutils| GroupeOutils::TOUS.iter().position(|x| x == g);
     for mode in [Mode::Edition, Mode::Conception] {
         let du_mode: Vec<GroupeOutils> = GroupeOutils::TOUS
             .into_iter()
             .filter(|g| g.mode() == mode)
             .collect();
         assert_eq!(GroupeOutils::du_mode(mode), du_mode, "{mode:?}");
-        let mut a_replier: Vec<GroupeOutils> = du_mode
-            .into_iter()
-            .filter(|g| g.outils().len() > 1)
-            .collect();
-        let mut repli = GroupeOutils::repli(mode).to_vec();
-        a_replier.sort_by_key(rang);
-        repli.sort_by_key(rang);
-        assert_eq!(repli, a_replier, "{mode:?}");
-    }
-    // Les deux modes ont chacun de quoi travailler.
-    for mode in [Mode::Edition, Mode::Conception] {
+        // Les deux modes ont chacun de quoi travailler.
         assert!(GroupeOutils::du_mode(mode).len() >= 3, "{mode:?}");
     }
-}
-
-/// **Le rail ne replie que ce qu'il faut** : rien tant qu'il tient sans
-/// défiler, puis le moins de groupes possible — un de moins, et il
-/// défilerait. Et la mesure rendue est celle des boutons qui restent.
-#[test]
-fn le_rail_ne_replie_que_ce_qu_il_faut() {
-    use tf_app::etat::{GroupeOutils, Outil};
-    use tf_app::gestes::OutilSelection;
-    use tf_app::interface::{boutons_du_mode, replis_du_rail, MesureRail};
-    use tf_render::controles::Mode;
-    let autres = 6;
-    for mode in [Mode::Edition, Mode::Conception] {
-        // Les boutons d'un mode, tout déplié, recomptés à la main : ses
-        // outils, et au Monde les outils de sélection.
-        let outils = Outil::TOUS.iter().filter(|o| o.mode() == mode).count();
-        let selection = match mode {
-            Mode::Edition => OutilSelection::TOUS.len(),
-            Mode::Conception => 0,
-        };
-        assert_eq!(boutons_du_mode(mode), outils + selection, "{mode:?}");
-        let repli = GroupeOutils::repli(mode);
-        let boutons = |k: usize| {
-            outils + selection + autres
-                - repli[..k]
-                    .iter()
-                    .map(|g| g.outils().len() - 1)
-                    .sum::<usize>()
-        };
-        let mut vus = std::collections::BTreeSet::new();
-        for h in (120..1300).step_by(3) {
-            let h = h as f32;
-            for plancher in [14.0, 18.5, 22.0, 30.0] {
-                let (n, m) = replis_du_rail(mode, h, autres, plancher);
-                vus.insert(n);
-                let cas = format!("{mode:?}, {h}, {plancher}");
-                assert_eq!(m, MesureRail::pour(h, boutons(n), plancher), "{cas}");
-                if n > 0 {
-                    assert!(
-                        MesureRail::pour(h, boutons(n - 1), plancher).defiler,
-                        "{cas} : {n} replis, un de trop"
-                    );
-                }
-                if n < repli.len() {
-                    assert!(!m.defiler, "{cas} : il défile, un repli restait");
-                }
-            }
-        }
-        assert!(
-            (0..=repli.len()).all(|n| vus.contains(&n)),
-            "{mode:?} : chaque nombre de replis a été vu : {vus:?}"
-        );
-    }
-}
-
-/// **Un groupe replié montre son outil du moment, et s'ouvre au clic
-/// droit** : le choix fait dans la liste devient l'outil en main ET l'icône
-/// du groupe — comme un outil pris par sa lettre. Sur un écran bas, en
-/// thème Nuit — là où le rail replie.
-#[test]
-fn un_groupe_replie_s_ouvre_au_clic_droit() {
-    use egui_phosphor::regular as icone;
-    use tf_app::etat::Outil;
-    use tf_app::habit::Theme;
-    use tf_render::controles::Mode;
-    let ctx = egui::Context::default();
-    ctx.style_mut(|s| s.animation_time = 0.0);
-    let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
-    e.habit = Theme::Nuit;
-    // Les blocs sont au MONDE : c'est son rail qui les replie.
-    e.choisir_outil(Outil::Peindre);
-    assert_eq!(e.mode, Mode::Edition);
-    let ecran = || egui::RawInput {
-        screen_rect: Some(egui::Rect::from_min_size(
-            egui::Pos2::ZERO,
-            egui::vec2(1400.0, 520.0),
-        )),
-        ..Default::default()
-    };
-    let mut v = Vec::new();
-    for _ in 0..3 {
-        v = icones_du_rail(&ctx, &mut e, ecran());
-    }
-    let ou =
-        |v: &[(String, egui::Rect)], ic: &str| v.iter().find(|(t, _)| t == ic).map(|(_, r)| *r);
-    let poser = ou(&v, icone::CUBE).expect("le groupe Blocs, replié sur Poser");
-    assert!(
-        ou(&v, icone::HAMMER).is_none(),
-        "Casser est dans le groupe replié"
-    );
-
-    // Le clic droit ouvre le groupe : ses deux outils, nommés.
-    let mut menu = Vec::new();
-    for presse in [true, false] {
-        let mut entree = ecran();
-        entree.events = vec![
-            egui::Event::PointerMoved(poser.center()),
-            egui::Event::PointerButton {
-                pos: poser.center(),
-                button: egui::PointerButton::Secondary,
-                pressed: presse,
-                modifiers: egui::Modifiers::NONE,
-            },
-        ];
-        textes_places(&ctx, &mut e, entree);
-    }
-    for _ in 0..2 {
-        menu = textes_places(&ctx, &mut e, ecran());
-    }
-    let entree_du_menu = |ic: &str, nom: &str| {
-        let t = format!("{ic}  {nom}");
-        menu.iter().find(|(x, _)| *x == t).map(|(_, r)| *r)
-    };
-    assert!(
-        entree_du_menu(icone::CUBE, "Poser").is_some(),
-        "« Poser » au menu du groupe"
-    );
-    let casser = entree_du_menu(icone::HAMMER, "Casser").expect("« Casser » au menu du groupe");
-    assert_eq!(
-        e.outil,
-        Outil::Peindre,
-        "ouvrir le groupe ne change pas d'outil"
-    );
-
-    for presse in [true, false] {
-        let mut entree = ecran();
-        entree.events = vec![
-            egui::Event::PointerMoved(casser.center()),
-            egui::Event::PointerButton {
-                pos: casser.center(),
-                button: egui::PointerButton::Primary,
-                pressed: presse,
-                modifiers: egui::Modifiers::NONE,
-            },
-        ];
-        textes_places(&ctx, &mut e, entree);
-    }
-    assert_eq!(e.outil, Outil::Casser, "le choix devient l'outil en main");
-    // Et même un autre outil pris ensuite, le groupe garde Casser.
-    e.choisir_outil(Outil::Peindre);
-    for _ in 0..2 {
-        v = icones_du_rail(&ctx, &mut e, ecran());
-    }
-    assert!(ou(&v, icone::HAMMER).is_some(), "le groupe montre Casser");
-    assert!(ou(&v, icone::CUBE).is_none());
-
-    // Un outil pris AILLEURS que dans le menu — sa lettre, un menu de la
-    // barre — devient aussi celui du groupe, et le reste quand on en prend
-    // un autre.
-    e.agir(tf_app::gestes::Action::Outil(Outil::Poser));
-    for _ in 0..2 {
-        v = icones_du_rail(&ctx, &mut e, ecran());
-    }
-    assert!(ou(&v, icone::CUBE).is_some(), "en main, Poser");
-    e.agir(tf_app::gestes::Action::Outil(Outil::Peindre));
-    for _ in 0..2 {
-        v = icones_du_rail(&ctx, &mut e, ecran());
-    }
-    assert!(
-        ou(&v, icone::CUBE).is_some(),
-        "le groupe se souvient de Poser"
-    );
-    assert!(ou(&v, icone::HAMMER).is_none());
 }
 
 /// **La fiche de la Symétrie dit ce qu'elle répète** — sans nœud, comment le
@@ -1770,12 +1656,14 @@ fn les_onglets_de_vues_se_dessinent_et_menent_aux_vues() {
         (principale.center().y - r_pont.center().y).abs() < 2.0,
         "une rangée"
     );
-    // Au coin haut-gauche de la VUE : sous la barre de menus, à droite du
-    // rail d'outils.
-    let menu = place(&v, "Fichier").expect("la barre de menus");
-    assert!(principale.min.y > menu.max.y, "sous la barre de menus");
-    assert!(principale.min.x > 56.0, "à droite du rail");
-    assert!(principale.min.y < menu.max.y + 40.0, "en haut de la vue");
+    // Au coin haut-gauche de la VUE — pas de l'écran : les fenêtres des
+    // outils sont à sa gauche, les onglets des fenêtres au-dessus.
+    let vue = cadre_de_la_vue(&e);
+    assert!(
+        vue.contains(principale.min) && principale.min.x < vue.left() + 40.0,
+        "au bord gauche de la vue : {principale:?} dans {vue:?}"
+    );
+    assert!(principale.min.y < vue.top() + 40.0, "en haut de la vue");
 
     cliquer_en(&ctx, &mut e, r_tour.center(), egui::PointerButton::Primary);
     assert_eq!(e.vues.active(), 1, "un clic sur l'onglet y mène");
@@ -1886,6 +1774,11 @@ fn les_tetes_de_niveau_se_posent_sur_leur_ligne() {
         tf_app::gestes::Niveaux::depuis_texte("Sol:60;Étage 1:65;Étage 2:70").unwrap();
     e.niveaux = niveaux;
     e.en_elevation = VueElevation::nouvelle([3.25, 66.0, -2.75], 16.0, Direction::MoinsZ);
+    // La vue se place d'abord : c'est SON cadre qui fait l'image.
+    for _ in 0..2 {
+        textes_places(&ctx, &mut e, ecran());
+    }
+    let vue = cadre_de_la_vue(&e);
     let relever = |e: &mut Etat| {
         let c = e.camera(&tf_render::Camera {
             fov: 50f32.to_radians(),
@@ -1893,7 +1786,13 @@ fn les_tetes_de_niveau_se_posent_sur_leur_ligne() {
             loin: 4096.0,
             ..Default::default()
         });
-        e.relever_vise(&c, larg / haut, None, 256.0, &|_: [i32; 3]| false);
+        e.relever_vise(
+            &c,
+            vue.width() / vue.height(),
+            None,
+            256.0,
+            &|_: [i32; 3]| false,
+        );
     };
     relever(&mut e);
     assert_eq!(e.lignes_de_niveau.len(), 3);
@@ -1901,9 +1800,6 @@ fn les_tetes_de_niveau_se_posent_sur_leur_ligne() {
     for _ in 0..2 {
         v = textes_places(&ctx, &mut e, ecran());
     }
-    let inspecteur = egui::containers::panel::PanelState::load(&ctx, egui::Id::new("inspecteur"))
-        .expect("l'inspecteur est un panneau")
-        .rect;
     let tete = |v: &[(String, egui::Rect)], t: &str| {
         v.iter()
             .find(|(x, _)| x == t)
@@ -1925,7 +1821,7 @@ fn les_tetes_de_niveau_se_posent_sur_leur_ligne() {
             "{} : le texte est dans sa tête",
             l.nom
         );
-        let y = (1.0 - l.ndc_y) * 0.5 * haut;
+        let y = vue.top() + (1.0 - l.ndc_y) * 0.5 * vue.height();
         assert!(
             (r.center().y - y).abs() <= 1.0,
             "{} : la tête centrée à {} pour une ligne à {y}",
@@ -1933,15 +1829,11 @@ fn les_tetes_de_niveau_se_posent_sur_leur_ligne() {
             r.center().y
         );
         assert!(
-            r.right() <= inspecteur.left(),
-            "{} : pas sous l'inspecteur",
+            r.right() <= vue.right(),
+            "{} : dans la vue, pas sous la fenêtre d'à côté",
             l.nom
         );
-        assert!(
-            r.right() >= inspecteur.left() - 40.0,
-            "{} : au bout DROIT",
-            l.nom
-        );
+        assert!(r.right() >= vue.right() - 40.0, "{} : au bout DROIT", l.nom);
     }
 
     // Un clic sur la tête de l'étage 2 y bâtit.
@@ -1963,18 +1855,31 @@ fn les_tetes_de_niveau_se_posent_sur_leur_ligne() {
     relever(&mut e);
 
     // La tête du sol, attrapée douze points SOUS sa ligne et glissée de
-    // quatre-vingt-dix points vers le bas : un bloc fait 900 / 32 points,
-    // donc 3,2 blocs — 56,8, la frontière la plus proche est 57. Jusqu'à la
-    // souris, ce serait 102 points, 56 ; mesuré depuis l'endroit où egui
-    // reconnaît le glisser, 59.
+    // `d` points vers le bas : un bloc fait la hauteur de la vue sur 32
+    // points. Le niveau descend de ce que la souris a PARCOURU, arrondi à la
+    // frontière la plus proche — pas jusqu'à la souris, douze points plus
+    // loin : le témoin vérifie que les deux diffèrent, sinon le test ne
+    // départagerait rien.
+    // Attrapée SOUS sa ligne, dans sa boîte ; glissée de quoi arriver à
+    // 56,6 blocs — la frontière la plus proche est 57 ; jusqu'à la souris,
+    // ce serait l'écart de plus, et 56.
     let r = boite(0);
-    let prise = r.center() + egui::vec2(0.0, 12.0);
-    assert!(r.contains(prise), "témoin : on attrape bien la tête");
+    let dessous = r.height() * 0.3;
+    let prise = r.center() + egui::vec2(0.0, dessous);
+    assert!(r.contains(prise), "témoin : on attrape bien la tête {r:?}");
+    let bloc = vue.height() / 32.0;
+    let d = 3.4 * bloc;
+    let attendu = (60.0 - d / bloc).round() as i32;
+    let jusqu_a_la_souris = (60.0 - (d + dessous) / bloc).round() as i32;
+    assert_ne!(
+        attendu, jusqu_a_la_souris,
+        "témoin : {bloc} points par bloc"
+    );
     let etapes = [
         (prise, Some(true)),
         (prise + egui::vec2(0.0, 40.0), None),
-        (prise + egui::vec2(0.0, 90.0), None),
-        (prise + egui::vec2(0.0, 90.0), Some(false)),
+        (prise + egui::vec2(0.0, d), None),
+        (prise + egui::vec2(0.0, d), Some(false)),
     ];
     for (ou, bouton) in etapes {
         let mut entree = ecran();
@@ -1990,7 +1895,10 @@ fn les_tetes_de_niveau_se_posent_sur_leur_ligne() {
         textes_places(&ctx, &mut e, entree);
         relever(&mut e);
     }
-    assert_eq!(e.niveaux.liste[0].y, 57, "de ce que la souris a parcouru");
+    assert_eq!(
+        e.niveaux.liste[0].y, attendu,
+        "de ce que la souris a parcouru"
+    );
     assert_eq!(
         (e.plan.y, e.niveaux.actif),
         (70, 2),
@@ -2058,12 +1966,10 @@ fn l_assistant_de_degrade_se_dessine_et_repond() {
     let boite = ctx
         .data(|d| d.get_temp::<egui::Rect>(egui::Id::new(ID_RANGEE_DE_GAMME)))
         .expect("la rangée range sa boîte");
-    let inspecteur = egui::containers::panel::PanelState::load(&ctx, egui::Id::new("inspecteur"))
-        .expect("l'inspecteur est un panneau")
-        .rect;
+    let options = corps_de(&e, tf_app::disposition::Fenetre::Options).expect("ses options");
     assert!(
-        inspecteur.contains_rect(boite) && boite.bottom() < 900.0,
-        "amenée à l'écran : {boite:?} dans {inspecteur:?}"
+        options.contains_rect(boite) && boite.bottom() < 900.0,
+        "amenée à l'écran : {boite:?} dans {options:?}"
     );
     let centre = |i: usize| {
         let pas = boite.width() / 6.0;
@@ -2120,7 +2026,26 @@ fn relever_les_notes(e: &mut Etat, larg: f32, haut: f32) {
     relever_les_notes_dans(e, larg, haut, &|_| false);
 }
 
+/// La vue où les notes se relèvent, sur un écran de `larg × haut` : les
+/// fenêtres se rangent d'abord, et c'est le cadre de la vue qui fait l'image.
+fn vue_de_l_ecran(e: &mut Etat, larg: f32, haut: f32) -> egui::Rect {
+    let ctx = egui::Context::default();
+    let ecran = || egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(larg, haut),
+        )),
+        ..Default::default()
+    };
+    for _ in 0..2 {
+        let _ = ctx.run(ecran(), |ctx| tf_app::interface::dessiner(ctx, e));
+    }
+    cadre_de_la_vue(e)
+}
+
 fn relever_les_notes_dans(e: &mut Etat, larg: f32, haut: f32, solide: &dyn Fn([i32; 3]) -> bool) {
+    let vue = vue_de_l_ecran(e, larg, haut);
+    let (larg, haut) = (vue.width(), vue.height());
     let c = e.camera(&tf_render::Camera {
         fov: 50f32.to_radians(),
         proche: 0.1,
@@ -2159,8 +2084,12 @@ fn les_etiquettes_des_notes_se_posent_et_repondent() {
             .expect("une étiquette est une zone d'egui")
             .rect()
     };
+    let vue = cadre_de_la_vue(&e);
     for r in &e.reperes_de_notes {
-        let pointe = egui::pos2((r.ndc[0] + 1.0) * 0.5 * larg, (1.0 - r.ndc[1]) * 0.5 * haut);
+        let pointe = egui::pos2(
+            vue.left() + (r.ndc[0] + 1.0) * 0.5 * vue.width(),
+            vue.top() + (1.0 - r.ndc[1]) * 0.5 * vue.height(),
+        );
         let attendu = pointe + egui::vec2(r.decalage[0] as f32, r.decalage[1] as f32);
         let b = boite(r.note);
         assert!(
@@ -2239,11 +2168,17 @@ fn les_etiquettes_des_notes_se_posent_et_repondent() {
         place(&menu, "Modifier le texte").is_some(),
         "le menu propose de changer le texte"
     );
+    // Le « Retirer » du MENU — le plus proche de l'étiquette : la fiche de
+    // la Note a les siens, dans sa fenêtre.
     let retirer = menu
         .iter()
-        .filter(|(t, r)| t.ends_with("Retirer") && r.center().x < 1000.0)
+        .filter(|(t, _)| t.ends_with("Retirer"))
         .map(|(_, r)| *r)
-        .next()
+        .min_by(|a, b| {
+            (a.center() - porte)
+                .length()
+                .total_cmp(&(b.center() - porte).length())
+        })
         .expect("« Retirer » dans le menu de l'étiquette");
     cliquer_en(&ctx, &mut e, retirer.center(), egui::PointerButton::Primary);
     assert_eq!(e.notes.len(), 1);
@@ -2291,74 +2226,6 @@ fn la_fiche_de_la_note_dit_ce_qu_un_clic_posera() {
     assert!(t.contains("Note choisie · 20, 70, 0 · face ouest"), "{t}");
     assert_eq!(e.notes.len(), 2, "dessiner ne pose rien");
     assert!(e.notes_a_garder().is_none(), "ni n'écrit");
-}
-
-/// **Une note dont la pointe tombe sous un panneau n'a pas d'étiquette** :
-/// elle désignerait ce qu'on ne voit pas. La pointe est DANS l'image — c'est
-/// l'inspecteur qui la couvre, pas le bord de la vue —, donc le relevé la
-/// garde et c'est le dessin qui doit la taire.
-#[test]
-fn une_note_sous_l_inspecteur_n_a_pas_d_etiquette() {
-    use tf_world::selection::Direction;
-    let (larg, haut) = (1400.0_f32, 900.0_f32);
-    let mut e = deux_notes(larg, haut);
-    // Vers le sud, donc à droite de l'image quand on regarde l'est : à 13
-    // blocs de l'axe pour 19,5 de profondeur, ndc x ≈ 0,92.
-    e.notes
-        .ajouter(
-            BlockPos::new(20, 70, 13),
-            Direction::MoinsX,
-            [0, -30],
-            "Sous l'inspecteur",
-        )
-        .unwrap();
-    relever_les_notes(&mut e, larg, haut);
-    let r = e
-        .reperes_de_notes
-        .iter()
-        .find(|r| r.texte == "Sous l'inspecteur")
-        .expect("dans l'image, le relevé la garde")
-        .clone();
-    let ctx = egui::Context::default();
-    let entree = || egui::RawInput {
-        screen_rect: Some(egui::Rect::from_min_size(
-            egui::Pos2::ZERO,
-            egui::vec2(larg, haut),
-        )),
-        ..Default::default()
-    };
-    let _ = ctx.run(entree(), |ctx| tf_app::interface::dessiner(ctx, &mut e));
-    let mut zone = egui::Rect::NOTHING;
-    let sortie = ctx.run(entree(), |ctx| {
-        tf_app::interface::dessiner(ctx, &mut e);
-        zone = ctx.available_rect();
-    });
-    let pointe = egui::pos2((r.ndc[0] + 1.0) * 0.5 * larg, (1.0 - r.ndc[1]) * 0.5 * haut);
-    assert!(
-        pointe.x < larg && !zone.contains(pointe),
-        "témoin : la pointe {pointe:?} est dans l'image et hors de la vue libre {zone:?}"
-    );
-    fn textes(s: &egui::Shape, v: &mut Vec<String>) {
-        match s {
-            egui::Shape::Text(t) => v.push(t.galley.text().to_string()),
-            egui::Shape::Vec(l) => l.iter().for_each(|s| textes(s, v)),
-            _ => {}
-        }
-    }
-    let mut v = Vec::new();
-    for s in &sortie.shapes {
-        textes(&s.shape, &mut v);
-    }
-    assert!(v.iter().any(|t| t == "Porte du donjon"), "témoin : {v:?}");
-    assert!(v.iter().any(|t| t == "Tour"), "témoin : {v:?}");
-    assert!(
-        !v.iter().any(|t| t == "Sous l'inspecteur"),
-        "une étiquette pour une pointe qu'on ne voit pas : {v:?}"
-    );
-    assert!(
-        egui::AreaState::load(&ctx, egui::Id::new(("note", r.note))).is_none(),
-        "ni de zone qui répondrait à la main"
-    );
 }
 
 /// **Une note CACHÉE pâlit, et sa flèche passe en tirets** — l'étiquette
@@ -2555,16 +2422,17 @@ fn le_navigateur_demande_au_lancement_se_montre() {
                 fige: true,
             });
         }
-        // Sans demande — deux images, le temps que les panneaux se posent —,
-        // la section est sous le pli : son titre ne se peint pas, ou plus bas
-        // que l'écran.
+        // Sans demande — deux images, le temps que les fenêtres se posent —,
+        // le navigateur ne se montre pas : au Monde il n'a pas de sens, au
+        // Dessin il est derrière les niveaux.
         let (temoin, mut copie) = (egui::Context::default(), e.clone());
         textes_places(&temoin, &mut copie, ecran());
-        let avant = textes_places(&temoin, &mut copie, ecran());
-        let replie = place(&avant, "Projet");
+        textes_places(&temoin, &mut copie, ecran());
         assert!(
-            replie.is_none_or(|r| r.min.y > haut),
-            "{nom} : sans demande, sous le pli : {replie:?}"
+            !copie
+                .disposition
+                .visible(copie.mode, tf_app::disposition::Fenetre::Projet),
+            "{nom} : sans demande, le navigateur ne se montre pas"
         );
 
         let ctx = egui::Context::default();
@@ -2578,31 +2446,32 @@ fn le_navigateur_demande_au_lancement_se_montre() {
             sortie = Some(ctx.run(ecran(), |ctx| tf_app::interface::dessiner(ctx, &mut e)));
         }
         jetees += ctx.cumulative_pass_nr() - images;
-        let textes = textes_et_rognures(&sortie.unwrap());
-        // Une rubrique se peint précédée de son icône.
-        let trouver = |t: &str| {
-            textes
-                .iter()
-                .find(|(x, _, _)| x.ends_with(t))
-                .map(|(_, r, rognure)| (*r, *rognure))
-        };
-        let (titre, vue) = trouver("Projet").expect("le titre de la section");
         assert!(!e.montrer_projet, "{nom} : la demande retombe");
         assert!(
-            vue.contains_rect(titre),
-            "{nom} : le titre est dans la vue : {titre:?} dans {vue:?}"
+            e.disposition
+                .visible(Mode::Conception, tf_app::disposition::Fenetre::Projet),
+            "{nom} : le navigateur est devant"
         );
-        // En HAUT : rien de la vue ne se peint au-dessus de lui.
+        let corps = corps_de(&e, tf_app::disposition::Fenetre::Projet).expect("sa fenêtre");
+        let textes = textes_et_rognures(&sortie.unwrap());
+        let (niveaux, rognure) = textes
+            .iter()
+            .find(|(x, _, _)| x.ends_with("Niveaux  ·  18"))
+            .map(|(_, r, rognure)| (*r, *rognure))
+            .expect("la première rubrique");
+        assert!(
+            corps.contains_rect(niveaux) && rognure.contains_rect(niveaux),
+            "{nom} : sa première rubrique, dans sa fenêtre : {niveaux:?} dans {corps:?}"
+        );
+        // En HAUT de sa fenêtre : rien du navigateur au-dessus d'elle.
         let dessus: Vec<_> = textes
             .iter()
-            .filter(|(_, r, rognure)| *rognure == vue && r.bottom() <= titre.top())
+            .filter(|(_, r, rog)| *rog == rognure && r.bottom() <= niveaux.top())
             .map(|(x, r, _)| (x.as_str(), r.top()))
             .collect();
-        assert!(dessus.is_empty(), "{nom} : au-dessus du titre, {dessus:?}");
-        let (niveaux, _) = trouver("Niveaux  ·  18").expect("la première rubrique");
         assert!(
-            vue.contains_rect(niveaux) && niveaux.top() > titre.bottom(),
-            "{nom} : sa première rubrique, sous lui : {niveaux:?}"
+            dessus.len() <= 1,
+            "{nom} : au-dessus de la rubrique, {dessus:?}"
         );
     }
     assert!(jetees > 0, "une image au moins a été rejouée");
@@ -2883,23 +2752,14 @@ fn la_fiche_de_l_element_choisi_se_dessine() {
     }
 }
 
-/// **Choisir un élément amène sa fiche OUVERTE à l'écran** — même repliée
-/// d'un clic, même l'inspecteur défilé jusqu'au navigateur, tout en bas. Le
-/// Ctrl + clic se fait en regardant la VUE, et la fiche s'ouvre sous « Sous
-/// le curseur », au-dessus de ce qu'on voyait : sans la demande, le choix
-/// aurait lieu hors de l'écran, et rien ne dirait qu'il a eu lieu.
+/// **Choisir un élément met sa fenêtre DEVANT** — même derrière un autre
+/// onglet de sa feuille, même fermée d'un clic sur sa croix. Le Ctrl + clic
+/// se fait en regardant la VUE : sans la demande, le choix aurait lieu dans
+/// une fenêtre qu'on ne voit pas, et rien ne dirait qu'il a eu lieu.
 #[test]
 fn choisir_un_element_amene_sa_fiche_ouverte_a_l_ecran() {
+    use tf_app::disposition::Fenetre;
     use tf_ops::elements::{Document, Element, Gabarit, GabaritMur, Implantation, TypeElement};
-    let (larg, haut) = (1400.0_f32, 520.0_f32);
-    let ecran = |events: Vec<egui::Event>| egui::RawInput {
-        screen_rect: Some(egui::Rect::from_min_size(
-            egui::Pos2::ZERO,
-            egui::vec2(larg, haut),
-        )),
-        events,
-        ..Default::default()
-    };
     let mur = |id: u64, z: i32| Element {
         id,
         type_id: 1,
@@ -2912,13 +2772,7 @@ fn choisir_un_element_amene_sa_fiche_ouverte_a_l_ecran() {
         },
     };
     let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
-    // Assez de lignes sous le navigateur pour que son titre monte EN HAUT,
-    // et que la fiche, au-dessus, sorte de la vue.
-    let etages: Vec<String> = (0..12)
-        .map(|i| format!("Étage {i}:{}", 60 + 4 * i))
-        .collect();
-    let (niveaux, _) = tf_app::gestes::Niveaux::depuis_texte(&etages.join(";")).unwrap();
-    e.niveaux = niveaux;
+    e.choisir_mode(tf_render::controles::Mode::Conception);
     e.suivre_elements(tf_app::moteur::Elements {
         doc: std::sync::Arc::new(Document {
             prochain: 4,
@@ -2941,68 +2795,38 @@ fn choisir_un_element_amene_sa_fiche_ouverte_a_l_ecran() {
         version: 1,
     });
     let ctx = egui::Context::default();
-    // Les animations du thème restent actives : soixante images les finissent.
-    let images = |e: &mut Etat, events: Vec<egui::Event>| {
-        let mut sortie = ctx.run(ecran(events), |ctx| tf_app::interface::dessiner(ctx, e));
-        for _ in 0..60 {
-            sortie = ctx.run(ecran(Vec::new()), |ctx| tf_app::interface::dessiner(ctx, e));
-        }
-        textes_et_rognures(&sortie)
-    };
-    // À l'écran : peint, et dans la vue qui le rogne.
-    let a_l_ecran = |v: &[(String, egui::Rect, egui::Rect)], fin: &str| {
-        v.iter()
-            .find(|(x, r, rognure)| x.ends_with(fin) && rognure.contains_rect(*r))
-            .map(|(_, r, _)| *r)
-    };
-
-    // Le mur n° 2 choisi : sa fiche s'ouvre — un clic sur son titre la replie.
+    let ecran = ecran_de(700.0);
+    let m = e.mode;
+    // Derrière « Sous le curseur », dans sa feuille.
+    e.disposition.montrer(m, Fenetre::SousLeCurseur);
+    assert!(
+        !e.disposition.visible(m, Fenetre::Element),
+        "témoin : derrière"
+    );
     assert!(e.choisir_element(2));
-    let v = images(&mut e, Vec::new());
-    assert!(
-        a_l_ecran(&v, "Prendre son type").is_some(),
-        "ouverte : {v:?}"
-    );
-    let pos = a_l_ecran(&v, "Élément · mur n° 2")
-        .expect("son titre")
-        .center();
-    let bouton = |pressed| egui::Event::PointerButton {
-        pos,
-        button: egui::PointerButton::Primary,
-        pressed,
-        modifiers: egui::Modifiers::NONE,
-    };
-    // L'appui puis le relâché sur deux images de suite : tenu plus de
-    // `max_click_duration`, ce ne serait plus un clic.
-    let _ = ctx.run(
-        ecran(vec![egui::Event::PointerMoved(pos), bouton(true)]),
-        |ctx| tf_app::interface::dessiner(ctx, &mut e),
-    );
-    let v = images(&mut e, vec![bouton(false)]);
-    assert!(a_l_ecran(&v, "Prendre son type").is_none(), "repliée");
-
-    // L'inspecteur défile jusqu'au navigateur : la fiche passe au-dessus.
-    e.montrer_le_projet();
-    let v = images(&mut e, Vec::new());
-    assert!(!e.montrer_projet);
-    assert!(
-        a_l_ecran(&v, "Élément · mur n° 2").is_none(),
-        "défilé : la fiche est au-dessus de la vue"
-    );
-
-    // Ctrl + clic sur le mur n° 3 : la fiche se ROUVRE, et l'inspecteur y
-    // remonte.
-    assert!(e.choisir_element(3));
-    let v = images(&mut e, Vec::new());
+    let v = textes_visibles(&ctx, &mut e, ecran());
     assert!(!e.montrer_element, "la demande retombe");
+    assert!(e.disposition.visible(m, Fenetre::Element), "devant");
+    assert!(vu(&v, "Élément · mur n° 2"), "son titre : {v:?}");
     assert!(
-        a_l_ecran(&v, "Élément · mur n° 3").is_some(),
-        "son titre est à l'écran"
+        v.iter()
+            .any(|(t, _)| t.starts_with("le mur n° 2 « Colombage »")),
+        "sa fiche : {v:?}"
     );
+    // Fermée : le choix suivant la ROUVRE.
+    assert!(e.disposition.fermer(m, Fenetre::Element));
+    textes_visibles(&ctx, &mut e, ecran());
     assert!(
-        a_l_ecran(&v, "Prendre son type").is_some(),
-        "et elle est rouverte"
+        !e.disposition.ouverte(m, Fenetre::Element),
+        "témoin : fermée"
     );
+    assert!(e.choisir_element(3));
+    let v = textes_visibles(&ctx, &mut e, ecran());
+    assert!(
+        e.disposition.visible(m, Fenetre::Element),
+        "rouverte, devant"
+    );
+    assert!(vu(&v, "Élément · mur n° 3"), "son titre : {v:?}");
     assert!(e.demande.is_none(), "rien n'est parti au moteur");
 }
 
@@ -3016,6 +2840,10 @@ fn un_champ_de_position_se_remplit_d_un_clic() {
     let ctx = egui::Context::default();
     ctx.style_mut(|s| s.animation_time = 0.0);
     let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
+    // La fiche de l'opération est dans SA fenêtre, derrière les options.
+    let mode = e.mode;
+    e.disposition
+        .montrer(mode, tf_app::disposition::Fenetre::Operation);
     assert!(e.atelier.choisir("reseau"));
     let axe = |e: &Etat| e.atelier.params.get("axe").cloned();
     e.vise.case = Some(BlockPos::new(7, -3, 12));
@@ -3054,6 +2882,10 @@ fn le_champ_de_bloc_d_une_fiche_propose_le_bloc_vise() {
     let ctx = egui::Context::default();
     ctx.style_mut(|s| s.animation_time = 0.0);
     let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
+    // La fiche de l'opération est dans SA fenêtre, derrière les options.
+    let mode = e.mode;
+    e.disposition
+        .montrer(mode, tf_app::disposition::Fenetre::Operation);
     assert!(e.atelier.choisir("poser"));
     e.atelier.params.poser("bloc", Valeur::Texte(String::new()));
     e.bloc_vise = Some("minecraft:gold_block".to_string());
@@ -3076,6 +2908,10 @@ fn un_bouton_de_position_eteint_dit_pourquoi() {
     let ctx = egui::Context::default();
     ctx.style_mut(|s| s.animation_time = 0.0);
     let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
+    // La fiche de l'opération est dans SA fenêtre, derrière les options.
+    let mode = e.mode;
+    e.disposition
+        .montrer(mode, tf_app::disposition::Fenetre::Operation);
     assert!(e.atelier.choisir("reseau"));
     // Le thème pose son style aux deux premières images — puis quand nos
     // polices arrivent ; la bulle sans délai ne se règle qu'ensuite.
@@ -3370,7 +3206,7 @@ fn la_nomenclature_se_dessine_et_dit_ce_qu_elle_recense() {
     use tf_ops::nomenclature::{en_texte, ranger, taille_de_pile};
     let ctx = egui::Context::default();
     sans_animation(&ctx);
-    let ecran = ecran_de(700.0);
+    let ecran = ecran_de(2400.0);
     let entree_du_menu = |ctx: &egui::Context, e: &mut Etat| {
         let v = textes_places(ctx, e, ecran());
         let affichage = place(&v, "Affichage").expect("le menu Affichage");
@@ -3620,20 +3456,19 @@ fn la_nomenclature_se_dessine_et_dit_ce_qu_elle_recense() {
     assert_eq!(e.message, "avant", "éteint : le clic ne dit rien non plus");
 }
 
-/// **Une liste de l'inspecteur garde sa hauteur quand il défile.** egui ne
-/// laisse à une aire défilante imbriquée que ce qui reste de la VUE
-/// au-dessus d'elle — dans un inspecteur plus haut que l'écran, rien —, et
-/// elle tombait à son plancher de 64 points : deux lignes. C'est ce que la
-/// capture de la nomenclature a montré, et l'historique avait le même défaut
-/// depuis toujours. Mesuré sur les deux listes, sur un écran de 520 points,
-/// l'inspecteur défilé jusqu'à chacune — à la molette pour l'historique, par
-/// la demande d'amener pour la nomenclature.
+/// **Une liste garde sa hauteur dans sa fenêtre.** egui ne laisse à une aire
+/// défilante imbriquée que ce qui reste de la VUE au-dessus d'elle, et elle
+/// tombait à son plancher de 64 points : deux lignes. C'est ce que la
+/// capture de la nomenclature avait montré, et l'historique avait le même
+/// défaut. Chaque fenêtre défile maintenant à part : mesuré sur les deux
+/// listes, chacune dans sa fenêtre mise devant.
 #[test]
-fn les_listes_de_l_inspecteur_gardent_leur_hauteur_quand_il_defile() {
+fn les_listes_gardent_leur_hauteur_quand_leur_fenetre_defile() {
+    use tf_app::disposition::Fenetre;
     use tf_app::moteur::{Commande, Historique, LigneHistorique};
     let ctx = egui::Context::default();
     sans_animation(&ctx);
-    let ecran = ecran_de(520.0);
+    let ecran = ecran_de(900.0);
     let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
     e.editable = true;
     e.historique = Historique {
@@ -3647,45 +3482,9 @@ fn les_listes_de_l_inspecteur_gardent_leur_hauteur_quand_il_defile() {
         curseur: 30,
         version: 1,
     };
-    let mut v = textes_visibles(&ctx, &mut e, ecran());
-    // À la molette, jusqu'à ce que l'inspecteur ne défile plus : l'historique
-    // monte aussi haut que ce qu'il y a sous lui le permet — une hauteur
-    // que chaque section ajoutée ou retirée change, donc qu'on ne fige pas.
-    let haut_de = |v: &[(String, egui::Rect)]| place(v, "Historique").map(|r| r.min.y);
-    let depart = haut_de(&v);
-    let (mut dernier, mut immobile, mut tours) = (depart, 0, 0);
-    while immobile < 8 {
-        tours += 1;
-        assert!(tours < 400, "l'inspecteur défile sans fin : {v:?}");
-        let pos = egui::pos2(1250.0, 80.0);
-        let entree = egui::RawInput {
-            events: vec![
-                egui::Event::PointerMoved(pos),
-                egui::Event::MouseWheel {
-                    unit: egui::MouseWheelUnit::Point,
-                    delta: egui::vec2(0.0, -20.0),
-                    modifiers: egui::Modifiers::NONE,
-                },
-            ],
-            ..ecran()
-        };
-        v = textes_visibles(&ctx, &mut e, entree);
-        let y = haut_de(&v);
-        // Immobile À L'ÉCRAN : sous le pli, il n'a pas encore bougé de place
-        // visible, mais l'inspecteur défile.
-        if y.is_some() && y == dernier {
-            immobile += 1;
-        } else {
-            (dernier, immobile) = (y, 0);
-        }
-    }
-    // Sous le pli au départ (rien à l'écran), ou plus bas d'au moins cent
-    // points : l'inspecteur a DÉFILÉ, et l'historique est en haut de l'écran.
-    let arrivee = dernier.expect("l'historique à l'écran");
-    assert!(
-        depart.is_none_or(|d| arrivee < d - 100.0) && arrivee < 200.0,
-        "l'historique n'est pas monté : de {depart:?} à {arrivee} — {v:?}"
-    );
+    textes_visibles(&ctx, &mut e, ecran());
+    let v = textes_visibles(&ctx, &mut e, ecran());
+    assert!(e.disposition.visible(e.mode, Fenetre::Historique));
     let lignes = v.iter().filter(|(t, _)| t.contains("Action ")).count();
     assert!(
         lignes >= 6,
@@ -3698,54 +3497,33 @@ fn les_listes_de_l_inspecteur_gardent_leur_hauteur_quand_il_defile() {
         Some(Commande::Recenser { numero, .. }) => numero,
         c => panic!("{c:?}"),
     };
-    let r = releve_de(20);
+    let r = releve_de(7);
     e.recevoir_nomenclature(numero, Ok(r.clone()));
-    let objets = |v: &[(String, egui::Rect)]| {
-        (r.nomenclature.lignes.iter())
-            .filter(|l| vu(v, &tf_app::gestes::nom_court(&l.objet)))
-            .count()
-    };
-    // La section est tout en bas : l'inspecteur doit défiler jusqu'à elle,
-    // et la demande TIENT tant que sa liste n'est pas à l'écran — y compris
-    // pendant que la molette ROULE encore : egui étale un cran sur plusieurs
-    // images, et tant qu'il roule, il annule toute demande de défilement.
-    let mut images = 0;
-    let v = loop {
-        let v = textes_visibles(&ctx, &mut e, ecran());
-        images += 1;
-        if objets(&v) < 8 {
-            assert!(
-                e.nomenclature.montrer,
-                "image {images} : la demande est retombée, la liste sous le pli"
-            );
-        }
-        if !e.nomenclature.montrer {
-            break v;
-        }
-        assert!(images < 120, "la nomenclature n'arrive pas à l'écran");
-    };
-    assert!(images > 4, "la molette roulait encore : {images} images");
-    let n = objets(&v);
-    assert!(n >= 8, "{n} objets à l'écran sur 20 : {v:?}");
+    textes_visibles(&ctx, &mut e, ecran());
+    let v = textes_visibles(&ctx, &mut e, ecran());
+    assert!(
+        e.disposition.visible(e.mode, Fenetre::Nomenclature),
+        "reçue, devant"
+    );
+    let vues = r
+        .nomenclature
+        .lignes
+        .iter()
+        .filter(|l| vu(&v, &tf_app::gestes::nom_court(&l.objet)))
+        .count();
+    // Écrasée à son plancher, elle en montrerait deux.
+    assert!(vues >= 5, "{vues} lignes de nomenclature à l'écran : {v:?}");
 }
 
-/// **Avec les animations, une section demandée finit ENTIÈRE à l'écran —
-/// et la demande ne retombe qu'à ce moment-là.** Son pli s'ouvre en
-/// plusieurs images, son bas descend à chacune, et le défilement d'egui
-/// s'étale sur un dixième de seconde au moins : une demande qui retomberait
-/// sur un COMPTE d'images, et non sur une place immobile, se dirait servie
-/// au milieu du chemin. À la vitesse d'egui, une horloge qui avance d'un
-/// soixantième par image.
+/// **Un relevé reçu met sa fenêtre DEVANT, et s'y lit entier** — les
+/// animations du thème actives, comme dans la fenêtre : rien ne s'y fond à
+/// moitié. Même fermée, la nomenclature se rouvre.
 #[test]
 fn avec_les_animations_une_section_demandee_finit_entiere_a_l_ecran() {
+    use tf_app::disposition::Fenetre;
     use tf_app::moteur::Commande;
     let ctx = egui::Context::default();
-    let style = ctx.style();
-    assert!(style.animation_time > 0.0, "le pli s'anime");
-    assert!(
-        style.scroll_animation.duration.max > 0.0,
-        "le défilement aussi"
-    );
+    assert!(ctx.style().animation_time > 0.0, "les animations restent");
     let mut heure = 0.0;
     let mut image = |ctx: &egui::Context, e: &mut Etat| {
         heure += 1.0 / 60.0;
@@ -3755,7 +3533,7 @@ fn avec_les_animations_une_section_demandee_finit_entiere_a_l_ecran() {
             egui::RawInput {
                 time: Some(heure),
                 predicted_dt: 1.0 / 60.0,
-                ..ecran_de(700.0)()
+                ..ecran_de(2400.0)()
             },
         )
     };
@@ -3764,6 +3542,8 @@ fn avec_les_animations_une_section_demandee_finit_entiere_a_l_ecran() {
     e.selection.poser_coin1(BlockPos::new(0, 0, 0));
     e.selection.poser_coin2(BlockPos::new(9, 4, 9));
     image(&ctx, &mut e);
+    let m = e.mode;
+    assert!(e.disposition.fermer(m, Fenetre::Nomenclature));
     let numero = match e.demande_nomenclature_de_la_selection() {
         Some(Commande::Recenser { numero, .. }) => numero,
         c => panic!("{c:?}"),
@@ -3771,13 +3551,14 @@ fn avec_les_animations_une_section_demandee_finit_entiere_a_l_ecran() {
     let r = releve_de(7);
     e.recevoir_nomenclature(numero, Ok(r.clone()));
     let mut v = Vec::new();
-    for _ in 0..120 {
+    for _ in 0..60 {
         v = image(&ctx, &mut e);
-        if !e.nomenclature.montrer {
-            break;
-        }
     }
     assert!(!e.nomenclature.montrer, "la demande est servie");
+    assert!(
+        e.disposition.visible(m, Fenetre::Nomenclature),
+        "rouverte, devant"
+    );
     for l in &r.nomenclature.lignes {
         let nom = tf_app::gestes::nom_court(&l.objet);
         assert!(vu(&v, &nom), "« {nom} » n'est pas à l'écran : {v:?}");
@@ -3785,139 +3566,49 @@ fn avec_les_animations_une_section_demandee_finit_entiere_a_l_ecran() {
     assert!(
         v.iter()
             .any(|(t, _)| t.ends_with("de l'air") && t.contains("cases recensées")),
-        "le pied de la section : {v:?}"
+        "le pied de la fenêtre : {v:?}"
     );
 }
 
-/// **Une demande d'amener n'est pas volée par une liste plus bas.** egui
-/// donne une demande de défilement à la première aire défilante qui se
-/// FERME : l'assistant de dégradé, demandé au-dessus de l'historique, faisait
-/// défiler la LISTE de l'historique, et l'inspecteur ne bougeait pas — la
-/// fiche d'un élément choisi aussi. L'inspecteur ne demande donc qu'à la
-/// fin, quand plus rien ne peut se fermer avant lui. Vérifié pour chaque
-/// section qui se fait amener, depuis le bas de l'inspecteur — où la
-/// nomenclature, plus haute que l'écran, ne laisse rien voir au-dessus
-/// d'elle : l'assistant et la fiche d'élément, au-dessus de la liste de
-/// l'historique ; le navigateur de projet et la bibliothèque, au-dessus de
-/// celle de la nomenclature.
-#[test]
-fn une_demande_d_amener_n_est_pas_volee_par_une_liste_plus_bas() {
-    use tf_app::moteur::{Commande, Historique, LigneHistorique};
-    use tf_ops::elements::{Document, Element, Gabarit, GabaritMur, Implantation, TypeElement};
-    let ctx = egui::Context::default();
-    sans_animation(&ctx);
-    let ecran = ecran_de(420.0);
-    let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
-    e.editable = true;
-    e.mode = tf_render::controles::Mode::Conception;
-    e.outil = tf_app::etat::Outil::Degrade;
-    e.historique = Historique {
-        entrees: (1..=30)
-            .map(|k| LigneHistorique {
-                id: k,
-                label: format!("Action {k}"),
-                reprise: false,
-            })
-            .collect(),
-        curseur: 30,
-        version: 1,
-    };
-    let mur = Gabarit::Mur(GabaritMur {
-        remplissage: "minecraft:oak_planks".into(),
-        cadre: None,
-        entraxe: 0,
-        epaisseur: 1,
-        hauteur: 4,
-    });
-    e.suivre_elements(tf_app::moteur::Elements {
-        doc: std::sync::Arc::new(Document {
-            prochain: 3,
-            types: vec![TypeElement {
-                id: 1,
-                nom: "Colombage".into(),
-                gabarit: mur.normaliser().unwrap(),
-            }],
-            elements: vec![Element {
-                id: 2,
-                type_id: 1,
-                dim: tf_world::source::Dimension::Overworld,
-                monde: tf_world::coords::Height::MODERNE,
-                implantation: Implantation::Mur {
-                    points: vec![[0, 0], [10, 0]],
-                    ferme: false,
-                    base: 64,
-                },
-            }],
-        }),
-        erreur: None,
-        version: 1,
-    });
-    e.selection.poser_coin1(BlockPos::new(0, 0, 0));
-    e.selection.poser_coin2(BlockPos::new(9, 4, 9));
-    // La nomenclature est la dernière section : vingt lignes, sa liste à
-    // son plafond, et elle dépasse l'écran.
-    let numero = match e.demande_nomenclature_de_la_selection() {
-        Some(Commande::Recenser { numero, .. }) => numero,
-        c => panic!("{c:?}"),
-    };
-    e.recevoir_nomenclature(numero, Ok(releve_de(20)));
-    // Le titre de la section, ce qui la demande, et à quoi l'on voit la
-    // demande servie.
-    type Cas = (&'static str, fn(&mut Etat), fn(&Etat) -> bool);
-    let sections: [Cas; 4] = [
-        (
-            "Assistant de dégradé",
-            |e| e.montrer_gamme = true,
-            |e| !e.montrer_gamme,
-        ),
-        (
-            "Élément · mur n° 2",
-            |e| assert!(e.choisir_element(2)),
-            |e| !e.montrer_element,
-        ),
-        ("Projet", |e| e.montrer_le_projet(), |e| !e.montrer_projet),
-        (
-            "Bibliothèque",
-            |e| e.montrer_la_bibliotheque(),
-            |e| !e.plans.montrer,
-        ),
-    ];
-    for (titre, demander, servie) in sections {
-        e.nomenclature.montrer = true;
-        let v = jusqu_a_la_nomenclature(&ctx, &mut e, &ecran);
-        assert!(
-            !vu(&v, titre),
-            "« {titre} » est au-dessus de l'écran : {v:?}"
-        );
-        demander(&mut e);
-        let mut v = Vec::new();
-        for _ in 0..10 {
-            v = textes_visibles(&ctx, &mut e, ecran());
-            if servie(&e) && vu(&v, titre) {
-                break;
-            }
+/// Le Dégradé en main, et son assistant : six cases, du noir au blanc.
+fn etat_au_degrade() -> Etat {
+    use std::sync::Arc;
+    use tf_app::gamme::{Filtres, Gamme};
+    use tf_assets::couleur::{oklab, table_lineaire, CouleurDeBloc, Couleurs};
+    let gris = |v: u8| {
+        let l = [table_lineaire()[v as usize]; 3];
+        CouleurDeBloc {
+            nom: format!("minecraft:gris_{v:03}"),
+            lineaire: l,
+            oklab: oklab(l),
+            cube: true,
+            opaque: true,
+            une_texture: true,
         }
-        assert!(servie(&e), "« {titre} » : la demande est servie");
-        assert!(
-            vu(&v, titre),
-            "« {titre} » n'est pas venue à l'écran : {v:?}"
-        );
-    }
+    };
+    let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
+    e.poser_couleurs(Arc::new(Couleurs::depuis(
+        (0..=51).map(|k| gris((k * 5) as u8)).collect(),
+    )));
+    e.choisir_outil(tf_app::etat::Outil::Degrade);
+    let bouts = ["minecraft:gris_000", "minecraft:gris_255"].map(String::from);
+    e.gamme = Gamme::repartie(&bouts, 6, Filtres::default());
+    e
 }
 
-/// **Une section qui n'a pas à défiler attend que son pli soit OUVERT.**
-/// Sur un écran où tout l'inspecteur tient, rien ne défile : seul le pli
-/// s'anime, et le bas de la section descend à chaque image. Une demande qui
-/// ne suivrait que son TITRE — immobile dès la première image — retomberait
-/// au milieu de l'ouverture, sa liste encore rognée : la place suivie est
-/// celle de la section entière.
+/// **Une section qu'on amène attend que son pli soit OUVERT.** Sur un écran
+/// où toute la fenêtre tient, rien ne défile : seul le pli s'anime, et le bas
+/// de la section descend à chaque image. Une demande qui ne suivrait que son
+/// TITRE — immobile dès la première image — retomberait au milieu de
+/// l'ouverture, son bas encore rogné : la place suivie est celle de la
+/// section entière. Mesuré sur l'assistant de dégradé, replié d'un clic puis
+/// demandé.
 #[test]
 fn une_section_a_amener_attend_que_son_pli_soit_ouvert() {
-    use tf_app::moteur::Commande;
     let ctx = egui::Context::default();
     assert!(ctx.style().animation_time > 0.0, "le pli s'anime");
     let mut heure = 0.0;
-    let mut image = |ctx: &egui::Context, e: &mut Etat| {
+    let mut image = |ctx: &egui::Context, e: &mut Etat, events: Vec<egui::Event>| {
         heure += 1.0 / 60.0;
         textes_visibles(
             ctx,
@@ -3925,48 +3616,47 @@ fn une_section_a_amener_attend_que_son_pli_soit_ouvert() {
             egui::RawInput {
                 time: Some(heure),
                 predicted_dt: 1.0 / 60.0,
+                events,
                 ..ecran_de(2000.0)()
             },
         )
     };
-    let titre =
-        |v: &[(String, egui::Rect)]| v.iter().find(|(t, _)| t == "Nomenclature").map(|(_, r)| *r);
-    let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
-    e.editable = true;
-    e.selection.poser_coin1(BlockPos::new(0, 0, 0));
-    e.selection.poser_coin2(BlockPos::new(9, 4, 9));
-    // Les premières images d'un contexte se mesurent encore.
-    for _ in 0..3 {
-        image(&ctx, &mut e);
-    }
-    let replie = titre(&image(&ctx, &mut e)).expect("repliée, déjà à l'écran");
-    let numero = match e.demande_nomenclature_de_la_selection() {
-        Some(Commande::Recenser { numero, .. }) => numero,
-        c => panic!("{c:?}"),
-    };
-    let r = releve_de(7);
-    e.recevoir_nomenclature(numero, Ok(r.clone()));
+    let mut e = etat_au_degrade();
     let mut v = Vec::new();
+    for _ in 0..20 {
+        v = image(&ctx, &mut e, Vec::new());
+    }
+    let vu_fin = |v: &[(String, egui::Rect)], t: &str| v.iter().any(|(x, _)| x.ends_with(t));
+    assert!(vu_fin(&v, "Vers le dégradé"), "ouverte d'abord : {v:?}");
+    let titre = place(&v, "Assistant de dégradé").expect("son titre");
+    let pos = titre.center();
+    let bouton = |pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    image(
+        &ctx,
+        &mut e,
+        vec![egui::Event::PointerMoved(pos), bouton(true)],
+    );
+    image(&ctx, &mut e, vec![bouton(false)]);
+    for _ in 0..30 {
+        v = image(&ctx, &mut e, Vec::new());
+    }
+    assert!(!vu_fin(&v, "Vers le dégradé"), "repliée d'un clic");
+    e.montrer_gamme = true;
     for _ in 0..120 {
-        v = image(&ctx, &mut e);
-        if !e.nomenclature.montrer {
+        v = image(&ctx, &mut e, Vec::new());
+        if !e.montrer_gamme {
             break;
         }
     }
-    assert!(!e.nomenclature.montrer, "la demande est servie");
-    assert_eq!(
-        titre(&v),
-        Some(replie),
-        "rien n'a défilé : seul le pli s'est ouvert"
-    );
-    for l in &r.nomenclature.lignes {
-        let nom = tf_app::gestes::nom_court(&l.objet);
-        assert!(vu(&v, &nom), "« {nom} » n'est pas à l'écran : {v:?}");
-    }
+    assert!(!e.montrer_gamme, "la demande est servie");
     assert!(
-        v.iter()
-            .any(|(t, _)| t.ends_with("de l'air") && t.contains("cases recensées")),
-        "le pied de la section : {v:?}"
+        vu_fin(&v, "Vers le dégradé"),
+        "le bas de la section est à l'écran quand la demande retombe : {v:?}"
     );
 }
 
@@ -3974,7 +3664,7 @@ fn une_section_a_amener_attend_que_son_pli_soit_ouvert() {
 /// egui défile une image en retard : la cible demandée à la fin d'une image
 /// se pose au début de la suivante, après que son contenu a été placé. Une
 /// seule image immobile ne prouve donc rien — la demande retombait juste
-/// avant que la section arrive. Mesuré sur une section qui est DÉJÀ à sa
+/// avant que la section arrive. Mesuré sur l'assistant de dégradé, DÉJÀ à sa
 /// place, sur un écran où tout tient : deux fois de suite (la seconde ne
 /// doit rien hériter de la première), puis en images rejouées — egui refait
 /// une image dont une grille se mesure, et une passe rejouée n'est pas une
@@ -3983,9 +3673,8 @@ fn une_section_a_amener_attend_que_son_pli_soit_ouvert() {
 fn une_demande_d_amener_retombe_a_la_deuxieme_image_immobile() {
     let ctx = egui::Context::default();
     sans_animation(&ctx);
-    let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
-    e.editable = true;
-    let grand = ecran_de(1400.0);
+    let mut e = etat_au_degrade();
+    let grand = ecran_de(3000.0);
     for _ in 0..3 {
         textes_visibles(&ctx, &mut e, grand());
     }
@@ -4003,7 +3692,7 @@ fn une_demande_d_amener_retombe_a_la_deuxieme_image_immobile() {
         assert_eq!(passe, 2, "l'image a été rejouée");
     };
     for (tour, rejouer) in [(1, false), (2, false), (3, true)] {
-        e.nomenclature.montrer = true;
+        e.montrer_gamme = true;
         for image in 1..=3 {
             if rejouer {
                 rejouee(&ctx, &mut e);
@@ -4011,7 +3700,7 @@ fn une_demande_d_amener_retombe_a_la_deuxieme_image_immobile() {
                 textes_visibles(&ctx, &mut e, grand());
             }
             assert_eq!(
-                e.nomenclature.montrer,
+                e.montrer_gamme,
                 image < 3,
                 "demande {tour}, image {image} : la demande tient deux images, pas plus"
             );
@@ -4019,14 +3708,13 @@ fn une_demande_d_amener_retombe_a_la_deuxieme_image_immobile() {
     }
 }
 
-/// **L'inspecteur ne montre que les sections de SON mode.** Le Monde a les
-/// opérations de masse de WorldEdit et la bibliothèque de plans d'Axiom ; le
-/// Dessin a les niveaux et le navigateur de projet de Revit. La sélection,
-/// l'historique, les échanges et la nomenclature valent pour les deux. Sur
-/// un écran assez haut pour TOUT l'inspecteur : une section absente n'est
-/// pas une section sous le pli.
+/// **Chaque mode ne range que SES fenêtres.** Le Monde a les opérations de
+/// masse de WorldEdit et la bibliothèque de plans d'Axiom ; le Dessin a les
+/// niveaux et le navigateur de projet de Revit. La sélection, l'historique,
+/// les échanges et la nomenclature valent pour les deux. Lu sur les onglets
+/// de la disposition par défaut, derrière lesquels chacune attend.
 #[test]
-fn l_inspecteur_ne_montre_que_les_sections_du_mode() {
+fn chaque_mode_ne_montre_que_ses_fenetres() {
     use tf_render::controles::Mode;
     let tout = egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(
@@ -4233,4 +3921,41 @@ fn un_interrupteur_repond_comme_une_case_a_cocher() {
     image(a, &mut on, false);
     let (change, _) = image(b, &mut on, false);
     assert!(!change && !on, "désactivé, il ne bouge pas");
+}
+
+/// **La colonne de la vue se pose SUR la vue active, à son bord droit, et
+/// ses boutons basculent ce qu'ils disent** — le plan, par `agir`, comme F5.
+#[test]
+fn la_colonne_de_la_vue_se_pose_sur_la_vue_et_bascule() {
+    use tf_app::interface::BoutonDeVue;
+    let ctx = egui::Context::default();
+    sans_animation(&ctx);
+    let ecran = ecran_de(900.0);
+    let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
+    textes_places(&ctx, &mut e, ecran());
+    let v = textes_places(&ctx, &mut e, ecran());
+    let vue = cadre_de_la_vue(&e);
+    let colonne = egui::AreaState::load(&ctx, egui::Id::new("colonne de la vue"))
+        .expect("la colonne est une zone d'egui")
+        .rect();
+    assert!(
+        vue.contains_rect(colonne),
+        "sur la vue : {colonne:?} dans {vue:?}"
+    );
+    assert!(colonne.right() >= vue.right() - 12.0, "au bord droit");
+    for b in BoutonDeVue::TOUS {
+        let n = v
+            .iter()
+            .filter(|(t, r)| t == b.icone() && colonne.contains(r.center()))
+            .count();
+        assert_eq!(n, 1, "{b:?} une fois dans la colonne");
+    }
+    let plan = v
+        .iter()
+        .find(|(t, r)| t == BoutonDeVue::Plan.icone() && colonne.contains(r.center()))
+        .map(|(_, r)| r.center())
+        .unwrap();
+    assert!(e.en_plan.is_none());
+    cliquer_en(&ctx, &mut e, plan, egui::PointerButton::Primary);
+    assert!(e.en_plan.is_some(), "le bouton du plan y passe");
 }

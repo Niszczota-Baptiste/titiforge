@@ -103,6 +103,49 @@ fn sans_niveau_le_plan_se_centre_sous_l_oeil_et_ne_coupe_rien() {
     assert!(e.message.contains("sans coupe"), "{}", e.message);
 }
 
+/// **Sans niveau, un bloc sous la souris : le plan se centre sur LUI** —
+/// comme l'élévation. Sous l'œil, le plan d'un bâtiment regardé de loin
+/// était une image vide. Le zoom montre ce que le vol montrait à cette
+/// distance.
+#[test]
+fn sans_niveau_le_plan_se_centre_sur_ce_que_la_souris_designe() {
+    let mut e = etat_au_niveau();
+    e.plan.actif = false;
+    e.vise.case = Some(tf_world::coords::BlockPos::new(20, 64, -7));
+    e.vise.sur_le_plan = false;
+    e.basculer_plan();
+    let p = e.en_plan.unwrap();
+    assert!(
+        proches(p.centre, [20.5, -6.5]),
+        "sur le bloc visé : {:?}",
+        p.centre
+    );
+    // Le zoom : ce que le vol montrait à la distance du bloc.
+    let cam = e.vue.camera(&tf_render::Camera::default());
+    let d = ((20.5 - cam.oeil[0]).powi(2)
+        + (64.5 - cam.oeil[1]).powi(2)
+        + (-6.5 - cam.oeil[2]).powi(2))
+    .sqrt();
+    let attendu =
+        (d * (cam.fov * 0.5).tan()).clamp(tf_app::etat::DEMI_PLAN.0, tf_app::etat::DEMI_PLAN.1);
+    assert!(
+        (p.demi - attendu).abs() < 1e-3,
+        "demi {} pour {attendu}",
+        p.demi
+    );
+    assert!(
+        (attendu - 32.0).abs() > 1.0,
+        "témoin : pas le zoom sous l'œil"
+    );
+    // Le plan de référence n'est pas un bloc : le viser ne centre rien.
+    let mut e = etat_au_niveau();
+    e.plan.actif = false;
+    e.vise.case = Some(tf_world::coords::BlockPos::new(20, 64, -7));
+    e.vise.sur_le_plan = true;
+    e.basculer_plan();
+    assert!(proches(e.en_plan.unwrap().centre, [0.5, 0.5]), "sous l'œil");
+}
+
 /// **La caméra du plan** : orthogonale, regard vertical, le NORD en haut et
 /// l'EST à droite — la carte, pas son miroir —, coupée un bloc et demi
 /// au-dessus du niveau, l'œil À la coupe.

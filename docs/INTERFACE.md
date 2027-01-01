@@ -92,10 +92,11 @@ composants, cotes et notes, sur des niveaux.
 - **Une seule question décide d'un clic, d'un aperçu, d'une fiche** :
   `Etat::outil_en_main` — l'outil, ou `None` quand c'est un outil de
   sélection. Elle a remplacé vingt-cinq `mode == Conception && outil == X`.
-- **L'inspecteur suit le mode** : au Monde les opérations de WorldEdit et la
-  bibliothèque de plans ; au Dessin les niveaux et le navigateur de projet ;
-  la sélection, l'historique, les échanges et la nomenclature dans les deux.
-  Demander une section de l'autre mode y fait passer (`montrer_le_projet`,
+- **Les fenêtres suivent le mode** : au Monde les opérations de WorldEdit et
+  la bibliothèque de plans ; au Dessin les niveaux et le navigateur de
+  projet ; la sélection, l'historique, les échanges et la nomenclature dans
+  les deux — chaque mode a sa disposition (« 1 quater »). Demander une
+  fenêtre de l'autre mode y fait passer (`montrer_le_projet`,
   `montrer_la_bibliotheque`).
 
 ## 1 ter. Ce que les vidéos ont apporté — fait
@@ -120,6 +121,66 @@ composants, cotes et notes, sur des niveaux.
   leurs bords naturels, les lanternes le long du tracé, les ponts
   automatiques, et le compte de blocs avant de construire un chemin.
 
+## 1 quater. Des fenêtres qu'on range, plusieurs vues, des favoris — fait
+
+La consigne : « base-toi un peu plus sur le HUD d'Axiom », « l'utilisateur
+peut personnaliser les bandeaux », « plusieurs vues sur plusieurs fenêtres de
+son PC », « mettre des blocs en favoris ».
+
+- **Tout est une FENÊTRE** (`disposition.rs`), comme les *windows* d'Axiom :
+  un onglet à son nom, l'actif plein d'accent. On la déplace par son onglet,
+  on la regroupe avec d'autres (dépôt au centre d'une feuille), on la pose à
+  côté (dépôt sur un bord), on la fait FLOTTER au-dessus de la vue (clic
+  droit › Faire flotter), on la ferme d'une croix et on la rouvre par le
+  menu **Fenêtre** — là où on la cherche : près de ses voisines par défaut.
+  *Fenêtre › Réinitialiser la disposition* rend celle du premier lancement.
+- **Chaque mode a SA disposition.** Celle d'Axiom au Monde : les outils en
+  grille et leurs options à gauche, la vue au milieu, à droite « Sous le
+  curseur | Presse-papiers », « Palette | Catalogue », « Bloc actif »,
+  « Historique | Sélection | Bibliothèque | Échanges | Nomenclature ». Au
+  Dessin, « Élément », « Niveaux | Projet » prennent leur place. Une fenêtre
+  qui n'a pas de sens dans un mode (les opérations au Dessin) n'y entre pas.
+- **Gardée d'une séance à l'autre**, par utilisateur et pas par monde
+  (`disposition.json`, à côté des blocs récents) ; un fichier qu'on ne sait
+  pas relire part de côté, et l'on repart de la disposition par défaut.
+- **Outils en grille** : autant de colonnes que la fenêtre en tient — étroite
+  c'est le rail d'avant, large une grille. Ce qu'on allume dans la vue (plan,
+  élévation, orbite, plan de référence, coupe, quadrillages) est posé SUR la
+  vue active, en colonne à son bord droit.
+- **Plusieurs vues** : *Fenêtre › Nouvelle vue* en ouvre une à côté de la
+  principale — chacune son regard : perspective, plan, élévation, orbite. **La
+  souris sur une vue la rend active** (jamais un bouton enfoncé : un geste se
+  finit dans la vue où il a commencé) ; les gestes de caméra, la visée et les
+  outils ne connaissent que l'active. Le plan de travail est PARTAGÉ : une vue
+  en plan coupe au niveau où l'on bâtit, comme dans SketchUp.
+- **Sur un autre écran** : *Fenêtre › Nouvelle vue dans une fenêtre*, ou le
+  clic droit sur l'onglet d'une vue › *Dans une fenêtre du système* : elle
+  devient une fenêtre à elle, qu'on glisse sur un autre moniteur ; sa barre
+  dit son nom et porte « Rattacher ». Fermer cette fenêtre ferme la vue.
+- **La Palette** : les blocs RÉCENTS, les FAVORIS — l'étoile d'un bloc, d'où
+  qu'on le voie : le bloc actif, le catalogue, une case de la barre (clic
+  droit), ce qui est sous le curseur — et des PALETTES NOMMÉES : « Nouvelle
+  palette », remplie au clic droit d'un bloc (« Dans une palette »), vidée
+  dans la barre d'un clic, renommée d'un double-clic. Gardées dans
+  `palettes.txt`, relues au bit près.
+- **Le Catalogue** (*Inventory*) : tous les blocs du pack en icônes,
+  cherchés par leur nom ; un défilement qui ne dessine que les rangées à
+  l'écran.
+- **Le Bloc actif** (*Active Block*) : l'icône, le nom, l'identifiant,
+  l'étoile, la pipette, et les PROPRIÉTÉS d'état que le pack déclare —
+  `facing`, `half`, `snowy`… — réglables d'un clic ; « — » laisse le jeu
+  choisir.
+- **Le Presse-papiers** (*Clipboard*) : ce qu'il tient, d'où, comment il se
+  pose, et Copier, Couper, Coller, Ranger.
+
+**Écarts assumés.** Une vue ne flotte pas au-dessus des autres fenêtres : la
+scène se rend SOUS l'interface, et une fenêtre flottante passerait sous les
+panneaux qu'elle survole — pour une vue à part, la fenêtre du système. Les
+vues ajoutées rouvrent sur ce que la principale montre : leur regard était
+celui d'un monde que le fichier de disposition ne connaît pas. La résidence
+(ce que le moteur charge) suit la vue ACTIVE. Pas de fenêtres *World
+Properties* ni *Tool Masks* : le moteur n'a pas encore ce qu'elles règlent.
+
 ## 2. La disposition d'Axiom — faite pour la charpente
 
 Lu dans la documentation d'Axiom (`axiomdocs.moulberry.com`, à jour du
@@ -129,13 +190,15 @@ d'appoint (historique, palette, presse-papiers, vues…).
 
 | Axiom | titiforge | État |
 |---|---|---|
-| *Main Menu Bar* (File, Edit, Select, View, Operations, Windows) | **Fichier**, **Édition**, **Affichage**, **Aide** | ✅ quatre menus ; *Sélection*, *Opérations* et *Fenêtres* viendront avec ce qu'ils contiendront |
-| Fenêtre *Tools* | le **rail d'outils** à gauche, par mode | ✅ — au Monde : Boîte, Baguette, Pinceau de sélection, Lasso, puis les groupes Blocs, Modifier (déplacer, extruder), Peinture, Terrain (sculpter, relief, pente), Générer, Placer (coller, tampon), Symétrie. Au Dessin : Façonner (tirer, volume, suivre), Construire (mur, dalle, ouverture, toit, composant), Annoter (le mètre et la note). Un mode ne montre que SES outils (`GroupeOutils::du_mode`). Quand l'écran est trop bas pour tout montrer sans défiler, les groupes se REPLIENT un par un, juste assez, comme les boutons déroulants du ruban de Revit : le bouton montre l'outil choisi du groupe, un petit triangle dit qu'il en cache d'autres, le clic droit les liste avec leurs raccourcis, et le groupe retient le dernier pris. Les lettres et les raccourcis prennent toujours chaque outil directement |
-| *Tool Options* | la section **Outil** de l'inspecteur | ✅ |
+| *Main Menu Bar* (File, Edit, Select, View, Operations, Windows) | **Fichier**, **Édition**, **Affichage**, **Fenêtre**, **Aide** | ✅ cinq menus — *Fenêtre* ouvre et ferme chaque fenêtre du mode, ouvre une vue de plus (ici, ou dans une fenêtre du système) et réinitialise la disposition ; *Sélection* et *Opérations* viendront avec ce qu'ils contiendront |
+| Fenêtre *Tools* | la fenêtre **Outils**, une grille d'icônes par mode — autant de colonnes que sa largeur en tient | ✅ — au Monde : Boîte, Baguette, Pinceau de sélection, Lasso, puis les groupes Blocs, Modifier (déplacer, extruder), Peinture, Terrain (sculpter, relief, pente), Générer, Placer (coller, tampon), Symétrie. Au Dessin : Façonner (tirer, volume, suivre), Construire (mur, dalle, ouverture, toit, composant), Annoter (le mètre et la note). Un mode ne montre que SES outils (`GroupeOutils::du_mode`), et la bulle d'un outil nomme son groupe. La grille a remplacé le rail et ses groupes repliés : à sept colonnes, tout le Monde tient en quatre rangées, un portable de 1 366 × 768 compris. Les lettres et les raccourcis prennent toujours chaque outil directement |
+| *Tool Options* | la fenêtre **Options de l'outil** : le nom et les deux boutons de ce qu'on tient, sa fiche, l'assistant de dégradé et le type d'élément sous elle | ✅ |
 | *Lower bar* : aides de touches, sélection, vitesse de vol | la **barre d'état** : ce que font les DEUX boutons de l'outil en main, le message de la dernière action, la case visée, la longueur tapée, le trait en cours, l'état du moteur | ✅ — la vitesse de vol reste à mettre |
 | *Style Editor* (thèmes) | *Affichage › Thème* | ✅ deux thèmes, Graphite par défaut |
 | *History* : la liste des opérations, un clic pour revenir à un point | la section **Historique** : chaque entrée du journal, les défaites en retrait, un clic remonte JUSQU'À elle | ✅ — chaque pas est un vrai Ctrl+Z (`Commande::Remonter`), donc la même séance et le même retour en arrière sur erreur. Le nombre de blocs par entrée reste à afficher |
-| *Palette* : les derniers blocs, des palettes nommées | la **barre de blocs** en bas de la vue, neuf cases, 1 … 9 | ✅ — la case active RETIENT le bloc en main, d'où qu'il vienne (pipette, champ, proposition). Les palettes nommées restent à faire |
+| *Palette* : les derniers blocs, des palettes nommées | la fenêtre **Palette** — récents, favoris, palettes nommées — et la **barre de blocs** en bas de la vue principale, neuf cases, 1 … 9 | ✅ — la case active RETIENT le bloc en main, d'où qu'il vienne (pipette, champ, proposition) ; une palette se vide dans la barre d'un clic. Voir « 1 quater » |
+| *Inventory*, *Active Block*, *Clipboard* | les fenêtres **Catalogue**, **Bloc actif** (propriétés d'état réglables), **Presse-papiers** | ✅ — voir « 1 quater » |
+| Des fenêtres qu'on déplace, regroupe, ferme | toutes les fenêtres, une disposition par mode, gardée d'une séance à l'autre | ✅ — voir « 1 quater » |
 | [*Saved Views*](https://axiomdocs.moulberry.com/editor/windows/views.html) : des onglets ; une vue retient où on la quitte, épinglée elle ramène toujours au même endroit ; « + » à côté de *Main* | les **vues enregistrées** : des onglets au coin haut-gauche de la vue, « Principale » d'abord ; Ctrl+T (ou « + ») en enregistre une là où l'on est, Ctrl+1 … 9 ou un clic y ramène ; clic droit pour épingler, renommer (ou double-clic), déplacer, retirer ; elles sont aussi dans *Affichage* | ✅ — une vue retient ce dont l'IMAGE dépend : le vol, le plan s'il est actif, le plan de référence (le niveau actif suit) et la coupe — la règle de Revit, où chaque vue a son plan de travail. Un fichier par monde, à côté des séances, relu au bit près ; illisible il part de côté, inaccessible il n'est jamais écrasé |
 | Sélection *Magic* | la **baguette magique** : ce qui est RELIÉ au bloc cliqué — même bloc, même état exact, ou tout sauf l'air ; par les faces ou aussi les arêtes ; portée et limite réglables | ✅ — calculée par le fil moteur, tronquée ou coupée elle le DIT |
 | Sélection *Freehand* | le **pinceau de sélection** (rayon, pointe) | ✅ |

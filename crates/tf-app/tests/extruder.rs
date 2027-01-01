@@ -617,3 +617,13 @@ fn la_face_lue_sur_la_scene_avance_dans_le_monde() {
     }
     moteur.arreter();
 }
+
+/// **Une face extrudée en main garde SA vue** — même règle que le tirage.
+#[test]
+fn une_extrusion_en_main_garde_sa_vue() {
+    let mut e = etat_qui_survole();
+    assert!(e.peut_changer_de_vue(), "témoin");
+    e.cliquer_extruder(&camera_face_au_mur(), 1.0, CENTRE);
+    assert!(e.extrusion.is_some());
+    assert!(!e.peut_changer_de_vue());
+}

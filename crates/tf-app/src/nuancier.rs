@@ -138,6 +138,12 @@ impl Nuancier {
         &self.recents
     }
 
+    /// Les noms que le pack déclare, triés — ce que le catalogue montre
+    /// quand on n'y cherche rien.
+    pub fn pack(&self) -> &[String] {
+        &self.pack
+    }
+
     /// **Note qu'un bloc a servi.** Il passe en tête des récents — une seule
     /// fois. L'air n'y entre pas (il est toujours proposé), ni ce qui ne se
     /// lit pas comme un bloc : un récent qu'on ne pourrait pas reposer n'en

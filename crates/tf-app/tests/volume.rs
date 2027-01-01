@@ -1833,3 +1833,12 @@ fn entree_ferme_une_face_en_courbe() {
         prisme(&f, SOL.axe(), 0, 0, (-64, 319)).unwrap().cases()
     );
 }
+
+/// **Une face de volume qu'on pousse garde SA vue** — même règle que le
+/// tirage : elle suit la souris par la caméra qui l'a fermée.
+#[test]
+fn une_face_poussee_garde_sa_vue() {
+    let e = fermee(SOL, &RECT);
+    assert!(e.volume_en_main.poussee.is_some());
+    assert!(!e.peut_changer_de_vue());
+}

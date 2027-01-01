@@ -29,6 +29,11 @@
 //! - `vues` : les vues enregistrées d'un monde — des endroits nommés, en
 //!   onglets, et leur fichier À CÔTÉ des séances (une séance sans travail
 //!   s'efface en se fermant). Pur, testable.
+//! - `disposition` : les FENÊTRES de l'interface — qu'on déplace, regroupe
+//!   en onglets, fait flotter, ferme et rouvre — et leur arbre, un par mode,
+//!   gardé d'une séance à l'autre. Pur, testable.
+//! - `palettes` : les blocs qu'on garde sous la main — favoris, palettes
+//!   nommées — et la règle qui règle une propriété du bloc actif. Pur.
 //! - `navigateur` : le *Project Browser* de Revit — ce que le monde porte
 //!   (niveaux, vues, types et éléments, composants et instances, notes) en
 //!   un arbre, et un clic qui y mène en le laissant VOIR. Pur, testable.
@@ -39,6 +44,7 @@ pub mod accueil;
 pub mod bibliotheque;
 pub mod chargeur;
 pub mod chemin;
+pub mod disposition;
 pub mod etat;
 pub mod fichier_de_monde;
 pub mod gamme;
@@ -51,6 +57,7 @@ pub mod moteur;
 pub mod navigateur;
 pub mod notes;
 pub mod nuancier;
+pub mod palettes;
 pub mod pilote;
 pub mod plantage;
 pub mod regles;

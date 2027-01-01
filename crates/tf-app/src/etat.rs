@@ -337,7 +337,7 @@ impl VueElevation {
 /// **Une ligne de niveau dans l'élévation** — le trait que Revit tire sur une
 /// coupe à la hauteur de chaque niveau, avec sa TÊTE : le nom et la hauteur.
 /// C'est ce qui dit, sur une façade, où est le premier étage sans aller le
-/// chercher dans l'inspecteur.
+/// chercher dans une fenêtre.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LigneDeNiveau {
     /// Son rang dans `Niveaux::liste` : ce que la tête rend quand on la
@@ -1100,13 +1100,12 @@ impl Outil {
     }
 }
 
-/// **Les GROUPES d'outils du rail** — les panneaux du ruban de Revit : quand
-/// le rail n'a plus la place, un groupe se REPLIE sur un seul bouton, son
-/// outil du moment, et le reste du groupe s'ouvre au clic droit. Tant qu'il
-/// a la place, rien ne se replie et chaque outil reste à un clic.
+/// **Les GROUPES d'outils** — les panneaux du ruban de Revit : ils rangent
+/// la grille de la fenêtre Outils, groupe après groupe, et la bulle de
+/// chaque outil nomme le sien.
 ///
 /// Leur concaténation redonne [`Outil::TOUS`] dans l'ordre (un test
-/// l'exige) : déplié, le rail est celui d'avant les groupes.
+/// l'exige) : la grille est l'ordre de la table des outils.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum GroupeOutils {
     /// Les gestes de SketchUp sur la sélection et le plan : tirer une face,
@@ -1153,43 +1152,13 @@ impl GroupeOutils {
         self.outils()[0].mode()
     }
 
-    /// Les groupes d'un mode, dans l'ordre du rail.
+    /// Les groupes d'un mode, dans l'ordre de la grille.
     pub fn du_mode(m: Mode) -> &'static [GroupeOutils] {
         match m {
             Mode::Edition => &GroupeOutils::TOUS[..7],
             Mode::Conception => &GroupeOutils::TOUS[7..],
         }
     }
-
-    /// **L'ordre de REPLI d'un mode** — voir [`GroupeOutils::REPLI_MONDE`].
-    pub fn repli(m: Mode) -> &'static [GroupeOutils] {
-        match m {
-            Mode::Edition => &GroupeOutils::REPLI_MONDE,
-            Mode::Conception => &GroupeOutils::REPLI_DESSIN,
-        }
-    }
-
-    /// **L'ordre de REPLI du Monde** : d'abord ce qui coûte le moins à
-    /// replier — poser et casser sont déjà l'un sous le clic droit de
-    /// l'autre, on ne colle pas à chaque geste —, en dernier les peintres,
-    /// qu'on enchaîne sans cesse. Un groupe d'un seul outil n'a rien à
-    /// replier et n'y est pas (un test l'exige).
-    pub const REPLI_MONDE: [GroupeOutils; 6] = [
-        GroupeOutils::Blocs,
-        GroupeOutils::Placer,
-        GroupeOutils::Modifier,
-        GroupeOutils::Generer,
-        GroupeOutils::Terrain,
-        GroupeOutils::Peinture,
-    ];
-
-    /// Celui du Dessin : d'abord ce qu'on n'enchaîne pas, en dernier les
-    /// gestes de SketchUp.
-    pub const REPLI_DESSIN: [GroupeOutils; 3] = [
-        GroupeOutils::Annoter,
-        GroupeOutils::Construire,
-        GroupeOutils::Faconner,
-    ];
 
     pub const fn outils(self) -> &'static [Outil] {
         match self {
@@ -1498,8 +1467,8 @@ pub struct ApercuPente {
 /// ne les calcule pas.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PointsProposes {
-    /// La case visée. La visée se fige quand la souris passe sur
-    /// l'inspecteur : c'est celle qu'on désignait juste avant d'y venir.
+    /// La case visée. La visée se fige quand la souris passe sur une
+    /// fenêtre : c'est celle qu'on désignait juste avant d'y venir.
     pub case_visee: Option<[i32; 3]>,
     /// Le centre de la sélection, AU BLOC PRÈS : une largeur paire tombe
     /// entre deux cases, et l'on prend celle de l'ouest (du bas, du nord) —
@@ -1694,7 +1663,7 @@ pub struct Echanges {
     pub monde: Option<std::path::PathBuf>,
 }
 
-/// **La bibliothèque de plans**, telle que l'inspecteur la montre — le
+/// **La bibliothèque de plans**, telle que sa fenêtre la montre — le
 /// *Blueprint Browser* d'Axiom (`crate::bibliotheque`).
 #[derive(Debug, Clone, Default)]
 pub struct Plans {
@@ -1973,7 +1942,7 @@ pub const fn nom_orientation(t: Option<tf_blocks::Transfo>) -> &'static str {
     }
 }
 
-/// **La nomenclature de l'inspecteur** : la dernière demandée, et ce que le
+/// **La nomenclature** de sa fenêtre : la dernière demandée, et ce que le
 /// fil en a rendu.
 ///
 /// Une réponse se rattache à sa demande par son NUMÉRO : deux demandes
@@ -1992,8 +1961,8 @@ pub struct NomenclatureEnCours {
     /// Le monde a été écrit depuis le relevé : une liste de la sélection
     /// décrit le monde d'avant.
     monde_change: bool,
-    /// *Affichage › Nomenclature de la sélection* : la section se déplie, et
-    /// l'inspecteur défile jusqu'à elle.
+    /// *Affichage › Nomenclature de la sélection* : sa fenêtre passe
+    /// devant, rouverte si on l'avait fermée.
     pub montrer: bool,
 }
 
@@ -2335,7 +2304,7 @@ pub struct Etat {
     /// mot, sans casse ni accent.
     pub recherche_du_projet: String,
     /// Demande de montrer le navigateur — *Affichage › Navigateur de projet* :
-    /// sa section se déplie, et l'inspecteur défile jusqu'à elle.
+    /// sa fenêtre passe devant, rouverte si on l'avait fermée.
     pub montrer_projet: bool,
     /// La nomenclature : ce que la sélection ou le presse-papiers demande
     /// d'objets (`crate::moteur::Releve`).
@@ -2401,8 +2370,9 @@ pub struct Etat {
     pub gamme: Gamme,
     /// La case choisie dans la rangée de l'assistant.
     pub case_de_gamme: Option<usize>,
-    /// L'inspecteur doit amener l'assistant à l'écran à la prochaine image
-    /// — sous la fiche du peintre, il est presque toujours sous le pli.
+    /// Les Options de l'outil doivent amener l'assistant à l'écran à la
+    /// prochaine image — sous la fiche du peintre, il est presque toujours
+    /// sous le pli.
     pub montrer_gamme: bool,
     /// Ce que le champ de bloc de la case choisie porte — validé en le
     /// QUITTANT (`valider_saisie_de_gamme`) : « oak st » est une recherche
@@ -2457,12 +2427,12 @@ pub struct Etat {
     pub type_ouverture: TypeEnMain,
     /// Le type de toit en main.
     pub type_toit: TypeEnMain,
-    /// L'élément CHOISI — sa fiche « Élément » dans l'inspecteur : la
+    /// L'élément CHOISI — sa fenêtre « Élément » : la
     /// palette « Propriétés » de Revit pour une instance.
     pub element_choisi: Option<ElementChoisi>,
-    /// Demande de montrer la fiche de l'élément choisi : sa section se
-    /// déplie, et l'inspecteur défile jusqu'à elle. L'inspecteur la PREND
-    /// à la première image où il se dessine.
+    /// Demande de montrer la fiche de l'élément choisi : sa fenêtre passe
+    /// devant, rouverte si on l'avait fermée — servie à la première image
+    /// (`interface::demandes_de_fenetres`).
     pub montrer_element: bool,
     /// Vers où regardent les pans du PROCHAIN toit — `None` : le long côté
     /// de l'emprise porte le faîtage (`Orientation::naturelle`). Propre au
@@ -2497,7 +2467,72 @@ pub struct Etat {
     /// Un dossier à montrer dans l'explorateur du système — celui de la
     /// bibliothèque —, que la coque prend (`take`) et ouvre.
     pub ouvrir_dossier: Option<std::path::PathBuf>,
+    // ── les fenêtres et les vues ────────────────────────────────────────────
+    /// **La disposition des fenêtres**, une par mode (`disposition.rs`) :
+    /// l'interface la montre et egui_dock la modifie quand on glisse un
+    /// onglet ; la coque la garde dans son fichier.
+    pub disposition: crate::disposition::Disposition,
+    /// **Les vues ouvertes** — la principale et celles qu'on a ajoutées, dans
+    /// la fenêtre de l'application ou dans une fenêtre du système. Jamais
+    /// vide, la principale toujours en tête.
+    pub vues_ouvertes: Vec<VueOuverte>,
+    /// **La vue ACTIVE** : celle dont la caméra est celle de l'état — `vue`,
+    /// `orbite`, `en_plan`, `en_elevation`, `coupe_3d`. Les autres gardent
+    /// leur REGARD à part ; passer de l'une à l'autre les échange
+    /// (`activer_vue`). Tous les gestes de caméra, la visée et les outils ne
+    /// connaissent donc qu'une vue, et n'ont rien à apprendre.
+    pub vue_active: u32,
+    /// Où chaque vue RANGÉE dans la fenêtre de l'application s'est dessinée à
+    /// la dernière image, en points : `[x, y, largeur, hauteur]`. C'est là que
+    /// la coque la rend, et ce qui dit quelle vue est sous la souris.
+    pub cadres_des_vues: Vec<(u32, [f32; 4])>,
+    /// Les vues à ouvrir dans une fenêtre du SYSTÈME — la coque les prend
+    /// (`take`) et crée leur fenêtre.
+    pub a_detacher: Vec<u32>,
+    /// **Les favoris et les palettes nommées** (`palettes.rs`).
+    pub palettes: crate::palettes::Palettes,
+    /// Elles ont changé depuis leur fichier : la coque l'écrit.
+    pub palettes_a_ecrire: bool,
+    /// La palette dont on renomme le nom, et ce qu'on tape.
+    pub renommage_palette: Option<(usize, String)>,
+    /// Ce qu'on cherche dans le catalogue des blocs.
+    pub recherche_catalogue: String,
+    /// **Ce que le pack dit des propriétés de chaque bloc** — ce que la
+    /// fenêtre « Bloc actif » propose de régler.
+    pub proprietes: Arc<crate::palettes::Proprietes>,
 }
+
+/// **Ce qu'une vue montre** — sa caméra, et rien d'autre : le vol, l'orbite,
+/// le plan ou l'élévation, la coupe 3D. Le plan de référence n'y est pas :
+/// il est PARTAGÉ par toutes les vues — un seul plan de travail, vu de
+/// plusieurs endroits, comme dans SketchUp. Une vue enregistrée
+/// (`vues::Cadrage`), elle, retient aussi le plan : elle ramène à un
+/// endroit où l'on travaillait.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Regard {
+    pub vol: Vue,
+    pub orbite: Option<Orbite>,
+    pub plan: Option<VuePlan>,
+    pub elevation: Option<VueElevation>,
+    pub coupe_3d: bool,
+}
+
+/// **Une vue ouverte** : un numéro qui ne change pas, un nom, et le regard
+/// qu'elle garde quand elle n'est pas l'active.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VueOuverte {
+    pub id: u32,
+    pub nom: String,
+    /// Son regard quand elle n'est pas l'active — l'active, c'est l'état qui
+    /// le tient, et celui-ci est alors celui d'avant qu'elle le devienne.
+    pub regard: Regard,
+    /// Dans une fenêtre du SYSTÈME (un autre écran) plutôt que parmi les
+    /// fenêtres de l'application.
+    pub detachee: bool,
+}
+
+/// Combien de vues à la fois : chacune se rend à chaque image.
+pub const VUES_MAX: usize = 8;
 
 /// Les arêtes au-delà desquelles le contour d'une sélection en cases se
 /// rabat sur sa boîte. Soixante mille segments, c'est 1,9 Mo de sommets par
@@ -3182,6 +3217,29 @@ impl Etat {
             dialogues_natifs: false,
             parcourir: None,
             ouvrir_dossier: None,
+            disposition: crate::disposition::Disposition::par_defaut(),
+            vues_ouvertes: vec![VueOuverte {
+                id: crate::disposition::VUE_PRINCIPALE,
+                nom: crate::disposition::Fenetre::Vue(crate::disposition::VUE_PRINCIPALE)
+                    .nom()
+                    .into(),
+                regard: Regard {
+                    vol: vue,
+                    orbite: None,
+                    plan: None,
+                    elevation: None,
+                    coupe_3d: false,
+                },
+                detachee: false,
+            }],
+            vue_active: crate::disposition::VUE_PRINCIPALE,
+            cadres_des_vues: Vec::new(),
+            a_detacher: Vec::new(),
+            palettes: crate::palettes::Palettes::default(),
+            palettes_a_ecrire: false,
+            renommage_palette: None,
+            recherche_catalogue: String::new(),
+            proprietes: Arc::default(),
         }
     }
 
@@ -3198,6 +3256,12 @@ impl Etat {
         // monde.
         self.en_plan = None;
         self.en_elevation = None;
+        // Les autres vues ouvertes aussi : elles repartent de ce que la vue
+        // active montre du nouveau.
+        let r = self.regard();
+        for v in &mut self.vues_ouvertes {
+            v.regard = r;
+        }
         // Ses vues aussi : celles du nouveau arrivent de SA séance
         // (`reprendre_vues`), ou c'est la principale seule.
         self.vues = crate::vues::Vues::principale(self.cadrage());
@@ -4137,7 +4201,7 @@ impl Etat {
     /// choisie.
     pub fn poser_un_composant(&mut self) -> Option<crate::moteur::Commande> {
         let Some(definition) = self.composant_choisi else {
-            self.message = "aucun composant choisi — l'inspecteur les liste".into();
+            self.message = "aucun composant choisi — les Options de l'outil les listent".into();
             return None;
         };
         let coin = self.point_de_pose()?;
@@ -4263,7 +4327,15 @@ impl Etat {
     /// du monde. La fenêtre, la capture et la visée passent toutes par ici —
     /// une image construite ailleurs viserait à côté de ce qu'elle montre.
     pub fn camera(&self, modele: &tf_render::Camera) -> tf_render::Camera {
-        if let Some(e) = self.en_elevation {
+        self.camera_du_regard(&self.regard(), modele)
+    }
+
+    /// **La caméra d'un regard** — celle de la vue active, ou d'une autre
+    /// vue ouverte : la même fonction, donc la même image. Le plan de
+    /// référence, lui, est celui de l'état : toutes les vues coupent au même
+    /// niveau.
+    pub fn camera_du_regard(&self, r: &Regard, modele: &tf_render::Camera) -> tf_render::Camera {
+        if let Some(e) = r.elevation {
             let k = e.regard().axe();
             let mut oeil = e.centre;
             oeil[k] = e.profondeur();
@@ -4283,12 +4355,12 @@ impl Etat {
             };
         }
         let coupe = self.hauteur_de_coupe();
-        let Some(p) = self.en_plan else {
+        let Some(p) = r.plan else {
             return tf_render::Camera {
                 coupe: coupe
-                    .filter(|_| self.coupe_3d)
+                    .filter(|_| r.coupe_3d)
                     .map(tf_render::Coupe::horizontale),
-                ..self.vue.camera(modele)
+                ..r.vol.camera(modele)
             };
         };
         let (h, _) = p.axes();
@@ -4349,7 +4421,18 @@ impl Etat {
                 [t.case[0] as f32 + 0.5, t.case[2] as f32 + 0.5],
                 t.distance * (cam.fov * 0.5).tan(),
             ),
-            None => ([o[0], o[2]], 32.0),
+            // **Sans niveau, ce que la souris DÉSIGNE**, comme l'élévation :
+            // centré sous l'œil, le plan d'un bâtiment qu'on regarde de loin
+            // était une image VIDE — le bâtiment devant, pas dessous. La
+            // capture d'une seconde vue en plan l'a montré.
+            None => match self.vise.case.filter(|_| !self.vise.sur_le_plan) {
+                Some(c) => {
+                    let p = [c.x as f32 + 0.5, c.y as f32 + 0.5, c.z as f32 + 0.5];
+                    let d = (0..3).map(|k| (p[k] - o[k]).powi(2)).sum::<f32>().sqrt();
+                    ([p[0], p[2]], d * (cam.fov * 0.5).tan())
+                }
+                None => ([o[0], o[2]], 32.0),
+            },
         };
         self.en_plan = Some(VuePlan {
             centre,
@@ -8952,8 +9035,8 @@ impl Etat {
         Ok(())
     }
 
-    /// **Choisit l'élément n° `id`** : sa fiche « Élément » s'ouvre dans
-    /// l'inspecteur. Des modifications qui attendaient sur l'élément d'avant
+    /// **Choisit l'élément n° `id`** : sa fenêtre « Élément » passe
+    /// devant. Des modifications qui attendaient sur l'élément d'avant
     /// sont oubliées — et ça se dit. Rend `false`, en le disant, s'il n'est
     /// pas là.
     pub fn choisir_element(&mut self, id: u64) -> bool {
@@ -8973,7 +9056,7 @@ impl Etat {
                 "choisi : {nom} — les modifications non appliquées {} sont oubliées",
                 de_l_element(&o)
             ),
-            None => format!("choisi : {nom} — ses propriétés sont dans l'inspecteur"),
+            None => format!("choisi : {nom} — ses propriétés sont dans la fenêtre Élément"),
         };
         true
     }
@@ -9560,6 +9643,336 @@ impl Etat {
         self.message = format!("{} : y = {}", n.nom, n.y);
     }
 
+    // ── les vues ouvertes ───────────────────────────────────────────────────
+
+    /// **Ce que la vue active montre** — son regard.
+    pub fn regard(&self) -> Regard {
+        Regard {
+            vol: self.vue,
+            orbite: self.orbite,
+            plan: self.en_plan,
+            elevation: self.en_elevation,
+            coupe_3d: self.coupe_3d,
+        }
+    }
+
+    /// Prend un regard. Un reste glissé vers le prochain quart de tour
+    /// d'élévation appartenait à l'AUTRE vue : il ne tourne pas celle-ci.
+    fn prendre_regard(&mut self, r: Regard) {
+        self.vue = r.vol;
+        self.orbite = r.orbite;
+        self.en_plan = r.plan;
+        self.en_elevation = r.elevation;
+        self.coupe_3d = r.coupe_3d;
+        self.quart_de_tour = 0.0;
+    }
+
+    /// **Rend active la vue `id`** — celle qui passe sous la souris : la vue
+    /// qu'on quitte retient son regard, celle qu'on prend rend le sien à
+    /// l'état. Rend si quelque chose a changé ; une vue qui n'existe pas
+    /// n'y change rien.
+    ///
+    /// La COQUE décide quand : jamais un bouton enfoncé — un geste commencé
+    /// dans une vue se finit dans la même, même si la souris déborde.
+    pub fn activer_vue(&mut self, id: u32) -> bool {
+        if id == self.vue_active {
+            return false;
+        }
+        let Some(j) = self.vues_ouvertes.iter().position(|v| v.id == id) else {
+            return false;
+        };
+        let r = self.regard();
+        let active = self.vue_active;
+        if let Some(a) = self.vues_ouvertes.iter_mut().find(|v| v.id == active) {
+            a.regard = r;
+        }
+        let neuf = self.vues_ouvertes[j].regard;
+        self.prendre_regard(neuf);
+        self.vue_active = id;
+        true
+    }
+
+    /// **Peut-on passer à une autre vue ?** Pas pendant un geste qui suit la
+    /// souris par la caméra de SA vue — un tirage, une extrusion, une face
+    /// de volume qu'on pousse, un lasso, un trait : le rayon de l'autre vue
+    /// viserait ailleurs. Un tracé par points, lui, peut passer d'une vue à
+    /// l'autre : ses points sont dans le monde.
+    pub fn peut_changer_de_vue(&self) -> bool {
+        self.tirage.is_none()
+            && self.extrusion.is_none()
+            && self.volume_en_main.poussee.is_none()
+            && self.lasso.is_none()
+            && self.trait_en_cours.is_none()
+    }
+
+    /// Le regard de la vue `id` — celui de l'état si c'est l'active.
+    pub fn regard_de(&self, id: u32) -> Option<Regard> {
+        if id == self.vue_active {
+            return Some(self.regard());
+        }
+        self.vues_ouvertes
+            .iter()
+            .find(|v| v.id == id)
+            .map(|v| v.regard)
+    }
+
+    /// **La caméra de la vue `id`**, par la même fonction que l'active.
+    pub fn camera_de(&self, id: u32, modele: &tf_render::Camera) -> Option<tf_render::Camera> {
+        let r = self.regard_de(id)?;
+        Some(self.camera_du_regard(&r, modele))
+    }
+
+    /// Le nom de la vue `id`.
+    pub fn nom_de_vue(&self, id: u32) -> String {
+        self.vues_ouvertes
+            .iter()
+            .find(|v| v.id == id)
+            .map_or_else(|| format!("vue n° {id}"), |v| v.nom.clone())
+    }
+
+    /// Les vues RANGÉES parmi les fenêtres de l'application — celles qui ne
+    /// sont pas dans une fenêtre du système.
+    pub fn vues_rangees(&self) -> Vec<u32> {
+        self.vues_ouvertes
+            .iter()
+            .filter(|v| !v.detachee)
+            .map(|v| v.id)
+            .collect()
+    }
+
+    /// Les vues dans une fenêtre du SYSTÈME.
+    pub fn vues_detachees(&self) -> Vec<u32> {
+        self.vues_ouvertes
+            .iter()
+            .filter(|v| v.detachee)
+            .map(|v| v.id)
+            .collect()
+    }
+
+    /// **Une vue de plus**, qui part de ce que l'active montre — « Vue 2 »,
+    /// « Vue 3 »… par le premier numéro libre. Dans une fenêtre du système
+    /// si `detachee` : la coque l'y ouvre (`a_detacher`). Rend son numéro,
+    /// ou `None` au plafond — et le message le dit.
+    pub fn ouvrir_une_vue(&mut self, detachee: bool) -> Option<u32> {
+        if self.vues_ouvertes.len() >= VUES_MAX {
+            self.message = format!("{VUES_MAX} vues au plus — chacune se rend à chaque image");
+            return None;
+        }
+        let id = (1..)
+            .find(|i| self.vues_ouvertes.iter().all(|v| v.id != *i))
+            .unwrap_or(1);
+        let nom = (2..)
+            .map(|k| format!("Vue {k}"))
+            .find(|n| self.vues_ouvertes.iter().all(|v| &v.nom != n))
+            .unwrap_or_default();
+        self.vues_ouvertes.push(VueOuverte {
+            id,
+            nom: nom.clone(),
+            regard: self.regard(),
+            detachee,
+        });
+        if detachee {
+            self.a_detacher.push(id);
+            self.message =
+                format!("« {nom} » s'ouvre dans sa fenêtre — glissez-la sur un autre écran");
+        } else {
+            self.message = format!("« {nom} » ouverte à côté de la vue principale");
+        }
+        Some(id)
+    }
+
+    /// **Ferme une vue** — jamais la principale. L'active qui se ferme rend la
+    /// main à la principale, à son regard.
+    pub fn fermer_vue(&mut self, id: u32) {
+        if id == crate::disposition::VUE_PRINCIPALE {
+            return;
+        }
+        if id == self.vue_active {
+            self.activer_vue(crate::disposition::VUE_PRINCIPALE);
+        }
+        self.vues_ouvertes.retain(|v| v.id != id);
+        self.cadres_des_vues.retain(|(v, _)| *v != id);
+        self.a_detacher.retain(|v| *v != id);
+    }
+
+    /// **Envoie une vue dans une fenêtre du système** — ou l'en rapatrie
+    /// parmi les fenêtres de l'application. La principale reste où elle est.
+    pub fn detacher_vue(&mut self, id: u32, detachee: bool) {
+        if id == crate::disposition::VUE_PRINCIPALE {
+            return;
+        }
+        let Some(v) = self.vues_ouvertes.iter_mut().find(|v| v.id == id) else {
+            return;
+        };
+        if v.detachee == detachee {
+            return;
+        }
+        v.detachee = detachee;
+        if detachee {
+            self.a_detacher.push(id);
+        } else {
+            self.a_detacher.retain(|x| *x != id);
+            self.cadres_des_vues.retain(|(x, _)| *x != id);
+        }
+    }
+
+    /// Renomme une vue, par les règles des noms de vue : non vide, une ligne,
+    /// pas trop long, distinct des autres à la casse près.
+    pub fn renommer_vue_ouverte(&mut self, id: u32, nom: &str) -> Result<(), String> {
+        let n = nom.trim();
+        if n.is_empty() {
+            return Err("une vue a besoin d'un nom".into());
+        }
+        if n.chars().count() > crate::disposition::NOM_DE_VUE_MAX || n.chars().any(char::is_control)
+        {
+            return Err(format!(
+                "un nom de vue tient sur une ligne, {} caractères au plus",
+                crate::disposition::NOM_DE_VUE_MAX
+            ));
+        }
+        let bas = n.to_lowercase();
+        if self
+            .vues_ouvertes
+            .iter()
+            .any(|v| v.id != id && v.nom.to_lowercase() == bas)
+        {
+            return Err(format!("une vue s'appelle déjà « {n} »"));
+        }
+        let Some(v) = self.vues_ouvertes.iter_mut().find(|v| v.id == id) else {
+            return Err("pas de telle vue".into());
+        };
+        v.nom = n.to_string();
+        Ok(())
+    }
+
+    /// **La vue sous ce point**, en points de la fenêtre de l'application —
+    /// d'après où elles se sont dessinées à la dernière image.
+    pub fn vue_sous(&self, x: f32, y: f32) -> Option<u32> {
+        self.cadres_des_vues
+            .iter()
+            .find(|(_, [cx, cy, l, h])| x >= *cx && x < cx + l && y >= *cy && y < cy + h)
+            .map(|(id, _)| *id)
+    }
+
+    /// Le cadre de la vue active dans la fenêtre de l'application, en points
+    /// — `None` si elle est dans une fenêtre du système, ou si aucune image
+    /// ne l'a encore placée.
+    pub fn cadre_de_l_active(&self) -> Option<[f32; 4]> {
+        self.cadres_des_vues
+            .iter()
+            .find(|(id, _)| *id == self.vue_active)
+            .map(|(_, c)| *c)
+    }
+
+    /// **Les noms des vues, pour le fichier de disposition** — qui ne connaît
+    /// que leurs numéros. Les vues d'une fenêtre du système n'y vont pas :
+    /// elles ne survivent pas à la fermeture, leur fenêtre non plus.
+    pub fn noms_des_vues(&self) -> Vec<(u32, String)> {
+        self.vues_ouvertes
+            .iter()
+            .filter(|v| !v.detachee)
+            .map(|v| (v.id, v.nom.clone()))
+            .collect()
+    }
+
+    /// **Reprend une disposition gardée** et les vues qu'elle range : elles
+    /// rouvrent toutes sur ce que la principale montre — leur regard était
+    /// celui d'un monde que le fichier ne connaît pas.
+    pub fn reprendre_disposition(
+        &mut self,
+        d: crate::disposition::Disposition,
+        noms: Vec<(u32, String)>,
+    ) {
+        let r = self.regard();
+        self.activer_vue(crate::disposition::VUE_PRINCIPALE);
+        self.vues_ouvertes
+            .retain(|v| v.id == crate::disposition::VUE_PRINCIPALE);
+        for (id, nom) in noms {
+            if id == crate::disposition::VUE_PRINCIPALE {
+                if let Some(v) = self.vues_ouvertes.first_mut() {
+                    v.nom = nom;
+                }
+            } else if self.vues_ouvertes.len() < VUES_MAX {
+                self.vues_ouvertes.push(VueOuverte {
+                    id,
+                    nom,
+                    regard: r,
+                    detachee: false,
+                });
+            }
+        }
+        self.disposition = d;
+        let ids = self.vues_rangees();
+        self.disposition.accorder_vues(&ids);
+    }
+
+    // ── les favoris et les palettes ─────────────────────────────────────────
+
+    /// **Pose ou retire l'étoile d'un bloc** — le message dit ce qui s'est
+    /// passé, y compris au plafond.
+    pub fn basculer_favori(&mut self, cle: &str) {
+        let avant = self.palettes.est_favori(cle);
+        let apres = self.palettes.basculer_favori(cle);
+        self.message = match (avant, apres) {
+            (false, true) => format!("★ {cle} parmi les favoris"),
+            (true, false) => format!("{cle} n'est plus un favori"),
+            _ => format!(
+                "{} favoris au plus — retirez-en un d'abord",
+                crate::palettes::FAVORIS_MAX
+            ),
+        };
+        self.palettes_a_ecrire |= avant != apres;
+    }
+
+    /// **Vide une palette dans la barre**, depuis sa première case : ses
+    /// neuf premiers blocs y prennent place, la case active devient le
+    /// premier.
+    pub fn palette_dans_la_barre(&mut self, i: usize) {
+        let Some(p) = self.palettes.nommees().get(i) else {
+            return;
+        };
+        if p.blocs.is_empty() {
+            self.message = format!(
+                "« {} » est vide — clic droit sur un bloc pour l'y mettre",
+                p.nom
+            );
+            return;
+        }
+        let n = p.blocs.len().min(self.barre.cases.len());
+        for (case, b) in self.barre.cases.iter_mut().zip(&p.blocs) {
+            *case = b.clone();
+        }
+        let nom = p.nom.clone();
+        self.choisir_case(0);
+        self.message = format!("« {nom} » dans la barre : {n} case(s)");
+    }
+
+    /// Met un bloc dans la case `i` de la barre, et l'y prend en main.
+    pub fn mettre_dans_la_barre(&mut self, i: usize, cle: &str) {
+        if i < self.barre.cases.len() {
+            self.barre.cases[i] = cle.to_string();
+            self.choisir_case(i);
+        }
+    }
+
+    /// **Prend un bloc en main** — un clic dans la palette, le catalogue,
+    /// les favoris : il va dans la case active de la barre, comme s'il avait
+    /// été tapé.
+    pub fn prendre_en_main(&mut self, cle: &str) {
+        self.bloc_tirage = cle.to_string();
+        self.nuancier.utiliser(cle);
+        self.message = format!("en main : {cle}");
+    }
+
+    /// Une propriété du bloc en main change de valeur — la fenêtre « Bloc
+    /// actif ». `None` la retire : c'est alors le jeu qui choisit.
+    pub fn regler_propriete_en_main(&mut self, k: &str, v: Option<&str>) {
+        // Sur la clé CANONIQUE : le champ peut porter la syntaxe du jeu.
+        let cle =
+            catalogue::cle_de_bloc(&self.bloc_tirage).unwrap_or_else(|_| self.bloc_tirage.clone());
+        self.bloc_tirage = crate::palettes::avec_propriete(&cle, k, v);
+    }
+
     // ── les vues enregistrées ───────────────────────────────────────────────
 
     /// **Ce que l'image montre en ce moment** — ce qu'une vue retient.
@@ -9575,8 +9988,8 @@ impl Etat {
     }
 
     /// Prend un cadrage. Le niveau actif suit le plan de référence quand un
-    /// niveau porte sa hauteur : l'inspecteur le montre comme si on l'avait
-    /// choisi.
+    /// niveau porte sa hauteur : la fenêtre des niveaux le montre comme si on
+    /// l'avait choisi.
     fn prendre_cadrage(&mut self, c: crate::vues::Cadrage) {
         self.vue = c.vol;
         self.orbite = c.orbite;

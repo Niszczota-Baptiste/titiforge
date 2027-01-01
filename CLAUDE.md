@@ -222,7 +222,7 @@ sur un multiple de seize — passe par le complément : **7,7 ms au lieu de
 ## Commandes
 
 ```bash
-cargo test            # tous les crates (2588 tests aujourd’hui)
+cargo test            # tous les crates (2634 tests aujourd’hui)
 cargo clippy --all-targets
 cargo fmt
 
@@ -398,6 +398,11 @@ cargo run --release -p tf-app -- ../titisite/public/codex --monde D:\monde --zon
 # regarde depuis une machine sans écran, et elle se vérifiera au pixel.
 cargo run --release -p tf-app -- ../titisite/public/codex --capture ecran.png --taille 1400x900
 cargo run --release -p tf-app -- ../titisite/public/codex --capture dessin.png --mode dessin
+# une VUE DE PLUS à côté de la principale — en plan, en élévation ou en 3D ;
+# une FENÊTRE mise devant son onglet (son nom de fichier : catalogue,
+# bloc-actif, presse-papiers…) ; des FAVORIS et des PALETTES nommées
+cargo run --release -p tf-app -- ../titisite/public/codex --capture vues.png --vue-de-plus plan --curseur 500,420
+cargo run --release -p tf-app -- ../titisite/public/codex --capture blocs.png --fenetre catalogue --fenetre bloc-actif --favoris "stone;glass" --palette "Sable:sand,sandstone" --bloc "oak_stairs[facing=east]"
 # une MESURE du mètre, figée, et son étiquette dans la vue (deux cases ; le
 # nom d'outil se tape sans accent)
 cargo run --release -p tf-app -- ../titisite/public/codex --capture metre.png --outil metre --mesure "0,-10,63 62,-10,63"
@@ -811,7 +816,7 @@ crates/
                descripteurs ✅ · FIL MOTEUR ✅ (l'interface ne bloque jamais)
                · SÉLECTION À LA SOURIS ✅ (gauche = coin 1, droit = coin 2),
                  SOUS LE CURSEUR et pas au centre de l'écran ; le bloc visé
-                 a son contour, et la visée se fige sur l'inspecteur
+                 a son contour, et la visée se fige sur une fenêtre
                · POUSSER-TIRER ✅ en mode Conception, qui S'ACCROCHE
                  à ce qui est bâti et DIT à quoi il tient
                · APPLIQUER / ANNULER / REFAIRE ✅ sur une copie de travail
@@ -862,8 +867,8 @@ crates/
                  embarquées, et un contraste MESURÉ (4,5:1 sur fond composé,
                  dans chaque thème et chaque mode)
                · DEUX MODES SÉPARÉS ✅ : le MONDE (Axiom) et le DESSIN
-                 (SketchUp, Revit), chacun SES outils (`Outil::mode`), son
-                 rail, ses sections d'inspecteur ; chaque mode retrouve ce
+                 (SketchUp, Revit), chacun SES outils (`Outil::mode`), sa
+                 grille, sa disposition de fenêtres ; chaque mode retrouve ce
                  qu'il avait en main, points en attente compris
                  (`choisir_mode`) ; un clic, un aperçu, une fiche se décident
                  sur `outil_en_main` ; le commutateur nomme les deux
@@ -878,15 +883,31 @@ crates/
                  d'icônes et leurs poids — la molette, un clic pour retirer,
                  la barre des parts, « Assortir » par la couleur (OKLab) — ;
                  des INTERRUPTEURS à la place des cases à cocher
-               · DISPOSITION D'AXIOM ✅ : menus, rail d'outils par mode,
-                 inspecteur en sections repliables, barre d'état — la cible et
-                 l'ordre de la suite sont dans `docs/INTERFACE.md`
+               · DISPOSITION D'AXIOM ✅ : menus, fenêtres, barre d'état — la
+                 cible et l'ordre de la suite sont dans `docs/INTERFACE.md`
+               · FENÊTRES ✅ (`disposition.rs`, par `egui_dock`) : tout est
+                 une fenêtre à onglet — outils en grille, options de l'outil,
+                 sous le curseur, palette, catalogue, bloc actif,
+                 presse-papiers, historique… — qu'on déplace, regroupe, fait
+                 flotter, ferme et rouvre (menu Fenêtre, « là où on la
+                 cherche ») ; UNE disposition par mode, celle d'Axiom par
+                 défaut, gardée dans `disposition.json` et relue au moindre
+                 doute comme absente. Une demande (Ctrl+P, un élément choisi,
+                 le navigateur, un relevé reçu) met SA fenêtre devant
+               · PLUSIEURS VUES ✅ (`Regard`, `VueOuverte`) : chacune sa
+                 caméra, rendue dans SA zone (`Scene::dessiner_zone`, au
+                 pixel près la vue seule), un seul plan de travail ; la
+                 souris rend active la vue qu'elle survole — jamais pendant
+                 un geste —, et l'état ne connaît que l'active
+                 (`activer_vue` échange les regards). Une vue passe dans une
+                 fenêtre du SYSTÈME (un autre écran) et en revient
+               · FAVORIS ET PALETTES ✅ (`palettes.rs`, pur) : l'étoile d'un
+                 bloc d'où qu'on le voie, des palettes nommées vidées dans la
+                 barre d'un clic, `palettes.txt` relu au bit près ; le BLOC
+                 ACTIF règle les propriétés d'état que le pack déclare
                · GROUPES D'OUTILS ✅ (`GroupeOutils`, le ruban de Revit) :
-                 quand le rail ne tient plus sans défiler, les groupes se
-                 REPLIENT un par un, dans l'ordre de leur mode
-                 (`GroupeOutils::repli`), et JUSTE assez
-                 (`replis_du_rail`) ; le bouton d'un groupe replié montre
-                 son outil choisi, le clic droit les liste
+                 ils rangent la grille des outils, et la bulle d'un outil
+                 nomme le sien
                · OUTILS D'AXIOM ✅ (`gestes.rs`, purs) : baguette magique et
                  pinceau de sélection — gauche remplace, CTRL ajoute, droit
                  retire —, pinceau de peinture (un trait = une opération),
@@ -1095,7 +1116,7 @@ crates/
                  la pointe, compté. Un fichier par monde à côté des séances
                  (`fichier_de_monde`, partagé avec les vues), jamais la save
                · NAVIGATEUR DE PROJET ✅ (`navigateur.rs`) : le *Project
-                 Browser* de Revit — la section « Projet » de l'inspecteur
+                 Browser* de Revit — la fenêtre « Projet » du Dessin
                  (*Affichage › Navigateur de projet*) range niveaux, vues,
                  types et leurs éléments, composants et leurs instances,
                  notes ; la ligne EN SERVICE marquée, une recherche qui lit
@@ -1143,7 +1164,7 @@ crates/
                  travers à chaque bout d'une rampe, le cercle d'un cône
                · AUTOUR D'UN AXE ✅ : un champ de POSITION se remplit d'un
                  clic — la case visée, figée quand la souris vient sur
-                 l'inspecteur, ou le centre de la sélection au bloc près
+                 une fenêtre, ou le centre de la sélection au bloc près
                  (`Etat::points_proposes`) — et la vue montre ce que réseau,
                  révolution ou torsion feraient (`scene::apercu_autour_d_un_axe`) :
                  l'axe, la boîte de chaque copie, les arcs que balaie le
@@ -1183,8 +1204,8 @@ crates/
                  où tombe la case (0, 0) du plan et dans quel sens courent
                  ses deux axes — rouge son x, bleu son z, comme les axes
                  d'un composant SketchUp. Pas encore en symétrie
-               · NOMENCLATURE ✅ : les *nomenclatures* de Revit — la section
-                 « Nomenclature » de l'inspecteur (*Affichage › Nomenclature
+               · NOMENCLATURE ✅ : les *nomenclatures* de Revit — la fenêtre
+                 « Nomenclature » (*Affichage › Nomenclature
                  de la sélection*) dit ce que la sélection, sous sa forme, ou
                  le presse-papiers demande de RÉUNIR, objet par objet, en
                  boîtes et en piles ; « Copier » la donne à un tableur. Relevée
@@ -1291,19 +1312,20 @@ couvriront le même terrain.
 | Une capacité de la coque | `etat.rs` si ça DÉCIDE (pur, testable sans écran), `interface.rs` si ça dessine. L'interface ne décide rien |
 | Une COULEUR, une police, un thème de l'interface | `habit.rs` : un champ de `Palette`, nommé par ce qu'il VEUT DIRE (`attention`, pas `orange`), sa valeur dans CHAQUE thème — et `tests/habit.rs` le mesure à 4,5:1 sur le fond composé, dans chaque MODE. L'accent d'un mode est dans `Theme::palette_du_mode`, et l'interface lit `e.palette()` ou `pal(ui)`, jamais `habit.palette()`, qui donnerait au Dessin l'accent du Monde. Jamais un `Color32` écrit dans `interface.rs`, sauf la légende du quadrillage, qui doit rester celle des lignes 3D. Une police : son fichier et sa licence dans `polices/`, sa ligne dans `LISEZMOI.md` |
 | Une FORME de l'interface (coins, densité, sections, manière d'écrire un titre) | un champ d'`Allure` (`habit.rs`), sa valeur dans CHAQUE thème ; `tests/habit.rs` en tient les règles — un contrôle jamais plus rond que ce qui le contient, un texte qui TIENT dans son contrôle, mesuré avec nos polices. L'interface lit `allure(ui)`, jamais `if theme == …`. Un titre de section ou une étiquette s'écrit en casse de PHRASE à l'appel : les capitales du site sont une manière de l'afficher (`Titres::Capitales`) |
-| Une section de l'INSPECTEUR | `interface::section` — sa clé (stable : elle ne suit pas le titre), son icône, son titre, ouverte ou non d'abord. Elle se replie d'un clic sur toute la rangée du titre, et prend la forme du thème : bandeau sur l'ardoise, carte sur le site, filet chez Apple. Une section d'UN mode se garde par `e.mode` dans `inspecteur` (`l_inspecteur_ne_montre_que_les_sections_du_mode` la liste), et ce qui la DEMANDE passe par une méthode de l'état qui change de mode d'abord (`montrer_le_projet`, `montrer_la_bibliotheque`) — une demande posée dans l'autre mode attendrait une section qui ne se dessine pas |
+| Une FENÊTRE de l'interface | sa variante de `Fenetre` (`disposition.rs`) avec son nom de fichier écrit À LA MAIN (`rename`), sa place dans `PANNEAUX`, son `nom`, ses modes dans `permise`, sa place dans `defaut` (la disposition d'Axiom) si elle s'ouvre d'entrée, son icône dans `interface::icone_de_fenetre` et son contenu dans `Visionneuse::ui` — les `match` exhaustifs l'exigent, et `tests/disposition.rs` exige qu'elle soit dans la liste. Ce qui la DEMANDE pose un drapeau que `interface::demandes_de_fenetres` sert par `Disposition::montrer` (rouverte à sa place si fermée, mise devant) ; une demande de l'autre mode passe par une méthode de l'état qui change de mode d'abord (`montrer_le_projet`). Jamais `e.disposition` du mode courant modifiée PENDANT le dessin des fenêtres : l'arbre est ôté le temps du dessin, et ce qu'on y changerait serait écrasé |
+| Une section DANS une fenêtre (un sous-ensemble repliable) | `interface::section` — sa clé (stable : elle ne suit pas le titre), son icône, son titre, ouverte ou non d'abord. Elle se replie d'un clic sur toute la rangée du titre, et prend la forme du thème : bandeau sur l'ardoise, carte sur le site, filet chez Apple |
 | Un réglage OUI / NON dans l'interface | `Interrupteur::new(&mut b, "libellé")` (`interface.rs`), jamais `ui.checkbox` : même réponse (`changed`), l'habit de l'application |
 | Une chose qui MONTRE un bloc (une liste, une case, un champ) | `icone_de_bloc` ou `dessiner_vignette` (`interface.rs`), qui lisent `e.vignettes` par le NOM du bloc (`vignettes::nom_du_bloc`, état et espace de noms compris) — rien tant qu'elles se dessinent. La règle de dessin est dans `tf_assets::vignette`, croisée à un pack écrit à la main (`tests/vignette.rs`) |
 | Un geste sur un MÉLANGE pondéré (une palette) | une fonction pure de `melange.rs`, qui réécrit la valeur du catalogue (`Valeur::Melange`) — puis son bouton dans `interface::editeur_de_melange`, qui ne décide rien. Ce qui ressemble à un tirage (« Assortir ») se calcule : le même mélange propose le même bloc |
-| Un outil dans le RAIL | `Outil` (`etat.rs`) comme avant, son MODE dans `Outil::mode` (exhaustif), sa place dans `Outil::TOUS` parmi ceux de son mode, son icône dans `interface::icone_outil` — le `match` exhaustif l'exige —, et sa place dans un `GroupeOutils` de SON mode : `GroupeOutils::outils` et `de` (exhaustif, lui aussi), et `les_groupes_d_outils_redonnent_le_rail` exige que les groupes rendent chaque outil UNE fois, dans l'ordre du rail, et qu'un groupe n'ait qu'un mode. Un groupe de plusieurs outils va dans l'ordre de repli de son mode (`REPLI_MONDE`, `REPLI_DESSIN`), à son rang : c'est l'ordre dans lequel le rail les replie quand il ne tient plus sans défiler, et il n'en replie que ce qu'il faut (`le_rail_ne_replie_que_ce_qu_il_faut`, mode par mode). Rien à mesurer : le rail rétrécit, replie, puis défile tout seul (`MesureRail`, `replis_du_rail`) |
-| Un bouton de VUE dans le rail (une coupe, un calque) | `BoutonDeVue` (`interface.rs`) : sa variante, sa place dans `TOUS`, son `icone`, et ses bras dans `allume`, `aide` et `basculer` — qui passe par `Etat::agir` dès qu'une ACTION existe. `BOUTONS_DE_VUE` en DÉRIVE : c'est le compte que la mesure du rail réserve |
-| Une fenêtre à la Axiom (historique, palette, vues…) | une section de `interface::inspecteur` (`interface::section`), ou une entrée de `interface::menus`. La cible et l'ordre : `docs/INTERFACE.md` |
+| Un outil dans la GRILLE des outils | `Outil` (`etat.rs`) comme avant, son MODE dans `Outil::mode` (exhaustif), sa place dans `Outil::TOUS` parmi ceux de son mode, son icône dans `interface::icone_outil` — le `match` exhaustif l'exige —, et sa place dans un `GroupeOutils` de SON mode : `GroupeOutils::outils` et `de` (exhaustif, lui aussi), et `les_groupes_d_outils_redonnent_la_grille` exige que les groupes rendent chaque outil UNE fois, dans l'ordre, et qu'un groupe n'ait qu'un mode. Rien à mesurer : la grille prend autant de colonnes que sa fenêtre en tient (`colonnes_d_outils`), et `la_grille_des_outils_montre_chaque_outil_une_fois` la vérifie du portable au grand écran, tout visible dès 1 366 × 768 |
+| Un bouton de VUE (une coupe, un calque) | `BoutonDeVue` (`interface.rs`) : sa variante, sa place dans `TOUS`, son `icone`, son `nom`, et ses bras dans `allume`, `aide` et `basculer` — qui passe par `Etat::agir` dès qu'une ACTION existe. Il se montre dans la colonne posée sur la vue active (`colonne_de_vue`) |
+| Une VUE de plus, ou ce qu'une vue retient | ce qu'elle MONTRE est un champ de `Regard` (`etat.rs`) — jamais le plan de référence, PARTAGÉ —, lu par `regard`, posé par `prendre_regard`, et lu par `camera_du_regard` : la même fonction pour l'active et les autres. Ce qui s'ouvre, se ferme, se détache, passe par `ouvrir_une_vue`, `fermer_vue`, `detacher_vue` ; la disposition s'accorde seule (`accorder_vues`). Un geste qui suit la souris par la caméra de SA vue s'ajoute à `peut_changer_de_vue`, avec son test |
 | Un RACCOURCI clavier | `RACCOURCIS` (`tf-app/src/gestes.rs`) — sa `Touche`, Ctrl ou non, son `Action` — et le bras de l'action dans `Etat::agir`, que les menus appellent AUSSI : un menu qui referait l'action à sa façon finirait par ne pas faire la même chose. `tests/gestes.rs` refuse deux actions sur une touche et une action sans touche (son `match` exhaustif l'exige). Une action qui doit se rejouer touche tenue : `Action::se_repete`. Une LETTRE sans Ctrl ne peut pas être une lettre de vol (`LETTRES_DE_VOL`) : le vol lit la position physique, les raccourcis la lettre, et une touche prise par un raccourci ne vole plus — un test l'exige. Tab est inutilisable : egui-winit le consomme toujours |
 | Un GESTE pur (combiner des sélections, coucher un segment, compter une saisie) | `tf-app/src/gestes.rs`, testé seul dans `tests/gestes.rs` ; ce que l'état en FAIT se teste dans `tests/outils.rs` |
 | Un outil de SÉLECTION (Monde) | `OutilSelection` (`gestes.rs`) : sa variante, son `nom`, sa `legende` (les DEUX boutons), son icône dans `interface::icone_selection`, et son cas dans le clic que `coque.rs` donne quand `outil_en_main` est `None` |
 | Un calque de LIGNES dans la vue (un contour, l'aperçu d'un geste) | une couche nommée de `scene::calque` : la fenêtre ET la capture le lisent, donc la capture montre ce que la fenêtre montre, et `Calque::premier_sommet` lui fait dire où il tombe |
 | Une FORME (sphère, cylindre…) | `Volume` (`tf-ops/src/forme.rs`) — sa variante, son rang dans `rang` (exhaustif), son entrée dans `TOUS`, son cas dans `forme()`, puis son bras dans `interface::volume`. Les deux hôtes la voient aussitôt |
-| Un OUTIL (du Monde ou du Dessin) | `Outil` (`tf-app/src/etat.rs`) : sa variante, son `nom`, sa `legende`, son `mode`, son cas dans le `match` du clic (`coque.rs`, sur `outil_en_main`), et son `GroupeOutils` (voir « Un outil dans le RAIL »). Ce qu'il montre, ce que ses touches font, se garde par `e.tient(Outil::X)` — jamais `mode == … && outil == …` : l'outil d'un mode reste dans le champ quand on passe dans l'autre. Ce qu'il a EN ATTENTE (des points, des nœuds) se lâche dans `lacher_l_outil`, par outil : un changement de mode ne le lâche pas. Un test exige que chaque outil dise ce que font les DEUX boutons |
+| Un OUTIL (du Monde ou du Dessin) | `Outil` (`tf-app/src/etat.rs`) : sa variante, son `nom`, sa `legende`, son `mode`, son cas dans le `match` du clic (`coque.rs`, sur `outil_en_main`), et son `GroupeOutils` (voir « Un outil dans la GRILLE des outils »). Ce qu'il montre, ce que ses touches font, se garde par `e.tient(Outil::X)` — jamais `mode == … && outil == …` : l'outil d'un mode reste dans le champ quand on passe dans l'autre. Ce qu'il a EN ATTENTE (des points, des nœuds) se lâche dans `lacher_l_outil`, par outil : un changement de mode ne le lâche pas. Un test exige que chaque outil dise ce que font les DEUX boutons |
 | Un tampon que la scène GPU TIENT | un `Tampon` dans `Scene` (`tf-render/src/scene.rs`), rempli par `Scene::envoyer` depuis les plages sales de l'arène — jamais une reconstruction. Un tampon lu par `arrayLength` se lie à sa taille EXACTE, et sa liaison se refait quand son nombre change, pas seulement quand il grandit |
 | Une chose que la scène TIENT en mémoire | son terme dans `Ouvert::peser` (`tf-app/src/scene.rs`) ET dans `octets_residents`, jamais dans l'un seul : c'est leur ÉGALITÉ qu'un test vérifie à l'octet près, et une comptabilité qui ne se compare à rien est une comptabilité qu'on peut tenir en se trompant |
 | Un PRÉDICAT de cases sur la scène (viser, entourer, juger une face) | une méthode de `Monde` (`tf-app/src/scene.rs`) qui lit par `lecteur` — la mémoire d'UNE section, comme `solide` et `plein` —, jamais par `grille.bloc` dans une boucle : un rayon traverse des dizaines de cases dans la même section, et la table de hachage consultée à chaque case coûtait 4,2 ms d'image aux notes (`examples/notes.rs`). Une adresse de section se calcule par `adresse_de` (`tf-mesh`), la seule qui refuse ce qu'un `i8` ne tient pas. Ce qu'une mémoire ne doit pas changer se croise case par case à une fermeture NEUVE, dans un ordre mélangé (`la_memoire_d_une_section_ne_change_rien_a_ce_qu_on_lit`) |
@@ -1365,12 +1387,13 @@ couvriront le même terrain.
 | Un fichier PAR MONDE qui doit survivre aux séances (vues, notes, réglages d'un monde) | `fichier_de_monde.rs`, et rien d'autre : `chemin` le range à côté des séances, sous la clé de `tf_world::session::dossier_de` — jamais DANS le dossier de séance, que `Seance::fermer` efface quand rien n'attend d'être écrit —, `ecrire` l'écrit d'un coup (un voisin, puis renommé), `lire` le relit par SON décodeur, qui rend `None` au moindre doute, et met de côté ce qui ne se relit pas ; un fichier qu'on n'a pas pu LIRE ne s'écrase jamais (`Lecture::laisse_ecrire`). Le module n'a que le décodeur à fournir : `vues.rs` et `notes.rs` en sont deux exemples |
 | Ce qu'une NOTE retient de plus (une couleur, un lien) | un champ de `notes::Note`, posé par `Notes::ajouter` ; son encodage AVANT le texte, qui prend le reste de la ligne, avec une version d'en-tête de plus ; sa lecture dans `note_de_ligne`, qui REFUSE ce qu'elle ne sait pas tenir. `le_fichier_rend_les_memes_notes_au_bit_pres` et `au_moindre_doute_le_fichier_ne_se_relit_pas` le tiennent |
 | Ce qu'une VUE enregistrée retient de plus | un champ de `vues::Cadrage`, rempli par `Etat::cadrage` et rendu par `prendre_cadrage` ; son encodage juste AVANT le nom, qui prend le reste de la ligne, avec une version d'en-tête de plus ; sa lecture dans `vue_de_ligne`, qui REFUSE ce qu'elle ne sait pas tenir. `le_fichier_rend_les_memes_vues_au_bit_pres` le tient |
-| Un REPÈRE par-dessus la vue (une étiquette, une ligne de niveau, une cote) | son relevé dans `Etat::relever_vise`, AVEC la caméra — comme `repere_metre`, `lignes_de_niveau` et `reperes_de_notes` : l'interface ne sait pas fabriquer une caméra ; s'il doit savoir ce qui le CACHE, `pointe_cachee`, qui lit le monde par la règle de la visée (`rencontre`, `portee_de`) —, puis son dessin dans `interface::dessiner`, rogné à la vue libre (`ctx.available_rect()`). Ce qui répond à la main est une zone d'egui (`egui::Area`) : le clic ne part alors pas aux outils. Un glisser se mesure depuis la PRESSION (`press_origin`) |
+| Un REPÈRE par-dessus la vue (une étiquette, une ligne de niveau, une cote) | son relevé dans `Etat::relever_vise`, AVEC la caméra — comme `repere_metre`, `lignes_de_niveau` et `reperes_de_notes` : l'interface ne sait pas fabriquer une caméra ; s'il doit savoir ce qui le CACHE, `pointe_cachee`, qui lit le monde par la règle de la visée (`rencontre`, `portee_de`) —, puis son dessin dans `interface::surcouches`, qui reçoit le CADRE de la vue active — ses NDC se lisent dans ce cadre, jamais dans l'écran : les fenêtres l'entourent, et dans une fenêtre du système la même fonction reçoit l'autre cadre. Ce qui répond à la main est une zone d'egui (`egui::Area`) : le clic ne part alors pas aux outils (`vue_sous_la_souris` la voit comme un voile). Un glisser se mesure depuis la PRESSION (`press_origin`) |
 | Une RUBRIQUE du navigateur de projet (les vues en plan, les biomes…) | `Rubrique` (`tf-app/src/navigateur.rs`) — sa variante, sa place dans `toutes`, son `titre` —, ses lignes dans `entrees_de` (une `Entree` : texte, détail, `courante` quand elle est EN SERVICE, et ses enfants), sa `Destination` et son bras dans `aller_a`, qui passe par le chemin qui existe déjà — jamais une copie — et dit quand l'objet n'existe plus ; son icône dans `interface::icone_de_rubrique`. Ce qui se MONTRE passe par `montrer` (une boîte, et la face d'où la regarder) : vol, plan et élévation y sont tenus, et `tests/navigateur.rs` croise chaque cas à la caméra |
 | Un FILTRE de l'assistant de dégradé (*Solid*, une famille de blocs…) | son drapeau dans `CouleurDeBloc` (`tf-assets/src/couleur.rs`), calculé dans `couleur_du_modele` depuis ce que le pack DIT — jamais une liste de noms —, son champ dans `Filtres` et son terme dans `Filtres::admet` (`tf-app/src/gamme.rs`), sa case dans `interface::assistant_de_degrade`. Un test qui croise le drapeau à ce qu'il veut dire (`tests/couleur.rs`), un qui le voit trier (`les_filtres_ne_trient_que_ce_qui_est_propose`) |
 | Ce que pèse la COULEUR d'un bloc (une face, une teinte, un autre espace de comparaison) | `couleur_du_modele` (`tf-assets/src/couleur.rs`) : en LINÉAIRE, chaque face pesée par son aire et ce que sa texture couvre — jamais une moyenne d'octets sRGB. Un espace de comparaison se croise à une voie INDÉPENDANTE (`la_voie_par_xyz_rend_la_table_d_ottosson`), jamais à ses propres constantes recopiées |
 | Un bloc dont l'OBJET n'est pas lui-même (une graine, un seau, un support mural) | `demande` (`tf-ops/src/nomenclature.rs`), pur : une règle sur les PROPRIÉTÉS si le jeu les y met (`half`, `part`, `type`, `candles`…) — elle vaudra pour `minefield:*` —, sinon une ligne des tables `minecraft:` (`AUTRE_OBJET`, `SANS_OBJET`…) ; un `minefield:*` reste son propre objet. La taille d'une pile : `taille_de_pile`. Ses cas dans `tests/nomenclature.rs`, qui disent ce qu'un JOUEUR réunirait |
-| Une section de l'inspecteur qu'il faut AMENER à l'écran | sa demande passe par `amener_jusqu_ici` (elle TIENT jusqu'à deux images immobiles) ou `place_depuis` (d'un coup), dans le `amener` différé d'`interface::inspecteur` — jamais un `scroll_to_rect` sur place : egui donne la demande à la première aire défilante qui se FERME, et une liste dessinée plus bas la volerait. Son test attend la demande SERVIE (une boucle bornée), jamais un nombre d'images |
+| Une section qu'il faut AMENER à l'écran DANS sa fenêtre (l'assistant de dégradé) | sa demande passe par `amener_jusqu_ici` (elle TIENT jusqu'à deux images immobiles) ou `place_depuis` (d'un coup), et le `scroll_to_rect` se fait à la FIN de la fenêtre (`interface::options`) — jamais sur place : egui donne la demande à la première aire défilante qui se FERME, et une liste dessinée plus bas la volerait. Son test attend la demande SERVIE (une boucle bornée), jamais un nombre d'images. Une fenêtre entière, elle, se MONTRE (`Disposition::montrer`) : rien à faire défiler |
+| Un favori, une palette, ce qu'elle retient de plus | `palettes.rs`, pur : une méthode de `Palettes` qui tient les règles (pas de doublon, noms distincts à la casse près, plafonds), son encodage dans `encoder` — un mot en tête de ligne, la clé sans espace, un nom au bout — et sa lecture dans `decoder`, qui REFUSE ce qu'il ne sait pas tenir. Le geste passe par l'état (`basculer_favori`, `palette_dans_la_barre`), qui lève `palettes_a_ecrire` seulement quand quelque chose a changé |
 | Un tracé PAR POINTS (une B-spline, une main levée) | sa variante de `ModeDeTrace`, `par_points` qui le dit — c'est lui que l'état, la vue et la fiche lisent pour cliquer point par point, jamais `== Polyligne` —, sa place dans `TOUS` à côté de la polyligne, et son calcul dans `Etat::lisser`, la SEULE jonction entre les points cliqués et ce qui part (mur, dalle, toit, volume, Suivre) : les points en main restent ceux qu'on a cliqués. Son calcul pur dans `gestes.rs`, croisé à une formulation INDÉPENDANTE (`hermite_centripete`, `tests/gestes.rs`), et son aperçu par un mémo compté, comme `courbe_en_cours` |
 | Une FIGURE de tracé (une étoile, une spirale…) | son générateur dans `tf-ops/src/figure.rs` : des RANGÉES exactes, puis `polygone_des_rangees`, qui en fait le contour que la dalle et le mur relisent — jamais des sommets posés sur la courbe (voir les pièges). `verifier` (`tests/figure.rs`) exige la face exacte, l'anneau égal au bord en 8-voisinage et au plus quatre sommets par rangée ; un plafond de largeur qui tienne dans `POINTS_MAX`. Une figure OUVERTE (l'arc d'un mur) est une polyligne qu'un mur d'une case couvre EXACTEMENT, chaque case une fois (`verifier_arc`), et elle le dit dans `ModeDeTrace::fermee` : l'état n'envoie alors pas de mur fermé, et l'aperçu ne trace pas de corde. Puis sa variante de `ModeDeTrace` (`tf-app/src/gestes.rs`) : sa place dans `TOUS` — l'ordre de R —, `nom`, `depuis_le_centre`, `grandeur`, ses bras dans `figure` et `mesure_de_figure` (et `figure_de_rayon` si elle part d'un centre) ; son aide dans `interface::bascule_de_trace` et son conseil dans `interface::conseil_de_saisie`, que le compilateur exige. Un réglage qui ne se CLIQUE pas (des côtés, un angle) est un champ de `ReglageFigure`, rempli par `Etat::reglage_de_figure`, et son champ dans `bascule_de_trace`. L'état, l'aperçu et le volume n'ont rien d'autre à écrire |
 | Un outil qui TRACE sur une face quelconque (pas seulement sur le niveau) | `PlanDeVolume` (`tf-app/src/volume.rs`) : `dans_le_plan`, `coin` et `noms` prennent le repère de `tf_ops::trace::du_plan` — celui du générateur, sur les trois axes ; une seconde convention enverrait l'aperçu dans le mur d'à côté, et `le_repere_du_dessin_est_celui_du_generateur` les croise. La case visée vient de `SousLeCurseur::pour_le_volume` (`viser_frontiere` sur un plan fixé), et `Etat::vise_du_trace` la donne au tracé, longueurs tapées comprises |
@@ -4310,3 +4333,36 @@ propres à ce dépôt.
   entière, et lui qui a montré le défaut. Chaque échantillon se compose
   seul, puis ils se moyennent : 216 → 270 ms pour les 2 447 icônes, dans
   leur fil.
+- **La fraction d'une coupe d'`egui_dock` est celle du nœud de GAUCHE**,
+  quel que soit le nouveau : `split_left(racine, 0.80, …)` donnait 80 % à la
+  colonne des OUTILS, et la vue en gardait 14 %. La documentation dit « la
+  part de l'ancien nœud » ; c'est faux pour `split_left` et `split_above`.
+  Vu à la première capture, qu'aucun test ne regardait — un test tient
+  maintenant la largeur des outils par la grille.
+- **JSON n'écrit pas l'infini.** Un nœud d'`egui_dock` qu'aucune image n'a
+  posé garde `Rect::NOTHING` ; `serde_json` l'écrit `null` et refuse de le
+  relire : une disposition FRAÎCHE s'encodait en un fichier que son propre
+  décodeur refusait — donc, au lancement suivant, la disposition par défaut,
+  sans un mot. Les rectangles se ramènent à zéro avant d'écrire
+  (`rects_finis`) : ils se recalculent à chaque image.
+- **Une zone d'egui qui couvre la fenêtre CONSOMME tous les clics.** egui-winit
+  déclare « pris » tout ce qui survole une zone, et les fenêtres rangées en
+  couvrent toute la surface : sans trou, plus un outil ne recevait de clic.
+  La coque rend la souris à la scène là où la vue est DESSOUS et rien d'egui
+  au-dessus (`vue_sous_la_souris`) — et laisse à egui un glisser qu'il a
+  commencé.
+- **Une cellule de grille d'egui fait quarante points d'office.** La grille
+  des outils, à boutons de 34, débordait de sa fenêtre : la septième colonne
+  coupée, sans erreur. `min_col_width` à la taille d'un bouton.
+- **Deux vues dans UNE soumission voient la même caméra.** `write_buffer`
+  ne s'exécute qu'à la soumission suivante : deux passes enregistrées dans un
+  même encodeur liraient toutes les deux la dernière caméra écrite. Une
+  soumission par vue (`dessiner_zone`), croisée au pixel par un test à deux
+  caméras.
+- **Des onglets qui débordent sans rien le dire sont des fenêtres perdues.**
+  La barre de défilement des rangées d'onglets avait été coupée pour ne pas
+  manger de hauteur ; à 1 400 points de large, « Échanges » et
+  « Nomenclature » sortaient alors du bord de la colonne de droite, et rien
+  ne disait qu'elles existaient — la molette les aurait ramenées, encore
+  fallait-il le savoir. Vu sur la capture finale, pas dans un test : la
+  barre n'apparaît que quand ça déborde, et elle reste.

@@ -27,5 +27,5 @@ pub use fluides::{empaqueter_fluide, AreneFluides, InstanceFluide};
 pub use lignes::{rgba, Lignes, Sommet, SEIZIEMES_PAR_BLOC};
 pub use modeles::{faces_de, origines, AreneModeles, FaceModele, HabillageFaces, Origine, Pose};
 pub use pages::{Pages, PAGE};
-pub use scene::{AtlasGpu, Cible, Compte, Scene};
+pub use scene::{AtlasGpu, Cible, Compte, Scene, Zone};
 pub use viser::{ndc_du_pixel, rayon_ecran, viser, viser_frontiere, viser_plan, Touche};

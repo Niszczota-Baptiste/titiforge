@@ -393,7 +393,7 @@ impl Etat {
                 // va le chercher, et sa fiche s'ouvre à côté.
                 if self.prendre_element(id).is_ok() {
                     self.message
-                        .push_str(" — choisi, sa fiche est dans l'inspecteur");
+                        .push_str(" — choisi, sa fiche est dans la fenêtre Élément");
                 }
             }
             Destination::Definition(id) => {

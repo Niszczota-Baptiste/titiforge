@@ -18,6 +18,9 @@ use tf_app::gestes::{But, Combinaison, OutilSelection, Touche};
 use tf_app::moteur::Moteur;
 use tf_app::pilote::{Pilote, CELLULES_PAR_IMAGE};
 use tf_app::{interface, scene};
+// Un cadre en pixels entiers : la règle de l'interface, partagée avec la
+// capture.
+use tf_app::interface::zone_de;
 use tf_render::{Appareil, AtlasGpu, Scene};
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
@@ -111,6 +114,10 @@ pub fn lancer(
         dialogue: None,
         vues: None,
         notes: None,
+        disposition: None,
+        disposition_ecrite: String::new(),
+        disposition_vue: std::time::Instant::now(),
+        palettes: None,
     };
     if let Err(e) = boucle.run_app(&mut app) {
         return Err(format!("boucle interrompue : {e}"));
@@ -141,7 +148,15 @@ struct Gpu {
     ctrl: bool,
     /// Alt est-il tenu ? Alt + clic gauche est la pipette, dans les deux modes.
     alt: bool,
+    /// La souris, en pixels de la fenêtre `souris_ici` — celle qui a vu le
+    /// dernier mouvement.
     souris: Option<(f64, f64)>,
+    souris_ici: Ou,
+    /// Gauche et droit enfoncés : tant qu'un bouton l'est, la vue active ne
+    /// change pas — un geste commencé dans une vue se finit dans la même.
+    enfonces: [bool; 2],
+    /// Les vues ouvertes dans une fenêtre du SYSTÈME — un autre écran.
+    vitres: Vec<Vitre>,
     /// Les pressions de la molette, pour reconnaître le DOUBLE-CLIC — celui
     /// qui choisit le point autour duquel tourner —, et l'horloge qui les
     /// date.
@@ -154,6 +169,31 @@ struct Gpu {
     /// ses couches et ses mips pour trois sections qui n'amenaient aucune
     /// texture.
     atlas_monte: (u32, usize, u32),
+}
+
+/// **De quelle fenêtre vient ce qu'on reçoit** : celle de l'application, ou
+/// la `k`-ième fenêtre de vue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ou {
+    Principale,
+    Vitre(usize),
+}
+
+/// **Une vue dans une fenêtre du système** : sa fenêtre, sa surface, son
+/// egui à elle (une barre à son nom) — le GPU, la scène et l'état sont ceux
+/// de l'application.
+struct Vitre {
+    fenetre: Arc<Window>,
+    surface: wgpu::Surface<'static>,
+    config: wgpu::SurfaceConfiguration,
+    profondeur: wgpu::TextureView,
+    egui: egui::Context,
+    etat_egui: egui_winit::State,
+    peintre: egui_wgpu::Renderer,
+    /// La vue qu'elle montre.
+    vue: u32,
+    /// Où la scène s'y voit, en pixels : sous sa barre.
+    cadre: [f32; 4],
 }
 
 struct Coque {
@@ -204,6 +244,15 @@ struct Coque {
     /// Le fichier des notes du monde ouvert (`notes::fichier_de`), sous les
     /// mêmes règles : `None` pour la fixture, ou s'il n'a pas pu se lire.
     notes: Option<std::path::PathBuf>,
+    /// Le fichier de la disposition des fenêtres — `None` s'il n'a pas pu se
+    /// lire : on n'écrit pas par-dessus ce qu'on n'a pas lu.
+    disposition: Option<std::path::PathBuf>,
+    /// Ce qu'on y a écrit en dernier, et quand on a regardé : la disposition
+    /// se compare une fois par seconde, jamais à chaque image.
+    disposition_ecrite: String,
+    disposition_vue: std::time::Instant,
+    /// Le fichier des favoris et des palettes, sous les mêmes règles.
+    palettes: Option<std::path::PathBuf>,
 }
 
 impl ApplicationHandler for Coque {
@@ -239,6 +288,7 @@ impl ApplicationHandler for Coque {
                 g.etat.familles = self.ouvert.assets.familles();
                 g.etat.poser_couleurs(self.ouvert.assets.couleurs());
                 g.etat.vignettes = self.ouvert.assets.vignettes();
+                g.etat.proprietes = self.ouvert.assets.proprietes();
                 g.etat.dialogues_natifs = cfg!(windows);
                 g.etat.plans.racine = tf_app::bibliotheque::racine_par_defaut();
                 g.etat.relire_plans();
@@ -253,6 +303,14 @@ impl ApplicationHandler for Coque {
                 }
                 g.etat.accueil = self.explorer();
                 g.etat.accueil.ouvert = self.depart.accueil;
+                // La disposition des fenêtres et les palettes de la dernière
+                // fois — un fichier qui ne se relit pas est mis de côté, et
+                // l'on repart de la disposition par défaut.
+                if let Some(s) = self.depart.seances.as_deref() {
+                    self.disposition = reprendre_disposition(&mut g.etat, s);
+                    self.disposition_ecrite = g.etat.disposition.encoder(&g.etat.noms_des_vues());
+                    self.palettes = reprendre_palettes(&mut g.etat, s);
+                }
                 // Le monde du lancement a, lui aussi, ses dossiers d'échange.
                 if self.ouvert.editable() {
                     let chemin = std::path::PathBuf::from(&self.ouvert.nom);
@@ -293,18 +351,51 @@ impl ApplicationHandler for Coque {
         }
     }
 
-    fn window_event(&mut self, evb: &ActiveEventLoop, _: WindowId, ev: WindowEvent) {
+    fn window_event(&mut self, evb: &ActiveEventLoop, id: WindowId, ev: WindowEvent) {
+        // Une fenêtre de VUE a ses propres événements ; ce qu'elle reçoit de
+        // la souris et du clavier passe par la même entrée que la fenêtre de
+        // l'application.
+        if !self.fenetre.as_ref().is_some_and(|f| f.id() == id) {
+            self.evenement_de_vitre(evb, id, ev);
+            return;
+        }
+        let pris = {
+            let (Some(f), Some(g)) = (self.fenetre.as_ref(), self.gpu.as_mut()) else {
+                return;
+            };
+            // egui voit l'événement EN PREMIER : s'il l'a consommé (un curseur
+            // sur un panneau), la caméra ne doit pas bouger derrière.
+            let pris = g.etat_egui.on_window_event(f, &ev).consumed;
+            liberer_sur_les_vues(g, &ev, pris)
+        };
+        if matches!(
+            ev,
+            WindowEvent::KeyboardInput { .. }
+                | WindowEvent::MouseInput { .. }
+                | WindowEvent::CursorMoved { .. }
+                | WindowEvent::CursorLeft { .. }
+                | WindowEvent::MouseWheel { .. }
+        ) {
+            self.entree(Ou::Principale, pris, ev);
+            if let Some(f) = &self.fenetre {
+                f.request_redraw();
+            }
+            return;
+        }
         let (Some(f), Some(g)) = (self.fenetre.as_ref(), self.gpu.as_mut()) else {
             return;
         };
-        // egui voit l'événement EN PREMIER : s'il l'a consommé (un curseur sur
-        // un panneau), la caméra ne doit pas bouger derrière.
-        let pris = g.etat_egui.on_window_event(f, &ev).consumed;
 
         match ev {
             WindowEvent::CloseRequested => {
                 garder_vues(&mut g.etat, self.vues.as_deref(), true);
                 garder_notes(&mut g.etat, self.notes.as_deref());
+                garder_disposition(
+                    &g.etat,
+                    self.disposition.as_deref(),
+                    &mut self.disposition_ecrite,
+                );
+                garder_palettes(&mut g.etat, self.palettes.as_deref());
                 evb.exit()
             }
             // **Glisser le dossier d'une save sur la fenêtre l'ouvre** ; un
@@ -330,6 +421,153 @@ impl ApplicationHandler for Coque {
                 g.profondeur =
                     tf_render::scene::profondeur(&g.appareil, g.config.width, g.config.height);
             }
+            WindowEvent::RedrawRequested => {
+                voler(g);
+                // **Ramasser AVANT de dessiner.** Une réponse arrivée pendant
+                // l'image précédente doit être à l'écran maintenant, pas dans
+                // une image de plus : « le bouton met du temps à répondre » et
+                // « le bouton ne répond pas » se ressemblent trop.
+                // **Les bornes voyagent jusqu'ici.** C'est ce que l'opération
+                // a VRAIMENT écrit, et c'est ce qui rend le remaillage
+                // incrémental : sans elles, on relit toute la zone pour trois
+                // blocs.
+                self.remailler
+                    .extend(ramasser(&mut self.moteur, &mut g.etat));
+                // Le document des composants, tel que le fil l'a publié —
+                // recopié seulement quand sa version a bougé.
+                if let Some(m) = &self.moteur {
+                    g.etat.suivre_composants(m.composants());
+                    g.etat.suivre_elements(m.elements());
+                    g.etat.suivre_presse(m.presse_papiers());
+                    g.etat.suivre_historique(m.historique());
+                }
+                g.etat.occupe = self.moteur.as_ref().is_some_and(|m| m.occupe());
+                g.etat.editable = self.ouvert.editable();
+                // La table d'états de la scène ne fait que grandir entre deux
+                // rechargements : le sélecteur ne lit que la suite, et rien du
+                // tout quand elle n'a pas bougé.
+                let o = &self.ouvert;
+                g.etat
+                    .nuancier
+                    .suivre_monde(o.rechargements, o.monde.etats(), o.monde.nb_etats());
+                if let Err(e) = dessiner(f, g, &self.ouvert.monde) {
+                    eprintln!("image perdue : {e}");
+                }
+                // Fichier › Quitter. La copie de travail et l'annulation
+                // restent sur le disque : la séance se reprend au lancement
+                // suivant, comme après la croix de la fenêtre.
+                if g.etat.quitter {
+                    garder_vues(&mut g.etat, self.vues.as_deref(), true);
+                    garder_notes(&mut g.etat, self.notes.as_deref());
+                    garder_disposition(
+                        &g.etat,
+                        self.disposition.as_deref(),
+                        &mut self.disposition_ecrite,
+                    );
+                    garder_palettes(&mut g.etat, self.palettes.as_deref());
+                    evb.exit();
+                    return;
+                }
+                garder_vues(&mut g.etat, self.vues.as_deref(), false);
+                garder_notes(&mut g.etat, self.notes.as_deref());
+                garder_palettes(&mut g.etat, self.palettes.as_deref());
+                // La disposition se compare une fois par seconde : la
+                // sérialiser à chaque image pour un séparateur qu'on glisse
+                // ne gagnerait rien.
+                if self.disposition_vue.elapsed() >= std::time::Duration::from_secs(1) {
+                    self.disposition_vue = std::time::Instant::now();
+                    garder_disposition(
+                        &g.etat,
+                        self.disposition.as_deref(),
+                        &mut self.disposition_ecrite,
+                    );
+                }
+                // Les fenêtres de vue suivent l'état, et se redessinent au
+                // rythme de celle-ci.
+                gerer_les_vitres(evb, g);
+                // « Parcourir… » : la boîte s'ouvre dans SON fil — la fenêtre
+                // continue de se dessiner derrière —, et le chemin rendu
+                // passe par l'état, comme un chemin tapé.
+                if let Some(q) = g.etat.parcourir.take() {
+                    if self.dialogue.is_none() {
+                        self.dialogue = Some(ouvrir_dialogue(q));
+                    }
+                }
+                // « Ouvrir le dossier » de la bibliothèque : l'explorateur du
+                // système, détaché — on ne l'attend pas, et son échec ne
+                // concerne que lui.
+                if let Some(d) = g.etat.ouvrir_dossier.take() {
+                    g.etat.message = match montrer_dossier(&d) {
+                        Ok(()) => format!("dossier ouvert : {}", d.display()),
+                        Err(e) => format!("dossier impossible à ouvrir : {} — {e}", d.display()),
+                    };
+                }
+                if let Some(rx) = &self.dialogue {
+                    match rx.try_recv() {
+                        Ok((q, Some(chemin))) => {
+                            g.etat.recevoir_chemin(&q, chemin);
+                            self.dialogue = None;
+                        }
+                        Ok((_, None)) | Err(TryRecvError::Disconnected) => self.dialogue = None,
+                        Err(TryRecvError::Empty) => {}
+                    }
+                }
+                // Ce que l'interface a décidé pendant le dessin part
+                // maintenant : le fil travaillera pendant l'image suivante.
+                envoyer(
+                    &mut self.moteur,
+                    &mut g.etat,
+                    self.depart.seances.as_deref(),
+                );
+                // L'accueil vient de s'ouvrir : la machine a pu changer.
+                if g.etat.accueil.ouvert && !self.accueil_vu {
+                    let neuf = explorer(&self.depart);
+                    g.etat.accueil.installations = neuf.installations;
+                    g.etat.accueil.recents = neuf.recents;
+                }
+                self.accueil_vu = g.etat.accueil.ouvert;
+                if let Some(c) = g.etat.accueil.demande.take() {
+                    self.a_ouvrir = Some(c);
+                }
+                if !self.remailler.is_empty() {
+                    let zones = std::mem::take(&mut self.remailler);
+                    if let Err(e) = self.ouvert.remailler_zones(&zones) {
+                        g.etat.message = format!("remaillage : {e}");
+                    } else {
+                        regarnir(g, &mut self.ouvert);
+                    }
+                }
+                // **Le streaming vient en DERNIER dans l'image.** Ce qu'il
+                // pose ne sera vu qu'à l'image suivante, et c'est le bon
+                // ordre : une édition que l'utilisateur vient de faire passe
+                // avant des chunks qu'il n'a pas demandés.
+                let (cam, _) = vue_courante(g);
+                let (oeil, regard) = ou_regarde(&cam);
+                match self
+                    .pilote
+                    .image(&mut self.ouvert, oeil, regard, CELLULES_PAR_IMAGE)
+                {
+                    Err(e) => g.etat.message = format!("chargement : {e}"),
+                    Ok(f) if f.a_change() => regarnir(g, &mut self.ouvert),
+                    Ok(_) => {}
+                }
+            }
+            _ => {}
+        }
+        f.request_redraw();
+    }
+}
+
+impl Coque {
+    /// **Ce que la souris et le clavier font** — dans la fenêtre de
+    /// l'application comme dans celle d'une vue : la vue ACTIVE reçoit tout,
+    /// et la souris qui la survole vient de la rendre active. `pris` : egui a
+    /// pris l'événement pour lui.
+    fn entree(&mut self, ou: Ou, pris: bool, ev: WindowEvent) {
+        let Some(g) = self.gpu.as_mut() else {
+            return;
+        };
+        match ev {
             WindowEvent::KeyboardInput { event, .. } => {
                 let bas = event.state == ElementState::Pressed;
                 let code = match event.physical_key {
@@ -377,6 +615,12 @@ impl ApplicationHandler for Coque {
                 }
             }
             WindowEvent::MouseInput { state, button, .. } => {
+                let bas = state == ElementState::Pressed;
+                match button {
+                    MouseButton::Left => g.enfonces[0] = bas,
+                    MouseButton::Right => g.enfonces[1] = bas,
+                    _ => {}
+                }
                 // **La molette ENFONCÉE, et elle seule, pour la caméra.**
                 // Gauche et droit restent aux outils — c'est le partage fixe,
                 // et c'est ce qui empêche le piège d'`ExeWorldEdit` : un outil
@@ -428,7 +672,11 @@ impl ApplicationHandler for Coque {
                                 OutilSelection::Lasso => {
                                     if let Some(p) = g.souris {
                                         let c = Combinaison::depuis(g.ctrl, droit);
-                                        g.etat.commencer_lasso([p.0 as f32, p.1 as f32], c);
+                                        let o = origine_de_la_vue(g);
+                                        g.etat.commencer_lasso(
+                                            [p.0 as f32 - o[0], p.1 as f32 - o[1]],
+                                            c,
+                                        );
                                     }
                                 }
                             }
@@ -655,7 +903,7 @@ impl ApplicationHandler for Coque {
                     // la scène déjà en mémoire — pas un octet de save —, et
                     // ses budgets le bornent à quelques dizaines de ms.
                     let (cam, _) = vue_courante(g);
-                    let taille = [g.config.width, g.config.height];
+                    let taille = taille_de_la_vue(g);
                     let plein = self.ouvert.monde.plein(g.etat.reglage_lasso.non_solides);
                     let emprise = self.ouvert.monde.emprise_pleine();
                     g.etat.finir_lasso(&cam, taille, &plein, emprise);
@@ -670,42 +918,49 @@ impl ApplicationHandler for Coque {
             }
             WindowEvent::CursorMoved { position, .. } => {
                 let p = (position.x, position.y);
+                // **La vue sous la souris devient l'ACTIVE** — jamais un bouton
+                // enfoncé ni un geste en cours : un geste commencé dans une
+                // vue se finit dans la même.
+                if !g.tourne && !g.enfonces.iter().any(|b| *b) && g.etat.peut_changer_de_vue() {
+                    if let Some(v) = vue_sous_la_souris(g, ou, p) {
+                        g.etat.activer_vue(v);
+                    }
+                }
                 // Un tirage en cours suit la souris : c'est une POIGNÉE qu'on
                 // déplace, par le même rayon que celui qui l'a attrapée.
                 if g.etat.tirage.is_some() && !pris {
                     let (cam, aspect) = vue_courante(g);
-                    let ndc = tf_render::ndc_du_pixel(
-                        [p.0 as f32, p.1 as f32],
-                        [g.config.width, g.config.height],
-                    );
-                    g.etat.tirer(&cam, aspect, ndc);
+                    if let Some(ndc) = ndc_du_point(g, ou, p) {
+                        g.etat.tirer(&cam, aspect, ndc);
+                    }
                 }
                 if g.etat.extrusion.is_some() && !pris {
                     let (cam, aspect) = vue_courante(g);
-                    let ndc = tf_render::ndc_du_pixel(
-                        [p.0 as f32, p.1 as f32],
-                        [g.config.width, g.config.height],
-                    );
-                    g.etat.tirer_extrusion(&cam, aspect, ndc);
+                    if let Some(ndc) = ndc_du_point(g, ou, p) {
+                        g.etat.tirer_extrusion(&cam, aspect, ndc);
+                    }
                 }
                 if g.etat.volume_en_main.poussee.is_some() && !pris {
                     let (cam, aspect) = vue_courante(g);
-                    let ndc = tf_render::ndc_du_pixel(
-                        [p.0 as f32, p.1 as f32],
-                        [g.config.width, g.config.height],
-                    );
-                    g.etat.tirer_volume(&cam, aspect, ndc);
+                    if let Some(ndc) = ndc_du_point(g, ou, p) {
+                        g.etat.tirer_volume(&cam, aspect, ndc);
+                    }
                 }
                 // Le lasso suit la souris MÊME au-dessus d'un panneau : un
                 // contour qui déborde de la vue reste un contour, et le
                 // relevé ne prend que ce que la vue montre.
-                g.etat.prolonger_lasso([p.0 as f32, p.1 as f32]);
-                if let (Some(a), true) = (g.souris, g.tourne && !pris) {
+                let o = origine_de_la_vue(g);
+                g.etat
+                    .prolonger_lasso([p.0 as f32 - o[0], p.1 as f32 - o[1]]);
+                // Un mouvement venu d'une AUTRE fenêtre n'est pas un glisser :
+                // l'écart serait celui de deux écrans.
+                let avant = g.souris.filter(|_| g.souris_ici == ou);
+                if let (Some(a), true) = (avant, g.tourne && !pris) {
                     let (dx, dy) = ((p.0 - a.0) as f32, (p.1 - a.1) as f32);
                     if g.maj {
                         // Panoramique : le PLAN de l'écran — en plan, le sol
                         // suit la main au pixel près.
-                        g.etat.glisser_vue(dx, dy, g.config.height as f32);
+                        g.etat.glisser_vue(dx, dy, taille_de_la_vue(g)[1] as f32);
                     } else {
                         // Tourner : le regard pivote, l'œil ne bouge pas. En
                         // plan, seul le cap tourne.
@@ -713,145 +968,82 @@ impl ApplicationHandler for Coque {
                     }
                 }
                 g.souris = Some(p);
+                g.souris_ici = ou;
             }
             // La souris sort de la fenêtre : il n'y a plus de curseur sur la
             // scène. La visée se fige là où elle était (`relever_vise`).
-            WindowEvent::CursorLeft { .. } => g.souris = None,
-            WindowEvent::MouseWheel { delta, .. } => {
-                if !pris {
-                    let n = match delta {
-                        MouseScrollDelta::LineDelta(_, y) => y,
-                        MouseScrollDelta::PixelDelta(p) => p.y as f32 / 40.0,
-                    };
-                    // Avancer en vol ; en plan et en élévation, zoomer VERS
-                    // le curseur. Ctrl en élévation : pousser la coupe d'une
-                    // couche par cran — rouler vers l'avant l'enfonce.
-                    if g.ctrl && g.etat.en_elevation.is_some() {
-                        g.etat.pousser_coupe(n);
-                    } else {
-                        let ndc = ndc_de_la_souris(g);
-                        let aspect = g.config.width as f32 / g.config.height.max(1) as f32;
-                        g.etat.molette(n, PAS_AVANT, ndc, aspect);
-                    }
+            WindowEvent::CursorLeft { .. } => {
+                if g.souris_ici == ou {
+                    g.souris = None;
                 }
             }
-            WindowEvent::RedrawRequested => {
-                voler(g);
-                // **Ramasser AVANT de dessiner.** Une réponse arrivée pendant
-                // l'image précédente doit être à l'écran maintenant, pas dans
-                // une image de plus : « le bouton met du temps à répondre » et
-                // « le bouton ne répond pas » se ressemblent trop.
-                // **Les bornes voyagent jusqu'ici.** C'est ce que l'opération
-                // a VRAIMENT écrit, et c'est ce qui rend le remaillage
-                // incrémental : sans elles, on relit toute la zone pour trois
-                // blocs.
-                self.remailler
-                    .extend(ramasser(&mut self.moteur, &mut g.etat));
-                // Le document des composants, tel que le fil l'a publié —
-                // recopié seulement quand sa version a bougé.
-                if let Some(m) = &self.moteur {
-                    g.etat.suivre_composants(m.composants());
-                    g.etat.suivre_elements(m.elements());
-                    g.etat.suivre_presse(m.presse_papiers());
-                    g.etat.suivre_historique(m.historique());
-                }
-                g.etat.occupe = self.moteur.as_ref().is_some_and(|m| m.occupe());
-                g.etat.editable = self.ouvert.editable();
-                // La table d'états de la scène ne fait que grandir entre deux
-                // rechargements : le sélecteur ne lit que la suite, et rien du
-                // tout quand elle n'a pas bougé.
-                let o = &self.ouvert;
-                g.etat
-                    .nuancier
-                    .suivre_monde(o.rechargements, o.monde.etats(), o.monde.nb_etats());
-                if let Err(e) = dessiner(f, g, &self.ouvert.monde) {
-                    eprintln!("image perdue : {e}");
-                }
-                // Fichier › Quitter. La copie de travail et l'annulation
-                // restent sur le disque : la séance se reprend au lancement
-                // suivant, comme après la croix de la fenêtre.
-                if g.etat.quitter {
-                    garder_vues(&mut g.etat, self.vues.as_deref(), true);
-                    garder_notes(&mut g.etat, self.notes.as_deref());
-                    evb.exit();
-                    return;
-                }
-                garder_vues(&mut g.etat, self.vues.as_deref(), false);
-                garder_notes(&mut g.etat, self.notes.as_deref());
-                // « Parcourir… » : la boîte s'ouvre dans SON fil — la fenêtre
-                // continue de se dessiner derrière —, et le chemin rendu
-                // passe par l'état, comme un chemin tapé.
-                if let Some(q) = g.etat.parcourir.take() {
-                    if self.dialogue.is_none() {
-                        self.dialogue = Some(ouvrir_dialogue(q));
-                    }
-                }
-                // « Ouvrir le dossier » de la bibliothèque : l'explorateur du
-                // système, détaché — on ne l'attend pas, et son échec ne
-                // concerne que lui.
-                if let Some(d) = g.etat.ouvrir_dossier.take() {
-                    g.etat.message = match montrer_dossier(&d) {
-                        Ok(()) => format!("dossier ouvert : {}", d.display()),
-                        Err(e) => format!("dossier impossible à ouvrir : {} — {e}", d.display()),
-                    };
-                }
-                if let Some(rx) = &self.dialogue {
-                    match rx.try_recv() {
-                        Ok((q, Some(chemin))) => {
-                            g.etat.recevoir_chemin(&q, chemin);
-                            self.dialogue = None;
-                        }
-                        Ok((_, None)) | Err(TryRecvError::Disconnected) => self.dialogue = None,
-                        Err(TryRecvError::Empty) => {}
-                    }
-                }
-                // Ce que l'interface a décidé pendant le dessin part
-                // maintenant : le fil travaillera pendant l'image suivante.
-                envoyer(
-                    &mut self.moteur,
-                    &mut g.etat,
-                    self.depart.seances.as_deref(),
-                );
-                // L'accueil vient de s'ouvrir : la machine a pu changer.
-                if g.etat.accueil.ouvert && !self.accueil_vu {
-                    let neuf = explorer(&self.depart);
-                    g.etat.accueil.installations = neuf.installations;
-                    g.etat.accueil.recents = neuf.recents;
-                }
-                self.accueil_vu = g.etat.accueil.ouvert;
-                if let Some(c) = g.etat.accueil.demande.take() {
-                    self.a_ouvrir = Some(c);
-                }
-                if !self.remailler.is_empty() {
-                    let zones = std::mem::take(&mut self.remailler);
-                    if let Err(e) = self.ouvert.remailler_zones(&zones) {
-                        g.etat.message = format!("remaillage : {e}");
-                    } else {
-                        regarnir(g, &mut self.ouvert);
-                    }
-                }
-                // **Le streaming vient en DERNIER dans l'image.** Ce qu'il
-                // pose ne sera vu qu'à l'image suivante, et c'est le bon
-                // ordre : une édition que l'utilisateur vient de faire passe
-                // avant des chunks qu'il n'a pas demandés.
-                let (cam, _) = vue_courante(g);
-                let (oeil, regard) = ou_regarde(&cam);
-                match self
-                    .pilote
-                    .image(&mut self.ouvert, oeil, regard, CELLULES_PAR_IMAGE)
-                {
-                    Err(e) => g.etat.message = format!("chargement : {e}"),
-                    Ok(f) if f.a_change() => regarnir(g, &mut self.ouvert),
-                    Ok(_) => {}
+            WindowEvent::MouseWheel { delta, .. } if !pris => {
+                let n = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => y,
+                    MouseScrollDelta::PixelDelta(p) => p.y as f32 / 40.0,
+                };
+                // Avancer en vol ; en plan et en élévation, zoomer VERS le
+                // curseur. Ctrl en élévation : pousser la coupe d'une couche
+                // par cran — rouler vers l'avant l'enfonce.
+                if g.ctrl && g.etat.en_elevation.is_some() {
+                    g.etat.pousser_coupe(n);
+                } else {
+                    let ndc = ndc_de_la_souris(g);
+                    let (_, aspect) = vue_courante(g);
+                    g.etat.molette(n, PAS_AVANT, ndc, aspect);
                 }
             }
             _ => {}
         }
-        f.request_redraw();
     }
-}
 
-impl Coque {
+    /// **Un événement d'une fenêtre de VUE** : sa fermeture ferme la vue, sa
+    /// taille se suit, elle se dessine ; souris et clavier passent par
+    /// `entree`, comme ceux de la fenêtre de l'application.
+    fn evenement_de_vitre(&mut self, evb: &ActiveEventLoop, id: WindowId, ev: WindowEvent) {
+        let _ = evb;
+        let Some(g) = self.gpu.as_mut() else {
+            return;
+        };
+        let Some(k) = g.vitres.iter().position(|v| v.fenetre.id() == id) else {
+            return;
+        };
+        let pris = {
+            let v = &mut g.vitres[k];
+            v.etat_egui.on_window_event(&v.fenetre, &ev).consumed
+        };
+        match &ev {
+            WindowEvent::CloseRequested => {
+                let vue = g.vitres[k].vue;
+                g.etat.fermer_vue(vue);
+                g.vitres.remove(k);
+                return;
+            }
+            WindowEvent::Resized(t) => {
+                let v = &mut g.vitres[k];
+                v.config.width = t.width.max(1);
+                v.config.height = t.height.max(1);
+                v.surface.configure(&g.appareil.device, &v.config);
+                v.profondeur =
+                    tf_render::scene::profondeur(&g.appareil, v.config.width, v.config.height);
+                return;
+            }
+            WindowEvent::RedrawRequested => {
+                if let Err(e) = dessiner_vitre(g, k) {
+                    eprintln!("image de vue perdue : {e}");
+                }
+                return;
+            }
+            WindowEvent::KeyboardInput { .. }
+            | WindowEvent::MouseInput { .. }
+            | WindowEvent::CursorMoved { .. }
+            | WindowEvent::CursorLeft { .. }
+            | WindowEvent::MouseWheel { .. } => {}
+            _ => return,
+        }
+        self.entree(Ou::Vitre(k), pris, ev);
+    }
+
     fn explorer(&self) -> tf_app::accueil::Accueil {
         explorer(&self.depart)
     }
@@ -969,6 +1161,7 @@ impl Coque {
             g.etat.familles = self.ouvert.assets.familles();
             g.etat.poser_couleurs(self.ouvert.assets.couleurs());
             g.etat.vignettes = self.ouvert.assets.vignettes();
+            g.etat.proprietes = self.ouvert.assets.proprietes();
             let nom_du_jeu = niveau.as_ref().and_then(|n| n.nom.clone());
             g.etat.message = reprise.texte().unwrap_or_else(|| {
                 format!(
@@ -1058,6 +1251,73 @@ fn garder_notes(e: &mut Etat, fichier: Option<&std::path::Path>) {
         if let Err(err) = tf_app::notes::ecrire(f, &t) {
             e.message = format!("notes : {} — {err}", f.display());
         }
+    }
+}
+
+/// **La disposition des fenêtres de la dernière fois**, et son fichier —
+/// `None` s'il n'a pas pu se LIRE : on n'écrit jamais par-dessus ce qu'on
+/// n'a pas lu. Illisible, il part de côté et le message le dit.
+fn reprendre_disposition(e: &mut Etat, seances: &std::path::Path) -> Option<std::path::PathBuf> {
+    use tf_app::fichier_de_monde::{lire, Lecture};
+    let f = tf_app::disposition::fichier(seances)?;
+    match lire(&f, tf_app::disposition::Disposition::decoder) {
+        Lecture::Lues((d, noms)) => e.reprendre_disposition(d, noms),
+        Lecture::Absent => {}
+        Lecture::Illisible(p) => {
+            e.message = format!(
+                "disposition des fenêtres illisible, mise de côté ({}) — disposition par défaut",
+                p.display()
+            );
+        }
+        Lecture::Inaccessible(m) => {
+            e.message = format!("disposition des fenêtres : {m} — elle ne sera pas gardée");
+            return None;
+        }
+    }
+    Some(f)
+}
+
+/// Écrit la disposition si elle a changé depuis la dernière écriture. Un
+/// échec se DIT, et ne se répète pas à chaque seconde : ce qui a échoué est
+/// retenu comme écrit.
+fn garder_disposition(e: &Etat, fichier: Option<&std::path::Path>, ecrite: &mut String) {
+    let Some(f) = fichier else { return };
+    let t = e.disposition.encoder(&e.noms_des_vues());
+    if t != *ecrite {
+        if let Err(err) = tf_app::fichier_de_monde::ecrire(f, &t) {
+            eprintln!("disposition : {} — {err}", f.display());
+        }
+        *ecrite = t;
+    }
+}
+
+/// **Les favoris et les palettes de la dernière fois**, et leur fichier,
+/// sous les mêmes règles que la disposition.
+fn reprendre_palettes(e: &mut Etat, seances: &std::path::Path) -> Option<std::path::PathBuf> {
+    use tf_app::fichier_de_monde::{lire, Lecture};
+    let f = tf_app::palettes::fichier(seances)?;
+    match lire(&f, tf_app::palettes::Palettes::decoder) {
+        Lecture::Lues(p) => e.palettes = p,
+        Lecture::Absent => {}
+        Lecture::Illisible(p) => {
+            e.message = format!("palettes illisibles, mises de côté ({})", p.display());
+        }
+        Lecture::Inaccessible(m) => {
+            e.message = format!("palettes : {m} — elles ne seront pas gardées");
+            return None;
+        }
+    }
+    Some(f)
+}
+
+/// Écrit les palettes si elles ont changé. Un échec se DIT.
+fn garder_palettes(e: &mut Etat, fichier: Option<&std::path::Path>) {
+    if !std::mem::take(&mut e.palettes_a_ecrire) {
+        return;
+    }
+    let Some(f) = fichier else { return };
+    if let Err(err) = tf_app::fichier_de_monde::ecrire(f, &e.palettes.encoder()) {
+        e.message = format!("palettes : {} — {err}", f.display());
     }
 }
 
@@ -1155,40 +1415,140 @@ fn touche_de(ev: &winit::event::KeyEvent) -> Option<Touche> {
     }
 }
 
-/// **La souris, en coordonnées normalisées** — `None` si elle est hors de la
-/// fenêtre.
-fn ndc_de_la_souris(g: &Gpu) -> Option<[f32; 2]> {
-    let p = g.souris?;
-    Some(tf_render::ndc_du_pixel(
-        [p.0 as f32, p.1 as f32],
-        [g.config.width, g.config.height],
-    ))
-}
-
-/// **Le curseur SUR LA SCÈNE** : `None` quand la souris survole l'interface
-/// — l'inspecteur, la barre, l'accueil — ou n'est pas dans la fenêtre. La
-/// visée ne suit que ce qui montre le monde.
-fn curseur_sur_scene(g: &Gpu) -> Option<[f32; 2]> {
-    if g.egui.is_pointer_over_area() {
-        return None;
-    }
-    ndc_de_la_souris(g)
-}
-
-/// La caméra et le rapport d'image du moment. Deux endroits en avaient besoin,
-/// et les recopier aurait fini par donner deux champs de vision différents
-/// selon le geste.
-fn vue_courante(g: &Gpu) -> (tf_render::Camera, f32) {
-    let aspect = g.config.width as f32 / g.config.height as f32;
-    // Le vol ou le plan : c'est l'état qui le sait. Le modèle ne porte que
-    // le champ de vision et les plans du vol.
-    let cam = g.etat.camera(&tf_render::Camera {
+/// Le modèle de caméra : le champ de vision et les plans du vol. Une seule
+/// fonction : deux copies finiraient par donner deux champs de vision.
+fn modele_de_camera() -> tf_render::Camera {
+    tf_render::Camera {
         fov: 50f32.to_radians(),
         proche: 0.1,
         loin: 4096.0,
         ..Default::default()
-    });
-    (cam, aspect)
+    }
+}
+
+/// **Où la vue ACTIVE se dessine** : dans quelle fenêtre, et sa zone en
+/// pixels — là où la dernière image l'a posée. `None` tant qu'aucune image ne
+/// l'a placée.
+fn cadre_actif(g: &Gpu) -> Option<(Ou, tf_render::Zone)> {
+    let id = g.etat.vue_active;
+    if let Some(k) = g.vitres.iter().position(|v| v.vue == id) {
+        return Some((Ou::Vitre(k), zone_de(g.vitres[k].cadre, 1.0)));
+    }
+    let c = g.etat.cadre_de_l_active()?;
+    Some((Ou::Principale, zone_de(c, g.egui.pixels_per_point())))
+}
+
+/// La zone de la vue active, ou toute la fenêtre de l'application si aucune
+/// image ne l'a encore placée.
+fn zone_active(g: &Gpu) -> tf_render::Zone {
+    cadre_actif(g).map_or(
+        tf_render::Zone::entiere(g.config.width, g.config.height),
+        |(_, z)| z,
+    )
+}
+
+fn origine_de_la_vue(g: &Gpu) -> [f32; 2] {
+    let z = zone_active(g);
+    [z.x as f32, z.y as f32]
+}
+
+fn taille_de_la_vue(g: &Gpu) -> [u32; 2] {
+    let z = zone_active(g);
+    [z.largeur.max(1), z.hauteur.max(1)]
+}
+
+/// **Un point de la fenêtre `ou`, en coordonnées normalisées de la vue
+/// active** — `None` si la vue active est dans une autre fenêtre. Hors de
+/// son cadre il rend des valeurs au-delà de ±1 : un geste tenu suit la
+/// souris même quand elle déborde.
+fn ndc_du_point(g: &Gpu, ou: Ou, p: (f64, f64)) -> Option<[f32; 2]> {
+    let (ici, z) = cadre_actif(g).unwrap_or((Ou::Principale, zone_active(g)));
+    (ici == ou).then(|| {
+        tf_render::ndc_du_pixel(
+            [p.0 as f32 - z.x as f32, p.1 as f32 - z.y as f32],
+            [z.largeur.max(1), z.hauteur.max(1)],
+        )
+    })
+}
+
+/// **La souris, en coordonnées normalisées de la vue active** — `None` si
+/// elle n'est pas dans sa fenêtre.
+fn ndc_de_la_souris(g: &Gpu) -> Option<[f32; 2]> {
+    ndc_du_point(g, g.souris_ici, g.souris?)
+}
+
+/// **Le curseur SUR LA SCÈNE de la vue active** : `None` quand la souris est
+/// hors de son cadre, ou que quelque chose d'egui la couvre — une fenêtre
+/// flottante, un menu, une bulle, un repère. La visée ne suit que ce qui
+/// montre le monde.
+fn curseur_sur_scene(g: &Gpu) -> Option<[f32; 2]> {
+    let p = g.souris?;
+    let (ici, z) = cadre_actif(g)?;
+    if ici != g.souris_ici {
+        return None;
+    }
+    let dedans = p.0 >= z.x as f64
+        && p.0 < (z.x + z.largeur) as f64
+        && p.1 >= z.y as f64
+        && p.1 < (z.y + z.hauteur) as f64;
+    let libre = match ici {
+        Ou::Principale => {
+            let k = g.egui.pixels_per_point();
+            interface::sur_le_fond(&g.egui, egui::pos2(p.0 as f32 / k, p.1 as f32 / k))
+        }
+        Ou::Vitre(k) => !g.vitres[k].egui.is_pointer_over_area(),
+    };
+    if !(dedans && libre) {
+        return None;
+    }
+    ndc_du_point(g, ici, p)
+}
+
+/// **La vue sous la souris**, dans la fenêtre `ou` : une fenêtre de vue n'en
+/// montre qu'une ; dans celle de l'application, celle dont la scène est sous
+/// le point — pas une fenêtre d'outils qui la couvrirait.
+fn vue_sous_la_souris(g: &Gpu, ou: Ou, p: (f64, f64)) -> Option<u32> {
+    match ou {
+        Ou::Vitre(k) => g.vitres.get(k).map(|v| v.vue),
+        Ou::Principale => {
+            let k = g.egui.pixels_per_point();
+            let pos = egui::pos2(p.0 as f32 / k, p.1 as f32 / k);
+            interface::vue_sous_la_souris(&g.egui, &g.etat, pos)
+        }
+    }
+}
+
+/// **Au-dessus de la scène d'une vue, egui n'a rien à prendre.** La zone des
+/// fenêtres couvre toute la fenêtre de l'application, et egui-winit déclare
+/// « consommé » tout ce qui la survole : sans ce trou, aucun outil ne
+/// recevrait plus un clic. Un glisser qu'egui a commencé (un séparateur, un
+/// curseur) reste à lui.
+fn liberer_sur_les_vues(g: &Gpu, ev: &WindowEvent, pris: bool) -> bool {
+    if !pris || g.egui.is_using_pointer() {
+        return pris;
+    }
+    let p = match ev {
+        WindowEvent::CursorMoved { position, .. } => (position.x, position.y),
+        WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. } => {
+            match g.souris.filter(|_| g.souris_ici == Ou::Principale) {
+                Some(p) => p,
+                None => return pris,
+            }
+        }
+        _ => return pris,
+    };
+    vue_sous_la_souris(g, Ou::Principale, p).is_none()
+}
+
+/// La caméra de la vue active et le rapport d'image de SA zone. Deux
+/// endroits en avaient besoin, et les recopier aurait fini par donner deux
+/// champs de vision différents selon le geste.
+fn vue_courante(g: &Gpu) -> (tf_render::Camera, f32) {
+    let z = zone_active(g);
+    let aspect = z.largeur.max(1) as f32 / z.hauteur.max(1) as f32;
+    // Le vol ou le plan : c'est l'état qui le sait. Le modèle ne porte que
+    // le champ de vision et les plans du vol.
+    (g.etat.camera(&modele_de_camera()), aspect)
 }
 
 /// Ramasse ce que le fil a rendu, et le met à l'écran.
@@ -1371,25 +1731,7 @@ fn preparer(f: &Arc<Window>, o: &mut scene::Ouvert) -> Result<Gpu, String> {
         .instance
         .create_surface(f.clone())
         .map_err(|e| format!("surface : {e}"))?;
-    let t = f.inner_size();
-    let mut config = surface
-        .get_default_config(&appareil.adaptateur, t.width.max(1), t.height.max(1))
-        .ok_or("format de surface non supporté")?;
-    // **Le format se NÉGOCIE, il ne se force pas.** Sur X11 avec le pilote
-    // logiciel, la surface ne propose que `Bgra8UnormSrgb` : lui imposer le
-    // format du hors-écran fait paniquer wgpu à la configuration. Trouvé par
-    // un simple essai sous Xvfb — aucun test de rendu ne pouvait le voir,
-    // puisqu'ils dessinent tous dans une texture qu'on choisit.
-    //
-    // Ce qui ne se négocie PAS est le sRGB : un format linéaire ferait sortir
-    // toutes les couleurs autrement, sans la moindre erreur.
-    let formats = surface.get_capabilities(&appareil.adaptateur).formats;
-    config.format = *formats
-        .iter()
-        .find(|f| f.is_srgb())
-        .ok_or("aucun format sRGB proposé par la surface")?;
-    config.view_formats = vec![config.format];
-    surface.configure(&appareil.device, &config);
+    let config = configurer_surface(&appareil, &surface, f.inner_size())?;
 
     // **Une scène VIDE, rattrapée par la synchronisation** : c'est le même
     // chemin que toutes les images suivantes, et rien ne part deux fois — une
@@ -1438,6 +1780,9 @@ fn preparer(f: &Arc<Window>, o: &mut scene::Ouvert) -> Result<Gpu, String> {
         ctrl: false,
         alt: false,
         souris: None,
+        souris_ici: Ou::Principale,
+        enfonces: [false; 2],
+        vitres: Vec::new(),
         double_molette: tf_app::gestes::DoubleClic::default(),
         horloge: std::time::Instant::now(),
         atlas_monte,
@@ -1452,6 +1797,8 @@ fn dessiner(f: &Arc<Window>, g: &mut Gpu, m: &scene::Monde) -> Result<(), String
     let vue = image
         .texture
         .create_view(&wgpu::TextureViewDescriptor::default());
+    // La visée, avec la caméra de la vue ACTIVE et la souris lue dans SON
+    // cadre — celui que la dernière image lui a donné, où qu'il soit.
     let (camera, aspect) = vue_courante(g);
     let curseur = curseur_sur_scene(g);
     g.etat
@@ -1467,27 +1814,63 @@ fn dessiner(f: &Arc<Window>, g: &mut Gpu, m: &scene::Monde) -> Result<(), String
     let calque = scene::calque(&g.etat, &camera, m);
     g.scene.poser_lignes(&calque.lignes);
 
-    g.scene.dessiner_sur(
-        &vue,
-        &g.profondeur,
-        g.config.width,
-        g.config.height,
-        &camera,
-    );
-
+    // **L'interface d'abord** : c'est elle qui range les fenêtres, donc qui
+    // dit où chaque vue se dessine À CETTE IMAGE.
     let entree = g.etat_egui.take_egui_input(f.as_ref());
     let sortie = g
         .egui
         .run(entree, |ctx| interface::dessiner(ctx, &mut g.etat));
     g.etat_egui
         .handle_platform_output(f.as_ref(), sortie.platform_output.clone());
-    let primitives = g.egui.tessellate(sortie.shapes, sortie.pixels_per_point);
+
+    // **La scène, vue par vue**, chacune dans son cadre et avec sa caméra ;
+    // la première efface, les suivantes gardent ce que les autres ont
+    // dessiné. Le calque de lignes est le même pour toutes : chacune le
+    // découpe à son champ.
+    let taille = (g.config.width, g.config.height);
+    let k = sortie.pixels_per_point;
+    let modele = modele_de_camera();
+    let mut effacer = true;
+    for (id, c) in g.etat.cadres_des_vues.clone() {
+        let z = zone_de(c, k);
+        let (Some(cam), Some(_)) = (g.etat.camera_de(id, &modele), z.dans(taille.0, taille.1))
+        else {
+            continue;
+        };
+        g.scene
+            .dessiner_zone(&vue, &g.profondeur, taille, z, &cam, effacer);
+        effacer = false;
+    }
+    peindre_egui(
+        &g.appareil,
+        &g.egui,
+        &mut g.peintre,
+        &vue,
+        taille,
+        sortie,
+        effacer,
+    );
+    image.present();
+    Ok(())
+}
+
+/// **Peint egui par-dessus ce que la scène a laissé** — ou sur le fond si
+/// aucune vue ne s'est dessinée (`effacer`).
+fn peindre_egui(
+    appareil: &Appareil,
+    egui: &egui::Context,
+    peintre: &mut egui_wgpu::Renderer,
+    vue: &wgpu::TextureView,
+    (largeur, hauteur): (u32, u32),
+    sortie: egui::FullOutput,
+    effacer: bool,
+) {
+    let primitives = egui.tessellate(sortie.shapes, sortie.pixels_per_point);
     let desc = egui_wgpu::ScreenDescriptor {
-        size_in_pixels: [g.config.width, g.config.height],
+        size_in_pixels: [largeur, hauteur],
         pixels_per_point: sortie.pixels_per_point,
     };
-    let mut enc = g
-        .appareil
+    let mut enc = appareil
         .device
         .create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("egui"),
@@ -1496,25 +1879,29 @@ fn dessiner(f: &Arc<Window>, g: &mut Gpu, m: &scene::Monde) -> Result<(), String
     // et un delta sauté laisse toutes les images suivantes référencer une
     // texture jamais montée — sans erreur, et sans rien dessiner.
     for (id, delta) in &sortie.textures_delta.set {
-        g.peintre
-            .update_texture(&g.appareil.device, &g.appareil.queue, *id, delta);
+        peintre.update_texture(&appareil.device, &appareil.queue, *id, delta);
     }
-    g.peintre.update_buffers(
-        &g.appareil.device,
-        &g.appareil.queue,
+    peintre.update_buffers(
+        &appareil.device,
+        &appareil.queue,
         &mut enc,
         &primitives,
         &desc,
     );
     {
+        let load = if effacer {
+            wgpu::LoadOp::Clear(tf_render::scene::FOND)
+        } else {
+            wgpu::LoadOp::Load
+        };
         let mut passe = enc
             .begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("egui"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &vue,
+                    view: vue,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
+                        load,
                         store: wgpu::StoreOp::Store,
                     },
                 })],
@@ -1523,14 +1910,169 @@ fn dessiner(f: &Arc<Window>, g: &mut Gpu, m: &scene::Monde) -> Result<(), String
                 occlusion_query_set: None,
             })
             .forget_lifetime();
-        g.peintre.render(&mut passe, &primitives, &desc);
+        peintre.render(&mut passe, &primitives, &desc);
     }
-    g.appareil.queue.submit([enc.finish()]);
-    image.present();
+    appareil.queue.submit([enc.finish()]);
     for id in &sortie.textures_delta.free {
-        g.peintre.free_texture(id);
+        peintre.free_texture(id);
     }
+}
+
+/// **Dessine une fenêtre de vue** : sa barre, puis la scène sous elle avec la
+/// caméra de sa vue. La visée de l'active se relève dans l'image de la
+/// fenêtre de l'application, avec la souris lue ici : une seule visée.
+fn dessiner_vitre(g: &mut Gpu, k: usize) -> Result<(), String> {
+    let Gpu {
+        appareil,
+        scene,
+        etat,
+        vitres,
+        ..
+    } = g;
+    let v = &mut vitres[k];
+    let image = v
+        .surface
+        .get_current_texture()
+        .map_err(|e| format!("surface : {e}"))?;
+    let vue = image
+        .texture
+        .create_view(&wgpu::TextureViewDescriptor::default());
+    let id = v.vue;
+    let entree = v.etat_egui.take_egui_input(v.fenetre.as_ref());
+    let mut cadre = egui::Rect::NOTHING;
+    let sortie = v.egui.run(entree, |ctx| {
+        cadre = interface::dessiner_fenetre_de_vue(ctx, etat, id);
+    });
+    v.etat_egui
+        .handle_platform_output(v.fenetre.as_ref(), sortie.platform_output.clone());
+    let kk = sortie.pixels_per_point;
+    v.cadre = [
+        cadre.left() * kk,
+        cadre.top() * kk,
+        cadre.width() * kk,
+        cadre.height() * kk,
+    ];
+    let taille = (v.config.width, v.config.height);
+    let z = zone_de(v.cadre, 1.0);
+    let mut effacer = true;
+    if let (Some(cam), Some(_)) = (
+        etat.camera_de(id, &modele_de_camera()),
+        z.dans(taille.0, taille.1),
+    ) {
+        scene.dessiner_zone(&vue, &v.profondeur, taille, z, &cam, true);
+        effacer = false;
+    }
+    peindre_egui(
+        appareil,
+        &v.egui,
+        &mut v.peintre,
+        &vue,
+        taille,
+        sortie,
+        effacer,
+    );
+    image.present();
     Ok(())
+}
+
+/// **Les fenêtres de vue suivent l'état** : une vue rattachée ou fermée perd
+/// la sienne, une vue détachée en reçoit une. Appelé à chaque image de la
+/// fenêtre de l'application, qui fait aussi redessiner les autres.
+fn gerer_les_vitres(evb: &ActiveEventLoop, g: &mut Gpu) {
+    let detachees = g.etat.vues_detachees();
+    g.vitres.retain(|v| detachees.contains(&v.vue));
+    for id in std::mem::take(&mut g.etat.a_detacher) {
+        if g.vitres.iter().any(|v| v.vue == id) || !detachees.contains(&id) {
+            continue;
+        }
+        match ouvrir_vitre(evb, g, id) {
+            Ok(v) => g.vitres.push(v),
+            Err(m) => {
+                g.etat.message = m;
+                g.etat.detacher_vue(id, false);
+            }
+        }
+    }
+    for v in &g.vitres {
+        v.fenetre.request_redraw();
+    }
+}
+
+/// **Ouvre la fenêtre d'une vue** — sa surface sur le MÊME appareil, au même
+/// format que la fenêtre de l'application : la scène n'a qu'un jeu de
+/// pipelines, compilés pour ce format.
+fn ouvrir_vitre(evb: &ActiveEventLoop, g: &Gpu, id: u32) -> Result<Vitre, String> {
+    let attrs = Window::default_attributes()
+        .with_title(format!("titiforge — {}", g.etat.nom_de_vue(id)))
+        .with_inner_size(winit::dpi::LogicalSize::new(960.0, 640.0));
+    let f = Arc::new(
+        evb.create_window(attrs)
+            .map_err(|e| format!("fenêtre de vue impossible : {e}"))?,
+    );
+    let surface = g
+        .appareil
+        .instance
+        .create_surface(f.clone())
+        .map_err(|e| format!("surface de la vue : {e}"))?;
+    let config = configurer_surface(&g.appareil, &surface, f.inner_size())?;
+    if config.format != g.config.format {
+        return Err(format!(
+            "cet écran veut un autre format d'image ({:?}, la fenêtre {:?}) — la vue reste \
+             parmi les fenêtres",
+            config.format, g.config.format
+        ));
+    }
+    let profondeur = tf_render::scene::profondeur(&g.appareil, config.width, config.height);
+    let egui = egui::Context::default();
+    tf_app::habit::installer(&egui, g.etat.habit);
+    let etat_egui = egui_winit::State::new(
+        egui.clone(),
+        egui::ViewportId::ROOT,
+        f.as_ref(),
+        None,
+        None,
+        None,
+    );
+    let peintre = egui_wgpu::Renderer::new(&g.appareil.device, config.format, None, 1, false);
+    let cadre = [0.0, 0.0, config.width as f32, config.height as f32];
+    Ok(Vitre {
+        fenetre: f,
+        surface,
+        config,
+        profondeur,
+        egui,
+        etat_egui,
+        peintre,
+        vue: id,
+        cadre,
+    })
+}
+
+/// **Configure une surface** : sa taille, et un format sRGB NÉGOCIÉ.
+fn configurer_surface(
+    appareil: &Appareil,
+    surface: &wgpu::Surface<'static>,
+    t: winit::dpi::PhysicalSize<u32>,
+) -> Result<wgpu::SurfaceConfiguration, String> {
+    let mut config = surface
+        .get_default_config(&appareil.adaptateur, t.width.max(1), t.height.max(1))
+        .ok_or("format de surface non supporté")?;
+    // **Le format se NÉGOCIE, il ne se force pas.** Sur X11 avec le pilote
+    // logiciel, la surface ne propose que `Bgra8UnormSrgb` : lui imposer le
+    // format du hors-écran fait paniquer wgpu à la configuration. Trouvé par
+    // un simple essai sous Xvfb — aucun test de rendu ne pouvait le voir,
+    // puisqu'ils dessinent tous dans une texture qu'on choisit.
+    //
+    // Ce qui ne se négocie PAS est le sRGB : un format linéaire ferait sortir
+    // toutes les couleurs autrement, sans la moindre erreur.
+    let formats = surface.get_capabilities(&appareil.adaptateur).formats;
+    config.format = *formats
+        .iter()
+        .find(|f| f.is_srgb())
+        .ok_or("aucun format sRGB proposé par la surface")?;
+    config.view_formats = vec![config.format];
+    surface.configure(&appareil.device, &config);
+    Ok(config)
 }
 
 /// **Montre un dossier dans l'explorateur du système** — il naît d'abord

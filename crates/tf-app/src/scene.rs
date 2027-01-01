@@ -501,6 +501,17 @@ impl Assets {
         self.cat.blocs().map(|(n, _)| n.as_str())
     }
 
+    /// **Les propriétés d'état de chaque bloc**, telles que son blockstate les
+    /// déclare — ce que la fenêtre « Bloc actif » propose de régler.
+    pub fn proprietes(&self) -> std::sync::Arc<crate::palettes::Proprietes> {
+        std::sync::Arc::new(
+            self.cat
+                .blocs()
+                .map(|(n, b)| (n.clone(), b.valeurs()))
+                .collect(),
+        )
+    }
+
     /// **Ce que le pack dit des blocs** : lesquels se relient, lesquels sont
     /// des portes — lu dans les propriétés que chaque blockstate déclare.
     pub fn familles(&self) -> crate::etat::Familles {
