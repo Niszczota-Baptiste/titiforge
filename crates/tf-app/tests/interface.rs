@@ -70,6 +70,8 @@ fn chaque_saisie_a_son_champ() {
         let aide = Aide {
             nuancier: &n,
             vise: None,
+            vignettes: &Default::default(),
+            couleurs: &Default::default(),
             points: Default::default(),
         };
         dessiner(|ui| dessine = champ(ui, &p, &mut v, aide));
@@ -91,6 +93,8 @@ fn chaque_parametre_du_catalogue_se_dessine() {
             let aide = Aide {
                 nuancier: &n,
                 vise: None,
+                vignettes: &Default::default(),
+                couleurs: &Default::default(),
                 points: Default::default(),
             };
             dessiner(|ui| dessine = champ(ui, p, &mut v, aide));
@@ -117,6 +121,8 @@ fn une_valeur_du_mauvais_genre_ne_se_dessine_pas() {
     let aide = Aide {
         nuancier: &n,
         vise: None,
+        vignettes: &Default::default(),
+        couleurs: &Default::default(),
         points: Default::default(),
     };
     dessiner(|ui| dessine = champ(ui, &p, &mut v, aide));
@@ -282,6 +288,8 @@ fn taper_entree(texte: &str, n: &Nuancier, vise: Option<&str>) -> String {
     let aide = Aide {
         nuancier: n,
         vise,
+        vignettes: &Default::default(),
+        couleurs: &Default::default(),
         points: Default::default(),
     };
     let image = |entree: egui::RawInput, s: &mut String| {
@@ -603,6 +611,7 @@ fn textes_places(
 fn les_titres_de_section_suivent_l_allure_du_theme() {
     use tf_app::habit::Theme;
     for (theme, attendu, refuse) in [
+        (Theme::Ardoise, "Sélection", "SÉLECTION"),
         (Theme::Graphite, "Sélection", "SÉLECTION"),
         (Theme::Nuit, "SÉLECTION", "Sélection"),
     ] {
@@ -697,18 +706,22 @@ fn la_case_active_de_la_barre_se_lit_sur_chaque_theme() {
         for s in &sortie.shapes {
             couleurs(&s.shape, &mut v);
         }
-        let (_, couleur) = v
-            .iter()
-            .find(|(t, _)| t.starts_with("1\n"))
-            .expect("la case 1 de la barre de blocs est dessinée");
-        let p = theme.palette();
-        for derriere in [egui::Color32::WHITE, egui::Color32::BLACK] {
-            let choisi = composer(p.voile(60), composer(p.panneau, derriere));
-            let c = contraste(*couleur, choisi);
-            assert!(
-                c >= 4.5,
-                "{theme:?} : case active = {c:.2}:1 (scène {derriere:?})"
-            );
+        // La case 1 : son numéro, et le nom de son bloc.
+        let nom = tf_app::gestes::nom_court(&e.barre.cases[0]);
+        let p = e.palette();
+        for texte in ["1", nom.as_str()] {
+            let (_, couleur) = v
+                .iter()
+                .find(|(t, _)| t == texte)
+                .unwrap_or_else(|| panic!("« {texte} » : la case 1 de la barre de blocs"));
+            for derriere in [egui::Color32::WHITE, egui::Color32::BLACK] {
+                let choisi = composer(p.voile(60), composer(p.panneau, derriere));
+                let c = contraste(*couleur, choisi);
+                assert!(
+                    c >= 4.5,
+                    "{theme:?} : « {texte} » de la case active = {c:.2}:1 (scène {derriere:?})"
+                );
+            }
         }
     }
 }
@@ -1289,19 +1302,24 @@ fn le_rail_ne_se_chevauche_jamais() {
     use tf_app::interface::{icone_outil, icone_selection, BoutonDeVue};
     use tf_render::controles::Mode;
     let vues = BoutonDeVue::TOUS.map(BoutonDeVue::icone);
-    for theme in [Theme::Graphite, Theme::Nuit] {
+    for theme in Theme::TOUS {
         for mode in [Mode::Edition, Mode::Conception] {
-            // Les groupes du mode : en Édition, chaque outil seul.
-            let groupes: Vec<Vec<&str>> = match mode {
-                Mode::Edition => OutilSelection::TOUS
+            // Les groupes du mode — au Monde, d'abord chaque outil de
+            // sélection, seul : il ne se replie pas.
+            let mut groupes: Vec<Vec<&str>> = Vec::new();
+            if mode == Mode::Edition {
+                groupes.extend(
+                    OutilSelection::TOUS
+                        .iter()
+                        .map(|&o| vec![icone_selection(o)]),
+                );
+            }
+            groupes.extend(GroupeOutils::du_mode(mode).iter().map(|g| {
+                g.outils()
                     .iter()
-                    .map(|&o| vec![icone_selection(o)])
-                    .collect(),
-                Mode::Conception => GroupeOutils::TOUS
-                    .iter()
-                    .map(|g| g.outils().iter().map(|&o| icone_outil(o)).collect())
-                    .collect(),
-            };
+                    .map(|&o| icone_outil(o))
+                    .collect::<Vec<_>>()
+            }));
             let mut autres = vec![icone::EYEDROPPER];
             autres.extend(vues);
             for hauteur in [
@@ -1373,29 +1391,48 @@ fn le_rail_ne_se_chevauche_jamais() {
 }
 
 /// **Les groupes d'outils couvrent chaque outil, une fois, dans l'ordre** :
-/// déplié, le rail est exactement celui d'avant les groupes. Et l'ordre de
-/// repli nomme chaque groupe qui a quelque chose à replier — une fois —, et
-/// aucun autre.
+/// déplié, le rail de chaque mode est exactement la suite de SES outils. Un
+/// groupe n'a qu'un mode — celui de tous ses outils —, les groupes d'un mode
+/// sont ceux qui portent ce mode, et l'ordre de repli d'un mode nomme chacun
+/// de ses groupes qui a quelque chose à replier — une fois —, et aucun autre.
 #[test]
 fn les_groupes_d_outils_redonnent_le_rail() {
     use tf_app::etat::{GroupeOutils, Outil};
+    use tf_render::controles::Mode;
     let a_plat: Vec<Outil> = GroupeOutils::TOUS
         .iter()
         .flat_map(|g| g.outils().iter().copied())
         .collect();
     assert_eq!(a_plat, Outil::TOUS);
     for o in Outil::TOUS {
-        assert!(GroupeOutils::de(o).outils().contains(&o), "{o:?}");
+        let g = GroupeOutils::de(o);
+        assert!(g.outils().contains(&o), "{o:?}");
+        assert_eq!(
+            g.mode(),
+            o.mode(),
+            "{o:?} n'est pas dans le mode de son groupe"
+        );
     }
-    let mut a_replier: Vec<GroupeOutils> = GroupeOutils::TOUS
-        .into_iter()
-        .filter(|g| g.outils().len() > 1)
-        .collect();
-    let mut repli = GroupeOutils::REPLI.to_vec();
     let rang = |g: &GroupeOutils| GroupeOutils::TOUS.iter().position(|x| x == g);
-    a_replier.sort_by_key(rang);
-    repli.sort_by_key(rang);
-    assert_eq!(repli, a_replier);
+    for mode in [Mode::Edition, Mode::Conception] {
+        let du_mode: Vec<GroupeOutils> = GroupeOutils::TOUS
+            .into_iter()
+            .filter(|g| g.mode() == mode)
+            .collect();
+        assert_eq!(GroupeOutils::du_mode(mode), du_mode, "{mode:?}");
+        let mut a_replier: Vec<GroupeOutils> = du_mode
+            .into_iter()
+            .filter(|g| g.outils().len() > 1)
+            .collect();
+        let mut repli = GroupeOutils::repli(mode).to_vec();
+        a_replier.sort_by_key(rang);
+        repli.sort_by_key(rang);
+        assert_eq!(repli, a_replier, "{mode:?}");
+    }
+    // Les deux modes ont chacun de quoi travailler.
+    for mode in [Mode::Edition, Mode::Conception] {
+        assert!(GroupeOutils::du_mode(mode).len() >= 3, "{mode:?}");
+    }
 }
 
 /// **Le rail ne replie que ce qu'il faut** : rien tant qu'il tient sans
@@ -1404,41 +1441,51 @@ fn les_groupes_d_outils_redonnent_le_rail() {
 #[test]
 fn le_rail_ne_replie_que_ce_qu_il_faut() {
     use tf_app::etat::{GroupeOutils, Outil};
-    use tf_app::interface::{replis_du_rail, MesureRail};
+    use tf_app::gestes::OutilSelection;
+    use tf_app::interface::{boutons_du_mode, replis_du_rail, MesureRail};
+    use tf_render::controles::Mode;
     let autres = 6;
-    let boutons = |k: usize| {
-        Outil::TOUS.len() + autres
-            - GroupeOutils::REPLI[..k]
-                .iter()
-                .map(|g| g.outils().len() - 1)
-                .sum::<usize>()
-    };
-    let mut vus = std::collections::BTreeSet::new();
-    for h in (200..1300).step_by(3) {
-        let h = h as f32;
-        for plancher in [14.0, 18.5, 22.0, 30.0] {
-            let (n, m) = replis_du_rail(h, autres, plancher);
-            vus.insert(n);
-            assert_eq!(
-                m,
-                MesureRail::pour(h, boutons(n), plancher),
-                "{h}, {plancher}"
-            );
-            if n > 0 {
-                assert!(
-                    MesureRail::pour(h, boutons(n - 1), plancher).defiler,
-                    "{h}, {plancher} : {n} replis, un de trop"
-                );
-            }
-            if n < GroupeOutils::REPLI.len() {
-                assert!(!m.defiler, "{h}, {plancher} : il défile, un repli restait");
+    for mode in [Mode::Edition, Mode::Conception] {
+        // Les boutons d'un mode, tout déplié, recomptés à la main : ses
+        // outils, et au Monde les outils de sélection.
+        let outils = Outil::TOUS.iter().filter(|o| o.mode() == mode).count();
+        let selection = match mode {
+            Mode::Edition => OutilSelection::TOUS.len(),
+            Mode::Conception => 0,
+        };
+        assert_eq!(boutons_du_mode(mode), outils + selection, "{mode:?}");
+        let repli = GroupeOutils::repli(mode);
+        let boutons = |k: usize| {
+            outils + selection + autres
+                - repli[..k]
+                    .iter()
+                    .map(|g| g.outils().len() - 1)
+                    .sum::<usize>()
+        };
+        let mut vus = std::collections::BTreeSet::new();
+        for h in (120..1300).step_by(3) {
+            let h = h as f32;
+            for plancher in [14.0, 18.5, 22.0, 30.0] {
+                let (n, m) = replis_du_rail(mode, h, autres, plancher);
+                vus.insert(n);
+                let cas = format!("{mode:?}, {h}, {plancher}");
+                assert_eq!(m, MesureRail::pour(h, boutons(n), plancher), "{cas}");
+                if n > 0 {
+                    assert!(
+                        MesureRail::pour(h, boutons(n - 1), plancher).defiler,
+                        "{cas} : {n} replis, un de trop"
+                    );
+                }
+                if n < repli.len() {
+                    assert!(!m.defiler, "{cas} : il défile, un repli restait");
+                }
             }
         }
+        assert!(
+            (0..=repli.len()).all(|n| vus.contains(&n)),
+            "{mode:?} : chaque nombre de replis a été vu : {vus:?}"
+        );
     }
-    assert!(
-        (0..=GroupeOutils::REPLI.len()).all(|n| vus.contains(&n)),
-        "chaque nombre de replis a été vu : {vus:?}"
-    );
 }
 
 /// **Un groupe replié montre son outil du moment, et s'ouvre au clic
@@ -1455,8 +1502,9 @@ fn un_groupe_replie_s_ouvre_au_clic_droit() {
     ctx.style_mut(|s| s.animation_time = 0.0);
     let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
     e.habit = Theme::Nuit;
-    e.mode = Mode::Conception;
-    e.outil = Outil::Mur;
+    // Les blocs sont au MONDE : c'est son rail qui les replie.
+    e.choisir_outil(Outil::Peindre);
+    assert_eq!(e.mode, Mode::Edition);
     let ecran = || egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(
             egui::Pos2::ZERO,
@@ -1505,7 +1553,7 @@ fn un_groupe_replie_s_ouvre_au_clic_droit() {
     let casser = entree_du_menu(icone::HAMMER, "Casser").expect("« Casser » au menu du groupe");
     assert_eq!(
         e.outil,
-        Outil::Mur,
+        Outil::Peindre,
         "ouvrir le groupe ne change pas d'outil"
     );
 
@@ -1524,7 +1572,7 @@ fn un_groupe_replie_s_ouvre_au_clic_droit() {
     }
     assert_eq!(e.outil, Outil::Casser, "le choix devient l'outil en main");
     // Et même un autre outil pris ensuite, le groupe garde Casser.
-    e.outil = Outil::Mur;
+    e.choisir_outil(Outil::Peindre);
     for _ in 0..2 {
         v = icones_du_rail(&ctx, &mut e, ecran());
     }
@@ -1539,7 +1587,7 @@ fn un_groupe_replie_s_ouvre_au_clic_droit() {
         v = icones_du_rail(&ctx, &mut e, ecran());
     }
     assert!(ou(&v, icone::CUBE).is_some(), "en main, Poser");
-    e.agir(tf_app::gestes::Action::Outil(Outil::Mur));
+    e.agir(tf_app::gestes::Action::Outil(Outil::Peindre));
     for _ in 0..2 {
         v = icones_du_rail(&ctx, &mut e, ecran());
     }
@@ -2377,7 +2425,7 @@ fn une_note_cachee_palit_et_sa_fleche_passe_en_tirets() {
         "témoin : « Tour » seule est cachée"
     );
     let (traits, textes) = image(&mut e, larg, haut);
-    let p = e.habit.palette();
+    let p = e.palette();
     let pale = |c: Color32| c.gamma_multiply(0.55);
     let compte =
         |t: &Traits, l: f32, c: Color32| t.iter().filter(|(w, k)| *w == l && *k == c).count();
@@ -2462,22 +2510,22 @@ fn le_navigateur_demande_au_lancement_se_montre() {
     };
     let mut jetees = 0;
     for (nom, outil) in [
-        ("en Édition", None),
+        ("au Monde, la boîte en main", None),
         ("la Forme en main", Some(Outil::Forme)),
         ("le Dégradé en main", Some(Outil::Degrade)),
+        ("le Mur en main", Some(Outil::Mur)),
         ("le Mètre en main", Some(Outil::Metre)),
     ] {
         let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
         // Assez de lignes pour que le titre PUISSE monter en haut : sous lui,
-        // la section tient plus que la vue.
-        let etages: Vec<String> = (0..12)
+        // la section tient plus que la vue — dans l'allure la plus DENSE.
+        let etages: Vec<String> = (0..18)
             .map(|i| format!("Étage {i}:{}", 60 + 4 * i))
             .collect();
         let (niveaux, _) = tf_app::gestes::Niveaux::depuis_texte(&etages.join(";")).unwrap();
         e.niveaux = niveaux;
         if let Some(o) = outil {
-            e.mode = Mode::Conception;
-            e.outil = o;
+            e.choisir_outil(o);
         }
         if outil == Some(Outil::Degrade) {
             use std::sync::Arc;
@@ -2520,7 +2568,10 @@ fn le_navigateur_demande_au_lancement_se_montre() {
         );
 
         let ctx = egui::Context::default();
-        e.montrer_projet = true;
+        // Le navigateur range ce que le Dessin construit : le demander y
+        // fait passer, d'où qu'on vienne.
+        e.montrer_le_projet();
+        assert_eq!(e.mode, Mode::Conception, "{nom}");
         let images = 60;
         let mut sortie = None;
         for _ in 0..images {
@@ -2548,7 +2599,7 @@ fn le_navigateur_demande_au_lancement_se_montre() {
             .map(|(x, r, _)| (x.as_str(), r.top()))
             .collect();
         assert!(dessus.is_empty(), "{nom} : au-dessus du titre, {dessus:?}");
-        let (niveaux, _) = trouver("Niveaux  ·  12").expect("la première rubrique");
+        let (niveaux, _) = trouver("Niveaux  ·  18").expect("la première rubrique");
         assert!(
             vue.contains_rect(niveaux) && niveaux.top() > titre.bottom(),
             "{nom} : sa première rubrique, sous lui : {niveaux:?}"
@@ -2604,10 +2655,17 @@ fn le_navigateur_de_projet_se_dessine_et_un_clic_y_mene() {
         )),
         ..Default::default()
     };
+    // Le navigateur range ce que le Dessin construit : il n'est que là.
+    e.choisir_mode(tf_render::controles::Mode::Conception);
     textes_places(&ctx, &mut e, tout.clone());
-    let v = textes_places(&ctx, &mut e, tout);
+    let v = textes_places(&ctx, &mut e, tout.clone());
     assert!(place(&v, "Projet").is_some(), "le titre de la section");
     assert!(place(&v, "Niveaux  ·  3").is_none(), "repliée d'abord");
+    // Au Monde, pas de navigateur — et le menu y mène quand même.
+    e.choisir_mode(tf_render::controles::Mode::Edition);
+    textes_places(&ctx, &mut e, tout.clone());
+    let v = textes_places(&ctx, &mut e, tout);
+    assert!(place(&v, "Projet").is_none(), "pas au Monde");
     let v = textes_places(&ctx, &mut e, ecran());
 
     let affichage = place(&v, "Affichage").expect("le menu Affichage");
@@ -2629,6 +2687,11 @@ fn le_navigateur_de_projet_se_dessine_et_un_clic_y_mene() {
         }
     }
     assert!(!e.montrer_projet, "la demande est servie");
+    assert_eq!(
+        e.mode,
+        tf_render::controles::Mode::Conception,
+        "le menu mène au Dessin"
+    );
     for compte in ["Niveaux  ·  3", "Vues  ·  1", "Notes  ·  1"] {
         assert!(place(&v, compte).is_some(), "« {compte} » manque : {v:?}");
     }
@@ -2655,7 +2718,7 @@ fn le_navigateur_de_projet_se_dessine_et_un_clic_y_mene() {
     // dixième de seconde au moins, et une image sans horloge en vaut 1/60 :
     // on laisse passer une demi-seconde.
     e.recherche_du_projet = "ETAGE".into();
-    e.montrer_projet = true;
+    e.montrer_le_projet();
     let mut v = Vec::new();
     for _ in 0..30 {
         v = textes_places(&ctx, &mut e, ecran());
@@ -2919,7 +2982,7 @@ fn choisir_un_element_amene_sa_fiche_ouverte_a_l_ecran() {
     assert!(a_l_ecran(&v, "Prendre son type").is_none(), "repliée");
 
     // L'inspecteur défile jusqu'au navigateur : la fiche passe au-dessus.
-    e.montrer_projet = true;
+    e.montrer_le_projet();
     let v = images(&mut e, Vec::new());
     assert!(!e.montrer_projet);
     assert!(
@@ -3585,10 +3648,15 @@ fn les_listes_de_l_inspecteur_gardent_leur_hauteur_quand_il_defile() {
         version: 1,
     };
     let mut v = textes_visibles(&ctx, &mut e, ecran());
-    let mut tours = 0;
-    while place(&v, "Historique").is_none_or(|r| r.min.y > 110.0) {
+    // À la molette, jusqu'à ce que l'inspecteur ne défile plus : l'historique
+    // monte aussi haut que ce qu'il y a sous lui le permet — une hauteur
+    // que chaque section ajoutée ou retirée change, donc qu'on ne fige pas.
+    let haut_de = |v: &[(String, egui::Rect)]| place(v, "Historique").map(|r| r.min.y);
+    let depart = haut_de(&v);
+    let (mut dernier, mut immobile, mut tours) = (depart, 0, 0);
+    while immobile < 8 {
         tours += 1;
-        assert!(tours < 400, "l'historique ne vient pas en haut : {v:?}");
+        assert!(tours < 400, "l'inspecteur défile sans fin : {v:?}");
         let pos = egui::pos2(1250.0, 80.0);
         let entree = egui::RawInput {
             events: vec![
@@ -3602,7 +3670,22 @@ fn les_listes_de_l_inspecteur_gardent_leur_hauteur_quand_il_defile() {
             ..ecran()
         };
         v = textes_visibles(&ctx, &mut e, entree);
+        let y = haut_de(&v);
+        // Immobile À L'ÉCRAN : sous le pli, il n'a pas encore bougé de place
+        // visible, mais l'inspecteur défile.
+        if y.is_some() && y == dernier {
+            immobile += 1;
+        } else {
+            (dernier, immobile) = (y, 0);
+        }
     }
+    // Sous le pli au départ (rien à l'écran), ou plus bas d'au moins cent
+    // points : l'inspecteur a DÉFILÉ, et l'historique est en haut de l'écran.
+    let arrivee = dernier.expect("l'historique à l'écran");
+    assert!(
+        depart.is_none_or(|d| arrivee < d - 100.0) && arrivee < 200.0,
+        "l'historique n'est pas monté : de {depart:?} à {arrivee} — {v:?}"
+    );
     let lignes = v.iter().filter(|(t, _)| t.contains("Action ")).count();
     assert!(
         lignes >= 6,
@@ -3792,10 +3875,10 @@ fn une_demande_d_amener_n_est_pas_volee_par_une_liste_plus_bas() {
             |e| assert!(e.choisir_element(2)),
             |e| !e.montrer_element,
         ),
-        ("Projet", |e| e.montrer_projet = true, |e| !e.montrer_projet),
+        ("Projet", |e| e.montrer_le_projet(), |e| !e.montrer_projet),
         (
             "Bibliothèque",
-            |e| e.plans.montrer = true,
+            |e| e.montrer_la_bibliotheque(),
             |e| !e.plans.montrer,
         ),
     ];
@@ -3934,4 +4017,220 @@ fn une_demande_d_amener_retombe_a_la_deuxieme_image_immobile() {
             );
         }
     }
+}
+
+/// **L'inspecteur ne montre que les sections de SON mode.** Le Monde a les
+/// opérations de masse de WorldEdit et la bibliothèque de plans d'Axiom ; le
+/// Dessin a les niveaux et le navigateur de projet de Revit. La sélection,
+/// l'historique, les échanges et la nomenclature valent pour les deux. Sur
+/// un écran assez haut pour TOUT l'inspecteur : une section absente n'est
+/// pas une section sous le pli.
+#[test]
+fn l_inspecteur_ne_montre_que_les_sections_du_mode() {
+    use tf_render::controles::Mode;
+    let tout = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1400.0, 4000.0),
+        )),
+        ..Default::default()
+    };
+    let communes = ["Sélection", "Historique", "Échanges", "Nomenclature"];
+    for (mode, a_lui, pas_a_lui) in [
+        (
+            Mode::Edition,
+            ["Opération", "Bibliothèque"],
+            ["Niveaux", "Projet"],
+        ),
+        (
+            Mode::Conception,
+            ["Niveaux", "Projet"],
+            ["Opération", "Bibliothèque"],
+        ),
+    ] {
+        let ctx = egui::Context::default();
+        let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
+        e.choisir_mode(mode);
+        textes_places(&ctx, &mut e, tout.clone());
+        let v = textes_places(&ctx, &mut e, tout.clone());
+        for t in communes.iter().chain(&a_lui) {
+            assert!(place(&v, t).is_some(), "{mode:?} : « {t} » manque");
+        }
+        for t in pas_a_lui {
+            assert!(place(&v, t).is_none(), "{mode:?} : « {t} » n'est pas d'ici");
+        }
+    }
+}
+
+/// **La palette d'un mélange se règle à la molette et au clic** — comme
+/// celle d'un générateur de sentiers : la molette sur un bloc en met moins
+/// ou plus (Ctrl : dix d'un coup), et ne fait PAS défiler l'inspecteur sous
+/// la main qui règle ; un clic retire le bloc.
+#[test]
+fn la_palette_d_un_melange_se_regle_a_la_molette_et_au_clic() {
+    let p = Param {
+        nom: "blocs",
+        label: "Blocs",
+        saisie: Saisie::Melange,
+        defaut: None,
+    };
+    let mut v = Valeur::Melange(vec![
+        (5, "minecraft:stone".into()),
+        (1, "minecraft:dirt".into()),
+    ]);
+    let n = Nuancier::default();
+    let ctx = egui::Context::default();
+    ctx.style_mut(|s| s.scroll_animation = egui::style::ScrollAnimation::none());
+    let image = |events: Vec<egui::Event>, v: &mut Valeur| {
+        // Une touche TENUE se lit dans l'état du clavier, que l'hôte tient
+        // — pas seulement dans l'événement qui la porte.
+        let modifiers = events
+            .iter()
+            .find_map(|ev| match ev {
+                egui::Event::MouseWheel { modifiers, .. } => Some(*modifiers),
+                _ => None,
+            })
+            .unwrap_or_default();
+        let aide = Aide {
+            nuancier: &n,
+            vise: None,
+            vignettes: &Default::default(),
+            couleurs: &Default::default(),
+            points: Default::default(),
+        };
+        let entree = egui::RawInput {
+            events,
+            modifiers,
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(420.0, 320.0),
+            )),
+            ..Default::default()
+        };
+        let sortie = ctx.run(entree, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("inspecteur")
+                    .max_height(220.0)
+                    .show(ui, |ui| {
+                        champ(ui, &p, v, aide);
+                        // De quoi défiler, comme un inspecteur plein.
+                        ui.add_space(2000.0);
+                    });
+            });
+        });
+        textes_et_rognures(&sortie)
+    };
+    let tuile = |t: &[(String, egui::Rect, egui::Rect)], nom: &str| {
+        t.iter()
+            .find(|(x, _, _)| x == nom)
+            .map(|(_, r, _)| r.center())
+            .unwrap_or_else(|| panic!("la tuile « {nom} » : {t:?}"))
+    };
+    let poids = |v: &Valeur| match v {
+        Valeur::Melange(e) => e.iter().map(|(p, _)| *p).collect::<Vec<_>>(),
+        _ => panic!("{v:?}"),
+    };
+    let molette = |pos: egui::Pos2, dy: f32, ctrl: bool| {
+        vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, dy),
+                modifiers: if ctrl {
+                    egui::Modifiers::CTRL
+                } else {
+                    egui::Modifiers::NONE
+                },
+            },
+        ]
+    };
+    image(Vec::new(), &mut v);
+    let t = image(Vec::new(), &mut v);
+    let pierre = tuile(&t, "stone");
+
+    // Vers le bas — ce qui ferait défiler l'inspecteur : un de MOINS, et
+    // l'inspecteur reste où il est.
+    image(molette(pierre, -30.0, false), &mut v);
+    assert_eq!(poids(&v), [4, 1]);
+    let t = image(Vec::new(), &mut v);
+    assert_eq!(tuile(&t, "stone"), pierre, "l'inspecteur n'a pas défilé");
+    image(molette(pierre, 30.0, false), &mut v);
+    assert_eq!(poids(&v), [5, 1]);
+    image(molette(pierre, 30.0, true), &mut v);
+    assert_eq!(poids(&v), [15, 1], "Ctrl : dix d'un coup");
+
+    // Un clic retire la terre.
+    let t = image(Vec::new(), &mut v);
+    let terre = tuile(&t, "dirt");
+    let clic = |pressed| egui::Event::PointerButton {
+        pos: terre,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    image(vec![egui::Event::PointerMoved(terre), clic(true)], &mut v);
+    image(vec![clic(false)], &mut v);
+    assert_eq!(v, Valeur::Melange(vec![(15, "minecraft:stone".into())]));
+}
+
+/// **Un interrupteur répond comme une case à cocher** : un clic — sur la
+/// glissière ou sur son libellé — le bascule et signale le changement ;
+/// désactivé, il ne bouge pas.
+#[test]
+fn un_interrupteur_repond_comme_une_case_a_cocher() {
+    use tf_app::interface::Interrupteur;
+    let ctx = egui::Context::default();
+    let image = |events: Vec<egui::Event>, on: &mut bool, actif: bool| {
+        let mut change = false;
+        let mut rect = egui::Rect::NOTHING;
+        let _ = ctx.run(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let r = ui.add_enabled(actif, Interrupteur::new(on, "relier aux voisins"));
+                    change = r.changed();
+                    rect = r.rect;
+                });
+            },
+        );
+        (change, rect)
+    };
+    let clic = |pos: egui::Pos2| {
+        [true, false].map(|pressed| {
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]
+        })
+    };
+    let mut on = false;
+    let (_, rect) = image(Vec::new(), &mut on, true);
+    assert!(
+        rect.width() > 60.0,
+        "la glissière ET son libellé : {rect:?}"
+    );
+    // Sur la glissière, puis sur le libellé.
+    for (pos, attendu) in [
+        (rect.left_center() + egui::vec2(8.0, 0.0), true),
+        (rect.right_center() - egui::vec2(8.0, 0.0), false),
+    ] {
+        let [a, b] = clic(pos);
+        image(a, &mut on, true);
+        let (change, _) = image(b, &mut on, true);
+        assert!(change, "le changement se signale");
+        assert_eq!(on, attendu);
+    }
+    let [a, b] = clic(rect.center());
+    image(a, &mut on, false);
+    let (change, _) = image(b, &mut on, false);
+    assert!(!change && !on, "désactivé, il ne bouge pas");
 }

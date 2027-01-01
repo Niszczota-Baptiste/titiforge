@@ -9,6 +9,10 @@
 
 use egui::{Color32, FontFamily};
 use tf_app::habit::{self, composer, contraste, Theme};
+use tf_render::controles::Mode;
+
+/// Les deux modes : chacun a son accent, chaque règle vaut pour les deux.
+const MODES: [Mode; 2] = [Mode::Edition, Mode::Conception];
 
 /// Les deux extrêmes de ce qu'il y a derrière un panneau.
 const DERRIERE: [Color32; 2] = [Color32::WHITE, Color32::BLACK];
@@ -45,8 +49,8 @@ fn composer_pose_un_voile_sur_son_fond() {
 /// comme devant une scène noire.
 #[test]
 fn chaque_texte_tient_quatre_et_demi_sur_chaque_fond() {
-    for theme in Theme::TOUS {
-        let p = theme.palette();
+    for (theme, mode) in Theme::TOUS.into_iter().flat_map(|t| MODES.map(|m| (t, m))) {
+        let p = theme.palette_du_mode(mode);
         for derriere in DERRIERE {
             let panneau = composer(p.panneau, derriere);
             let carte = composer(p.carte, panneau);
@@ -68,15 +72,25 @@ fn chaque_texte_tient_quatre_et_demi_sur_chaque_fond() {
                 }
             }
             let c = contraste(p.texte, choisi);
-            assert!(c >= 4.5, "{theme:?} : texte d'un élément choisi = {c:.2}:1");
+            assert!(
+                c >= 4.5,
+                "{theme:?}, {mode:?} : texte d'un élément choisi = {c:.2}:1"
+            );
             // Une icône n'est pas du texte courant : 3:1, la règle des
             // éléments graphiques.
             let c = contraste(p.accent, panneau);
-            assert!(c >= 3.0, "{theme:?} : accent sur panneau = {c:.2}:1");
+            assert!(
+                c >= 3.0,
+                "{theme:?}, {mode:?} : accent sur panneau = {c:.2}:1"
+            );
         }
-        // Le bouton principal : son texte sur l'accent PLEIN.
+        // Le bouton principal — et le segment choisi du commutateur : son
+        // texte sur l'accent PLEIN.
         let c = contraste(p.sur_accent, p.accent_plein);
-        assert!(c >= 4.5, "{theme:?} : bouton principal = {c:.2}:1");
+        assert!(
+            c >= 4.5,
+            "{theme:?}, {mode:?} : bouton principal = {c:.2}:1"
+        );
     }
 }
 
@@ -85,15 +99,40 @@ fn chaque_texte_tient_quatre_et_demi_sur_chaque_fond() {
 #[test]
 fn les_couleurs_de_sens_ne_se_confondent_pas() {
     for theme in Theme::TOUS {
-        let p = theme.palette();
-        let sens = [p.ok, p.attention, p.erreur, p.accent, p.texte];
-        for (i, a) in sens.iter().enumerate() {
-            for b in &sens[i + 1..] {
-                assert_ne!(a, b, "{theme:?}");
+        for mode in MODES {
+            let p = theme.palette_du_mode(mode);
+            let sens = [p.ok, p.attention, p.erreur, p.accent, p.texte];
+            for (i, a) in sens.iter().enumerate() {
+                for b in &sens[i + 1..] {
+                    assert_ne!(a, b, "{theme:?}, {mode:?}");
+                }
             }
         }
+        // **Chaque mode a SON accent** — et ne change que lui : ce qu'une
+        // couleur veut dire ne dépend pas du mode.
+        let (monde, dessin) = (
+            theme.palette_du_mode(Mode::Edition),
+            theme.palette_du_mode(Mode::Conception),
+        );
+        assert_eq!(monde, theme.palette(), "{theme:?} : le Monde est le thème");
+        assert_ne!(monde.accent, dessin.accent, "{theme:?}");
+        assert_ne!(monde.accent_plein, dessin.accent_plein, "{theme:?}");
+        assert_eq!(
+            habit::Palette {
+                accent: monde.accent,
+                accent_plein: monde.accent_plein,
+                sur_accent: monde.sur_accent,
+                ..dessin
+            },
+            monde,
+            "{theme:?} : le Dessin ne change que l'accent"
+        );
     }
-    assert_ne!(Theme::Nuit.palette(), Theme::Graphite.palette());
+    for (i, a) in Theme::TOUS.iter().enumerate() {
+        for b in &Theme::TOUS[i + 1..] {
+            assert_ne!(a.palette(), b.palette(), "{a:?} et {b:?}");
+        }
+    }
 }
 
 /// **Les icônes passent DEVANT le texte**, dans chaque famille. Pretendard a
@@ -124,7 +163,48 @@ fn les_icones_passent_devant_le_texte() {
 }
 
 fn une_image(ctx: &egui::Context, theme: Theme) {
-    let _ = ctx.run(egui::RawInput::default(), |ctx| habit::suivre(ctx, theme));
+    une_image_du_mode(ctx, theme, Mode::Edition);
+}
+
+fn une_image_du_mode(ctx: &egui::Context, theme: Theme, mode: Mode) {
+    let _ = ctx.run(egui::RawInput::default(), |ctx| {
+        habit::suivre(ctx, theme, mode)
+    });
+}
+
+/// **Le style suit le MODE** : l'accent du Dessin habille l'écran dès qu'on
+/// y passe — ce qui est choisi, survolé, pressé —, et revient au Monde. Le
+/// reste du style ne bouge pas.
+#[test]
+fn le_style_suit_le_mode() {
+    for theme in Theme::TOUS {
+        let ctx = egui::Context::default();
+        habit::installer(&ctx, theme);
+        une_image_du_mode(&ctx, theme, Mode::Edition);
+        let monde = ctx.style();
+        une_image_du_mode(&ctx, theme, Mode::Conception);
+        let dessin = ctx.style();
+        let p = theme.palette_du_mode(Mode::Conception);
+        assert_eq!(habit::palette_de(&ctx), p, "{theme:?}");
+        assert_eq!(habit::mode_de(&ctx), Mode::Conception);
+        assert_eq!(dessin.visuals.selection.bg_fill, p.voile(60), "{theme:?}");
+        assert_eq!(dessin.visuals.widgets.active.bg_stroke.color, p.accent);
+        assert_ne!(
+            monde.visuals.selection.bg_fill,
+            dessin.visuals.selection.bg_fill
+        );
+        assert_eq!(
+            monde.visuals.panel_fill, dessin.visuals.panel_fill,
+            "{theme:?}"
+        );
+        assert_eq!(monde.spacing.interact_size, dessin.spacing.interact_size);
+        une_image_du_mode(&ctx, theme, Mode::Edition);
+        assert_eq!(
+            habit::palette_de(&ctx),
+            theme.palette(),
+            "{theme:?} : retour"
+        );
+    }
 }
 
 /// **Le style suit le thème choisi**, et seulement quand il change — sans
@@ -179,7 +259,7 @@ fn les_polices_se_posent_d_elles_memes_et_prennent_la_main_a_l_image_suivante() 
     let mut titres = Vec::new();
     for _ in 0..2 {
         let _ = ctx.run(egui::RawInput::default(), |ctx| {
-            habit::suivre(ctx, Theme::Nuit);
+            habit::suivre(ctx, Theme::Nuit, Mode::Edition);
             actives.push(habit::polices_actives(ctx));
             titres.push(habit::famille_titre(ctx));
             // Ce qu'une fenêtre dessine : un titre, au style « Heading ».
@@ -202,17 +282,18 @@ fn les_polices_se_posent_d_elles_memes_et_prennent_la_main_a_l_image_suivante() 
     );
 }
 
-/// **Graphite est le défaut**, et le premier du menu : la consigne a tranché
-/// — « part sur l'interface style Apple moderne pro ». Un contexte que
-/// personne n'a habillé le prend aussi.
+/// **L'Ardoise est le défaut**, et la première du menu : la consigne a
+/// tranché — « prend en base le visuel de Axiom ». Un contexte que personne
+/// n'a habillé la prend aussi, dans le mode par défaut, le Monde.
 #[test]
-fn graphite_est_le_defaut_et_le_premier_du_menu() {
-    assert_eq!(Theme::default(), Theme::Graphite);
+fn ardoise_est_le_defaut_et_la_premiere_du_menu() {
+    assert_eq!(Theme::default(), Theme::Ardoise);
     assert_eq!(Theme::TOUS[0], Theme::default(), "le défaut ouvre le menu");
     let ctx = egui::Context::default();
-    assert_eq!(habit::theme_de(&ctx), Theme::Graphite);
-    assert_eq!(habit::palette_de(&ctx), Theme::Graphite.palette());
-    assert_eq!(habit::allure_de(&ctx), Theme::Graphite.allure());
+    assert_eq!(habit::theme_de(&ctx), Theme::Ardoise);
+    assert_eq!(habit::mode_de(&ctx), Mode::Edition);
+    assert_eq!(habit::palette_de(&ctx), Theme::Ardoise.palette());
+    assert_eq!(habit::allure_de(&ctx), Theme::Ardoise.allure());
 }
 
 /// **Un thème se nomme**, en minuscules ou non — et un mot inconnu se
@@ -223,6 +304,7 @@ fn un_theme_se_nomme_et_un_mot_inconnu_se_refuse() {
     for t in Theme::TOUS {
         // Exhaustif : un thème de plus devra dire le mot qui le nomme.
         let mot = match t {
+            Theme::Ardoise => "ardoise",
             Theme::Graphite => "graphite",
             Theme::Nuit => "nuit",
         };
@@ -230,6 +312,7 @@ fn un_theme_se_nomme_et_un_mot_inconnu_se_refuse() {
         assert_eq!(Theme::depuis_nom(&mot.to_uppercase()), Some(t));
     }
     assert_eq!(Theme::depuis_nom("Apple"), Some(Theme::Graphite));
+    assert_eq!(Theme::depuis_nom("Axiom"), Some(Theme::Ardoise));
     assert_eq!(Theme::depuis_nom(" site "), Some(Theme::Nuit));
     for inconnu in ["", "graphit", "nuits", "clair"] {
         assert_eq!(Theme::depuis_nom(inconnu), None, "« {inconnu} »");
@@ -273,6 +356,10 @@ fn l_allure_tient_ses_regles() {
             egui::Rounding::same(a.rayon_fenetre)
         );
     }
-    // Les deux thèmes ne se distinguent pas que par leurs couleurs.
-    assert_ne!(Theme::Graphite.allure(), Theme::Nuit.allure());
+    // Les thèmes ne se distinguent pas que par leurs couleurs.
+    for (i, a) in Theme::TOUS.iter().enumerate() {
+        for b in &Theme::TOUS[i + 1..] {
+            assert_ne!(a.allure(), b.allure(), "{a:?} et {b:?}");
+        }
+    }
 }

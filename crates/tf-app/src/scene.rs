@@ -471,6 +471,8 @@ pub struct Assets {
     teintes: tf_assets::Teintes,
     /// La couleur de chaque bloc — l'assistant de dégradé la lit.
     couleurs: std::sync::Arc<tf_assets::couleur::Couleurs>,
+    /// L'icône de chaque bloc, dessinée dans un fil à elle.
+    vignettes: crate::vignettes::Vignettes,
 }
 
 impl Assets {
@@ -478,6 +480,12 @@ impl Assets {
     /// l'atlas complet que les translucides lisent déjà : pas un PNG relu.
     pub fn couleurs(&self) -> std::sync::Arc<tf_assets::couleur::Couleurs> {
         self.couleurs.clone()
+    }
+
+    /// **L'icône de chaque bloc du pack** — prête, ou en train de se dessiner
+    /// dans son fil (`Vignettes::en_fond`).
+    pub fn vignettes(&self) -> crate::vignettes::Vignettes {
+        self.vignettes.clone()
     }
 
     /// **Les règles de rotation de ce pack, dérivées dans un fil à elles** —
@@ -511,14 +519,19 @@ impl Assets {
         let teintes = tf_assets::Teintes::default();
         let couleurs = tf_assets::couleur::couleurs_des_blocs(&cat, &atlas_complet, &teintes);
         let climat = tf_assets::climat::Climat::charger(&src);
+        let cat = std::sync::Arc::new(cat);
+        // L'atlas complet part avec le fil des vignettes : c'est le dernier à
+        // le lire, et il ne doit pas rester en mémoire après lui.
+        let vignettes = crate::vignettes::Vignettes::en_fond(cat.clone(), atlas_complet, teintes);
         Ok(Assets {
-            cat: std::sync::Arc::new(cat),
+            cat,
             src,
             disposition,
             translucides,
             climat,
             teintes,
             couleurs: std::sync::Arc::new(couleurs),
+            vignettes,
         })
     }
 }
@@ -2581,8 +2594,9 @@ fn pali(couleur: u32) -> u32 {
 pub fn images_de_symetrie(e: &crate::etat::Etat, apercus: &[&Lignes]) -> Lignes {
     use crate::etat::Outil;
     let mut l = Lignes::new();
-    if e.mode != tf_render::controles::Mode::Conception
-        || !(e.outil.repete_en_symetrie() || e.outil == Outil::Symetrie)
+    if !e
+        .outil_en_main()
+        .is_some_and(|o| o.repete_en_symetrie() || o == Outil::Symetrie)
     {
         return l;
     }
@@ -2654,10 +2668,10 @@ fn marque(l: &mut Lignes, p: [f32; 3], r: f32, couleur: u32) {
 pub fn symetrie_dans_la_vue(e: &crate::etat::Etat) -> Lignes {
     use crate::etat::Outil;
     let mut l = Lignes::new();
-    if e.mode != tf_render::controles::Mode::Conception {
+    if e.outil_en_main().is_none() {
         return l;
     }
-    if e.outil == Outil::Symetrie {
+    if e.tient(Outil::Symetrie) {
         if let Some(n) = e.vise.noeud {
             marque(
                 &mut l,
@@ -2737,7 +2751,7 @@ pub fn symetrie_dans_la_vue(e: &crate::etat::Etat) -> Lignes {
 /// creuserait, en rouge léger, dans la matière. Rien hors de l'outil.
 pub fn filaire_de_la_forme(e: &crate::etat::Etat) -> Lignes {
     let mut l = Lignes::new();
-    if e.mode != tf_render::controles::Mode::Conception || e.outil != crate::etat::Outil::Forme {
+    if !e.tient(crate::etat::Outil::Forme) {
         return l;
     }
     let r = &e.reglage_forme;
@@ -2761,7 +2775,7 @@ pub fn filaire_de_la_forme(e: &crate::etat::Etat) -> Lignes {
 /// lettre et en poser une autre.
 pub fn apercu_du_texte(e: &crate::etat::Etat) -> Lignes {
     let mut l = Lignes::new();
-    if e.mode != tf_render::controles::Mode::Conception || e.outil != crate::etat::Outil::Texte {
+    if !e.tient(crate::etat::Outil::Texte) {
         return l;
     }
     let Ok(t) = e.raster_texte() else {
@@ -2789,7 +2803,7 @@ pub fn apercu_du_texte(e: &crate::etat::Etat) -> Lignes {
 /// seulement quand un nœud ou la fiche change.
 pub fn apercu_du_chemin(e: &crate::etat::Etat) -> Lignes {
     let mut l = Lignes::new();
-    if e.mode != tf_render::controles::Mode::Conception || e.outil != crate::etat::Outil::Chemin {
+    if !e.tient(crate::etat::Outil::Chemin) {
         return l;
     }
     let couleur = if e.reglage_chemin.creuser {
@@ -3357,7 +3371,6 @@ pub fn aretes_decalees(aretes: &[tf_ops::ensemble::Arete], d: [i32; 3], couleur:
 /// l'ambre du contour d'arrivée.
 pub fn geste_en_cours(e: &crate::etat::Etat) -> Lignes {
     use crate::gestes::{But, Combinaison, GesteRelief, OutilSelection, Sculpture};
-    use tf_render::controles::Mode;
     let ambre = tf_render::rgba(255, 196, 64, 255);
     let rouge = tf_render::rgba(255, 120, 120, 255);
     let mut l = Lignes::new();
@@ -3406,10 +3419,10 @@ pub fn geste_en_cours(e: &crate::etat::Etat) -> Lignes {
     }
 
     // Avant le clic : la brosse, d'un trait léger.
-    let brosse = match e.mode {
-        Mode::Edition => e.outil_selection == OutilSelection::Pinceau,
-        Mode::Conception => matches!(
-            e.outil,
+    let brosse = match e.outil_en_main() {
+        None => e.outil_selection == OutilSelection::Pinceau,
+        Some(o) => matches!(
+            o,
             crate::etat::Outil::Peindre
                 | crate::etat::Outil::Degrade
                 | crate::etat::Outil::Bruit
@@ -3441,16 +3454,16 @@ pub fn geste_en_cours(e: &crate::etat::Etat) -> Lignes {
         return l;
     }
 
-    if e.mode == Mode::Conception && e.outil == crate::etat::Outil::Extruder {
+    if e.tient(crate::etat::Outil::Extruder) {
         extrusion_en_cours(e, &mut l);
     }
-    if e.mode == Mode::Conception && e.outil == crate::etat::Outil::Volume {
+    if e.tient(crate::etat::Outil::Volume) {
         volume_en_cours(e, &mut l);
     }
-    if e.mode == Mode::Conception && e.outil.trace() {
+    if e.outil_en_main().is_some_and(|o| o.trace()) {
         trace_en_cours(e, &mut l);
     }
-    if e.mode == Mode::Conception && e.outil == crate::etat::Outil::Ouverture {
+    if e.tient(crate::etat::Outil::Ouverture) {
         ouverture_en_cours(e, &mut l);
     }
     // Un DÉPLACEMENT laisse sa place de départ en filigrane : on voit d'où

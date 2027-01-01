@@ -838,15 +838,39 @@ pub enum Outil {
     Symetrie,
 }
 
+/// **Le nom d'un mode, tel que l'écran le dit** — le seul endroit qui le
+/// décide : le commutateur, la barre d'état, l'aide des raccourcis le lisent.
+/// Le MONDE s'édite comme dans Axiom, bloc par bloc et par masses ; le DESSIN
+/// construit comme SketchUp et Revit.
+pub const fn nom_du_mode(m: Mode) -> &'static str {
+    match m {
+        Mode::Edition => "Monde",
+        Mode::Conception => "Dessin",
+    }
+}
+
+/// Ce que le mode FAIT, en une phrase : la bulle du commutateur.
+pub const fn aide_du_mode(m: Mode) -> &'static str {
+    match m {
+        Mode::Edition => {
+            "Éditer le monde, à la manière d'Axiom : sélectionner (gauche et droit posent les \
+             deux coins), peindre, sculpter, générer, coller — et les opérations de masse."
+        }
+        Mode::Conception => {
+            "Dessiner et construire, à la manière de SketchUp et de Revit : pousser-tirer, \
+             volumes, murs, dalles, toits, composants, cotes et notes."
+        }
+    }
+}
+
 impl Outil {
+    /// Dans l'ordre du rail : les outils du MONDE, puis ceux du DESSIN —
+    /// chaque groupe d'outils les rend dans cet ordre-là.
     pub const TOUS: [Outil; 27] = [
-        Outil::Tirer,
-        Outil::Deplacer,
-        Outil::Extruder,
-        Outil::Volume,
-        Outil::Suivre,
         Outil::Poser,
         Outil::Casser,
+        Outil::Deplacer,
+        Outil::Extruder,
         Outil::Peindre,
         Outil::Degrade,
         Outil::Bruit,
@@ -857,17 +881,59 @@ impl Outil {
         Outil::Forme,
         Outil::Texte,
         Outil::Chemin,
+        Outil::Coller,
+        Outil::Tampon,
+        Outil::Symetrie,
+        Outil::Tirer,
+        Outil::Volume,
+        Outil::Suivre,
         Outil::Mur,
         Outil::Dalle,
         Outil::Ouverture,
         Outil::Toit,
         Outil::Composant,
-        Outil::Coller,
-        Outil::Tampon,
         Outil::Metre,
         Outil::Note,
-        Outil::Symetrie,
     ];
+
+    /// **Le mode où vit l'outil** : le MONDE (`Mode::Edition`) qu'on édite
+    /// comme dans Axiom — les blocs, les pinceaux, les peintres, le terrain,
+    /// ce qu'on génère ou qu'on colle —, ou le DESSIN (`Mode::Conception`)
+    /// où l'on construit comme dans SketchUp et Revit — pousser-tirer,
+    /// volumes, murs, dalles, toits, composants, cotes. Un outil n'est que
+    /// dans l'un : le prendre fait passer dans son mode
+    /// ([`Etat::choisir_outil`]).
+    pub const fn mode(self) -> Mode {
+        match self {
+            Outil::Poser
+            | Outil::Casser
+            | Outil::Deplacer
+            | Outil::Extruder
+            | Outil::Peindre
+            | Outil::Degrade
+            | Outil::Bruit
+            | Outil::PotDePeinture
+            | Outil::Sculpter
+            | Outil::Relief
+            | Outil::Pente
+            | Outil::Forme
+            | Outil::Texte
+            | Outil::Chemin
+            | Outil::Coller
+            | Outil::Tampon
+            | Outil::Symetrie => Mode::Edition,
+            Outil::Tirer
+            | Outil::Volume
+            | Outil::Suivre
+            | Outil::Mur
+            | Outil::Dalle
+            | Outil::Ouverture
+            | Outil::Toit
+            | Outil::Composant
+            | Outil::Metre
+            | Outil::Note => Mode::Conception,
+        }
+    }
 
     /// Un outil de TRACÉ : ses clics posent des points sur le niveau.
     pub const fn trace(self) -> bool {
@@ -1043,10 +1109,14 @@ impl Outil {
 /// l'exige) : déplié, le rail est celui d'avant les groupes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum GroupeOutils {
-    /// Les gestes de SketchUp sur ce qui est bâti.
+    /// Les gestes de SketchUp sur la sélection et le plan : tirer une face,
+    /// tracer un volume, suivre un tracé.
     Faconner,
     /// Poser et casser — le clic droit de l'un fait l'autre.
     Blocs,
+    /// Ce qui fait bouger ce qui est bâti, sans le redessiner : déplacer la
+    /// sélection, extruder une face.
+    Modifier,
     /// Les peintres — et le pot, qui peint ce qui est RELIÉ.
     Peinture,
     /// Ce qui change la FORME du terrain : sculpter, élever, mettre en
@@ -1064,44 +1134,68 @@ pub enum GroupeOutils {
 }
 
 impl GroupeOutils {
-    pub const TOUS: [GroupeOutils; 9] = [
-        GroupeOutils::Faconner,
+    /// Ceux du MONDE, puis ceux du DESSIN — l'ordre d'[`Outil::TOUS`].
+    pub const TOUS: [GroupeOutils; 10] = [
         GroupeOutils::Blocs,
+        GroupeOutils::Modifier,
         GroupeOutils::Peinture,
         GroupeOutils::Terrain,
         GroupeOutils::Generer,
-        GroupeOutils::Construire,
         GroupeOutils::Placer,
-        GroupeOutils::Annoter,
         GroupeOutils::Symetrie,
+        GroupeOutils::Faconner,
+        GroupeOutils::Construire,
+        GroupeOutils::Annoter,
     ];
 
-    /// **L'ordre de REPLI** : d'abord ce qui coûte le moins à replier —
-    /// poser et casser sont déjà l'un sous le clic droit de l'autre, et l'on
-    /// n'annote pas à chaque geste —, en dernier les gestes de SketchUp,
+    /// Le mode du groupe : celui de ses outils, qui n'en ont qu'un.
+    pub fn mode(self) -> Mode {
+        self.outils()[0].mode()
+    }
+
+    /// Les groupes d'un mode, dans l'ordre du rail.
+    pub fn du_mode(m: Mode) -> &'static [GroupeOutils] {
+        match m {
+            Mode::Edition => &GroupeOutils::TOUS[..7],
+            Mode::Conception => &GroupeOutils::TOUS[7..],
+        }
+    }
+
+    /// **L'ordre de REPLI d'un mode** — voir [`GroupeOutils::REPLI_MONDE`].
+    pub fn repli(m: Mode) -> &'static [GroupeOutils] {
+        match m {
+            Mode::Edition => &GroupeOutils::REPLI_MONDE,
+            Mode::Conception => &GroupeOutils::REPLI_DESSIN,
+        }
+    }
+
+    /// **L'ordre de REPLI du Monde** : d'abord ce qui coûte le moins à
+    /// replier — poser et casser sont déjà l'un sous le clic droit de
+    /// l'autre, on ne colle pas à chaque geste —, en dernier les peintres,
     /// qu'on enchaîne sans cesse. Un groupe d'un seul outil n'a rien à
     /// replier et n'y est pas (un test l'exige).
-    pub const REPLI: [GroupeOutils; 8] = [
+    pub const REPLI_MONDE: [GroupeOutils; 6] = [
         GroupeOutils::Blocs,
-        GroupeOutils::Annoter,
-        GroupeOutils::Peinture,
-        GroupeOutils::Terrain,
-        GroupeOutils::Generer,
         GroupeOutils::Placer,
+        GroupeOutils::Modifier,
+        GroupeOutils::Generer,
+        GroupeOutils::Terrain,
+        GroupeOutils::Peinture,
+    ];
+
+    /// Celui du Dessin : d'abord ce qu'on n'enchaîne pas, en dernier les
+    /// gestes de SketchUp.
+    pub const REPLI_DESSIN: [GroupeOutils; 3] = [
+        GroupeOutils::Annoter,
         GroupeOutils::Construire,
         GroupeOutils::Faconner,
     ];
 
     pub const fn outils(self) -> &'static [Outil] {
         match self {
-            GroupeOutils::Faconner => &[
-                Outil::Tirer,
-                Outil::Deplacer,
-                Outil::Extruder,
-                Outil::Volume,
-                Outil::Suivre,
-            ],
+            GroupeOutils::Faconner => &[Outil::Tirer, Outil::Volume, Outil::Suivre],
             GroupeOutils::Blocs => &[Outil::Poser, Outil::Casser],
+            GroupeOutils::Modifier => &[Outil::Deplacer, Outil::Extruder],
             GroupeOutils::Peinture => &[
                 Outil::Peindre,
                 Outil::Degrade,
@@ -1110,8 +1204,14 @@ impl GroupeOutils {
             ],
             GroupeOutils::Terrain => &[Outil::Sculpter, Outil::Relief, Outil::Pente],
             GroupeOutils::Generer => &[Outil::Forme, Outil::Texte, Outil::Chemin],
-            GroupeOutils::Construire => &[Outil::Mur, Outil::Dalle, Outil::Ouverture, Outil::Toit],
-            GroupeOutils::Placer => &[Outil::Composant, Outil::Coller, Outil::Tampon],
+            GroupeOutils::Construire => &[
+                Outil::Mur,
+                Outil::Dalle,
+                Outil::Ouverture,
+                Outil::Toit,
+                Outil::Composant,
+            ],
+            GroupeOutils::Placer => &[Outil::Coller, Outil::Tampon],
             GroupeOutils::Annoter => &[Outil::Metre, Outil::Note],
             GroupeOutils::Symetrie => &[Outil::Symetrie],
         }
@@ -1121,6 +1221,7 @@ impl GroupeOutils {
         match self {
             GroupeOutils::Faconner => "Façonner",
             GroupeOutils::Blocs => "Blocs",
+            GroupeOutils::Modifier => "Modifier",
             GroupeOutils::Peinture => "Peinture",
             GroupeOutils::Terrain => "Terrain",
             GroupeOutils::Generer => "Générer",
@@ -2099,9 +2200,18 @@ pub struct Etat {
     pub vise: SousLeCurseur,
     /// L'opération choisie et ses paramètres.
     pub atelier: Atelier,
-    /// L'outil de Conception. Sans effet en Édition, où gauche et droit
-    /// posent les deux coins.
+    /// **L'outil en main** — quand il y en a un : en Dessin toujours, au
+    /// Monde seulement si `main_au_monde` le dit ; sinon la main tient un
+    /// outil de SÉLECTION. Ne se lit jamais seul : [`Etat::outil_en_main`].
     pub outil: Outil,
+    /// **Au Monde, la main tient-elle un OUTIL** (un pinceau, un peintre, la
+    /// forme…) plutôt qu'un outil de sélection, dont gauche et droit posent
+    /// les deux coins ?
+    pub main_au_monde: bool,
+    /// Ce que chaque mode avait en main quand on l'a quitté : y revenir le
+    /// rend. Au Monde, `None` est un outil de sélection.
+    pub dernier_outil_dessin: Outil,
+    pub dernier_outil_monde: Option<Outil>,
     /// Le pousser-tirer en cours, s'il y en a un.
     pub tirage: Option<Tirage>,
     /// Le bloc que le pousser-tirer pose. Celui de l'opération choisie quand
@@ -2299,7 +2409,11 @@ pub struct Etat {
     /// en cours, pas un bloc à épingler.
     pub saisie_de_gamme: String,
     /// La couleur de chaque bloc du pack (`poser_couleurs`).
-    couleurs: Arc<Couleurs>,
+    pub(crate) couleurs: Arc<Couleurs>,
+    /// **L'icône de chaque bloc du pack** — la barre de blocs, le sélecteur
+    /// et les champs de bloc la montrent ; la couleur du bloc tant qu'elle
+    /// se dessine.
+    pub vignettes: crate::vignettes::Vignettes,
     /// Le numéro de la table posée : le mémo compare des NUMÉROS, jamais des
     /// adresses — une table neuve peut réoccuper celle d'une table jetée.
     version_couleurs: u64,
@@ -2954,6 +3068,9 @@ impl Etat {
             vise: SousLeCurseur::default(),
             atelier: Atelier::default(),
             outil: Outil::default(),
+            main_au_monde: false,
+            dernier_outil_dessin: Outil::default(),
+            dernier_outil_monde: None,
             tirage: None,
             bloc_tirage: "minecraft:stone".into(),
             demande: None,
@@ -2969,6 +3086,7 @@ impl Etat {
             monde_vide: false,
             nom_du_monde: None,
             habit: crate::habit::Theme::default(),
+            vignettes: crate::vignettes::Vignettes::default(),
             composants: crate::moteur::Composants::default(),
             composant_choisi: None,
             nom_composant: String::new(),
@@ -3359,7 +3477,7 @@ impl Etat {
             return;
         }
         self.plans.a_ranger = Some(crate::bibliotheque::nom_propose(&self.presse.source));
-        self.plans.montrer = true;
+        self.montrer_la_bibliotheque();
         self.message =
             "nommer le plan, puis Entrée — « tours/donjon » le range dans le dossier « tours »"
                 .into();
@@ -3603,8 +3721,10 @@ impl Etat {
     /// l'outil Coller, l'instance de l'outil Composant. Ailleurs, Ctrl+R et
     /// Ctrl+M tournent la sélection.
     pub fn pose_en_main(&self) -> bool {
-        self.mode == Mode::Conception
-            && matches!(self.outil, Outil::Coller | Outil::Composant | Outil::Tampon)
+        matches!(
+            self.outil_en_main(),
+            Some(Outil::Coller | Outil::Composant | Outil::Tampon)
+        )
     }
 
     /// **Ctrl+M sur ce qu'on a en main** : la pose se retourne le long du
@@ -3661,13 +3781,12 @@ impl Etat {
             return;
         }
         if p.taille.is_some() {
-            if self.mode == Mode::Conception && self.outil == Outil::Tampon {
+            if self.tient(Outil::Tampon) {
                 // Le tampon garde la main : ce qu'on vient de copier ou
                 // d'importer, c'est pour le semer.
                 self.reglage_tampon.source = crate::tampon::Source::Presse;
             } else {
-                self.mode = Mode::Conception;
-                self.outil = Outil::Coller;
+                self.choisir_outil(Outil::Coller);
             }
         }
         self.presse = p;
@@ -5234,17 +5353,14 @@ impl Etat {
         }
         // Les points du dégradé ne se voient qu'avec son outil : les oublier
         // depuis un autre effacerait ce qu'on ne regarde pas.
-        if self.mode == Mode::Conception
-            && self.outil == Outil::Degrade
+        if self.tient(Outil::Degrade)
             && (self.degrade.depart.is_some() || self.degrade.arrivee.is_some())
         {
             self.oublier_degrade();
             return true;
         }
         // Ceux de la pente, de même.
-        if self.mode == Mode::Conception
-            && self.outil == Outil::Pente
-            && (self.pente.depart.is_some() || self.pente.arrivee.is_some())
+        if self.tient(Outil::Pente) && (self.pente.depart.is_some() || self.pente.arrivee.is_some())
         {
             self.oublier_pente();
             return true;
@@ -5314,7 +5430,7 @@ impl Etat {
         version: u64,
         lire: impl FnOnce(BlockPos, Direction, ReglageExtrusion) -> tf_ops::extrusion::Face,
     ) {
-        if self.mode != Mode::Conception || self.outil != Outil::Extruder {
+        if !self.tient(Outil::Extruder) {
             self.face_survolee = None;
             return;
         }
@@ -5541,21 +5657,74 @@ impl Etat {
     /// lui, attend : il n'écrit rien tant qu'il n'est pas fini, et on le
     /// retrouve en revenant.
     pub fn choisir_mode(&mut self, m: Mode) {
-        if self.mode != m {
-            if let Some(t) = self.tirage.take() {
-                self.selection = t.depart;
-                self.saisie = gestes::Saisie::default();
-            }
-            if self.extrusion.take().is_some() {
-                self.saisie = gestes::Saisie::default();
-            }
-            // Une face en train d'être tirée se rouvre — elle suivrait la
-            // souris en Édition ; ses points attendent, comme un tracé.
-            if self.volume_en_main.poussee.take().is_some() {
-                self.saisie = gestes::Saisie::default();
-            }
+        if self.mode == m {
+            return;
+        }
+        // Ce que la souris ou le clavier TENAIENT ne passe pas d'un mode à
+        // l'autre : un tirage rend la sélection de départ, une face tirée se
+        // rouvre — ses points attendent, comme ceux d'un tracé.
+        self.lacher_les_gestes();
+        // **Chaque mode retrouve ce qu'il avait en main**, et RIEN ne se
+        // lâche d'autre : revenir au Dessin rend le mur qu'on traçait, ses
+        // points compris ; revenir au Monde rend le pinceau, les nœuds du
+        // chemin — ou l'outil de sélection.
+        match self.mode {
+            Mode::Conception => self.dernier_outil_dessin = self.outil,
+            Mode::Edition => self.dernier_outil_monde = self.main_au_monde.then_some(self.outil),
         }
         self.mode = m;
+        match m {
+            Mode::Conception => {
+                self.outil = self.dernier_outil_dessin;
+                self.allumer_le_plan_pour(self.outil);
+            }
+            Mode::Edition => match self.dernier_outil_monde {
+                Some(o) => {
+                    self.outil = o;
+                    self.main_au_monde = true;
+                }
+                None => self.main_au_monde = false,
+            },
+        }
+    }
+
+    /// **La palette de l'écran** : celle du thème, dans le mode — l'accent
+    /// du mode compris. Ce que l'interface lit, jamais `habit.palette()`
+    /// seul, qui donnerait au Dessin l'accent du Monde.
+    pub fn palette(&self) -> crate::habit::Palette {
+        self.habit.palette_du_mode(self.mode)
+    }
+
+    /// **Montrer le navigateur de projet** : il range ce que le DESSIN
+    /// construit — niveaux, types et leurs éléments, composants, notes —,
+    /// donc on y passe. La demande tient jusqu'à ce que sa section soit à
+    /// l'écran (`interface::amener_jusqu_ici`).
+    pub fn montrer_le_projet(&mut self) {
+        self.choisir_mode(Mode::Conception);
+        self.montrer_projet = true;
+    }
+
+    /// **Montrer la bibliothèque de plans**, celle d'Axiom : au MONDE.
+    pub fn montrer_la_bibliotheque(&mut self) {
+        self.choisir_mode(Mode::Edition);
+        self.plans.montrer = true;
+    }
+
+    /// **L'outil qui tient la souris**, s'il y en a un : en Dessin, l'outil
+    /// choisi ; au Monde, l'outil choisi si la main en tient un, sinon
+    /// `None` — c'est alors un outil de SÉLECTION (`outil_selection`) qui
+    /// décide des clics. La seule question qu'on pose pour savoir quel
+    /// geste fait un clic, quel aperçu se montre, quelle fiche s'ouvre.
+    pub fn outil_en_main(&self) -> Option<Outil> {
+        match self.mode {
+            Mode::Conception => Some(self.outil),
+            Mode::Edition => self.main_au_monde.then_some(self.outil),
+        }
+    }
+
+    /// La main tient-elle cet outil ?
+    pub fn tient(&self, o: Outil) -> bool {
+        self.outil_en_main() == Some(o)
     }
 
     /// La commande qu'un « Appliquer » enverrait, ou rien si la sélection
@@ -6233,7 +6402,7 @@ impl Etat {
     /// curseur tant qu'aucun trait ne l'a posée et qu'elle n'est pas tenue.
     /// `None` hors de l'outil ou sans départ.
     pub fn apercu_pente(&self) -> Option<ApercuPente> {
-        if self.mode != Mode::Conception || self.outil != Outil::Pente {
+        if !self.tient(Outil::Pente) {
             return None;
         }
         let (depart, arrivee, posee) = match self.trait_en_cours.as_ref().map(|t| &t.but) {
@@ -6427,7 +6596,7 @@ impl Etat {
     /// curseur tant qu'aucun trait ne l'a posée et qu'elle n'est pas tenue —,
     /// et où commence chaque bande. `None` hors de l'outil ou sans départ.
     pub fn apercu_degrade(&self) -> Option<ApercuDegrade> {
-        if self.mode != Mode::Conception || self.outil != Outil::Degrade {
+        if !self.tient(Outil::Degrade) {
             return None;
         }
         let (depart, arrivee, posee) = match self.trait_en_cours.as_ref().map(|t| &t.but) {
@@ -6957,7 +7126,7 @@ impl Etat {
     /// lirait, pour que la vue la montre avant le clic. `None` hors de
     /// l'outil.
     pub fn portee_du_pot(&self) -> Option<BBox> {
-        if self.mode != Mode::Conception || self.outil != Outil::PotDePeinture {
+        if !self.tient(Outil::PotDePeinture) {
             return None;
         }
         let (depart, _) = self.depart_du_pot(false)?;
@@ -7229,10 +7398,7 @@ impl Etat {
     /// prochain clic ajouterait — le chemin suit la souris avant le clic.
     pub fn noeuds_de_l_apercu(&self) -> Vec<BlockPos> {
         let mut v = self.noeuds_chemin.clone();
-        if self.mode == tf_render::controles::Mode::Conception
-            && self.outil == Outil::Chemin
-            && v.len() < crate::chemin::NOEUDS_MAX
-        {
+        if self.tient(Outil::Chemin) && v.len() < crate::chemin::NOEUDS_MAX {
             if let Some(c) = self.case_de_noeud() {
                 if v.last() != Some(&c) {
                     v.push(c);
@@ -7382,7 +7548,7 @@ impl Etat {
         let Some(texte) = self.notes.liste().get(i).map(|n| n.texte.clone()) else {
             return;
         };
-        if self.outil != Outil::Note || self.mode != Mode::Conception {
+        if !self.tient(Outil::Note) {
             self.agir(gestes::Action::Outil(Outil::Note));
         }
         self.note_choisie = Some(i);
@@ -7487,7 +7653,7 @@ impl Etat {
     /// L'outil Symétrie en main, en Conception : Ctrl+R et Ctrl+M règlent
     /// ALORS la symétrie — comme ils tournent la pose avec Coller en main.
     pub fn symetrie_en_main(&self) -> bool {
-        self.mode == Mode::Conception && self.outil == Outil::Symetrie
+        self.tient(Outil::Symetrie)
     }
 
     /// **Change le réglage de la symétrie — s'il TIENT.** Un réglage qui ne
@@ -7588,35 +7754,85 @@ impl Etat {
 
     // ── les tracés : mur et dalle ───────────────────────────────────────────
 
-    /// Prend un outil. Un outil de TRACÉ allume le plan de référence : c'est
-    /// sur lui qu'on clique, et le voir quadrillé dit où le mur ira.
+    /// **Prendre un outil**, et passer dans SON mode : un pinceau fait passer
+    /// au Monde, un mur au Dessin. C'est ce que font le rail, les raccourcis
+    /// et les menus — jamais `self.outil = …`, qui laisserait l'outil d'un
+    /// mode en main dans l'autre. L'outil qu'il REMPLACE dans ce mode lâche
+    /// ce qu'il avait en cours ; celui de l'autre mode garde le sien.
     pub fn choisir_outil(&mut self, o: Outil) {
-        if self.outil != o {
-            self.polyligne = Polyligne::default();
-            // Comme une polyligne : des nœuds qu'aucun aperçu ne montre plus
-            // et qu'Entrée ne poserait plus seraient un état invisible.
-            // « Reprendre » rend le dernier chemin POSÉ, pas celui-là.
-            self.noeuds_chemin.clear();
-            self.saisie = gestes::Saisie::default();
-            self.trait_en_cours = None;
-            if let Some(t) = self.tirage.take() {
-                self.selection = t.depart;
-            }
-            self.extrusion = None;
-            self.face_survolee = None;
-            // Ses points viennent de partir avec la polyligne.
-            self.volume_en_main.lacher();
-            // Une mesure FIGÉE reste — on mesure, puis on construit à cette
-            // distance ; celle qui suivait la souris n'a plus de souris.
-            if self.metre.is_some_and(|m| !m.fige) {
-                self.metre = None;
-            }
+        self.choisir_mode(o.mode());
+        match self.outil_en_main() {
+            Some(avant) if avant != o => self.lacher_l_outil(avant),
+            Some(_) => {}
+            // Un outil de sélection n'a pas de points en attente, mais un
+            // geste en cours, si : il ne passe pas à l'outil qu'on prend.
+            None => self.lacher_les_gestes(),
         }
         self.outil = o;
-        // Le volume aussi : le plan est le SOL de SketchUp, où l'on trace
-        // quand il n'y a encore rien à viser — un bloc gagne toujours.
+        if o.mode() == Mode::Edition {
+            self.main_au_monde = true;
+        }
+        self.allumer_le_plan_pour(o);
+    }
+
+    /// Un outil de TRACÉ allume le plan de référence : c'est sur lui qu'on
+    /// clique, et le voir quadrillé dit où le mur ira. Le volume aussi : le
+    /// plan est le SOL de SketchUp, où l'on trace quand il n'y a encore rien
+    /// à viser — un bloc gagne toujours.
+    fn allumer_le_plan_pour(&mut self, o: Outil) {
         if o.trace() || o == Outil::Volume {
             self.plan.actif = true;
+        }
+    }
+
+    /// **Prendre un outil de SÉLECTION**, au Monde : l'outil que la main
+    /// tenait se lâche, avec ce qu'il avait en cours.
+    pub fn choisir_selection(&mut self, o: OutilSelection) {
+        self.choisir_mode(Mode::Edition);
+        match self.outil_en_main() {
+            Some(avant) => self.lacher_l_outil(avant),
+            None => self.lacher_les_gestes(),
+        }
+        self.main_au_monde = false;
+        self.outil_selection = o;
+        self.lasso = None;
+    }
+
+    /// **Ce qu'un outil lâché avait EN COURS** : les gestes que la main
+    /// tenait, et ses points en attente — qu'aucun aperçu ne montrerait plus
+    /// et qu'Entrée ne poserait plus. Seulement les SIENS : l'outil de
+    /// l'autre mode garde les siens, qui l'attendent.
+    fn lacher_l_outil(&mut self, o: Outil) {
+        self.lacher_les_gestes();
+        if o.trace() || o == Outil::Volume {
+            self.polyligne = Polyligne::default();
+            // Ses points viennent de partir avec la polyligne.
+            self.volume_en_main.lacher();
+        }
+        if o == Outil::Chemin {
+            // « Reprendre » rend le dernier chemin POSÉ, pas celui-là.
+            self.noeuds_chemin.clear();
+        }
+    }
+
+    /// **Les gestes que la souris ou le clavier TENAIENT** : ce qui est
+    /// tapé, un trait, un tirage (la sélection de départ revient), une
+    /// extrusion, une face de volume tirée (elle se rouvre). Aucun ne
+    /// survit à un changement d'outil ni de mode : il suivrait la souris
+    /// pour un outil qu'on ne tient plus.
+    fn lacher_les_gestes(&mut self) {
+        self.saisie = gestes::Saisie::default();
+        self.trait_en_cours = None;
+        if let Some(t) = self.tirage.take() {
+            self.selection = t.depart;
+        }
+        self.extrusion = None;
+        self.face_survolee = None;
+        self.volume_en_main.poussee = None;
+        // Une mesure FIGÉE reste — on mesure, puis on construit à cette
+        // distance ; celle qui suivait la souris n'a plus de souris.
+        if self.metre.is_some_and(|m| !m.fige) {
+            self.metre = None;
         }
     }
 
@@ -7639,22 +7855,23 @@ impl Etat {
     /// l'outil — sauf pour un tracé en figure, dont les deux clics ne sont
     /// pas les « sommets » d'une polyligne : la barre dit ceux de la figure.
     pub fn legende(&self) -> std::borrow::Cow<'static, str> {
-        let legende = match self.mode {
-            Mode::Edition => self.outil_selection.legende(),
-            Mode::Conception => self.outil.legende(),
+        let en_main = self.outil_en_main();
+        let legende = match en_main {
+            None => self.outil_selection.legende(),
+            Some(o) => o.legende(),
         };
         let figure = self.mode_de_trace.deux_clics();
-        match (self.mode, self.outil, figure) {
-            (Mode::Conception, Outil::Volume, Some(clics)) => format!(
+        match (en_main, figure) {
+            (Some(Outil::Volume), Some(clics)) => format!(
                 "gauche : {clics} sur la face visée, puis tirer ou pousser et cliquer · droit : \
                  rouvrir la face, puis retirer le premier point"
             )
             .into(),
-            (Mode::Conception, Outil::Suivre, Some(clics)) => format!(
+            (Some(Outil::Suivre), Some(clics)) => format!(
                 "gauche : {clics} — la sélection le suit · droit : retirer le premier point"
             )
             .into(),
-            (Mode::Conception, o, Some(clics)) if o.trace() => format!(
+            (Some(o), Some(clics)) if o.trace() => format!(
                 "gauche : {clics} · droit : retirer le premier point · Ctrl + gauche : choisir \
                  l'élément visé"
             )
@@ -9236,8 +9453,16 @@ impl Etat {
 
     /// Le clic droit d'un tracé : le dernier point s'en va.
     pub fn retirer_point(&mut self) -> bool {
-        if self.mode == Mode::Conception && self.outil == Outil::Chemin {
+        if self.tient(Outil::Chemin) {
             return self.retirer_noeud();
+        }
+        // Des points qui attendent l'autre mode ne se retirent pas à
+        // l'aveugle.
+        if !self
+            .outil_en_main()
+            .is_some_and(|o| o.trace() || o == Outil::Volume)
+        {
+            return false;
         }
         // Une face de volume fermée se ROUVRE d'abord : ses points restent,
         // et le suivant en retirera un. Celle d'une figure revient à son
@@ -9576,8 +9801,9 @@ impl Etat {
     /// Entrée la tire d'exactement cinq blocs — la boîte de mesures de
     /// SketchUp, sur le geste qui en a le plus besoin.
     pub fn touche(&mut self, t: Touche, ctrl: bool, repete: bool) -> Reaction {
-        let trace = self.mode == Mode::Conception
-            && (self.outil.trace() || self.outil == Outil::Volume)
+        let trace = self
+            .outil_en_main()
+            .is_some_and(|o| o.trace() || o == Outil::Volume)
             && !self.polyligne.points.is_empty();
         if (trace || self.tirage.is_some() || self.extrusion.is_some()) && !ctrl {
             match t {
@@ -9668,12 +9894,16 @@ impl Etat {
                     self.finir_tirage_tape()
                 } else if self.extrusion.is_some() {
                     self.finir_extrusion_tapee()
-                } else if self.mode == Mode::Conception && self.outil == Outil::Volume {
+                } else if self.tient(Outil::Volume) {
                     self.finir_volume()
-                } else if self.mode == Mode::Conception && self.outil == Outil::Chemin {
-                    // En Édition, les nœuds en main ne se montrent pas :
+                } else if self.tient(Outil::Chemin) {
+                    // L'outil lâché, les nœuds en main ne se montrent pas :
                     // Entrée ne pose pas un chemin qu'on ne voit pas.
                     self.poser_chemin()
+                } else if !self.outil_en_main().is_some_and(Outil::trace) {
+                    // De même pour les points d'un tracé qui attendent
+                    // l'autre mode.
+                    None
                 } else if !self.saisie.vide() {
                     self.appliquer_longueur()
                 } else if !self.mode_de_trace.par_points() && !self.polyligne.points.is_empty() {
@@ -9695,14 +9925,11 @@ impl Etat {
             Action::NouvelleVue => self.nouvelle_vue(),
             Action::Vue(i) => self.aller_a_la_vue(i),
             Action::Outil(o) => {
-                self.choisir_mode(Mode::Conception);
                 self.choisir_outil(o);
                 self.message = format!("{} — {}", o.nom(), o.legende());
             }
             Action::Selection(o) => {
-                self.choisir_mode(Mode::Edition);
-                self.outil_selection = o;
-                self.lasso = None;
+                self.choisir_selection(o);
                 self.message = format!("{} — {}", o.nom(), o.legende());
             }
             Action::BasculerTrace => {

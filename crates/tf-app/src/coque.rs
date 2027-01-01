@@ -18,7 +18,6 @@ use tf_app::gestes::{But, Combinaison, OutilSelection, Touche};
 use tf_app::moteur::Moteur;
 use tf_app::pilote::{Pilote, CELLULES_PAR_IMAGE};
 use tf_app::{interface, scene};
-use tf_render::controles::Mode;
 use tf_render::{Appareil, AtlasGpu, Scene};
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
@@ -239,6 +238,7 @@ impl ApplicationHandler for Coque {
                 g.etat.nuancier = tf_app::nuancier::Nuancier::new(self.ouvert.assets.noms());
                 g.etat.familles = self.ouvert.assets.familles();
                 g.etat.poser_couleurs(self.ouvert.assets.couleurs());
+                g.etat.vignettes = self.ouvert.assets.vignettes();
                 g.etat.dialogues_natifs = cfg!(windows);
                 g.etat.plans.racine = tf_app::bibliotheque::racine_par_defaut();
                 g.etat.relire_plans();
@@ -402,12 +402,13 @@ impl ApplicationHandler for Coque {
                     // qui suit son bouton. Alt est un modificateur, donc aucun
                     // outil n'y perd son bouton.
                 } else if state == ElementState::Pressed && !pris {
-                    match (g.etat.mode, button) {
-                        // **Édition** : l'outil de SÉLECTION décide. La boîte
-                        // garde la convention de WorldEdit — gauche = coin 1,
-                        // droit = coin 2 — que la main de tout constructeur
-                        // connaît ; la baguette et le pinceau sont d'Axiom.
-                        (Mode::Edition, b @ (MouseButton::Left | MouseButton::Right)) => {
+                    match (g.etat.outil_en_main(), button) {
+                        // **Un outil de SÉLECTION en main** (au Monde) : il
+                        // décide. La boîte garde la convention de WorldEdit —
+                        // gauche = coin 1, droit = coin 2 — que la main de
+                        // tout constructeur connaît ; la baguette, le pinceau
+                        // et le lasso sont d'Axiom.
+                        (None, b @ (MouseButton::Left | MouseButton::Right)) => {
                             let droit = b == MouseButton::Right;
                             match g.etat.outil_selection {
                                 OutilSelection::Boite => {
@@ -432,11 +433,12 @@ impl ApplicationHandler for Coque {
                                 }
                             }
                         }
-                        // **Conception** : l'OUTIL décide. Le mode dit ce
-                        // qu'on manipule, l'outil dit avec quoi.
-                        (Mode::Conception, b) => {
+                        // **Un OUTIL en main** — un pinceau au Monde, un mur
+                        // au Dessin : il décide. Le mode dit ce qu'on
+                        // manipule, l'outil dit avec quoi.
+                        (Some(outil), b) => {
                             let (cam, aspect) = vue_courante(g);
-                            match (g.etat.outil, b) {
+                            match (outil, b) {
                                 // Déplacer attrape comme Tirer — une face
                                 // de la sélection — et c'est l'état qui sait
                                 // que la sélection glissera au lieu de grandir.
@@ -966,6 +968,7 @@ impl Coque {
             g.etat.nuancier.repartir(self.ouvert.assets.noms());
             g.etat.familles = self.ouvert.assets.familles();
             g.etat.poser_couleurs(self.ouvert.assets.couleurs());
+            g.etat.vignettes = self.ouvert.assets.vignettes();
             let nom_du_jeu = niveau.as_ref().and_then(|n| n.nom.clone());
             g.etat.message = reprise.texte().unwrap_or_else(|| {
                 format!(

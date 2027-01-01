@@ -67,7 +67,6 @@ fn vue_de_cote() -> Camera {
 
 fn etat_qui_survole() -> Etat {
     let mut e = Etat::cadre([0.0, 0.0, 0.0], [32.0, 32.0, 32.0], 1.0);
-    e.choisir_mode(Mode::Conception);
     e.choisir_outil(Outil::Extruder);
     e.relever_vise(&camera_face_au_mur(), 1.0, Some(CENTRE), 64.0, &mur);
     e.relever_face(1, |c, d, r| lire(c, d, r.limite));
@@ -403,9 +402,10 @@ fn echap_un_autre_outil_ou_l_autre_mode_lachent_la_face() {
     e.choisir_outil(Outil::Tirer);
     assert!(e.extrusion.is_none() && e.face_survolee.is_none());
 
+    // L'extrudeuse est au Monde : passer au Dessin la lâche.
     let mut e = etat_qui_survole();
     e.cliquer_extruder(&camera_face_au_mur(), 1.0, CENTRE);
-    e.choisir_mode(Mode::Edition);
+    e.choisir_mode(Mode::Conception);
     assert!(e.extrusion.is_none());
 }
 
@@ -423,13 +423,15 @@ fn un_clic_sans_face_n_attrape_rien() {
     assert!(e.clic_droit_extruder(false).is_none());
 }
 
-/// La lettre X choisit l'outil — et passe en Conception.
+/// La lettre X choisit l'outil — et passe au Monde, son mode, la main le
+/// tenant.
 #[test]
 fn x_choisit_l_extrudeuse() {
     let mut e = Etat::cadre([0.0, 0.0, 0.0], [32.0, 32.0, 32.0], 1.0);
+    e.choisir_mode(Mode::Conception);
     assert_eq!(e.touche(Touche::Lettre('x'), false, false), Reaction::Prise);
-    assert_eq!(e.outil, Outil::Extruder);
-    assert_eq!(e.mode, Mode::Conception);
+    assert_eq!(e.outil_en_main(), Some(Outil::Extruder));
+    assert_eq!(e.mode, Mode::Edition);
 }
 
 // ── la jonction ─────────────────────────────────────────────────────────────

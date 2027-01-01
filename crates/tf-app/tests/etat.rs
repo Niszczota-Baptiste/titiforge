@@ -1711,8 +1711,9 @@ fn coller_pose_le_presse_papiers_et_son_contour_le_montre() {
         version: 1,
         ..Default::default()
     });
-    assert_eq!(e.outil, Outil::Coller);
-    assert_eq!(e.mode, tf_render::controles::Mode::Conception);
+    // Coller est un outil du MONDE : la main le tient, au Monde.
+    assert_eq!(e.outil_en_main(), Some(Outil::Coller));
+    assert_eq!(e.mode, tf_render::controles::Mode::Edition);
     // Un presse-papiers VIDÉ ne met rien en main.
     e.outil = Outil::Poser;
     e.suivre_presse(PressePapiers {

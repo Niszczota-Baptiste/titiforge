@@ -186,7 +186,9 @@ fn lancer() {
             "--mode" => {
                 if let Some(m) = args.next() {
                     mode = match m.as_str() {
-                        "conception" | "c" => tf_render::controles::Mode::Conception,
+                        "dessin" | "d" | "sketchup" | "conception" | "c" => {
+                            tf_render::controles::Mode::Conception
+                        }
                         _ => tf_render::controles::Mode::Edition,
                     };
                 }
@@ -689,7 +691,7 @@ fn lancer() {
              usage : titiforge [<assets>] [--monde <dossier>] [--zone \"cx0,cz0,cx1,cz1\"]\n\
              \x20       [--rayon <cellules>]\n\
              \x20       titiforge [<assets>] --capture sortie.png [--taille 1400x900]\n\
-             \x20                 [--curseur x,y] [--accueil] [--bloc <texte>] [--mode conception] [--theme graphite]\n\
+             \x20                 [--curseur x,y] [--accueil] [--bloc <texte>] [--mode dessin] [--theme graphite]\n\
              \x20                 [--outil composant] [--importer <fichier>] [--plans] [--projet [recherche]]\n\
              \x20                 [--nomenclature]\n\
              \x20                 [--choisir \"<n°> [type=<n°>] [base=<y>] [x=<dx>] [z=<dz>] [case=<n>]\"]\n\
@@ -853,6 +855,7 @@ fn lancer() {
                     nuancier,
                     familles: ouvert.assets.familles(),
                     couleurs: ouvert.assets.couleurs(),
+                    vignettes: ouvert.assets.vignettes(),
                     bloc: bloc_tape,
                     operation,
                     params: params_tapes,
@@ -935,6 +938,8 @@ struct AMontrer {
     familles: tf_app::etat::Familles,
     /// La couleur des blocs du pack — l'assistant de dégradé la lit.
     couleurs: std::sync::Arc<tf_assets::couleur::Couleurs>,
+    /// L'icône des blocs du pack — la barre de blocs et le sélecteur.
+    vignettes: tf_app::vignettes::Vignettes,
     bloc: Option<String>,
     /// L'opération dont la fiche s'affiche, et ce qu'on a tapé dans ses
     /// champs de bloc.
@@ -1163,8 +1168,7 @@ fn choisir_pour_la_capture(etat: &mut tf_app::etat::Etat, texte: &str) -> Result
         .as_ref()
         .map(|ch| ch.categorie())
         .ok_or("rien de choisi")?;
-    etat.mode = tf_render::controles::Mode::Conception;
-    etat.outil = tf_app::etat::Etat::outil_de(c);
+    etat.choisir_outil(tf_app::etat::Etat::outil_de(c));
     let mut decalage = [0, 0];
     for m in mots {
         let (cle, v) = m
@@ -1265,6 +1269,7 @@ fn capturer(
         bruit,
         gamme,
         couleurs,
+        vignettes,
     } = montrer;
     let app = match Appareil::ouvrir() {
         Ok(a) => a,
@@ -1299,7 +1304,7 @@ fn capturer(
     // La capture dit la VÉRITÉ de ce qui est ouvert : une image qui montrerait
     // des boutons actifs sur une fixture non éditable serait une image fausse.
     etat.editable = editable;
-    etat.mode = mode;
+    etat.choisir_mode(mode);
     // Une sélection de démonstration : l'interface n'a rien à montrer sans
     // elle, et un panneau vide ne dit pas ce qu'il saurait dire. Posée en
     // SAILLIE au-dessus du build, parce qu'un contour noyé dans trois cents
@@ -1332,6 +1337,10 @@ fn capturer(
     etat.nuancier = nuancier;
     etat.familles = familles;
     etat.poser_couleurs(couleurs);
+    // Une capture montre ce que la fenêtre montrera une fois les icônes
+    // dessinées : elle les ATTEND, la fenêtre non.
+    vignettes.attendre();
+    etat.vignettes = vignettes;
     if let Some(op) = operation {
         if etat.atelier.choisir(&op) {
             for (k, v) in &params {
@@ -1364,6 +1373,16 @@ fn capturer(
                             _ => eprintln!("--param {k} : trois nombres, x,y,z"),
                         }
                     }
+                    // Un mélange, comme la ligne de commande l'écrit :
+                    // « 3:stone,1:diorite » — par le lecteur du MOTEUR.
+                    Some(Saisie::Melange | Saisie::Bandes) => {
+                        match tf_ops::catalogue::lire_melange(v) {
+                            Ok(m) => {
+                                etat.atelier.params.poser(k, Valeur::Melange(m));
+                            }
+                            Err(e) => eprintln!("--param {k} : {e}"),
+                        }
+                    }
                     // Un tracé, comme il s'affiche : « 0,0 20,0 fermé »…
                     Some(Saisie::Directrice) => match tf_ops::suivre::Directrice::lire(v) {
                         Ok(d) => {
@@ -1372,8 +1391,8 @@ fn capturer(
                         Err(e) => eprintln!("--param {k} : {e}"),
                     },
                     _ => eprintln!(
-                        "--param {k} : seuls les blocs, biomes, choix, nombres, points et \
-                         tracés se tapent ici"
+                        "--param {k} : seuls les blocs, biomes, choix, nombres, points, \
+                         mélanges et tracés se tapent ici"
                     ),
                 }
             }
@@ -1383,8 +1402,7 @@ fn capturer(
     }
     let outil_demande = outil.is_some();
     if let Some(o) = outil {
-        etat.mode = tf_render::controles::Mode::Conception;
-        etat.outil = o;
+        etat.choisir_outil(o);
     }
     etat.metre = mesure;
     if let Some((n, actif)) = niveaux {
@@ -1404,27 +1422,23 @@ fn capturer(
         }
     }
     if let Some(n) = notes {
-        etat.mode = tf_render::controles::Mode::Conception;
         etat.notes = n;
         if !outil_demande {
-            etat.outil = tf_app::etat::Outil::Note;
+            etat.choisir_outil(tf_app::etat::Outil::Note);
         }
     }
     if let Some(r) = symetrie {
-        etat.mode = tf_render::controles::Mode::Conception;
         etat.symetrie = r;
         if !outil_demande {
-            etat.outil = tf_app::etat::Outil::Symetrie;
+            etat.choisir_outil(tf_app::etat::Outil::Symetrie);
         }
     }
     if let Some(t) = texte {
-        etat.mode = tf_render::controles::Mode::Conception;
-        etat.outil = tf_app::etat::Outil::Texte;
+        etat.choisir_outil(tf_app::etat::Outil::Texte);
         etat.reglage_texte.texte = t.replace("\\n", "\n");
     }
     if let Some((plan, points, couches, figure_du_volume)) = volume {
-        etat.mode = tf_render::controles::Mode::Conception;
-        etat.outil = tf_app::etat::Outil::Volume;
+        etat.choisir_outil(tf_app::etat::Outil::Volume);
         etat.volume_en_main.plan = Some(plan);
         figure_du_volume.appliquer(&mut etat);
         let figure = !etat.mode_de_trace.par_points();
@@ -1451,7 +1465,6 @@ fn capturer(
         }
     }
     if let Some((points, t)) = trace {
-        etat.mode = tf_render::controles::Mode::Conception;
         let o = outil
             .filter(|o| o.trace())
             .unwrap_or(tf_app::etat::Outil::Mur);
@@ -1460,8 +1473,7 @@ fn capturer(
         etat.polyligne.points = points;
     }
     if let Some((courbe, noeuds)) = chemin {
-        etat.mode = tf_render::controles::Mode::Conception;
-        etat.outil = tf_app::etat::Outil::Chemin;
+        etat.choisir_outil(tf_app::etat::Outil::Chemin);
         if let Some(c) = courbe {
             etat.reglage_chemin.courbe = c;
         }
@@ -1469,8 +1481,7 @@ fn capturer(
     }
     if let Some(d) = degrade {
         use tf_ops::catalogue::Valeur;
-        etat.mode = tf_render::controles::Mode::Conception;
-        etat.outil = tf_app::etat::Outil::Degrade;
+        etat.choisir_outil(tf_app::etat::Outil::Degrade);
         if let Some(f) = d.forme {
             etat.degrade.params.poser("forme", Valeur::texte(f));
         }
@@ -1484,8 +1495,7 @@ fn capturer(
     }
     if let Some(d) = pente {
         use tf_ops::catalogue::Valeur;
-        etat.mode = tf_render::controles::Mode::Conception;
-        etat.outil = tf_app::etat::Outil::Pente;
+        etat.choisir_outil(tf_app::etat::Outil::Pente);
         if let Some(f) = d.forme {
             etat.pente.params.poser("forme", Valeur::texte(f));
         }
@@ -1498,8 +1508,7 @@ fn capturer(
         etat.pente.tenue = true;
     }
     if let Some(p) = pot {
-        etat.mode = tf_render::controles::Mode::Conception;
-        etat.outil = tf_app::etat::Outil::PotDePeinture;
+        etat.choisir_outil(tf_app::etat::Outil::PotDePeinture);
         if let Some(x) = p.etendue {
             etat.reglage_remplissage.etendue = x;
         }
@@ -1510,8 +1519,7 @@ fn capturer(
     }
     if let Some(b) = bruit {
         use tf_ops::catalogue::Valeur;
-        etat.mode = tf_render::controles::Mode::Conception;
-        etat.outil = tf_app::etat::Outil::Bruit;
+        etat.choisir_outil(tf_app::etat::Outil::Bruit);
         if let Some(g) = b.genre {
             etat.bruit.params.poser("genre", Valeur::texte(g));
         }
@@ -1527,9 +1535,8 @@ fn capturer(
     }
     if let Some(g) = gamme {
         use tf_app::etat::Outil;
-        etat.mode = tf_render::controles::Mode::Conception;
-        if !matches!(etat.outil, Outil::Degrade | Outil::Bruit) {
-            etat.outil = Outil::Degrade;
+        if !matches!(etat.outil_en_main(), Some(Outil::Degrade | Outil::Bruit)) {
+            etat.choisir_outil(Outil::Degrade);
         }
         etat.gamme = g;
         etat.montrer_gamme = true;
@@ -1545,8 +1552,7 @@ fn capturer(
         }
     }
     if let Some((g, taille)) = forme {
-        etat.mode = tf_render::controles::Mode::Conception;
-        etat.outil = tf_app::etat::Outil::Forme;
+        etat.choisir_outil(tf_app::etat::Outil::Forme);
         etat.choisir_genre_de_forme(g);
         if let Some(d) = taille {
             etat.reglage_forme.taille = tf_app::gestes::taille_liee(g, d);
@@ -1568,8 +1574,7 @@ fn capturer(
     // Après le presse-papiers : le tampon en main le prend pour source, et ses
     // plans tapés doivent avoir le dernier mot.
     if let Some(t) = tampon {
-        etat.mode = tf_render::controles::Mode::Conception;
-        etat.outil = tf_app::etat::Outil::Tampon;
+        etat.choisir_outil(tf_app::etat::Outil::Tampon);
         let r = &mut etat.reglage_tampon;
         r.tourner = t.tourner;
         r.retourner = t.retourner;
@@ -1589,9 +1594,11 @@ fn capturer(
         }
         etat.recevoir_plans(t.plans);
     }
-    etat.plans.montrer = plans;
+    if plans {
+        etat.montrer_la_bibliotheque();
+    }
     if let Some(r) = projet {
-        etat.montrer_projet = true;
+        etat.montrer_le_projet();
         etat.recherche_du_projet = r;
     }
     // La nomenclature arrive comme du fil : demandée pour la sélection,
@@ -1616,8 +1623,7 @@ fn capturer(
         }
     }
     let focus = bloc.map(|t| {
-        etat.mode = tf_render::controles::Mode::Conception;
-        etat.outil = tf_app::etat::Outil::Poser;
+        etat.choisir_outil(tf_app::etat::Outil::Poser);
         etat.bloc_tirage = t;
         egui::Id::new(interface::ID_BLOC_EN_MAIN)
     });

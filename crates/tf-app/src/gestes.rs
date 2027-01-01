@@ -2024,6 +2024,17 @@ pub struct Raccourci {
 }
 
 impl Raccourci {
+    /// **Ce que l'aide en dit**, précédé du MODE où l'action fait passer —
+    /// « Monde · Peindre », « Dessin · Mur ». Le mode se lit sur l'outil
+    /// (`Outil::mode`), jamais recopié dans le texte : deux tables finiraient
+    /// par se contredire.
+    pub fn libelle(&self) -> String {
+        match mode_de_l_action(self.action) {
+            Some(m) => format!("{} · {}", crate::etat::nom_du_mode(m), self.texte),
+            None => self.texte.to_string(),
+        }
+    }
+
     /// La combinaison, telle que le menu l'écrit : « Ctrl+F ».
     pub fn combinaison(&self) -> String {
         if self.ctrl {
@@ -2031,6 +2042,16 @@ impl Raccourci {
         } else {
             self.touche.nom()
         }
+    }
+}
+
+/// **Le mode où fait passer une action** : un outil de sélection est au
+/// Monde, un outil au mode qui est le sien ; le reste ne change pas de mode.
+pub fn mode_de_l_action(a: Action) -> Option<tf_render::controles::Mode> {
+    match a {
+        Action::Selection(_) => Some(tf_render::controles::Mode::Edition),
+        Action::Outil(o) => Some(o.mode()),
+        _ => None,
     }
 }
 
@@ -2132,55 +2153,55 @@ pub const RACCOURCIS: [Raccourci; 71] = [
         Touche::Lettre('c'),
         false,
         Action::Selection(OutilSelection::Boite),
-        "Édition · sélection en boîte",
+        "Sélection en boîte",
     ),
     r(
         Touche::Lettre('b'),
         false,
         Action::Selection(OutilSelection::Baguette),
-        "Édition · baguette magique",
+        "Baguette magique",
     ),
     r(
         Touche::Lettre('u'),
         false,
         Action::Selection(OutilSelection::Pinceau),
-        "Édition · pinceau de sélection",
+        "Pinceau de sélection",
     ),
     r(
         Touche::Lettre('l'),
         false,
         Action::Selection(OutilSelection::Lasso),
-        "Édition · lasso",
+        "Lasso",
     ),
     r(
         Touche::Lettre('p'),
         false,
         Action::Outil(crate::etat::Outil::Tirer),
-        "Conception · pousser-tirer une face",
+        "Pousser-tirer une face",
     ),
     r(
         Touche::Lettre('v'),
         false,
         Action::Outil(crate::etat::Outil::Deplacer),
-        "Conception · déplacer la sélection et ce qu'elle contient",
+        "Déplacer la sélection et ce qu'elle contient",
     ),
     r(
         Touche::Lettre('o'),
         false,
         Action::Outil(crate::etat::Outil::Poser),
-        "Conception · poser un bloc",
+        "Poser un bloc",
     ),
     r(
         Touche::Lettre('e'),
         false,
         Action::Outil(crate::etat::Outil::Casser),
-        "Conception · casser un bloc",
+        "Casser un bloc",
     ),
     r(
         Touche::Lettre('i'),
         false,
         Action::Outil(crate::etat::Outil::Peindre),
-        "Conception · peindre",
+        "Peindre",
     ),
     // Le dégradé est une PEINTURE : la lettre du pinceau, avec Ctrl — les
     // lettres sans Ctrl sont toutes prises.
@@ -2188,14 +2209,14 @@ pub const RACCOURCIS: [Raccourci; 71] = [
         Touche::Lettre('i'),
         true,
         Action::Outil(crate::etat::Outil::Degrade),
-        "Conception · dégradé : des blocs dans l'ordre, du départ à l'arrivée",
+        "Dégradé : des blocs dans l'ordre, du départ à l'arrivée",
     ),
     // Le bruit aussi : Ctrl+B, B comme bruit — B seul reste la baguette.
     r(
         Touche::Lettre('b'),
         true,
         Action::Outil(crate::etat::Outil::Bruit),
-        "Conception · bruit : des blocs tirés par un champ, chacun sa part",
+        "Bruit : des blocs tirés par un champ, chacun sa part",
     ),
     // Le pot de peinture : Ctrl+G, le G du pot chez Photoshop — toutes les
     // lettres seules sont prises, ou servent au vol.
@@ -2203,19 +2224,19 @@ pub const RACCOURCIS: [Raccourci; 71] = [
         Touche::Lettre('g'),
         true,
         Action::Outil(crate::etat::Outil::PotDePeinture),
-        "Conception · pot de peinture : ce qui est relié au départ et lui ressemble",
+        "Pot de peinture : ce qui est relié au départ et lui ressemble",
     ),
     r(
         Touche::Lettre('u'),
         true,
         Action::Outil(crate::etat::Outil::Tampon),
-        "Conception · tampon : poser d'un clic, tourné au hasard, et recommencer",
+        "Tampon : poser d'un clic, tourné au hasard, et recommencer",
     ),
     r(
         Touche::Lettre('k'),
         false,
         Action::Outil(crate::etat::Outil::Sculpter),
-        "Conception · sculpter : ajouter, creuser, lisser",
+        "Sculpter : ajouter, creuser, lisser",
     ),
     // Le relief est une SCULPTURE du terrain : la lettre du pinceau de
     // sculpture, avec Ctrl.
@@ -2223,7 +2244,7 @@ pub const RACCOURCIS: [Raccourci; 71] = [
         Touche::Lettre('k'),
         true,
         Action::Outil(crate::etat::Outil::Relief),
-        "Conception · relief : élever, abaisser, aplanir le terrain",
+        "Relief : élever, abaisser, aplanir le terrain",
     ),
     // Ctrl+H : H comme « hauteur » — une rampe ne fait que ça, d'un point
     // à l'autre. H seul reste la porte.
@@ -2231,19 +2252,19 @@ pub const RACCOURCIS: [Raccourci; 71] = [
         Touche::Lettre('h'),
         true,
         Action::Outil(crate::etat::Outil::Pente),
-        "Conception · pente : le terrain sur la rampe entre deux points",
+        "Pente : le terrain sur la rampe entre deux points",
     ),
     r(
         Touche::Lettre('f'),
         false,
         Action::Outil(crate::etat::Outil::Forme),
-        "Conception · forme : sphère, dôme, cylindre… posée d'un clic",
+        "Forme : sphère, dôme, cylindre… posée d'un clic",
     ),
     r(
         Touche::Lettre('y'),
         false,
         Action::Outil(crate::etat::Outil::Texte),
-        "Conception · texte : des lettres en blocs, écrites ou gravées",
+        "Texte : des lettres en blocs, écrites ou gravées",
     ),
     // Toutes les lettres sans Ctrl sont prises (vingt outils, plus les six
     // du vol) : le chemin prend Ctrl+L, la lettre du lasso — c'est une
@@ -2252,13 +2273,13 @@ pub const RACCOURCIS: [Raccourci; 71] = [
         Touche::Lettre('l'),
         true,
         Action::Outil(crate::etat::Outil::Chemin),
-        "Conception · chemin : des nœuds, une courbe, un rayon",
+        "Chemin : des nœuds, une courbe, un rayon",
     ),
     r(
         Touche::Lettre('x'),
         false,
         Action::Outil(crate::etat::Outil::Extruder),
-        "Conception · extruder une face : la pousser ou la tirer",
+        "Extruder une face : la pousser ou la tirer",
     ),
     // Le volume prend Ctrl+O : un VOLUME se pose, comme le bloc de O. Les
     // autres lettres libres avec Ctrl (S, A, W, Q) se tapent par réflexe —
@@ -2268,7 +2289,7 @@ pub const RACCOURCIS: [Raccourci; 71] = [
         Touche::Lettre('o'),
         true,
         Action::Outil(crate::etat::Outil::Volume),
-        "Conception · volume : tracer une face, puis la pousser-tirer",
+        "Volume : tracer une face, puis la pousser-tirer",
     ),
     // S comme SUIVRE — et Ctrl, parce que toutes les lettres seules sont
     // prises ou servent au vol. « Écrire dans la save » n'a délibérément
@@ -2277,50 +2298,50 @@ pub const RACCOURCIS: [Raccourci; 71] = [
         Touche::Lettre('s'),
         true,
         Action::Outil(crate::etat::Outil::Suivre),
-        "Conception · suivre : balayer la sélection le long d'un tracé",
+        "Suivre : balayer la sélection le long d'un tracé",
     ),
     r(
         Touche::Lettre('m'),
         false,
         Action::Outil(crate::etat::Outil::Mur),
-        "Conception · mur",
+        "Mur",
     ),
     r(
         Touche::Lettre('n'),
         false,
         Action::Outil(crate::etat::Outil::Dalle),
-        "Conception · dalle",
+        "Dalle",
     ),
     r(
         Touche::Lettre('h'),
         false,
         Action::Outil(crate::etat::Outil::Ouverture),
-        "Conception · porte ou fenêtre dans un mur",
+        "Porte ou fenêtre dans un mur",
     ),
     r(
         Touche::Lettre('t'),
         false,
         Action::Outil(crate::etat::Outil::Toit),
-        "Conception · toit",
+        "Toit",
     ),
     r(
         Touche::Lettre('g'),
         false,
         Action::Outil(crate::etat::Outil::Composant),
-        "Conception · composant",
+        "Composant",
     ),
     r(
         Touche::Lettre('j'),
         false,
         Action::Outil(crate::etat::Outil::Metre),
-        "Conception · mètre : mesurer entre deux cases",
+        "Mètre : mesurer entre deux cases",
     ),
     // Ctrl+N : N comme « note ». N seul reste la dalle.
     r(
         Touche::Lettre('n'),
         true,
         Action::Outil(crate::etat::Outil::Note),
-        "Conception · note : un texte et sa flèche sur une face",
+        "Note : un texte et sa flèche sur une face",
     ),
     // Ctrl+E : E comme « en miroir ». Ctrl+M est déjà « retourner », et
     // c'est lui qui change les miroirs une fois l'outil en main.
@@ -2328,7 +2349,7 @@ pub const RACCOURCIS: [Raccourci; 71] = [
         Touche::Lettre('e'),
         true,
         Action::Outil(crate::etat::Outil::Symetrie),
-        "Conception · symétrie : un nœud, des miroirs, une rotation",
+        "Symétrie : un nœud, des miroirs, une rotation",
     ),
     r(
         Touche::Lettre('r'),

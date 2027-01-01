@@ -1,7 +1,7 @@
 //! **L'habit de la coque** : couleurs, polices, formes. Rien ici ne décide ;
-//! tout ici fait qu'elle se lit comme une application PRO d'Apple — le thème
-//! par défaut, la direction donnée : « style Apple moderne pro » — ou comme
-//! le site.
+//! tout ici fait qu'elle se lit comme l'éditeur qu'elle prend pour base —
+//! Axiom, le thème par défaut, la direction donnée : « prend en base le
+//! visuel de Axiom » —, comme une application pro d'Apple, ou comme le site.
 //!
 //! Un thème, c'est deux tables : sa `Palette` (les couleurs, par ce qu'elles
 //! veulent dire) et son `Allure` (tout ce qui n'est pas une couleur : la
@@ -9,6 +9,12 @@
 //! ce qui permet au test de contraste de parcourir les couleurs sans rien
 //! savoir des formes, et à l'interface de lire les formes sans comparer des
 //! thèmes : elle ne fait jamais `if theme == Graphite`.
+//!
+//! **Chaque MODE a son accent**, dans chaque thème : le bleu du Monde, le
+//! violet (ou la menthe sur le site) du Dessin. C'est la couleur de ce qui
+//! est choisi — l'outil, le segment du commutateur, le bouton principal —,
+//! donc on voit d'un coup d'œil dans quel mode on est
+//! (`Theme::palette_du_mode`).
 //!
 //! **Une seule table par thème, installée par une seule fonction**, et les
 //! deux hôtes — la fenêtre et la capture — passent par elle. Une capture
@@ -27,6 +33,7 @@
 
 use egui::{Color32, FontData, FontDefinitions, FontFamily, FontId, Rounding, Shadow, Stroke};
 use egui::{Margin, TextStyle, Vec2};
+use tf_render::controles::Mode;
 
 /// L'épaisseur d'un trait de l'interface. Une constante typée : un littéral
 /// `1.0` passé à `Stroke::new` retombe sur `f32` par défaut, ce que le
@@ -41,16 +48,20 @@ pub const TITRE: &str = "titre";
 /// Mono : la signature du site (`.bn-app-tabgroup`).
 pub const ETIQUETTE: &str = "etiquette";
 
-/// **Les thèmes.** Deux, parce que la consigne en nomme deux : « type Apple
-/// ou mon site » — et Apple d'abord depuis qu'elle a tranché : « part sur
-/// l'interface style Apple moderne pro ».
+/// **Les thèmes.** La consigne en a nommé deux — « type Apple ou mon site »
+/// —, puis a tranché pour la base : « prend en base le visuel de Axiom ».
+/// L'Ardoise est donc le défaut ; les deux autres restent au menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
 pub enum Theme {
+    /// L'ardoise d'un éditeur de monde à la Axiom : des gris neutres presque
+    /// opaques, des contrôles DENSES, des coins à peine arrondis, des titres
+    /// de section en BANDEAU qu'on replie d'un clic. Sans dominante, comme le
+    /// graphite : la couleur des blocs se juge sans qu'un cadre la tire.
+    #[default]
+    Ardoise,
     /// Le graphite d'Apple : des gris neutres et un accent bleu — le mode
     /// sombre de macOS, avec l'allure de ses applications pro (Final Cut,
-    /// Logic, Xcode). Sans dominante, donc la couleur des blocs se juge sans
-    /// qu'un cadre violet la tire — c'est aussi pour ça qu'il est le défaut.
-    #[default]
+    /// Logic, Xcode).
     Graphite,
     /// La nuit du site : un noir violet et un accent lavande — les jetons de
     /// `titisite/src/site/app.css`, repris tels quels.
@@ -59,10 +70,11 @@ pub enum Theme {
 
 impl Theme {
     /// Le défaut d'abord : c'est l'ordre du menu.
-    pub const TOUS: [Theme; 2] = [Theme::Graphite, Theme::Nuit];
+    pub const TOUS: [Theme; 3] = [Theme::Ardoise, Theme::Graphite, Theme::Nuit];
 
     pub const fn nom(self) -> &'static str {
         match self {
+            Theme::Ardoise => "Ardoise — comme Axiom",
             Theme::Graphite => "Graphite — comme Apple",
             Theme::Nuit => "Nuit — comme le site",
         }
@@ -74,6 +86,7 @@ impl Theme {
     /// croire qu'une faute de frappe a été comprise.
     pub fn depuis_nom(mot: &str) -> Option<Theme> {
         match mot.trim().to_lowercase().as_str() {
+            "ardoise" | "axiom" => Some(Theme::Ardoise),
             "graphite" | "apple" => Some(Theme::Graphite),
             "nuit" | "site" => Some(Theme::Nuit),
             _ => None,
@@ -91,6 +104,22 @@ impl Theme {
     /// une fenêtre.
     pub const fn allure(self) -> Allure {
         match self {
+            // La densité d'un éditeur de monde : un contrôle de 21 points, des
+            // coins de 4, peu d'air — la place va à la scène, et une fiche
+            // d'outil tient sans défiler. Des titres en bandeau, comme les
+            // en-têtes repliables des fenêtres d'outil d'Axiom.
+            Theme::Ardoise => Allure {
+                sections: Sections::Bandeaux,
+                titres: Titres::DemiGras,
+                corps: 13.0,
+                controle: 21.0,
+                marge_bouton: [7.0, 2.0],
+                interligne: 5.0,
+                rayon: 4.0,
+                rayon_carte: 6.0,
+                rayon_menu: 6.0,
+                rayon_fenetre: 8.0,
+            },
             Theme::Graphite => Allure {
                 sections: Sections::Filets,
                 titres: Titres::DemiGras,
@@ -123,6 +152,26 @@ impl Theme {
         let rgba = Color32::from_rgba_unmultiplied;
         let rgb = Color32::from_rgb;
         match self {
+            // Des gris d'ardoise, sans teinte : le panneau presque opaque
+            // (une scène claire derrière ne doit pas le délaver), les champs
+            // un cran plus sombres, un bleu franc pour ce qui est choisi.
+            Theme::Ardoise => Palette {
+                panneau: rgba(27, 28, 31, 242),
+                carte: rgba(255, 255, 255, 12),
+                fenetre: rgba(33, 34, 38, 252),
+                champ: rgba(0, 0, 0, 100),
+                ligne: rgba(255, 255, 255, 20),
+                ligne_forte: rgba(255, 255, 255, 40),
+                texte: rgb(0xec, 0xed, 0xf0),
+                texte_2: rgb(0xc3, 0xc6, 0xcd),
+                texte_3: rgb(0x9a, 0x9e, 0xa8),
+                accent: rgb(0x5a, 0xa2, 0xff),
+                accent_plein: rgb(0x2f, 0x6f, 0xdc),
+                sur_accent: rgb(0xff, 0xff, 0xff),
+                ok: rgb(0x4c, 0xd6, 0x8f),
+                attention: rgb(0xf2, 0xb8, 0x4b),
+                erreur: rgb(0xff, 0x74, 0x74),
+            },
             // `app.css` : --bar, --app-panel, --app-input, --line, --text…
             // Les fonds sont un peu plus OPAQUES que sur le site : ici ils se
             // posent sur une scène 3D claire, pas sur un fond de nuit.
@@ -169,6 +218,39 @@ impl Theme {
                 // Le rouge système à contraste RENFORCÉ : le rouge ordinaire
                 // (#FF453A) tombait à 4,3:1 devant une scène claire.
                 erreur: rgb(0xff, 0x69, 0x61),
+            },
+        }
+    }
+}
+
+impl Theme {
+    /// **Les couleurs du thème dans un MODE** : celles du thème, l'accent en
+    /// moins pour le Dessin, qui a le sien — violet, ou menthe sur le site,
+    /// où l'accent du Monde est déjà lavande. Trois champs, et eux seuls :
+    /// ce qu'une couleur VEUT DIRE (ok, attention, erreur) ne change pas
+    /// avec le mode.
+    pub fn palette_du_mode(self, mode: Mode) -> Palette {
+        let p = self.palette();
+        let rgb = Color32::from_rgb;
+        match (mode, self) {
+            (Mode::Edition, _) => p,
+            (Mode::Conception, Theme::Ardoise) => Palette {
+                accent: rgb(0xb1, 0x96, 0xff),
+                accent_plein: rgb(0x75, 0x53, 0xdc),
+                sur_accent: rgb(0xff, 0xff, 0xff),
+                ..p
+            },
+            (Mode::Conception, Theme::Graphite) => Palette {
+                accent: rgb(0xbf, 0x5a, 0xf2),
+                accent_plein: rgb(0x8e, 0x3f, 0xc0),
+                sur_accent: rgb(0xff, 0xff, 0xff),
+                ..p
+            },
+            (Mode::Conception, Theme::Nuit) => Palette {
+                accent: rgb(0x7f, 0xd6, 0xc2),
+                accent_plein: rgb(0x7f, 0xd6, 0xc2),
+                sur_accent: rgb(0x0b, 0x20, 0x1b),
+                ..p
             },
         }
     }
@@ -247,6 +329,9 @@ pub enum Sections {
     /// À plat, un filet sous chaque section — l'inspecteur d'une
     /// application pro d'Apple.
     Filets,
+    /// Le titre sur un BANDEAU de toute la largeur, le contenu à plat
+    /// dessous — les en-têtes repliables d'un éditeur de monde.
+    Bandeaux,
 }
 
 /// La manière d'écrire un titre. **Il s'écrit en casse de PHRASE à
@@ -354,9 +439,15 @@ pub fn polices() -> FontDefinitions {
     f
 }
 
-/// **Le style** d'un thème : couleurs, formes, espacements, tailles.
+/// **Le style** d'un thème, dans le mode par défaut.
 pub fn style(theme: Theme) -> egui::Style {
-    let p = theme.palette();
+    style_du_mode(theme, Mode::default())
+}
+
+/// **Le style** d'un thème dans un mode : couleurs — l'accent du mode —,
+/// formes, espacements, tailles.
+pub fn style_du_mode(theme: Theme, mode: Mode) -> egui::Style {
+    let p = theme.palette_du_mode(mode);
     let a = theme.allure();
     let mut s = egui::Style {
         visuals: egui::Visuals::dark(),
@@ -483,12 +574,12 @@ pub fn installer(ctx: &egui::Context, theme: Theme) {
     ctx.set_fonts(polices());
     ctx.data_mut(|d| {
         d.insert_temp(cle_polices(), true);
-        d.insert_temp(cle_theme(), theme);
+        d.insert_temp(cle_theme(), (theme, Mode::default()));
     });
 }
 
-/// Ce que le contexte retient : le thème choisi, l'état posé (thème, polices
-/// actives), et si nos polices ont déjà été demandées.
+/// Ce que le contexte retient : le thème et le mode choisis, l'état posé
+/// (thème, mode, polices actives), et si nos polices ont déjà été demandées.
 fn cle_theme() -> egui::Id {
     egui::Id::new("titiforge-habit-theme")
 }
@@ -521,14 +612,25 @@ pub fn famille_titre(ctx: &egui::Context) -> FontFamily {
 /// **Le thème posé sur ce contexte** — sur un contexte que personne n'a
 /// habillé, le thème par défaut.
 pub fn theme_de(ctx: &egui::Context) -> Theme {
-    ctx.data(|d| d.get_temp::<Theme>(cle_theme()))
+    habit_de(ctx).0
+}
+
+/// **Le mode posé sur ce contexte** — celui dont l'accent habille l'écran.
+pub fn mode_de(ctx: &egui::Context) -> Mode {
+    habit_de(ctx).1
+}
+
+fn habit_de(ctx: &egui::Context) -> (Theme, Mode) {
+    ctx.data(|d| d.get_temp::<(Theme, Mode)>(cle_theme()))
         .unwrap_or_default()
 }
 
-/// **La palette du thème posé sur ce contexte** — ce que les fonctions de
-/// dessin lisent, sans qu'on la leur passe de main en main.
+/// **La palette posée sur ce contexte** — celle du thème, dans le mode :
+/// ce que les fonctions de dessin lisent, sans qu'on la leur passe de main
+/// en main.
 pub fn palette_de(ctx: &egui::Context) -> Palette {
-    theme_de(ctx).palette()
+    let (theme, mode) = habit_de(ctx);
+    theme.palette_du_mode(mode)
 }
 
 /// **L'allure du thème posé sur ce contexte**, comme sa palette.
@@ -540,11 +642,11 @@ pub fn allure_de(ctx: &egui::Context) -> Allure {
 /// la durée des animations, celles des plis comme celles du défilement, que
 /// la capture met à zéro : une capture en deux passes prise au milieu d'une
 /// animation montrerait un panneau à moitié ouvert, ou à moitié défilé.
-fn poser_le_style(ctx: &egui::Context, theme: Theme, polices: bool) {
+fn poser_le_style(ctx: &egui::Context, theme: Theme, mode: Mode, polices: bool) {
     ctx.style_mut(|s| {
         let animation = s.animation_time;
         let defilement = s.scroll_animation;
-        *s = style(theme);
+        *s = style_du_mode(theme, mode);
         s.animation_time = animation;
         s.scroll_animation = defilement;
         if !polices {
@@ -558,22 +660,23 @@ fn poser_le_style(ctx: &egui::Context, theme: Theme, polices: bool) {
     });
 }
 
-/// **Suit le thème choisi**, à chaque image : repose le style quand le thème
-/// a changé — ou quand nos polices viennent de devenir actives —, et
-/// seulement alors. Pose nos polices sur un contexte qui ne les a pas.
-pub fn suivre(ctx: &egui::Context, theme: Theme) {
+/// **Suit le thème et le mode choisis**, à chaque image : repose le style
+/// quand l'un d'eux a changé — ou quand nos polices viennent de devenir
+/// actives —, et seulement alors. Pose nos polices sur un contexte qui ne
+/// les a pas.
+pub fn suivre(ctx: &egui::Context, theme: Theme, mode: Mode) {
     let actives = polices_actives(ctx);
     if !actives && ctx.data(|d| d.get_temp::<bool>(cle_polices())) != Some(true) {
         // Actives à l'image SUIVANTE : celle-ci se dessine sans elles.
         ctx.set_fonts(polices());
         ctx.data_mut(|d| d.insert_temp(cle_polices(), true));
     }
-    let voulu = (theme, actives);
-    if ctx.data(|d| d.get_temp::<(Theme, bool)>(cle_pose())) != Some(voulu) {
-        poser_le_style(ctx, theme, actives);
+    let voulu = (theme, mode, actives);
+    if ctx.data(|d| d.get_temp::<(Theme, Mode, bool)>(cle_pose())) != Some(voulu) {
+        poser_le_style(ctx, theme, mode, actives);
         ctx.data_mut(|d| {
             d.insert_temp(cle_pose(), voulu);
-            d.insert_temp(cle_theme(), theme);
+            d.insert_temp(cle_theme(), (theme, mode));
         });
     }
 }

@@ -91,9 +91,14 @@ deux qui se cassent le plus facilement par inadvertance :
   suite d'entrées réversibles TYPÉES ; l'instantané de section n'en est qu'une.
 
 **Deux MODES, et un bouton.** Éditer un monde et concevoir un bâtiment ne se
-pilotent pas pareil : en **Édition** gauche et droit posent les deux coins
-d'un VOLUME, comme WorldEdit ; en **Conception** ils désignent des ENTITÉS —
-face, arête, composant.
+pilotent pas pareil : au **Monde** (`Mode::Edition`, à la Axiom) gauche et
+droit posent les deux coins d'un VOLUME, comme WorldEdit, et la main tient
+pinceaux, peintres, terrain, formes ; au **Dessin** (`Mode::Conception`, à la
+SketchUp et à la Revit) ils désignent des ENTITÉS — face, arête, composant,
+mur, dalle. **Un outil n'est que dans UN mode** (`Outil::mode`) et le prendre
+y fait passer ; chaque mode garde son outil en main, et ses points en
+attente ; l'écran prend l'ACCENT du mode. Ce qui décide d'un clic est une
+seule question : `Etat::outil_en_main`.
 
 **Par défaut, le point fixe de la caméra est le JOUEUR, jamais le build**, et
 dans les deux modes : tourner fait pivoter le regard autour de l'œil, qui ne
@@ -217,7 +222,7 @@ sur un multiple de seize — passe par le complément : **7,7 ms au lieu de
 ## Commandes
 
 ```bash
-cargo test            # tous les crates (2558 tests aujourd’hui)
+cargo test            # tous les crates (2588 tests aujourd’hui)
 cargo clippy --all-targets
 cargo fmt
 
@@ -392,7 +397,7 @@ cargo run --release -p tf-app -- ../titisite/public/codex --monde D:\monde --zon
 # Elle se dessine aussi dans une TEXTURE — interface comprise — donc elle se
 # regarde depuis une machine sans écran, et elle se vérifiera au pixel.
 cargo run --release -p tf-app -- ../titisite/public/codex --capture ecran.png --taille 1400x900
-cargo run --release -p tf-app -- ../titisite/public/codex --capture concep.png --mode conception
+cargo run --release -p tf-app -- ../titisite/public/codex --capture dessin.png --mode dessin
 # une MESURE du mètre, figée, et son étiquette dans la vue (deux cases ; le
 # nom d'outil se tape sans accent)
 cargo run --release -p tf-app -- ../titisite/public/codex --capture metre.png --outil metre --mesure "0,-10,63 62,-10,63"
@@ -475,8 +480,11 @@ cargo run --release -p tf-app -- ../titisite/public/codex --capture projet.png -
 cargo run --release -p tf-app -- ../titisite/public/codex --capture element.png --monde D:\monde-essai --choisir "2 base=67 x=4"
 # la FICHE d'une opération, champs de bloc tapés comme au clavier
 cargo run --release -p tf-app -- ../titisite/public/codex --capture rempl.png --operation remplacer --param de=grass_block --param vers=dirt
-# l'autre THÈME : « graphite » (Apple, par défaut) ou « nuit » (le site)
+# l'autre THÈME : « ardoise » (Axiom, par défaut), « graphite » (Apple) ou
+# « nuit » (le site)
 cargo run --release -p tf-app -- ../titisite/public/codex --capture site.png --theme nuit
+# les ICÔNES de tous les blocs d'un pack : ce qu'elles coûtent, et une planche
+cargo run --release -p tf-assets --example vignettes -- ../titisite/public/codex planche.png
 # une capture n'a pas de souris : son curseur est au centre, sauf --curseur (en
 # pixels, depuis le haut à gauche) — le contour du bloc visé doit tomber dessous
 cargo run --release -p tf-app -- ../titisite/public/codex --capture vise.png --curseur 640,640
@@ -769,7 +777,11 @@ crates/
                · SENS des textures ✅ (`uv.rs` : la règle du jeu, `uvlock`
                compris) · COULEUR des blocs ✅ (`couleur.rs` : la moyenne
                LINÉAIRE de ce qu'on en voit — aire, couverture, teinte —,
-               comparée en OKLab) · éléments penchés à venir
+               comparée en OKLab) · VIGNETTES ✅ (`vignette.rs` : l'icône
+               d'un bloc, dessus et deux côtés en isométrie, par la règle
+               des uv du jeu, cuboïde par cuboïde du plus loin au plus
+               proche, cadrée sur ce qu'elle dessine ; à plat ce qui est
+               penché) · éléments penchés à venir
   tf-mesh/     glouton ✅ · modèles ✅ · instances ✅ · teinte par BIOME ✅
                (gloutonne ET modèles) · FLUIDES ✅ (la passe du jeu, croisée à
                une référence indépendante ; le remaillage lit en DIAGONALE)
@@ -840,18 +852,39 @@ crates/
                  lit la cherche, sans jamais écraser ; importer (dossiers
                  habituels, chemin, glisser-déposer) ; l'outil « Coller » et
                  le contour de ce qu'il va poser
-               · HABIT ✅ (`habit.rs`) : les thèmes Graphite (Apple, par
-                 défaut) et Nuit (le site), chacun une PALETTE et une ALLURE
-                 — filets, titres demi-gras et contrôles de 22 points chez
-                 Apple, cartes et petites capitales sur le site —,
-                 Pretendard + Space Mono + icônes Phosphor embarquées, et un
-                 contraste MESURÉ (4,5:1 sur fond composé)
+               · HABIT ✅ (`habit.rs`) : les thèmes Ardoise (Axiom, par
+                 défaut), Graphite (Apple) et Nuit (le site), chacun une
+                 PALETTE et une ALLURE — bandeaux et contrôles denses de 21
+                 points sur l'ardoise, filets et titres demi-gras chez Apple,
+                 cartes et petites capitales sur le site —, un ACCENT PAR
+                 MODE (`Theme::palette_du_mode` : bleu au Monde, violet au
+                 Dessin), Pretendard + Space Mono + icônes Phosphor
+                 embarquées, et un contraste MESURÉ (4,5:1 sur fond composé,
+                 dans chaque thème et chaque mode)
+               · DEUX MODES SÉPARÉS ✅ : le MONDE (Axiom) et le DESSIN
+                 (SketchUp, Revit), chacun SES outils (`Outil::mode`), son
+                 rail, ses sections d'inspecteur ; chaque mode retrouve ce
+                 qu'il avait en main, points en attente compris
+                 (`choisir_mode`) ; un clic, un aperçu, une fiche se décident
+                 sur `outil_en_main` ; le commutateur nomme les deux
+                 (`nom_du_mode`) et l'aide des raccourcis les en DÉRIVE
+                 (`Raccourci::libelle`)
+               · ICÔNES DE BLOCS ✅ (`vignettes.rs`, dessinées par
+                 `tf_assets::vignette`) : dans un fil à elles au chargement,
+                 l'atlas complet part avec lui ; la barre de blocs, le
+                 sélecteur, les champs de bloc et « Sous le curseur » les
+                 montrent
+               · PALETTE DE MÉLANGE ✅ (`melange.rs`, pur) : une grille
+                 d'icônes et leurs poids — la molette, un clic pour retirer,
+                 la barre des parts, « Assortir » par la couleur (OKLab) — ;
+                 des INTERRUPTEURS à la place des cases à cocher
                · DISPOSITION D'AXIOM ✅ : menus, rail d'outils par mode,
                  inspecteur en sections repliables, barre d'état — la cible et
                  l'ordre de la suite sont dans `docs/INTERFACE.md`
                · GROUPES D'OUTILS ✅ (`GroupeOutils`, le ruban de Revit) :
                  quand le rail ne tient plus sans défiler, les groupes se
-                 REPLIENT un par un, dans l'ordre de `REPLI`, et JUSTE assez
+                 REPLIENT un par un, dans l'ordre de leur mode
+                 (`GroupeOutils::repli`), et JUSTE assez
                  (`replis_du_rail`) ; le bouton d'un groupe replié montre
                  son outil choisi, le clic droit les liste
                · OUTILS D'AXIOM ✅ (`gestes.rs`, purs) : baguette magique et
@@ -1256,18 +1289,21 @@ couvriront le même terrain.
 | Un plafond réglable | les bornes du `Param`, jamais une constante dans l'interface. Le champ se génère depuis elles et le serrage s'y réfère |
 | Le nom d'une direction | `Direction::nom` (`tf-world/src/selection.rs`) — une seule table, et c'est sur Z que la seconde se tromperait |
 | Une capacité de la coque | `etat.rs` si ça DÉCIDE (pur, testable sans écran), `interface.rs` si ça dessine. L'interface ne décide rien |
-| Une COULEUR, une police, un thème de l'interface | `habit.rs` : un champ de `Palette`, nommé par ce qu'il VEUT DIRE (`attention`, pas `orange`), sa valeur dans CHAQUE thème — et `tests/habit.rs` le mesure à 4,5:1 sur le fond composé. Jamais un `Color32` écrit dans `interface.rs`, sauf la légende du quadrillage, qui doit rester celle des lignes 3D. Une police : son fichier et sa licence dans `polices/`, sa ligne dans `LISEZMOI.md` |
+| Une COULEUR, une police, un thème de l'interface | `habit.rs` : un champ de `Palette`, nommé par ce qu'il VEUT DIRE (`attention`, pas `orange`), sa valeur dans CHAQUE thème — et `tests/habit.rs` le mesure à 4,5:1 sur le fond composé, dans chaque MODE. L'accent d'un mode est dans `Theme::palette_du_mode`, et l'interface lit `e.palette()` ou `pal(ui)`, jamais `habit.palette()`, qui donnerait au Dessin l'accent du Monde. Jamais un `Color32` écrit dans `interface.rs`, sauf la légende du quadrillage, qui doit rester celle des lignes 3D. Une police : son fichier et sa licence dans `polices/`, sa ligne dans `LISEZMOI.md` |
 | Une FORME de l'interface (coins, densité, sections, manière d'écrire un titre) | un champ d'`Allure` (`habit.rs`), sa valeur dans CHAQUE thème ; `tests/habit.rs` en tient les règles — un contrôle jamais plus rond que ce qui le contient, un texte qui TIENT dans son contrôle, mesuré avec nos polices. L'interface lit `allure(ui)`, jamais `if theme == …`. Un titre de section ou une étiquette s'écrit en casse de PHRASE à l'appel : les capitales du site sont une manière de l'afficher (`Titres::Capitales`) |
-| Une section de l'INSPECTEUR | `interface::section` — sa clé (stable : elle ne suit pas le titre), son icône, son titre, ouverte ou non d'abord. Elle se replie d'un clic sur toute la rangée du titre, et prend la forme du thème : carte sur le site, filet chez Apple |
-| Un outil dans le RAIL | `Outil` (`etat.rs`) comme avant, son icône dans `interface::icone_outil` — le `match` exhaustif l'exige —, et sa place dans un `GroupeOutils` : `GroupeOutils::outils` et `de` (exhaustif, lui aussi), et `les_groupes_d_outils_redonnent_le_rail` exige que les groupes rendent chaque outil UNE fois, dans l'ordre du rail. Un groupe de plusieurs outils va dans `REPLI`, à son rang : c'est l'ordre dans lequel le rail les replie quand il ne tient plus sans défiler, et il n'en replie que ce qu'il faut (`le_rail_ne_replie_que_ce_qu_il_faut`). Rien à mesurer : le rail rétrécit, replie, puis défile tout seul (`MesureRail`, `replis_du_rail`) |
+| Une section de l'INSPECTEUR | `interface::section` — sa clé (stable : elle ne suit pas le titre), son icône, son titre, ouverte ou non d'abord. Elle se replie d'un clic sur toute la rangée du titre, et prend la forme du thème : bandeau sur l'ardoise, carte sur le site, filet chez Apple. Une section d'UN mode se garde par `e.mode` dans `inspecteur` (`l_inspecteur_ne_montre_que_les_sections_du_mode` la liste), et ce qui la DEMANDE passe par une méthode de l'état qui change de mode d'abord (`montrer_le_projet`, `montrer_la_bibliotheque`) — une demande posée dans l'autre mode attendrait une section qui ne se dessine pas |
+| Un réglage OUI / NON dans l'interface | `Interrupteur::new(&mut b, "libellé")` (`interface.rs`), jamais `ui.checkbox` : même réponse (`changed`), l'habit de l'application |
+| Une chose qui MONTRE un bloc (une liste, une case, un champ) | `icone_de_bloc` ou `dessiner_vignette` (`interface.rs`), qui lisent `e.vignettes` par le NOM du bloc (`vignettes::nom_du_bloc`, état et espace de noms compris) — rien tant qu'elles se dessinent. La règle de dessin est dans `tf_assets::vignette`, croisée à un pack écrit à la main (`tests/vignette.rs`) |
+| Un geste sur un MÉLANGE pondéré (une palette) | une fonction pure de `melange.rs`, qui réécrit la valeur du catalogue (`Valeur::Melange`) — puis son bouton dans `interface::editeur_de_melange`, qui ne décide rien. Ce qui ressemble à un tirage (« Assortir ») se calcule : le même mélange propose le même bloc |
+| Un outil dans le RAIL | `Outil` (`etat.rs`) comme avant, son MODE dans `Outil::mode` (exhaustif), sa place dans `Outil::TOUS` parmi ceux de son mode, son icône dans `interface::icone_outil` — le `match` exhaustif l'exige —, et sa place dans un `GroupeOutils` de SON mode : `GroupeOutils::outils` et `de` (exhaustif, lui aussi), et `les_groupes_d_outils_redonnent_le_rail` exige que les groupes rendent chaque outil UNE fois, dans l'ordre du rail, et qu'un groupe n'ait qu'un mode. Un groupe de plusieurs outils va dans l'ordre de repli de son mode (`REPLI_MONDE`, `REPLI_DESSIN`), à son rang : c'est l'ordre dans lequel le rail les replie quand il ne tient plus sans défiler, et il n'en replie que ce qu'il faut (`le_rail_ne_replie_que_ce_qu_il_faut`, mode par mode). Rien à mesurer : le rail rétrécit, replie, puis défile tout seul (`MesureRail`, `replis_du_rail`) |
 | Un bouton de VUE dans le rail (une coupe, un calque) | `BoutonDeVue` (`interface.rs`) : sa variante, sa place dans `TOUS`, son `icone`, et ses bras dans `allume`, `aide` et `basculer` — qui passe par `Etat::agir` dès qu'une ACTION existe. `BOUTONS_DE_VUE` en DÉRIVE : c'est le compte que la mesure du rail réserve |
 | Une fenêtre à la Axiom (historique, palette, vues…) | une section de `interface::inspecteur` (`interface::section`), ou une entrée de `interface::menus`. La cible et l'ordre : `docs/INTERFACE.md` |
 | Un RACCOURCI clavier | `RACCOURCIS` (`tf-app/src/gestes.rs`) — sa `Touche`, Ctrl ou non, son `Action` — et le bras de l'action dans `Etat::agir`, que les menus appellent AUSSI : un menu qui referait l'action à sa façon finirait par ne pas faire la même chose. `tests/gestes.rs` refuse deux actions sur une touche et une action sans touche (son `match` exhaustif l'exige). Une action qui doit se rejouer touche tenue : `Action::se_repete`. Une LETTRE sans Ctrl ne peut pas être une lettre de vol (`LETTRES_DE_VOL`) : le vol lit la position physique, les raccourcis la lettre, et une touche prise par un raccourci ne vole plus — un test l'exige. Tab est inutilisable : egui-winit le consomme toujours |
 | Un GESTE pur (combiner des sélections, coucher un segment, compter une saisie) | `tf-app/src/gestes.rs`, testé seul dans `tests/gestes.rs` ; ce que l'état en FAIT se teste dans `tests/outils.rs` |
-| Un outil de SÉLECTION (Édition) | `OutilSelection` (`gestes.rs`) : sa variante, son `nom`, sa `legende` (les DEUX boutons), son icône dans `interface::icone_selection`, et son cas dans le clic d'Édition (`coque.rs`) |
+| Un outil de SÉLECTION (Monde) | `OutilSelection` (`gestes.rs`) : sa variante, son `nom`, sa `legende` (les DEUX boutons), son icône dans `interface::icone_selection`, et son cas dans le clic que `coque.rs` donne quand `outil_en_main` est `None` |
 | Un calque de LIGNES dans la vue (un contour, l'aperçu d'un geste) | une couche nommée de `scene::calque` : la fenêtre ET la capture le lisent, donc la capture montre ce que la fenêtre montre, et `Calque::premier_sommet` lui fait dire où il tombe |
 | Une FORME (sphère, cylindre…) | `Volume` (`tf-ops/src/forme.rs`) — sa variante, son rang dans `rang` (exhaustif), son entrée dans `TOUS`, son cas dans `forme()`, puis son bras dans `interface::volume`. Les deux hôtes la voient aussitôt |
-| Un OUTIL de Conception | `Outil` (`tf-app/src/etat.rs`) : sa variante, son `nom`, sa `legende`, son cas dans le `match` du clic (`coque.rs`), et son `GroupeOutils` (voir « Un outil dans le RAIL »). Un test exige que chaque outil dise ce que font les DEUX boutons |
+| Un OUTIL (du Monde ou du Dessin) | `Outil` (`tf-app/src/etat.rs`) : sa variante, son `nom`, sa `legende`, son `mode`, son cas dans le `match` du clic (`coque.rs`, sur `outil_en_main`), et son `GroupeOutils` (voir « Un outil dans le RAIL »). Ce qu'il montre, ce que ses touches font, se garde par `e.tient(Outil::X)` — jamais `mode == … && outil == …` : l'outil d'un mode reste dans le champ quand on passe dans l'autre. Ce qu'il a EN ATTENTE (des points, des nœuds) se lâche dans `lacher_l_outil`, par outil : un changement de mode ne le lâche pas. Un test exige que chaque outil dise ce que font les DEUX boutons |
 | Un tampon que la scène GPU TIENT | un `Tampon` dans `Scene` (`tf-render/src/scene.rs`), rempli par `Scene::envoyer` depuis les plages sales de l'arène — jamais une reconstruction. Un tampon lu par `arrayLength` se lie à sa taille EXACTE, et sa liaison se refait quand son nombre change, pas seulement quand il grandit |
 | Une chose que la scène TIENT en mémoire | son terme dans `Ouvert::peser` (`tf-app/src/scene.rs`) ET dans `octets_residents`, jamais dans l'un seul : c'est leur ÉGALITÉ qu'un test vérifie à l'octet près, et une comptabilité qui ne se compare à rien est une comptabilité qu'on peut tenir en se trompant |
 | Un PRÉDICAT de cases sur la scène (viser, entourer, juger une face) | une méthode de `Monde` (`tf-app/src/scene.rs`) qui lit par `lecteur` — la mémoire d'UNE section, comme `solide` et `plein` —, jamais par `grille.bloc` dans une boucle : un rayon traverse des dizaines de cases dans la même section, et la table de hachage consultée à chaque case coûtait 4,2 ms d'image aux notes (`examples/notes.rs`). Une adresse de section se calcule par `adresse_de` (`tf-mesh`), la seule qui refuse ce qu'un `i8` ne tient pas. Ce qu'une mémoire ne doit pas changer se croise case par case à une fermeture NEUVE, dans un ordre mélangé (`la_memoire_d_une_section_ne_change_rien_a_ce_qu_on_lit`) |
@@ -4235,3 +4271,42 @@ propres à ce dépôt.
   l'étage palette venait de ne PAS dépacker : 27,9 ms pour un remplacement
   de 1,2. Compté sur les mots packés, seize cases à la fois par entrée
   changée (`Section::compter_marquees`) : 13,5 ms, au bloc près.
+- **Deux champs pour répondre à UNE question finissent par se contredire.**
+  « Quel outil décide de ce clic ? » se lisait `mode == Conception && outil
+  == X` à vingt-cinq endroits. Le jour où un pinceau est devenu un outil du
+  MONDE, chacun de ces tests aurait répondu faux, un par un. Une seule
+  question, `Etat::outil_en_main`, et `tient(X)` pour la poser.
+- **Changer de mode n'est pas changer d'outil.** Lâcher les points en
+  attente à chaque bascule aurait fait perdre le mur qu'on traçait pour un
+  coup d'œil au Monde ; ne rien lâcher aurait fait suivre un tirage sous la
+  souris de l'autre mode. La règle : un changement de mode ne lâche que ce
+  que la main TENAIT (`lacher_les_gestes`) ; seul un outil du même mode
+  lâche les points de celui qu'il remplace (`lacher_l_outil`), et des points
+  qui attendent n'agissent pas — ni Entrée, ni Retour arrière, ni les
+  chiffres. Vingt-neuf tests décrivaient l'ancien modèle.
+- **Une densité plus serrée raccourcit ce qu'un test croyait assez long.**
+  Passé à l'allure dense de l'ardoise, le navigateur à douze niveaux ne
+  remplissait plus la vue sous son titre, et ne pouvait plus monter en haut ;
+  et le dernier texte d'une section en bandeau dépassait d'UN pixel sur la
+  vue au-dessus du titre amené — faute d'air sous le contenu. Les deux se
+  sont vus au test qui mesure, pas à l'œil.
+- **Une touche tenue se lit dans l'état du CLAVIER, pas dans l'événement.**
+  La molette portait `Ctrl` dans son événement ; egui ne lit les
+  modificateurs que dans l'état que l'hôte lui donne. Un test qui ne pose
+  que l'événement teste un clavier qui n'existe pas.
+- **Garder l'atlas complet pour dessiner des icônes.** Il pèse 9 Mo sur le
+  pack du serveur, mais 144 Mo pour un pack en 128 × 128, et il ne sert
+  qu'une fois : les 2 447 icônes se dessinent en 270 ms dans un fil qui
+  emporte l'atlas et meurt avec lui. Restent 10 Mo d'icônes. Et elles se
+  rangent sous un NUMÉRO de génération, jamais sous une adresse : une table
+  neuve peut réoccuper celle d'une table jetée, avec les textures de l'autre
+  pack.
+- **Composer face par face une couverture FRACTIONNAIRE laisse voir le fond
+  à la jonction.** Les icônes mêlaient chaque face au pixel selon la part
+  qu'elle en couvrait : à l'arête de deux faces rouges, chacune couvrait sa
+  moitié, et le mur bleu de DERRIÈRE transparaissait à 20 %. Aucun test ne
+  le voyait — ils lisaient des pixels loin des arêtes. C'est la mutation de
+  l'ordre de peinture, survivante, qui a fait écrire le test d'une colonne
+  entière, et lui qui a montré le défaut. Chaque échantillon se compose
+  seul, puis ils se moyennent : 216 → 270 ms pour les 2 447 icônes, dans
+  leur fil.

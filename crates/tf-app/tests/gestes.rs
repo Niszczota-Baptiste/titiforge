@@ -2320,3 +2320,41 @@ fn jamais_deux_sommets_pareils_d_affilee() {
     }
     assert_eq!(courbes, 12_000);
 }
+
+/// **L'aide nomme le MODE où mène une action**, lu sur l'outil : « Monde ·
+/// Peindre », « Dessin · Mur » — jamais recopié dans le texte de la table,
+/// qui ne nomme aucun mode.
+#[test]
+fn l_aide_des_raccourcis_nomme_le_mode_de_l_outil() {
+    use tf_app::etat::nom_du_mode;
+    use tf_app::gestes::mode_de_l_action;
+    use tf_render::controles::Mode;
+    for r in RACCOURCIS {
+        for m in ["Monde", "Dessin", "Édition", "Conception"] {
+            assert!(
+                !r.texte.starts_with(&format!("{m} ·")),
+                "« {} » : le mode se lit sur l'outil",
+                r.texte
+            );
+        }
+    }
+    for o in Outil::TOUS {
+        let r = raccourci_de(Action::Outil(o)).unwrap();
+        assert_eq!(mode_de_l_action(r.action), Some(o.mode()));
+        assert!(
+            r.libelle()
+                .starts_with(&format!("{} · ", nom_du_mode(o.mode()))),
+            "{o:?} : {}",
+            r.libelle()
+        );
+    }
+    for o in OutilSelection::TOUS {
+        let r = raccourci_de(Action::Selection(o)).unwrap();
+        assert!(r.libelle().starts_with("Monde · "), "{}", r.libelle());
+    }
+    let r = raccourci_de(Action::Annuler).unwrap();
+    assert_eq!(mode_de_l_action(r.action), None);
+    assert_eq!(r.libelle(), r.texte, "une action sans mode garde son texte");
+    assert_eq!(nom_du_mode(Mode::Edition), "Monde");
+    assert_eq!(nom_du_mode(Mode::Conception), "Dessin");
+}

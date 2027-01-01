@@ -30,6 +30,7 @@ pub mod rotation;
 pub mod source;
 pub mod texture;
 pub mod uv;
+pub mod vignette;
 
 pub use apparence::GenreTeinte;
 pub use apparence::{textures_des_etats, Apparence, Habillage, Teintes};

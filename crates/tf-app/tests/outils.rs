@@ -594,9 +594,9 @@ fn echap_abandonne_le_trait() {
 
 // ── les tracés : mur et dalle ───────────────────────────────────────────────
 
-fn conception(o: Outil) -> Etat {
+/// L'outil en main, dans SON mode — celui que le rail et sa lettre donnent.
+fn en_main(o: Outil) -> Etat {
     let mut e = etat();
-    e.mode = Mode::Conception;
     e.choisir_outil(o);
     e.plan.y = 64;
     e
@@ -672,7 +672,7 @@ fn un_outil_de_trace_allume_le_plan_et_repart_a_zero() {
 
 #[test]
 fn un_clic_de_trace_sans_plan_dit_pourquoi() {
-    let mut e = conception(Outil::Mur);
+    let mut e = en_main(Outil::Mur);
     e.vise.au_niveau = None;
     assert!(e.cliquer_trace().is_none());
     assert!(
@@ -690,7 +690,7 @@ fn un_clic_de_trace_sans_plan_dit_pourquoi() {
 /// et le mur est celui du TYPE en main, pas du bloc en main.
 #[test]
 fn un_mur_monte_depuis_le_plan() {
-    let mut e = conception(Outil::Mur);
+    let mut e = en_main(Outil::Mur);
     e.bloc_tirage = "minecraft:dirt".into();
     e.type_mur.gabarit = mur_de("bricks", 1, 4);
     assert!(cliquer(&mut e, 0, 0).is_none());
@@ -739,7 +739,7 @@ fn un_mur_monte_depuis_le_plan() {
 /// même niveau commence — et un clic sur le premier point la ferme.
 #[test]
 fn une_dalle_pend_sous_le_plan_et_se_ferme_sur_le_premier_point() {
-    let mut e = conception(Outil::Dalle);
+    let mut e = en_main(Outil::Dalle);
     for [x, z] in [[0, 0], [4, 0], [4, 3], [0, 3]] {
         assert!(cliquer(&mut e, x, z).is_none(), "{}", e.message);
     }
@@ -755,7 +755,7 @@ fn une_dalle_pend_sous_le_plan_et_se_ferme_sur_le_premier_point() {
 /// recliquer.
 #[test]
 fn un_trace_refuse_garde_ses_points() {
-    let mut e = conception(Outil::Mur);
+    let mut e = en_main(Outil::Mur);
     e.polyligne.points = vec![[0, 0], [1_000_000, 0], [1_000_000, 1_000_000]];
     assert!(e.finir_trace(false).is_none());
     assert!(e.message.contains("trop long"), "{}", e.message);
@@ -764,7 +764,7 @@ fn un_trace_refuse_garde_ses_points() {
 
 #[test]
 fn au_plafond_le_mur_s_arrete_au_plafond() {
-    let mut e = conception(Outil::Mur);
+    let mut e = en_main(Outil::Mur);
     e.plan.y = 318;
     e.polyligne.points = vec![[0, 0]];
     let Some(c) = e.finir_trace(false) else {
@@ -781,7 +781,7 @@ fn au_plafond_le_mur_s_arrete_au_plafond() {
 
 #[test]
 fn au_fond_la_dalle_s_arrete_au_fond() {
-    let mut e = conception(Outil::Dalle);
+    let mut e = en_main(Outil::Dalle);
     if let Gabarit::Dalle(g) = &mut e.type_dalle.gabarit {
         g.epaisseur = 5;
     }
@@ -804,7 +804,7 @@ fn au_fond_la_dalle_s_arrete_au_fond() {
 /// point, il prend une case de la barre, comme partout ailleurs.
 #[test]
 fn une_longueur_se_tape_pendant_le_trace() {
-    let mut e = conception(Outil::Mur);
+    let mut e = en_main(Outil::Mur);
     assert_eq!(e.touche(Touche::Chiffre(3), false, false), Reaction::Prise);
     assert_eq!(e.barre.active, 2);
     assert!(e.saisie.vide());
@@ -834,7 +834,7 @@ fn une_longueur_se_tape_pendant_le_trace() {
 
 #[test]
 fn une_longueur_nulle_ou_d_un_bloc_ne_pose_rien() {
-    let mut e = conception(Outil::Mur);
+    let mut e = en_main(Outil::Mur);
     cliquer(&mut e, 5, 5);
     e.vise.au_niveau = Some([9, 5]);
     e.touche(Touche::Chiffre(0), false, false);
@@ -856,7 +856,7 @@ fn une_longueur_nulle_ou_d_un_bloc_ne_pose_rien() {
 
 #[test]
 fn retour_arriere_efface_la_saisie_puis_les_points() {
-    let mut e = conception(Outil::Mur);
+    let mut e = en_main(Outil::Mur);
     cliquer(&mut e, 0, 0);
     cliquer(&mut e, 4, 0);
     e.touche(Touche::Chiffre(1), false, false);
@@ -886,7 +886,7 @@ fn retour_arriere_efface_la_saisie_puis_les_points() {
 /// vue au milieu d'un mur pour mieux viser le coin suivant.
 #[test]
 fn ctrl_et_un_chiffre_ne_tapent_pas_de_longueur() {
-    let mut e = conception(Outil::Mur);
+    let mut e = en_main(Outil::Mur);
     cliquer(&mut e, 0, 0);
     assert_eq!(e.touche(Touche::Chiffre(4), true, false), Reaction::Prise);
     assert!(e.saisie.vide());
@@ -900,7 +900,7 @@ fn ctrl_et_un_chiffre_ne_tapent_pas_de_longueur() {
 
 #[test]
 fn entree_finit_le_trace() {
-    let mut e = conception(Outil::Dalle);
+    let mut e = en_main(Outil::Dalle);
     for [x, z] in [[0, 0], [3, 0], [3, 3]] {
         cliquer(&mut e, x, z);
     }
@@ -909,6 +909,133 @@ fn entree_finit_le_trace() {
         e.demande,
         Some(Commande::Element(ActionElement::Tracer { .. }))
     ));
+}
+
+// ── les deux modes ──────────────────────────────────────────────────────────
+
+/// **Un outil n'est que dans un mode, et le prendre y fait passer** — par
+/// le rail, la lettre ou un menu, tous passent par `choisir_outil`. Les deux
+/// modes ont leurs outils, et aucun n'est vide.
+#[test]
+fn un_outil_fait_passer_dans_son_mode() {
+    for o in Outil::TOUS {
+        for depart in [Mode::Edition, Mode::Conception] {
+            let mut e = etat();
+            e.choisir_mode(depart);
+            e.choisir_outil(o);
+            assert_eq!(e.mode, o.mode(), "{o:?} depuis {depart:?}");
+            assert_eq!(e.outil_en_main(), Some(o), "{o:?} depuis {depart:?}");
+            assert!(e.tient(o));
+        }
+    }
+    for m in [Mode::Edition, Mode::Conception] {
+        assert!(
+            Outil::TOUS.iter().any(|o| o.mode() == m),
+            "{m:?} sans outil"
+        );
+    }
+    // Les outils de SÉLECTION sont au Monde, et lâchent l'outil tenu.
+    let mut e = en_main(Outil::Mur);
+    e.agir(Action::Selection(OutilSelection::Lasso));
+    assert_eq!((e.mode, e.outil_en_main()), (Mode::Edition, None));
+    assert_eq!(e.outil_selection, OutilSelection::Lasso);
+}
+
+/// **Chaque mode retrouve ce qu'il avait en main** : le mur au Dessin, le
+/// pinceau au Monde — ou l'outil de sélection, qui n'est pas un outil.
+#[test]
+fn chaque_mode_retrouve_ce_qu_il_avait_en_main() {
+    let mut e = etat();
+    assert_eq!(
+        (e.mode, e.outil_en_main()),
+        (Mode::Edition, None),
+        "au départ"
+    );
+    e.choisir_outil(Outil::Mur);
+    e.choisir_outil(Outil::Peindre);
+    e.choisir_mode(Mode::Conception);
+    assert_eq!(e.outil_en_main(), Some(Outil::Mur));
+    e.choisir_mode(Mode::Edition);
+    assert_eq!(e.outil_en_main(), Some(Outil::Peindre));
+    e.agir(Action::Selection(OutilSelection::Baguette));
+    e.choisir_mode(Mode::Conception);
+    assert_eq!(e.outil_en_main(), Some(Outil::Mur));
+    e.choisir_mode(Mode::Edition);
+    assert_eq!(e.outil_en_main(), None, "la baguette, pas le pinceau");
+    assert_eq!(e.outil_selection, OutilSelection::Baguette);
+    // Rester dans son mode ne change rien.
+    e.choisir_mode(Mode::Edition);
+    assert_eq!(e.outil_en_main(), None);
+    // Revenu au Dessin, le mur retrouvé rallume le plan où l'on trace.
+    e.plan.actif = false;
+    e.choisir_mode(Mode::Conception);
+    assert!(e.plan.actif, "un outil de tracé retrouvé allume le plan");
+}
+
+/// **Les points d'un tracé attendent l'autre mode** : un pinceau pris au
+/// Monde ne les lâche pas, mais ils n'agissent pas tant que le mur n'est
+/// pas en main — ni Entrée, ni Retour arrière, ni les chiffres. Revenu au
+/// Dessin, Entrée pose le mur qu'on traçait. Un autre outil du DESSIN, lui,
+/// les lâche.
+#[test]
+fn les_points_d_un_trace_attendent_l_autre_mode() {
+    let mut e = en_main(Outil::Mur);
+    for [x, z] in [[0, 0], [5, 0], [5, 5]] {
+        cliquer(&mut e, x, z);
+    }
+    e.agir(Action::Outil(Outil::Peindre));
+    assert_eq!(e.polyligne.points.len(), 3, "ils attendent");
+    assert_eq!(e.touche(Touche::Entree, false, false), Reaction::Prise);
+    assert!(
+        e.demande.is_none(),
+        "Entrée ne pose pas un mur qu'on ne voit pas"
+    );
+    e.agir(Action::RetirerPoint);
+    assert_eq!(e.polyligne.points.len(), 3, "Retour arrière n'y touche pas");
+    e.touche(Touche::Chiffre(4), false, false);
+    assert!(e.saisie.vide(), "un chiffre n'est pas une longueur ici");
+
+    e.choisir_mode(Mode::Conception);
+    assert!(e.tient(Outil::Mur));
+    assert_eq!(e.polyligne.points.len(), 3);
+    assert_eq!(e.touche(Touche::Entree, false, false), Reaction::Prise);
+    assert!(matches!(
+        e.demande,
+        Some(Commande::Element(ActionElement::Tracer { .. }))
+    ));
+
+    // Au Monde avec un outil de SÉLECTION en main, le mur reste l'outil
+    // RETENU : Entrée ne doit pas l'envoyer pour autant.
+    let mut e = en_main(Outil::Mur);
+    for [x, z] in [[0, 0], [5, 0], [5, 5]] {
+        cliquer(&mut e, x, z);
+    }
+    e.choisir_mode(Mode::Edition);
+    assert_eq!(e.outil_en_main(), None, "la boîte en main");
+    assert_eq!(e.touche(Touche::Entree, false, false), Reaction::Prise);
+    assert!(e.demande.is_none(), "Entrée n'envoie pas le mur retenu");
+    assert_eq!(e.polyligne.points.len(), 3);
+
+    let mut e = en_main(Outil::Mur);
+    cliquer(&mut e, 0, 0);
+    e.agir(Action::Outil(Outil::Dalle));
+    assert!(
+        e.polyligne.points.is_empty(),
+        "un outil du même mode les lâche"
+    );
+}
+
+/// **Un geste tenu ne passe pas d'un mode à l'autre** : le tirage rend la
+/// sélection de départ, même quand la main tenait un outil de sélection.
+#[test]
+fn un_geste_tenu_ne_change_pas_de_mode() {
+    let mut e = en_main(Outil::Mur);
+    e.touche(Touche::Lettre('r'), false, false);
+    cliquer(&mut e, 0, 0);
+    e.touche(Touche::Chiffre(7), false, false);
+    assert!(!e.saisie.vide());
+    e.choisir_mode(Mode::Edition);
+    assert!(e.saisie.vide(), "ce qui était tapé part avec le mode");
 }
 
 // ── le rectangle ────────────────────────────────────────────────────────────
@@ -932,7 +1059,7 @@ fn points_du_trace(c: &Commande) -> (Vec<[i32; 2]>, Option<bool>) {
 /// demandé en cinq clics.
 #[test]
 fn un_mur_en_rectangle_part_au_second_coin_et_se_ferme() {
-    let mut e = conception(Outil::Mur);
+    let mut e = en_main(Outil::Mur);
     assert!(e.choisir_mode_de_trace(ModeDeTrace::Rectangle));
     assert!(cliquer(&mut e, 0, 0).is_none());
     assert_eq!(e.polyligne.points, vec![[0, 0]]);
@@ -952,7 +1079,7 @@ fn un_mur_en_rectangle_part_au_second_coin_et_se_ferme() {
 /// plat visé de loin tomberait dans les 22,5° et sortirait en segment.
 #[test]
 fn le_second_coin_ne_se_couche_pas() {
-    let mut e = conception(Outil::Mur);
+    let mut e = en_main(Outil::Mur);
     e.mode_de_trace = ModeDeTrace::Rectangle;
     cliquer(&mut e, 0, 0);
     e.vise.au_niveau = Some([40, 3]);
@@ -971,7 +1098,7 @@ fn le_second_coin_ne_se_couche_pas() {
 /// tout un poteau — jamais un mur qui repasse sur lui-même.
 #[test]
 fn un_rectangle_aplati_part_ouvert() {
-    let mut e = conception(Outil::Mur);
+    let mut e = en_main(Outil::Mur);
     e.mode_de_trace = ModeDeTrace::Rectangle;
     cliquer(&mut e, 2, 2);
     let c = cliquer(&mut e, 2, 9).unwrap();
@@ -985,7 +1112,7 @@ fn un_rectangle_aplati_part_ouvert() {
 /// du côté que montre la souris.
 #[test]
 fn une_piece_se_tape_en_deux_dimensions() {
-    let mut e = conception(Outil::Dalle);
+    let mut e = en_main(Outil::Dalle);
     e.mode_de_trace = ModeDeTrace::Rectangle;
     cliquer(&mut e, 10, 10);
     e.vise.au_niveau = Some([0, 20]); // vers l'ouest et le sud
@@ -1015,7 +1142,7 @@ fn une_piece_se_tape_en_deux_dimensions() {
 /// elle tomberait sur un raccourci) et dit pourquoi elle ne fait rien.
 #[test]
 fn une_virgule_hors_rectangle_ne_separe_rien() {
-    let mut e = conception(Outil::Mur);
+    let mut e = en_main(Outil::Mur);
     cliquer(&mut e, 0, 0);
     e.touche(Touche::Chiffre(5), false, false);
     assert_eq!(e.touche(Touche::Virgule, false, false), Reaction::Prise);
@@ -1027,7 +1154,7 @@ fn une_virgule_hors_rectangle_ne_separe_rien() {
 /// repose un autre, comme une polyligne refusée garde ses points.
 #[test]
 fn un_rectangle_refuse_garde_son_premier_coin() {
-    let mut e = conception(Outil::Mur);
+    let mut e = en_main(Outil::Mur);
     e.mode_de_trace = ModeDeTrace::Rectangle;
     e.plan.y = PLAN_Y.1; // au plafond : le mur n'a plus où monter
     cliquer(&mut e, 0, 0);
@@ -1042,7 +1169,7 @@ fn un_rectangle_refuse_garde_son_premier_coin() {
 /// un seul point, ce point devient le premier coin.
 #[test]
 fn la_bascule_refuse_de_jeter_une_polyligne() {
-    let mut e = conception(Outil::Mur);
+    let mut e = en_main(Outil::Mur);
     cliquer(&mut e, 0, 0);
     cliquer(&mut e, 5, 0);
     assert_eq!(e.touche(Touche::Lettre('r'), false, false), Reaction::Prise);
@@ -1097,7 +1224,7 @@ fn chaque_figure_part_au_second_point_telle_que_le_generateur_la_rend() {
         for (m, second, attendu) in &cas {
             let attendu = attendu.clone().unwrap();
             assert!(attendu.len() > 4, "{m:?} : une vraie figure");
-            let mut e = conception(o);
+            let mut e = en_main(o);
             assert!(e.choisir_mode_de_trace(*m));
             assert!(cliquer(&mut e, centre[0], centre[1]).is_none());
             assert_eq!(e.polyligne.points, vec![centre]);
@@ -1181,7 +1308,7 @@ fn l_arc_part_ouvert_pour_un_mur_et_en_secteur_pour_une_surface() {
         .collect();
     let dans_l_angle = vers_le_nord(centre, 60.0);
     for o in [Outil::Mur, Outil::Dalle, Outil::Toit] {
-        let mut e = conception(o);
+        let mut e = en_main(o);
         e.angle_de_l_arc = 120;
         assert!(e.choisir_mode_de_trace(ModeDeTrace::Arc));
         let nom = if o == Outil::Mur { "arc" } else { "secteur" };
@@ -1233,7 +1360,7 @@ fn l_arc_part_ouvert_pour_un_mur_et_en_secteur_pour_une_surface() {
 #[test]
 fn un_rayon_se_tape_pour_un_cercle_et_un_polygone() {
     use tf_ops::figure;
-    let mut e = conception(Outil::Mur);
+    let mut e = en_main(Outil::Mur);
     e.choisir_mode_de_trace(ModeDeTrace::Cercle);
     cliquer(&mut e, 0, 0);
     e.vise.au_niveau = Some([3, 40]);
@@ -1278,7 +1405,7 @@ fn un_rayon_se_tape_pour_un_cercle_et_un_polygone() {
 fn un_rayon_se_tape_pour_un_arc() {
     use tf_ops::figure;
     for o in [Outil::Mur, Outil::Dalle] {
-        let mut e = conception(o);
+        let mut e = en_main(o);
         e.choisir_mode_de_trace(ModeDeTrace::Arc);
         for (vers, huitieme) in [(None, 6), (Some([30, 31]), 1)] {
             cliquer(&mut e, 10, 10);
@@ -1302,7 +1429,7 @@ fn un_rayon_se_tape_pour_un_arc() {
 /// coin et du côté de la souris — l'ellipse inscrite dans CETTE boîte.
 #[test]
 fn une_ellipse_se_tape_en_deux_dimensions() {
-    let mut e = conception(Outil::Dalle);
+    let mut e = en_main(Outil::Dalle);
     e.choisir_mode_de_trace(ModeDeTrace::Ellipse);
     cliquer(&mut e, 10, 10);
     e.vise.au_niveau = Some([0, 20]);
@@ -1330,7 +1457,7 @@ fn une_ellipse_se_tape_en_deux_dimensions() {
 #[test]
 fn une_virgule_en_cercle_ne_separe_rien() {
     for m in [ModeDeTrace::Cercle, ModeDeTrace::Polygone] {
-        let mut e = conception(Outil::Mur);
+        let mut e = en_main(Outil::Mur);
         e.choisir_mode_de_trace(m);
         cliquer(&mut e, 0, 0);
         e.touche(Touche::Chiffre(5), false, false);
@@ -1344,7 +1471,7 @@ fn une_virgule_en_cercle_ne_separe_rien() {
 /// son premier point, il n'y a rien d'autre à « finir ».
 #[test]
 fn entree_pose_la_figure_vers_la_souris() {
-    let mut e = conception(Outil::Mur);
+    let mut e = en_main(Outil::Mur);
     e.choisir_mode_de_trace(ModeDeTrace::Cercle);
     cliquer(&mut e, 0, 0);
     e.vise.au_niveau = Some([5, 0]);
@@ -1361,7 +1488,7 @@ fn entree_pose_la_figure_vers_la_souris() {
 /// centre : le clic suivant en repose une autre.
 #[test]
 fn une_figure_trop_grande_garde_son_premier_point() {
-    let mut e = conception(Outil::Mur);
+    let mut e = en_main(Outil::Mur);
     e.choisir_mode_de_trace(ModeDeTrace::Cercle);
     cliquer(&mut e, 0, 0);
     e.vise.au_niveau = Some([600, 0]);
@@ -1389,7 +1516,7 @@ fn une_figure_trop_grande_garde_son_premier_point() {
 #[test]
 fn la_barre_dit_les_deux_clics_de_la_figure() {
     for o in [Outil::Mur, Outil::Dalle, Outil::Toit, Outil::Volume] {
-        let mut e = conception(o);
+        let mut e = en_main(o);
         assert_eq!(e.legende(), o.legende(), "{o:?} en polyligne");
         let mut vues = std::collections::BTreeSet::new();
         // La courbe se clique comme la polyligne : la légende de l'outil.
@@ -1406,16 +1533,16 @@ fn la_barre_dit_les_deux_clics_de_la_figure() {
             assert!(vues.insert(l), "{o:?} : deux figures, une légende");
         }
     }
-    // Un autre outil garde la sienne, quel que soit le mode de tracé ; et en
-    // Édition, c'est l'outil de SÉLECTION qui parle, même quand l'outil de
-    // Conception resté en main trace une figure.
-    let mut e = conception(Outil::Forme);
+    // Un autre outil garde la sienne, quel que soit le mode de tracé ; et un
+    // outil de SÉLECTION en main parle pour lui, même quand l'outil retenu
+    // trace une figure.
+    let mut e = en_main(Outil::Forme);
     e.mode_de_trace = ModeDeTrace::Cercle;
     assert_eq!(e.legende(), Outil::Forme.legende());
     for o in [Outil::Forme, Outil::Mur, Outil::Volume] {
-        let mut e = conception(o);
+        let mut e = en_main(o);
         e.mode_de_trace = ModeDeTrace::Cercle;
-        e.mode = Mode::Edition;
+        e.choisir_selection(OutilSelection::Boite);
         assert_eq!(e.legende(), e.outil_selection.legende(), "{o:?}");
     }
     assert_eq!(ModeDeTrace::Polyligne.deux_clics(), None);
@@ -1426,7 +1553,7 @@ fn la_barre_dit_les_deux_clics_de_la_figure() {
 /// polyligne, il refuse.
 #[test]
 fn r_fait_le_tour_des_modes_et_garde_le_point_pose() {
-    let mut e = conception(Outil::Dalle);
+    let mut e = en_main(Outil::Dalle);
     cliquer(&mut e, 0, 0);
     e.touche(Touche::Chiffre(4), false, false);
     for (m, mot) in [
@@ -1467,13 +1594,14 @@ fn une_lettre_prend_l_outil_et_passe_dans_son_mode() {
     assert_eq!(e.mode, Mode::Edition);
     assert_eq!(e.outil_selection, OutilSelection::Baguette);
 
-    // Chaque outil, par SA lettre lue dans la table : rien n'est recopié.
+    // Chaque outil, par SA lettre lue dans la table : rien n'est recopié. Il
+    // passe dans SON mode, et la main le tient.
     for o in Outil::TOUS {
         let r = tf_app::gestes::raccourci_de(Action::Outil(o)).unwrap();
         e.touche(r.touche, r.ctrl, false);
         assert_eq!(
-            (e.mode, e.outil),
-            (Mode::Conception, o),
+            (e.mode, e.outil_en_main()),
+            (o.mode(), Some(o)),
             "{}",
             r.combinaison()
         );
@@ -1489,7 +1617,7 @@ fn une_lettre_prend_l_outil_et_passe_dans_son_mode() {
 /// un raccourci : changer d'outil abandonne le tracé, il ne l'écrit pas.
 #[test]
 fn changer_d_outil_abandonne_le_trace() {
-    let mut e = conception(Outil::Mur);
+    let mut e = en_main(Outil::Mur);
     cliquer(&mut e, 0, 0);
     cliquer(&mut e, 5, 0);
     e.touche(Touche::Lettre('n'), false, false);
@@ -1522,7 +1650,7 @@ fn une_touche_tenue_ne_rejoue_que_ce_qui_se_repete() {
 /// dit comment fermer.
 #[test]
 fn echap_abandonne_et_ne_quitte_jamais() {
-    let mut e = conception(Outil::Mur);
+    let mut e = en_main(Outil::Mur);
     cliquer(&mut e, 0, 0);
     assert_eq!(e.touche(Touche::Echap, false, false), Reaction::Prise);
     assert!(e.polyligne.points.is_empty());
@@ -1546,11 +1674,8 @@ fn coller_copier_et_tout_deselectionner() {
     assert!(matches!(e.demande.take(), Some(Commande::Copier { .. })));
 
     assert_eq!(e.agir(Action::Outil(Outil::Coller)), Reaction::Prise);
-    assert!(
-        e.mode == Mode::Conception,
-        "coller est un outil de Conception"
-    );
-    assert!(e.outil == Outil::Coller);
+    assert!(e.mode == Mode::Edition, "coller est un outil du Monde");
+    assert!(e.tient(Outil::Coller));
 
     e.agir(Action::ToutDeselectionner);
     assert!(e.selection.boite().is_none() && e.cases.is_none());
@@ -1726,7 +1851,7 @@ fn choix_de(c: &Commande) -> &Choix {
 /// désigne : il ne crée pas un second « Mur de pierre ».
 #[test]
 fn le_premier_trace_cree_le_type_et_la_publication_lui_donne_son_numero() {
-    let mut e = conception(Outil::Mur);
+    let mut e = en_main(Outil::Mur);
     assert_eq!(e.type_mur.id, None);
     assert_eq!(e.etat_du_type(Categorie::Mur), EtatDuType::Neuf);
     let c = tracer_un_segment(&mut e).expect("un modèle se trace");
@@ -1749,7 +1874,7 @@ fn le_premier_trace_cree_le_type_et_la_publication_lui_donne_son_numero() {
 /// publication le retrouvera.
 #[test]
 fn un_nom_pris_par_un_autre_type_part_sous_un_nom_libre() {
-    let mut e = conception(Outil::Mur);
+    let mut e = en_main(Outil::Mur);
     publier(
         &mut e,
         1,
@@ -1771,7 +1896,7 @@ fn un_nom_pris_par_un_autre_type_part_sous_un_nom_libre() {
 /// Un nom seul ne change aucun bloc : il ne bloque rien.
 #[test]
 fn un_type_modifie_refuse_le_trace_jusqu_a_la_mise_a_jour() {
-    let mut e = conception(Outil::Mur);
+    let mut e = en_main(Outil::Mur);
     publier(
         &mut e,
         1,
@@ -1843,7 +1968,7 @@ fn un_type_modifie_refuse_le_trace_jusqu_a_la_mise_a_jour() {
 /// jamais son type.
 #[test]
 fn un_document_illisible_refuse_le_trace() {
-    let mut e = conception(Outil::Mur);
+    let mut e = en_main(Outil::Mur);
     e.suivre_elements(Elements {
         doc: Arc::default(),
         erreur: Some("document des murs et dalles illisible : abîmé".into()),
@@ -1859,7 +1984,7 @@ fn un_document_illisible_refuse_le_trace() {
 /// lieu d'en créer un second.
 #[test]
 fn un_modele_que_le_monde_a_deja_est_retrouve() {
-    let mut e = conception(Outil::Mur);
+    let mut e = en_main(Outil::Mur);
     let pierre = TypeEnMain::modele(Categorie::Mur, 0);
     publier(
         &mut e,
@@ -1886,7 +2011,7 @@ fn un_modele_que_le_monde_a_deja_est_retrouve() {
 /// attendaient : elles ne sont pas écrasées en silence.
 #[test]
 fn le_type_suit_le_document_sauf_modifications_en_attente() {
-    let mut e = conception(Outil::Mur);
+    let mut e = en_main(Outil::Mur);
     let doc = |e: &mut Etat, v: u64, remplissage: &str| {
         publier(
             e,
@@ -1951,7 +2076,7 @@ fn le_type_suit_le_document_sauf_modifications_en_attente() {
 /// rien.
 #[test]
 fn dupliquer_cree_un_type_neuf_depuis_les_champs() {
-    let mut e = conception(Outil::Mur);
+    let mut e = en_main(Outil::Mur);
     publier(
         &mut e,
         1,
@@ -1989,7 +2114,7 @@ fn dupliquer_cree_un_type_neuf_depuis_les_champs() {
 /// bouton, et l'état ne construit pas la commande.
 #[test]
 fn un_type_ne_se_supprime_que_s_il_n_est_plus_employe() {
-    let mut e = conception(Outil::Mur);
+    let mut e = en_main(Outil::Mur);
     let types = vec![un_type(1, "Colombage", colombage("oak_planks"))];
     publier(
         &mut e,
@@ -2011,7 +2136,7 @@ fn un_type_ne_se_supprime_que_s_il_n_est_plus_employe() {
 /// il n'y a que de l'air.
 #[test]
 fn l_element_vise_se_retire_et_donne_son_type() {
-    let mut e = conception(Outil::Mur);
+    let mut e = en_main(Outil::Mur);
     let dalle = Element {
         id: 4,
         type_id: 3,
@@ -2063,7 +2188,7 @@ fn l_element_vise_se_retire_et_donne_son_type() {
 /// garde ses champs — un choix de l'utilisateur.
 #[test]
 fn changer_de_monde_oublie_les_numeros_mais_garde_les_champs() {
-    let mut e = conception(Outil::Mur);
+    let mut e = en_main(Outil::Mur);
     publier(
         &mut e,
         1,
@@ -2088,7 +2213,7 @@ fn changer_de_monde_oublie_les_numeros_mais_garde_les_champs() {
 /// Décocher le cadre garde son bloc de côté ; le recocher le rend.
 #[test]
 fn le_cadre_decoche_garde_son_bloc() {
-    let mut e = conception(Outil::Mur);
+    let mut e = en_main(Outil::Mur);
     e.choisir_modele(Categorie::Mur, 1);
     let cadre = |e: &Etat| match &e.type_mur.gabarit {
         Gabarit::Mur(g) => g.cadre.clone(),
@@ -2113,7 +2238,7 @@ use tf_ops::elements::{GabaritOuverture, GenreOuverture};
 /// Un mur de briques de 11 cases le long de l'axe X, à z = 0, pied à y = 64,
 /// quatre de haut : le n° 2, de type n° 1.
 fn avec_un_mur(o: Outil) -> Etat {
-    let mut e = conception(o);
+    let mut e = en_main(o);
     publier(
         &mut e,
         1,
@@ -2439,7 +2564,7 @@ fn le_pack_refuse_une_porte_qui_n_en_est_pas_une() {
 /// **Décocher le bloc fait un passage** ; le recocher rend le bloc d'avant.
 #[test]
 fn le_bloc_d_une_ouverture_decoche_fait_un_passage() {
-    let mut e = conception(Outil::Ouverture);
+    let mut e = en_main(Outil::Ouverture);
     let bloc = |e: &Etat| match &e.type_ouverture.gabarit {
         Gabarit::Ouverture(g) => g.remplissage.clone(),
         _ => unreachable!(),
@@ -2524,7 +2649,7 @@ fn toit_de(forme: FormeToit, couverture: &str, debord: u32) -> Gabarit {
 /// vérifié est ce que le monde RECEVRA, par le rendu du moteur.
 #[test]
 fn un_toit_pose_ses_marches_sur_le_plan_et_son_debord_en_dessous() {
-    let mut e = conception(Outil::Toit);
+    let mut e = en_main(Outil::Toit);
     assert!(e.plan.actif, "le toit est un outil de tracé");
     assert!(e.choisir_mode_de_trace(ModeDeTrace::Rectangle));
     assert!(cliquer(&mut e, 0, 0).is_none());
@@ -2551,7 +2676,7 @@ fn un_toit_pose_ses_marches_sur_le_plan_et_son_debord_en_dessous() {
 /// large tourne ses pans vers l'est et l'ouest — sauf si la fiche a choisi.
 #[test]
 fn le_sens_d_un_toit_suit_l_emprise_sauf_choix() {
-    let mut e = conception(Outil::Toit);
+    let mut e = en_main(Outil::Toit);
     e.mode_de_trace = ModeDeTrace::Rectangle;
     cliquer(&mut e, 0, 0);
     let c = cliquer(&mut e, 3, 9).unwrap();
@@ -2576,7 +2701,7 @@ fn le_sens_d_un_toit_suit_l_emprise_sauf_choix() {
 /// fiche le dit, le tracé le refuse et garde son premier coin.
 #[test]
 fn le_pack_refuse_des_escaliers_qui_n_en_sont_pas() {
-    let mut e = conception(Outil::Toit);
+    let mut e = en_main(Outil::Toit);
     e.familles = familles();
     e.mode_de_trace = ModeDeTrace::Rectangle;
     for (couverture, refuse) in [
@@ -2623,7 +2748,7 @@ fn les_escaliers_se_lisent_dans_ce_que_le_pack_declare() {
 /// une première fois y trouve son numéro, puis suit ce qui change sous lui.
 #[test]
 fn le_type_de_toit_suit_le_document() {
-    let mut e = conception(Outil::Toit);
+    let mut e = en_main(Outil::Toit);
     let modele = TypeEnMain::modele(Categorie::Toit, 0);
     publier(
         &mut e,
@@ -2655,7 +2780,7 @@ fn le_type_de_toit_suit_le_document() {
 /// n° 3 de l'ancien.)
 #[test]
 fn changer_de_monde_oublie_tous_les_types_en_main() {
-    let mut e = conception(Outil::Toit);
+    let mut e = en_main(Outil::Toit);
     let types: Vec<TypeElement> = Categorie::TOUTES
         .into_iter()
         .enumerate()
@@ -2677,7 +2802,7 @@ fn changer_de_monde_oublie_tous_les_types_en_main() {
 /// Décocher les pignons garde leur bloc ; les recocher le rend.
 #[test]
 fn les_pignons_decoches_gardent_leur_bloc() {
-    let mut e = conception(Outil::Toit);
+    let mut e = en_main(Outil::Toit);
     let pignons = |e: &Etat| match &e.type_toit.gabarit {
         Gabarit::Toit(g) => g.pignons.clone(),
         _ => unreachable!(),
@@ -2718,7 +2843,7 @@ fn segments_de(l: &tf_render::Lignes) -> Vec<([f32; 3], [f32; 3])> {
 /// dessine est la fonction testée ci-dessous, branchée.
 #[test]
 fn le_filaire_du_toit_se_montre_pendant_le_trace() {
-    let mut e = conception(Outil::Toit);
+    let mut e = en_main(Outil::Toit);
     e.mode_de_trace = ModeDeTrace::Rectangle;
     cliquer(&mut e, 0, 0);
     e.vise.au_niveau = Some([9, 5]);
@@ -2729,7 +2854,7 @@ fn le_filaire_du_toit_se_montre_pendant_le_trace() {
         "{v:?}"
     );
     // Une dalle tracée de même ne monte rien au-dessus du plan.
-    let mut e = conception(Outil::Dalle);
+    let mut e = en_main(Outil::Dalle);
     e.mode_de_trace = ModeDeTrace::Rectangle;
     cliquer(&mut e, 0, 0);
     e.vise.au_niveau = Some([9, 5]);
@@ -2741,7 +2866,7 @@ fn le_filaire_du_toit_se_montre_pendant_le_trace() {
 /// mais pas sa corde — le mur ne la posera pas.
 #[test]
 fn un_mur_en_arc_se_voit_sans_sa_corde() {
-    let mut e = conception(Outil::Mur);
+    let mut e = en_main(Outil::Mur);
     e.choisir_mode_de_trace(ModeDeTrace::Arc);
     cliquer(&mut e, 0, 0);
     e.vise.au_niveau = Some([0, 8]);
@@ -2762,7 +2887,7 @@ fn un_mur_en_arc_se_voit_sans_sa_corde() {
         );
     }
     // La même figure fermée l'aurait : c'est bien le mode qui la retire.
-    let mut e = conception(Outil::Dalle);
+    let mut e = en_main(Outil::Dalle);
     e.choisir_mode_de_trace(ModeDeTrace::Arc);
     cliquer(&mut e, 0, 0);
     e.vise.au_niveau = Some([0, 8]);
@@ -2776,7 +2901,7 @@ fn un_mur_en_arc_se_voit_sans_sa_corde() {
 /// forêt. Un toit tracé en cercle ne montre pas le filaire d'un rectangle.
 #[test]
 fn un_mur_en_cercle_se_voit_en_deux_anneaux() {
-    let mut e = conception(Outil::Mur);
+    let mut e = en_main(Outil::Mur);
     e.choisir_mode_de_trace(ModeDeTrace::Cercle);
     cliquer(&mut e, 0, 0);
     e.vise.au_niveau = Some([6, 0]);
@@ -2796,7 +2921,7 @@ fn un_mur_en_cercle_se_voit_en_deux_anneaux() {
         .count();
     assert_eq!(montants, 0, "{v:?}");
 
-    let mut e = conception(Outil::Toit);
+    let mut e = en_main(Outil::Toit);
     e.choisir_mode_de_trace(ModeDeTrace::Cercle);
     cliquer(&mut e, 0, 0);
     e.vise.au_niveau = Some([6, 0]);
@@ -2843,7 +2968,7 @@ fn l_apercu_d_une_figure_de_dalle_est_la_figure() {
         (ModeDeTrace::Ellipse, [0, 0], Vec::new()),
     ];
     for (m, souris, mut attendu) in cas {
-        let mut e = conception(Outil::Dalle);
+        let mut e = en_main(Outil::Dalle);
         e.choisir_mode_de_trace(m);
         cliquer(&mut e, 0, 0);
         e.vise.au_niveau = Some(souris);
@@ -2893,7 +3018,7 @@ fn l_apercu_d_une_polyligne_de_dalle_montre_la_case_visee() {
         ),
     ];
     for (points, souris, mut attendu) in cas {
-        let mut e = conception(Outil::Dalle);
+        let mut e = en_main(Outil::Dalle);
         for p in points {
             cliquer(&mut e, p[0], p[1]);
         }
@@ -2986,7 +3111,7 @@ fn l_emprise_d_un_toit_se_montre_fermee() {
         (Outil::Dalle, true),
         (Outil::Mur, false),
     ] {
-        let mut e = conception(outil);
+        let mut e = en_main(outil);
         for [x, z] in [[0, 0], [8, 0], [8, 6]] {
             cliquer(&mut e, x, z);
         }
@@ -3189,7 +3314,7 @@ fn le_clic_droit_du_metre_efface() {
 /// ferme, comme avant.
 #[test]
 fn echap_efface_la_mesure_apres_le_geste_en_cours() {
-    let mut e = conception(Outil::Mur);
+    let mut e = en_main(Outil::Mur);
     e.metre = Some(tf_app::gestes::Mesure {
         a: BlockPos::new(0, 64, 0),
         b: BlockPos::new(5, 64, 0),
@@ -3299,7 +3424,7 @@ use tf_app::gestes::{GenreDeForme, Pivot};
 
 /// L'outil Forme, la souris sur le dessus d'un sol bâti en (10, 64, 10).
 fn forme() -> Etat {
-    let mut e = conception(Outil::Forme);
+    let mut e = en_main(Outil::Forme);
     assert_eq!(e.outil, Outil::Forme);
     viser(&mut e, 10, 64, 10);
     e.vise.pose = Some(BlockPos::new(10, 65, 10));
@@ -3432,8 +3557,11 @@ fn le_calque_de_la_forme_montre_les_deux_boutons() {
     e.choisir_outil(Outil::Poser);
     assert_eq!(filaire_de_la_forme(&e).len(), 0);
     let mut e = forme();
-    e.mode = Mode::Edition;
-    assert_eq!(filaire_de_la_forme(&e).len(), 0);
+    e.choisir_selection(OutilSelection::Boite);
+    assert_eq!(filaire_de_la_forme(&e).len(), 0, "un outil de sélection");
+    let mut e = forme();
+    e.choisir_mode(Mode::Conception);
+    assert_eq!(filaire_de_la_forme(&e).len(), 0, "l'autre mode");
 }
 
 /// **L'aperçu et les cases ne peuvent pas se contredire** : chaque case
@@ -3537,7 +3665,10 @@ fn l_apercu_d_un_cone_pend_sous_un_plafond() {
 fn chemin() -> Etat {
     let mut e = etat();
     e.agir(Action::Outil(Outil::Chemin));
-    assert_eq!((e.mode, e.outil), (Mode::Conception, Outil::Chemin));
+    assert_eq!(
+        (e.mode, e.outil_en_main()),
+        (Mode::Edition, Some(Outil::Chemin))
+    );
     e
 }
 
@@ -3728,8 +3859,9 @@ fn echap_abandonne_le_chemin() {
 }
 
 /// **Changer d'outil lâche les nœuds en main**, comme une polyligne : rien
-/// ne les montrerait plus, et Entrée ne les poserait plus. Le dernier
-/// chemin POSÉ, lui, reste à reprendre — sauf dans un autre monde.
+/// ne les montrerait plus, et Entrée ne les poserait plus. Un outil de
+/// l'AUTRE mode ne les lâche pas : ils attendent le retour au Monde. Le
+/// dernier chemin POSÉ, lui, reste à reprendre — sauf dans un autre monde.
 #[test]
 fn changer_d_outil_lache_les_noeuds_en_main() {
     let mut e = chemin();
@@ -3742,6 +3874,13 @@ fn changer_d_outil_lache_les_noeuds_en_main() {
     viser_face(&mut e, [7, 63, 7], [7, 64, 7]);
     e.cliquer_chemin();
     e.agir(Action::Outil(Outil::Metre));
+    e.agir(Action::Outil(Outil::Chemin));
+    assert_eq!(
+        e.noeuds_chemin,
+        [BlockPos::new(7, 64, 7)],
+        "le Dessin les garde"
+    );
+    e.agir(Action::Outil(Outil::Peindre));
     e.agir(Action::Outil(Outil::Chemin));
     assert!(e.noeuds_chemin.is_empty());
     e.reprendre_chemin();
@@ -3789,27 +3928,41 @@ fn l_apercu_du_chemin_suit_la_souris_et_se_garde() {
     assert!(e.noeuds_de_l_apercu().is_empty());
 }
 
-/// **En Édition, les nœuds en main ne se montrent pas — et n'agissent
-/// pas** : Entrée ne pose pas un chemin qu'on ne voit pas, Retour arrière
-/// n'en retire rien. Revenu en Conception, ils sont là, et Entrée les pose.
+/// **Dans l'autre mode, les nœuds en main ne se montrent pas — et
+/// n'agissent pas** : Entrée ne pose pas un chemin qu'on ne voit pas,
+/// Retour arrière n'en retire rien. Revenu au Monde, ils sont là — l'outil
+/// aussi —, et Entrée les pose.
 #[test]
-fn en_edition_les_noeuds_du_chemin_dorment() {
+fn dans_l_autre_mode_les_noeuds_du_chemin_dorment() {
     use tf_app::scene::apercu_du_chemin;
     let mut e = chemin();
     for x in [0, 5, 9] {
         viser_face(&mut e, [x, 63, 0], [x, 64, 0]);
         e.cliquer_chemin();
     }
-    e.choisir_mode(Mode::Edition);
-    e.agir(Action::Finir);
-    assert!(e.demande.is_none(), "Entrée en Édition");
-    e.agir(Action::RetirerPoint);
-    assert_eq!(e.noeuds_chemin.len(), 3, "Retour arrière en Édition");
-    assert!(apercu_du_chemin(&e).sommets.is_empty(), "rien à l'écran");
     e.choisir_mode(Mode::Conception);
+    e.agir(Action::Finir);
+    assert!(e.demande.is_none(), "Entrée au Dessin");
+    e.agir(Action::RetirerPoint);
+    assert_eq!(e.noeuds_chemin.len(), 3, "Retour arrière au Dessin");
+    assert!(apercu_du_chemin(&e).sommets.is_empty(), "rien à l'écran");
+    e.choisir_mode(Mode::Edition);
+    assert!(e.tient(Outil::Chemin), "le Monde rend son outil");
     assert!(!apercu_du_chemin(&e).sommets.is_empty());
     e.agir(Action::Finir);
-    assert!(e.demande.is_some(), "Entrée en Conception");
+    assert!(e.demande.is_some(), "Entrée au Monde");
+}
+
+/// **Un outil de sélection pris au Monde lâche les nœuds du chemin** : il
+/// REMPLACE l'outil dans son mode — ce n'est pas un changement de mode.
+#[test]
+fn un_outil_de_selection_lache_les_noeuds_du_chemin() {
+    let mut e = chemin();
+    viser_face(&mut e, [0, 63, 0], [0, 64, 0]);
+    e.cliquer_chemin();
+    e.agir(Action::Selection(OutilSelection::Baguette));
+    assert!(e.noeuds_chemin.is_empty());
+    assert_eq!(e.outil_en_main(), None);
 }
 
 // ── le peintre en dégradé ───────────────────────────────────────────────────
@@ -3829,7 +3982,7 @@ fn params_degrade(c: &Commande) -> &tf_ops::catalogue::Params {
 /// opération, sur ses cases, entre les deux points figés à la pression.
 #[test]
 fn le_degrade_pose_le_depart_puis_peint_depuis_l_arrivee() {
-    let mut e = conception(Outil::Degrade);
+    let mut e = en_main(Outil::Degrade);
     e.pinceau.rayon = 1;
     viser(&mut e, 0, 0, 0);
     assert!(
@@ -3872,7 +4025,7 @@ fn le_degrade_pose_le_depart_puis_peint_depuis_l_arrivee() {
 /// la fiche reste ouverte — ne change pas ce que le trait peint.
 #[test]
 fn les_points_du_degrade_sont_figes_a_la_pression() {
-    let mut e = conception(Outil::Degrade);
+    let mut e = en_main(Outil::Degrade);
     e.degrade.depart = Some(BlockPos::new(0, 0, 0));
     viser(&mut e, 8, 0, 0);
     assert!(e.cliquer_degrade(false, false));
@@ -3888,7 +4041,7 @@ fn les_points_du_degrade_sont_figes_a_la_pression() {
 /// elle, d'où qu'ils partent ; Ctrl + gauche déplace le départ sans peindre.
 #[test]
 fn l_arrivee_tenue_ne_bouge_plus() {
-    let mut e = conception(Outil::Degrade);
+    let mut e = en_main(Outil::Degrade);
     viser(&mut e, 0, 0, 0);
     e.cliquer_degrade(false, false);
     viser(&mut e, 0, 20, 0);
@@ -3918,7 +4071,7 @@ fn l_arrivee_tenue_ne_bouge_plus() {
 /// est en main : depuis un autre, il effacerait ce qu'on ne voit pas.
 #[test]
 fn le_clic_droit_et_echap_oublient_les_points_du_degrade() {
-    let mut e = conception(Outil::Degrade);
+    let mut e = en_main(Outil::Degrade);
     let tenir = |e: &mut Etat| {
         e.degrade.depart = Some(BlockPos::new(0, 0, 0));
         e.degrade.arrivee = Some(BlockPos::new(9, 0, 0));
@@ -3948,7 +4101,7 @@ fn le_clic_droit_et_echap_oublient_les_points_du_degrade() {
 /// mais inutile — un dégradé sans bloc.
 #[test]
 fn un_degrade_impossible_se_refuse_avant_le_trait() {
-    let mut e = conception(Outil::Degrade);
+    let mut e = en_main(Outil::Degrade);
     e.degrade.depart = Some(BlockPos::new(0, 0, 0));
     viser(&mut e, 0, 0, 0);
     assert!(!e.cliquer_degrade(false, false));
@@ -3970,7 +4123,7 @@ fn un_degrade_impossible_se_refuse_avant_le_trait() {
 /// sélection, sa forme libre comprise — et rien sans les deux points.
 #[test]
 fn le_degrade_s_applique_a_toute_la_selection() {
-    let mut e = conception(Outil::Degrade);
+    let mut e = en_main(Outil::Degrade);
     assert!(e.demande_degrade().is_none());
     assert!(e.message.contains("départ"), "{}", e.message);
 
@@ -4007,7 +4160,7 @@ fn le_degrade_s_applique_a_toute_la_selection() {
 #[test]
 fn l_apercu_du_degrade_suit_le_curseur_puis_se_fige() {
     use tf_app::scene::apercu_du_degrade;
-    let mut e = conception(Outil::Degrade);
+    let mut e = en_main(Outil::Degrade);
     viser(&mut e, 16, 0, 0);
     assert!(e.apercu_degrade().is_none());
     assert!(apercu_du_degrade(&e).sommets.is_empty());
@@ -4056,7 +4209,7 @@ fn l_apercu_du_degrade_suit_le_curseur_puis_se_fige() {
 #[test]
 fn les_graduations_de_l_apercu_tombent_ou_le_bloc_change() {
     use tf_app::scene::apercu_du_degrade;
-    let mut e = conception(Outil::Degrade);
+    let mut e = en_main(Outil::Degrade);
     e.degrade.params.poser("passage", Valeur::texte("net"));
     e.degrade.params.poser(
         "blocs",
@@ -4119,7 +4272,7 @@ fn params_bruit(c: &Commande) -> &tf_ops::catalogue::Params {
 /// comme la fiche l'a réglé — la palette d'un premier bruit comprise.
 #[test]
 fn un_trait_de_bruit_part_en_une_operation() {
-    let mut e = conception(Outil::Bruit);
+    let mut e = en_main(Outil::Bruit);
     e.pinceau.rayon = 1;
     viser(&mut e, 0, 0, 0);
     assert!(e.cliquer_bruit(false));
@@ -4155,7 +4308,7 @@ fn un_trait_de_bruit_part_en_une_operation() {
         .collect();
     assert_eq!(lu, voulu);
     // Le bruit peint ce qui est BÂTI : le plan n'est pas un départ.
-    let mut e = conception(Outil::Bruit);
+    let mut e = en_main(Outil::Bruit);
     e.vise.case = Some(BlockPos::new(0, 63, 0));
     e.vise.sur_le_plan = true;
     assert!(!e.cliquer_bruit(false));
@@ -4167,7 +4320,7 @@ fn un_trait_de_bruit_part_en_une_operation() {
 /// pas d'autre motif.
 #[test]
 fn le_motif_du_bruit_est_fige_a_la_pression() {
-    let mut e = conception(Outil::Bruit);
+    let mut e = en_main(Outil::Bruit);
     viser(&mut e, 0, 0, 0);
     let avant = e.bruit.params.clone();
     assert!(e.cliquer_bruit(false));
@@ -4185,7 +4338,7 @@ fn le_motif_du_bruit_est_fige_a_la_pression() {
 /// journal le rejoue.
 #[test]
 fn le_clic_droit_du_bruit_tire_le_motif_suivant() {
-    let mut e = conception(Outil::Bruit);
+    let mut e = en_main(Outil::Bruit);
     assert!(!e.cliquer_bruit(true));
     assert!(e.trait_en_cours.is_none());
     assert_eq!(e.bruit.variante(), 1);
@@ -4213,7 +4366,7 @@ fn le_clic_droit_du_bruit_tire_le_motif_suivant() {
 /// mots — et un bruit sans bloc, valide pour le moteur mais inutile.
 #[test]
 fn un_bruit_impossible_se_refuse_avant_le_trait() {
-    let mut e = conception(Outil::Bruit);
+    let mut e = en_main(Outil::Bruit);
     viser(&mut e, 0, 0, 0);
     e.bruit.params.poser("blocs", Valeur::Melange(Vec::new()));
     assert!(!e.cliquer_bruit(false));
@@ -4237,7 +4390,7 @@ fn un_bruit_impossible_se_refuse_avant_le_trait() {
 /// sélection, sa forme libre comprise.
 #[test]
 fn le_bruit_s_applique_a_toute_la_selection() {
-    let mut e = conception(Outil::Bruit);
+    let mut e = en_main(Outil::Bruit);
     assert!(e.demande_bruit().is_none());
     assert!(e.message.contains("sélection"), "{}", e.message);
 
@@ -4266,7 +4419,7 @@ fn le_bruit_s_applique_a_toute_la_selection() {
 #[test]
 fn l_apercu_du_bruit_est_le_choix_du_moteur() {
     use tf_app::etat::COTE_APERCU_BRUIT as N;
-    let mut e = conception(Outil::Bruit);
+    let mut e = en_main(Outil::Bruit);
     e.seed = 77;
     e.bruit.params.poser("passage", Valeur::texte("doux"));
     let boite = b([100, 10, -40], [140, 30, 0]);
@@ -4306,7 +4459,7 @@ fn l_apercu_du_bruit_est_le_choix_du_moteur() {
 /// graine bouge — et rien ne se refait d'une image à l'autre.
 #[test]
 fn l_apercu_du_bruit_ne_se_refait_que_s_il_le_faut() {
-    let mut e = conception(Outil::Bruit);
+    let mut e = en_main(Outil::Bruit);
     let premier = e.apercu_bruit().unwrap();
     assert_eq!(e.calculs_du_bruit(), (1, 1));
     for _ in 0..5 {
@@ -4345,7 +4498,7 @@ use tf_app::navigateur::Destination;
 /// côté, et une porte n° 6 de type n° 5 percée dans le mur, en case 4 :
 /// trois catégories sous la main.
 fn trois_elements(o: Outil) -> Etat {
-    let mut e = conception(o);
+    let mut e = en_main(o);
     publier(
         &mut e,
         1,
@@ -4848,7 +5001,7 @@ fn prendre_le_type_de_l_element_choisi() {
 
 /// Le pot en main, la souris sur le dessus d'un sol bâti en (10, 64, 10).
 fn pot() -> Etat {
-    let mut e = conception(Outil::PotDePeinture);
+    let mut e = en_main(Outil::PotDePeinture);
     viser_face(&mut e, [10, 64, 10], [10, 65, 10]);
     e.bloc_tirage = "minecraft:glass".into();
     e.reglage_remplissage.portee = 4;
@@ -4967,8 +5120,11 @@ fn la_portee_du_pot_ne_se_montre_qu_avec_son_outil() {
     e.choisir_outil(Outil::Peindre);
     assert_eq!(e.portee_du_pot(), None);
     e.choisir_outil(Outil::PotDePeinture);
-    e.mode = Mode::Edition;
-    assert_eq!(e.portee_du_pot(), None);
+    e.choisir_selection(OutilSelection::Boite);
+    assert_eq!(e.portee_du_pot(), None, "un outil de sélection en main");
+    e.choisir_outil(Outil::PotDePeinture);
+    e.choisir_mode(Mode::Conception);
+    assert_eq!(e.portee_du_pot(), None, "l'autre mode");
 }
 
 /// **Une fuite se MARQUE, une écriture l'efface** — un nouveau remplissage
@@ -5093,7 +5249,10 @@ fn la_fuite_se_marque_en_rouge_avec_son_sens() {
 fn tampon_en_main() -> Etat {
     let mut e = etat();
     e.agir(Action::Outil(Outil::Tampon));
-    assert_eq!((e.mode, e.outil), (Mode::Conception, Outil::Tampon));
+    assert_eq!(
+        (e.mode, e.outil_en_main()),
+        (Mode::Edition, Some(Outil::Tampon))
+    );
     viser_face(&mut e, [10, 64, 10], [10, 65, 10]);
     e
 }
@@ -5394,12 +5553,26 @@ fn un_presse_papiers_neuf_garde_le_tampon_en_main() {
     assert_eq!(e.reglage_tampon.source, tf_app::tampon::Source::Presse);
     e.agir(Action::Outil(Outil::Poser));
     e.suivre_presse(presse([3, 2, 5], 2));
-    assert_eq!((e.mode, e.outil), (Mode::Conception, Outil::Coller));
-    // En Édition, le tampon resté choisi ne garde rien : le collage passe.
+    assert_eq!(
+        (e.mode, e.outil_en_main()),
+        (Mode::Edition, Some(Outil::Coller))
+    );
+    // Un outil de sélection en main, le tampon retenu ne garde rien : le
+    // collage passe. Au Dessin de même, et Coller fait passer au Monde.
     let mut e = tampon_en_main();
-    e.mode = Mode::Edition;
+    e.choisir_selection(OutilSelection::Boite);
     e.suivre_presse(presse([3, 2, 5], 1));
-    assert_eq!((e.mode, e.outil), (Mode::Conception, Outil::Coller));
+    assert_eq!(
+        (e.mode, e.outil_en_main()),
+        (Mode::Edition, Some(Outil::Coller))
+    );
+    let mut e = tampon_en_main();
+    e.choisir_outil(Outil::Mur);
+    e.suivre_presse(presse([3, 2, 5], 1));
+    assert_eq!(
+        (e.mode, e.outil_en_main()),
+        (Mode::Edition, Some(Outil::Coller))
+    );
 }
 
 /// **Le repère du tampon se dessine avec le tampon, et sur sa pose** — deux
@@ -5730,7 +5903,7 @@ fn une_nomenclature_dit_quand_elle_est_perimee() {
 
 /// Suivre en main, la sélection — le PROFIL — de `a` à `b`.
 fn suivre_avec(a: [i32; 3], c: [i32; 3]) -> Etat {
-    let mut e = conception(Outil::Suivre);
+    let mut e = en_main(Outil::Suivre);
     e.selection.poser_coin1(BlockPos::new(a[0], a[1], a[2]));
     e.selection.poser_coin2(BlockPos::new(c[0], c[1], c[2]));
     e
@@ -5803,7 +5976,7 @@ fn suivre_balaie_la_selection_le_long_du_trace_clique() {
 /// sa boîte : un profil en L reste un L le long du tracé.
 #[test]
 fn suivre_emporte_la_forme_de_la_selection() {
-    let mut e = conception(Outil::Suivre);
+    let mut e = en_main(Outil::Suivre);
     e.poser_cases(Some(en_l()));
     cliquer(&mut e, 0, 0);
     cliquer(&mut e, 8, 0);
@@ -5839,7 +6012,7 @@ fn l_apercu_de_suivre_prolonge_le_trace_jusqu_a_la_souris() {
         Some(Ok(ligne(&[[0, 0], [8, 0], [8, 6]], false)))
     );
 
-    let mut m = conception(Outil::Mur);
+    let mut m = en_main(Outil::Mur);
     m.selection.poser_coin1(BlockPos::new(4, 60, -2));
     m.selection.poser_coin2(BlockPos::new(4, 70, 2));
     cliquer(&mut m, 0, 0);
@@ -5851,7 +6024,7 @@ fn l_apercu_de_suivre_prolonge_le_trace_jusqu_a_la_souris() {
 /// sélectionner.
 #[test]
 fn suivre_sans_selection_garde_le_trace_et_dit_quoi_faire() {
-    let mut e = conception(Outil::Suivre);
+    let mut e = en_main(Outil::Suivre);
     assert!(e.selection.boite().is_none());
     cliquer(&mut e, 0, 0);
     cliquer(&mut e, 8, 0);
@@ -6504,7 +6677,7 @@ fn un_trace_en_courbe_part_par_sa_courbe() {
     let ouverte = courbe(&NOEUDS, None, false).unwrap().0;
     let fermee = courbe(&NOEUDS, None, true).unwrap().0;
     assert!(ouverte.len() > NOEUDS.len(), "{ouverte:?}");
-    let mut e = conception(Outil::Mur);
+    let mut e = en_main(Outil::Mur);
     assert!(e.choisir_mode_de_trace(ModeDeTrace::Courbe));
     assert!(e.message.starts_with("tracé en courbe"), "{}", e.message);
     for [x, z] in NOEUDS {
@@ -6528,7 +6701,7 @@ fn un_trace_en_courbe_part_par_sa_courbe() {
         assert!(couvertes.contains(&n), "{n:?}");
     }
 
-    let mut e = conception(Outil::Mur);
+    let mut e = en_main(Outil::Mur);
     e.choisir_mode_de_trace(ModeDeTrace::Courbe);
     for [x, z] in NOEUDS {
         cliquer(&mut e, x, z);
@@ -6537,7 +6710,7 @@ fn un_trace_en_courbe_part_par_sa_courbe() {
     assert_eq!(points_du_trace(&c), (fermee.clone(), Some(true)));
 
     for o in [Outil::Dalle, Outil::Toit] {
-        let mut e = conception(o);
+        let mut e = en_main(o);
         e.choisir_mode_de_trace(ModeDeTrace::Courbe);
         for [x, z] in NOEUDS {
             cliquer(&mut e, x, z);
@@ -6553,7 +6726,7 @@ fn un_trace_en_courbe_part_par_sa_courbe() {
 /// quand la souris change de case, et une dalle la montre fermée.
 #[test]
 fn l_apercu_d_un_trace_en_courbe_est_la_courbe_qui_partira() {
-    let mut e = conception(Outil::Mur);
+    let mut e = en_main(Outil::Mur);
     e.choisir_mode_de_trace(ModeDeTrace::Courbe);
     cliquer(&mut e, 0, 0);
     assert!(
@@ -6600,7 +6773,7 @@ fn l_apercu_d_un_trace_en_courbe_est_la_courbe_qui_partira() {
     let c = e.demande.take().unwrap_or_else(|| panic!("{}", e.message));
     assert_eq!(Ok(points_du_trace(&c).0), *montre);
 
-    let mut e = conception(Outil::Dalle);
+    let mut e = en_main(Outil::Dalle);
     e.choisir_mode_de_trace(ModeDeTrace::Courbe);
     for [x, z] in &NOEUDS[..3] {
         cliquer(&mut e, *x, *z);
@@ -6672,7 +6845,7 @@ fn suivre_longe_une_courbe_qui_monte() {
 /// perdre ce qu'on vient de cliquer.
 #[test]
 fn passer_de_la_polyligne_a_la_courbe_garde_les_points() {
-    let mut e = conception(Outil::Mur);
+    let mut e = en_main(Outil::Mur);
     for [x, z] in [[0, 0], [10, 0], [10, 10]] {
         cliquer(&mut e, x, z);
     }

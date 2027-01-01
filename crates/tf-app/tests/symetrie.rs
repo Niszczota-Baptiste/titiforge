@@ -10,7 +10,9 @@
 use std::collections::BTreeSet;
 
 use tf_app::etat::{Etat, Outil};
-use tf_app::gestes::{self, noeud_de_symetrie, nom_du_noeud, Action, ReglageSymetrie, Touche};
+use tf_app::gestes::{
+    self, noeud_de_symetrie, nom_du_noeud, Action, OutilSelection, ReglageSymetrie, Touche,
+};
 use tf_app::moteur::Commande;
 use tf_app::scene::{
     contour_vise, images_de_symetrie, symetrie_dans_la_vue, SEGMENTS_D_IMAGES_MAX,
@@ -583,9 +585,12 @@ fn pas_d_images_pour_ce_qui_ne_se_repete_pas() {
     assert!(images_de_symetrie(&e, &[&vise]).is_empty(), "un mur typé");
     e.choisir_outil(Outil::Peindre);
     assert!(!images_de_symetrie(&e, &[&vise]).is_empty());
-    e.mode = Mode::Edition;
-    assert!(images_de_symetrie(&e, &[&vise]).is_empty(), "en Édition");
-    e.mode = Mode::Conception;
+    e.choisir_selection(OutilSelection::Boite);
+    assert!(
+        images_de_symetrie(&e, &[&vise]).is_empty(),
+        "un outil de sélection en main"
+    );
+    e.choisir_outil(Outil::Peindre);
     e.symetrie.active = false;
     assert!(images_de_symetrie(&e, &[&vise]).is_empty(), "éteinte");
 }
@@ -679,9 +684,9 @@ fn la_symetrie_se_dessine() {
     let eteinte = symetrie_dans_la_vue(&e);
     assert_eq!(eteinte.len(), 3 + 1 + 32 + 4, "éteinte, elle reste là");
     assert_ne!(eteinte.sommets[0].couleur, allumee, "grise, pas jaune");
-    e.mode = Mode::Edition;
+    e.choisir_selection(OutilSelection::Boite);
     assert!(
         symetrie_dans_la_vue(&e).is_empty(),
-        "rien ne se répète en Édition"
+        "rien ne se répète sous un outil de sélection"
     );
 }

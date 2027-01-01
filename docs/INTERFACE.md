@@ -5,7 +5,10 @@
 Donnée par l'utilisateur, à la reprise : une interface **moderne, aux couleurs
 sobres, type Apple ou comme son site** ; l'application **sur le modèle
 d'Axiom**, « juste avec un meilleur moteur » ; la partie **dessin sur le modèle
-de Revit ou de SketchUp**.
+de Revit ou de SketchUp**. Puis, en 2027 : « fais bien la séparation entre le
+mode Axiom et le mode dessin SketchUp », « prends en base le visuel d'Axiom »,
+et deux vidéos de générateurs (sentiers, routes, terrains) « pour ajouter des
+choses et améliorer le visuel ».
 
 Ce document dit ce que ces trois phrases veulent dire ici, ce qui est fait, et
 dans quel ordre vient le reste. Il ne décide rien du moteur : tout ce qui suit
@@ -17,9 +20,15 @@ Tout vit dans `src/habit.rs`, installé par les DEUX hôtes (la fenêtre et la
 capture) par la même fonction : une capture habillée autrement que la fenêtre
 serait une image fausse de ce qu'on livre.
 
-- **Deux thèmes**, choisis dans *Affichage › Thème*, parce que la consigne en
-  nomme deux — et **Graphite par défaut** depuis qu'elle a tranché : « part sur
-  l'interface style Apple moderne pro ».
+- **Trois thèmes**, choisis dans *Affichage › Thème* — et **l'Ardoise par
+  défaut** depuis que la consigne a tranché : « prends en base le visuel
+  d'Axiom ».
+  - **Ardoise — comme Axiom** : un éditeur de monde — gris neutres presque
+    opaques, contrôles DENSES (21 points, des coins de 4), titres de section
+    en BANDEAU sur toute la largeur, qu'on replie d'un clic, comme les
+    en-têtes des fenêtres d'outil d'Axiom. Nos polices, nos icônes, notre
+    palette : c'est la disposition et la densité qu'on reprend, pas son
+    dessin.
   - **Graphite — comme Apple** : le mode sombre de macOS — gris neutres, bleu
     système — avec l'ALLURE de ses applications pro (Final Cut, Logic,
     Xcode) : l'inspecteur à plat, une section sous un filet, des titres en
@@ -41,6 +50,13 @@ serait une image fausse de ce qu'on livre.
   la barre de blocs, l'opération, le mode. Un titre de section, une icône
   d'en-tête, la barre de titre d'une fenêtre restent neutres — sinon l'accent
   ne désigne plus rien.
+- **Chaque MODE a son accent**, dans chaque thème (`Theme::palette_du_mode`) :
+  bleu au Monde, violet au Dessin — menthe sur le site, dont l'accent est déjà
+  lavande. Tout ce qui est choisi le prend, le segment du commutateur aussi :
+  on voit d'un coup d'œil dans quel mode on est. Seuls l'accent, l'accent
+  plein et ce qui s'écrit dessus changent ; ce qu'une couleur VEUT DIRE (ok,
+  attention, erreur) non — un test l'exige, et chaque accent tient 4,5:1 dans
+  chaque thème.
 - **Polices** : Pretendard (dessinée pour se lire comme la police système
   d'Apple, sa partie latine vient d'Inter — la police de texte du site — et
   elle couvre le hangeul), Space Mono pour les étiquettes de section et les
@@ -55,6 +71,55 @@ serait une image fausse de ce qu'on livre.
   VRAIMENT se lit dans l'image faite (`tests/interface.rs`) : la case active
   de la barre de blocs écrivait l'accent sur le voile d'accent, 3,0:1.
 
+## 1 bis. Deux modes, nettement séparés — fait
+
+**Le MONDE** (`Mode::Edition`) s'édite comme dans Axiom : sélectionner — gauche
+et droit posent les deux coins, la baguette, le pinceau, le lasso —, poser et
+casser, peindre, sculpter, générer, coller, et les opérations de masse de
+WorldEdit. **Le DESSIN** (`Mode::Conception`) construit comme SketchUp et
+Revit : pousser-tirer, volumes, Suivre, murs, dalles, ouvertures, toits,
+composants, cotes et notes, sur des niveaux.
+
+- **Un outil n'est que dans un mode** (`Outil::mode`, exhaustif) : le prendre
+  — au rail, par sa lettre, dans un menu — fait passer dans son mode. Le
+  commutateur, en haut, dit les deux noms et porte l'accent de chacun.
+- **Chaque mode retrouve ce qu'il avait en main** : revenir au Dessin rend le
+  mur qu'on traçait, SES POINTS COMPRIS ; revenir au Monde rend le pinceau ou
+  l'outil de sélection. Basculer ne lâche que ce que la main TENAIT (un
+  tirage, ce qui était tapé) ; seul un autre outil du MÊME mode lâche les
+  points de celui qu'il remplace. Les points qui attendent l'autre mode
+  n'agissent pas : ni Entrée, ni Retour arrière, ni les chiffres.
+- **Une seule question décide d'un clic, d'un aperçu, d'une fiche** :
+  `Etat::outil_en_main` — l'outil, ou `None` quand c'est un outil de
+  sélection. Elle a remplacé vingt-cinq `mode == Conception && outil == X`.
+- **L'inspecteur suit le mode** : au Monde les opérations de WorldEdit et la
+  bibliothèque de plans ; au Dessin les niveaux et le navigateur de projet ;
+  la sélection, l'historique, les échanges et la nomenclature dans les deux.
+  Demander une section de l'autre mode y fait passer (`montrer_le_projet`,
+  `montrer_la_bibliotheque`).
+
+## 1 ter. Ce que les vidéos ont apporté — fait
+
+- **Une icône pour chaque bloc** (`tf-assets/src/vignette.rs`) : le dessus et
+  deux côtés en isométrie, texture par texture par la règle des uv du jeu,
+  cuboïde par cuboïde du plus loin au plus proche — un escalier, une dalle,
+  une chaise `minefield:*` se reconnaissent —, à plat pour une plante en
+  croix. 2 447 icônes du pack du serveur en 270 ms, dessinées dans un fil à
+  elles au chargement. La barre de blocs, le sélecteur, chaque champ de bloc
+  et « Sous le curseur » les montrent.
+- **La palette d'un mélange**, celle d'un générateur de sentiers : une grille
+  d'icônes, chacune son poids ; la molette en met plus ou moins (Ctrl : dix),
+  sans faire défiler l'inspecteur ; un clic retire ; une barre montre les
+  PARTS, chaque bloc de sa couleur ; la recherche ajoute, « Assortir » ajoute
+  le bloc du pack dont la couleur va le mieux avec le mélange (le plus proche
+  en OKLab de sa moyenne, jamais un tirage : le même mélange propose le même
+  bloc).
+- **Des interrupteurs** à la place des cases à cocher (`Interrupteur`) : une
+  glissière qui se remplit de l'accent du mode.
+- **Pas encore** : les styles de sentier (route royale, chemin de campagne),
+  leurs bords naturels, les lanternes le long du tracé, les ponts
+  automatiques, et le compte de blocs avant de construire un chemin.
+
 ## 2. La disposition d'Axiom — faite pour la charpente
 
 Lu dans la documentation d'Axiom (`axiomdocs.moulberry.com`, à jour du
@@ -65,7 +130,7 @@ d'appoint (historique, palette, presse-papiers, vues…).
 | Axiom | titiforge | État |
 |---|---|---|
 | *Main Menu Bar* (File, Edit, Select, View, Operations, Windows) | **Fichier**, **Édition**, **Affichage**, **Aide** | ✅ quatre menus ; *Sélection*, *Opérations* et *Fenêtres* viendront avec ce qu'ils contiendront |
-| Fenêtre *Tools* | le **rail d'outils** à gauche, par mode | ✅ — en Édition : Boîte, Baguette, Pinceau de sélection, Lasso. En Conception, les outils vont par GROUPES — Façonner, Blocs, Peinture, Terrain (sculpter, relief, pente), Générer, Construire, Placer, Annoter (le mètre et la note), Symétrie. Quand l'écran est trop bas pour tout montrer sans défiler, les groupes se REPLIENT un par un, juste assez, comme les boutons déroulants du ruban de Revit : le bouton montre l'outil choisi du groupe, un petit triangle dit qu'il en cache d'autres, le clic droit les liste avec leurs raccourcis, et le groupe retient le dernier pris. Les lettres et les raccourcis prennent toujours chaque outil directement |
+| Fenêtre *Tools* | le **rail d'outils** à gauche, par mode | ✅ — au Monde : Boîte, Baguette, Pinceau de sélection, Lasso, puis les groupes Blocs, Modifier (déplacer, extruder), Peinture, Terrain (sculpter, relief, pente), Générer, Placer (coller, tampon), Symétrie. Au Dessin : Façonner (tirer, volume, suivre), Construire (mur, dalle, ouverture, toit, composant), Annoter (le mètre et la note). Un mode ne montre que SES outils (`GroupeOutils::du_mode`). Quand l'écran est trop bas pour tout montrer sans défiler, les groupes se REPLIENT un par un, juste assez, comme les boutons déroulants du ruban de Revit : le bouton montre l'outil choisi du groupe, un petit triangle dit qu'il en cache d'autres, le clic droit les liste avec leurs raccourcis, et le groupe retient le dernier pris. Les lettres et les raccourcis prennent toujours chaque outil directement |
 | *Tool Options* | la section **Outil** de l'inspecteur | ✅ |
 | *Lower bar* : aides de touches, sélection, vitesse de vol | la **barre d'état** : ce que font les DEUX boutons de l'outil en main, le message de la dernière action, la case visée, la longueur tapée, le trait en cours, l'état du moteur | ✅ — la vitesse de vol reste à mettre |
 | *Style Editor* (thèmes) | *Affichage › Thème* | ✅ deux thèmes, Graphite par défaut |

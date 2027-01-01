@@ -36,6 +36,10 @@ use tf_ops::elements::{self, Categorie, Gabarit, Implantation};
 pub struct Aide<'a> {
     pub nuancier: &'a Nuancier,
     pub vise: Option<&'a str>,
+    /// L'icône de chaque bloc, que les propositions montrent.
+    pub vignettes: &'a crate::vignettes::Vignettes,
+    /// La couleur de chaque bloc : les parts d'un mélange, « Assortir ».
+    pub couleurs: &'a tf_assets::couleur::Couleurs,
     /// Ce que les boutons d'un champ de POSITION proposent.
     pub points: PointsProposes,
 }
@@ -53,6 +57,8 @@ macro_rules! aide {
         Aide {
             nuancier: &$e.nuancier,
             vise: $e.bloc_vise.as_deref(),
+            vignettes: &$e.vignettes,
+            couleurs: &$e.couleurs,
             points: $points,
         }
     };
@@ -81,8 +87,8 @@ fn allure(ui: &Ui) -> Allure {
 /// boutons. Les barres d'abord : elles prennent toute la largeur, et les
 /// panneaux se rangent entre elles.
 pub fn dessiner(ctx: &egui::Context, e: &mut Etat) {
-    habit::suivre(ctx, e.habit);
-    let p = e.habit.palette();
+    habit::suivre(ctx, e.habit, e.mode);
+    let p = e.palette();
     let cadre = |x: f32, y: f32| {
         egui::Frame::none()
             .fill(p.panneau)
@@ -145,7 +151,7 @@ fn lignes_de_niveau(ctx: &egui::Context, e: &mut Etat) {
     if e.lignes_de_niveau.is_empty() {
         return;
     }
-    let p = e.habit.palette();
+    let p = e.palette();
     let a = e.habit.allure();
     let ecran = ctx.screen_rect();
     let zone = ctx.available_rect();
@@ -246,7 +252,7 @@ fn etiquettes_de_notes(ctx: &egui::Context, e: &mut Etat) {
     if e.reperes_de_notes.is_empty() {
         return;
     }
-    let p = e.habit.palette();
+    let p = e.palette();
     let a = e.habit.allure();
     let ecran = ctx.screen_rect();
     let zone = ctx.available_rect();
@@ -382,7 +388,7 @@ fn etiquettes_de_notes(ctx: &egui::Context, e: &mut Etat) {
 /// points, d'où la division par l'échelle.
 fn trace_du_lasso(ctx: &egui::Context, e: &Etat) {
     let Some(l) = &e.lasso else { return };
-    let p = e.habit.palette();
+    let p = e.palette();
     let k = ctx.pixels_per_point().max(0.1);
     let points: Vec<egui::Pos2> = l
         .points
@@ -430,7 +436,7 @@ fn etiquette_du_metre(ctx: &egui::Context, e: &Etat) {
     if ndc[0].abs() > 1.0 || ndc[1].abs() > 1.0 {
         return;
     }
-    let p = e.habit.palette();
+    let p = e.palette();
     let ecran = ctx.screen_rect();
     let ou = egui::pos2(
         ecran.left() + (ndc[0] + 1.0) * 0.5 * ecran.width(),
@@ -712,9 +718,9 @@ fn raccourcis(ui: &mut Ui) {
                 .filter(|r| !matches!(r.action, Action::Case(i) | Action::Vue(i) if i > 0))
             {
                 let (touche, texte) = match r.action {
-                    Action::Case(_) => ("1 … 9".to_string(), "Prendre la case de la barre"),
-                    Action::Vue(_) => ("Ctrl+1 … 9".to_string(), "Aller à la vue 1 … 9"),
-                    _ => (r.combinaison(), r.texte),
+                    Action::Case(_) => ("1 … 9".to_string(), "Prendre la case de la barre".into()),
+                    Action::Vue(_) => ("Ctrl+1 … 9".to_string(), "Aller à la vue 1 … 9".into()),
+                    _ => (r.combinaison(), r.libelle()),
                 };
                 ui.label(RichText::new(touche).monospace().color(p.accent));
                 ui.label(texte);
@@ -733,9 +739,11 @@ fn raccourcis(ui: &mut Ui) {
     }
 }
 
-/// **Le commutateur de mode**, un contrôle segmenté comme ceux d'Apple. Les
-/// deux modes sont nommés d'après ce qu'ils FONT, pas d'après les logiciels
-/// dont ils héritent.
+/// **Le commutateur de mode** : deux grands segments, le MONDE et le DESSIN,
+/// nommés d'après ce qu'ils font. Le segment choisi se remplit de l'accent
+/// de SON mode — celui qui habille alors l'écran entier —, donc on voit d'un
+/// coup d'œil où l'on est. La bulle dit ce que chacun fait, et d'où il
+/// vient : Axiom pour le Monde, SketchUp et Revit pour le Dessin.
 fn commutateur_de_mode(ui: &mut Ui, e: &mut Etat, p: &Palette) {
     // Des coins CONCENTRIQUES : le cadre arrondit de la marge en plus de ses
     // segments, sinon le segment choisi ne suit plus le bord qui l'entoure.
@@ -747,43 +755,36 @@ fn commutateur_de_mode(ui: &mut Ui, e: &mut Etat, p: &Palette) {
         .inner_margin(egui::Margin::same(2.0))
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
-            for (m, ic, nom, aide) in [
-                (
-                    Mode::Edition,
-                    icone::BOUNDING_BOX,
-                    "Édition",
-                    "Transformer ce qui existe. Gauche et droit posent les deux coins d'un volume.",
-                ),
-                (
-                    Mode::Conception,
-                    icone::PENCIL_RULER,
-                    "Conception",
-                    "Concevoir. Gauche et droit désignent des faces, des arêtes, des composants.",
-                ),
+            for (m, ic) in [
+                (Mode::Edition, icone::CUBE_FOCUS),
+                (Mode::Conception, icone::PENCIL_RULER),
             ] {
                 let choisi = e.mode == m;
-                let b = egui::Button::new(RichText::new(format!("{ic}  {nom}")).color(if choisi {
-                    p.texte
-                } else {
-                    p.texte_2
-                }))
-                .fill(if choisi {
-                    p.voile(70)
-                } else {
-                    Color32::TRANSPARENT
-                })
-                .stroke(if choisi {
-                    egui::Stroke::new(habit::TRAIT, p.voile(140))
-                } else {
-                    egui::Stroke::NONE
-                })
-                .rounding(rayon);
+                let sienne = e.habit.palette_du_mode(m);
+                let nom = crate::etat::nom_du_mode(m);
+                let texte = RichText::new(format!("{ic}  {nom}"))
+                    .family(habit::famille_titre(ui.ctx()))
+                    .color(if choisi { sienne.sur_accent } else { p.texte_2 });
+                let b = egui::Button::new(texte)
+                    .fill(if choisi {
+                        sienne.accent_plein
+                    } else {
+                        Color32::TRANSPARENT
+                    })
+                    .stroke(egui::Stroke::NONE)
+                    .rounding(rayon)
+                    .min_size(egui::vec2(LARGEUR_SEGMENT_DE_MODE, 0.0));
+                let aide = format!("{nom} — {}", crate::etat::aide_du_mode(m));
                 if ui.add(b).on_hover_text(aide).clicked() {
                     e.choisir_mode(m);
                 }
             }
         });
 }
+
+/// La largeur d'un segment du commutateur : les deux segments font la même,
+/// sinon le plus court se lirait comme le moins important.
+const LARGEUR_SEGMENT_DE_MODE: f32 = 92.0;
 
 /// **Écrire dans la save** : le bouton principal, et sous lui ce qu'il faut
 /// confirmer. Un bouton qui écrit dans le monde de quelqu'un ne part pas sur
@@ -818,7 +819,7 @@ fn ecrire(ui: &mut Ui, e: &mut Etat, p: &Palette) {
 /// bouton : deux textes écrits deux fois finiraient par se contredire.
 fn ecrire_contenu(ui: &mut Ui, e: &mut Etat) {
     let p = pal(ui);
-    ui.checkbox(&mut e.jeu_ferme, "Minecraft est fermé");
+    ui.add(Interrupteur::new(&mut e.jeu_ferme, "Minecraft est fermé"));
     ui.label(
         RichText::new(
             "Hors Windows, le verrou de la save est consultatif : une ouverture \
@@ -885,9 +886,9 @@ fn barre_d_etat(ui: &mut Ui, e: &mut Etat) {
         // La symétrie survit aux changements d'outil : la dire ici, c'est
         // ce qui empêche de peindre en double sans le savoir — ou de croire
         // peindre en double avec un outil qu'elle ne répète pas.
-        if e.mode == Mode::Conception {
+        if let Some(o) = e.outil_en_main() {
             if let Some(Ok(s)) = e.symetrie.symetrie() {
-                let pour = if e.outil.repete_en_symetrie() || e.outil == Outil::Symetrie {
+                let pour = if o.repete_en_symetrie() || o == Outil::Symetrie {
                     ""
                 } else {
                     " · pas cet outil"
@@ -1210,17 +1211,36 @@ impl MesureRail {
 /// pipette et les boutons de vue. Rétrécir les boutons passe AVANT de
 /// replier : c'est ce que `MesureRail` fait déjà, et le rail d'un écran où
 /// tout tenait ne change pas.
-pub fn replis_du_rail(hauteur: f32, autres: usize, plancher: f32) -> (usize, MesureRail) {
-    let mut boutons = Outil::TOUS.len() + autres;
+pub fn replis_du_rail(
+    mode: Mode,
+    hauteur: f32,
+    autres: usize,
+    plancher: f32,
+) -> (usize, MesureRail) {
+    let repli = GroupeOutils::repli(mode);
+    let mut boutons = boutons_du_mode(mode) + autres;
     let mut m = MesureRail::pour(hauteur, boutons, plancher);
-    for (n, g) in GroupeOutils::REPLI.iter().enumerate() {
+    for (n, g) in repli.iter().enumerate() {
         if !m.defiler {
             return (n, m);
         }
         boutons -= g.outils().len() - 1;
         m = MesureRail::pour(hauteur, boutons, plancher);
     }
-    (GroupeOutils::REPLI.len(), m)
+    (repli.len(), m)
+}
+
+/// **Les boutons d'outil d'un mode**, tout déplié : ceux de ses groupes —
+/// et au Monde, les outils de sélection, qui ne se replient pas.
+pub fn boutons_du_mode(mode: Mode) -> usize {
+    let outils: usize = GroupeOutils::du_mode(mode)
+        .iter()
+        .map(|g| g.outils().len())
+        .sum();
+    match mode {
+        Mode::Edition => OutilSelection::TOUS.len() + outils,
+        Mode::Conception => outils,
+    }
 }
 
 /// La hauteur sous laquelle un bouton du rail ne tient plus son icône la
@@ -1247,13 +1267,7 @@ fn rail(ui: &mut Ui, e: &mut Etat) {
     // Les outils, la pipette, et les boutons de vue.
     let (hauteur, plancher) = (ui.available_height(), plancher_du_rail(ui));
     let autres = 1 + BOUTONS_DE_VUE;
-    let (replis, m) = match e.mode {
-        Mode::Edition => (
-            0,
-            MesureRail::pour(hauteur, OutilSelection::TOUS.len() + autres, plancher),
-        ),
-        Mode::Conception => replis_du_rail(hauteur, autres, plancher),
-    };
+    let (replis, m) = replis_du_rail(e.mode, hauteur, autres, plancher);
     // Le bas d'abord : ce qui reste au-dessus est la place des outils, et
     // ils ne peuvent plus passer dessous.
     ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
@@ -1272,48 +1286,41 @@ fn rail(ui: &mut Ui, e: &mut Etat) {
     });
 }
 
-/// Les outils du mode, puis la pipette ; en Conception, les `replis`
-/// premiers groupes de [`GroupeOutils::REPLI`] repliés.
+/// Les outils du MODE, puis la pipette ; les `replis` premiers groupes de
+/// son ordre de repli ([`GroupeOutils::repli`]) repliés. **Un mode ne
+/// montre que SES outils** : le Monde ses sélections, ses pinceaux et ses
+/// peintres, le Dessin ce qui construit — l'autre mode est à un clic, en
+/// haut.
 fn outils_du_rail(ui: &mut Ui, e: &mut Etat, p: &Palette, m: MesureRail, replis: usize) {
-    match e.mode {
-        // En Édition, l'outil est la sélection : gauche et droit en posent
-        // les deux coins, comme WorldEdit.
-        Mode::Edition => {
-            for o in OutilSelection::TOUS {
-                if bouton_outil(
-                    ui,
-                    p,
-                    m,
-                    icone_selection(o),
-                    e.outil_selection == o,
-                    &format!(
-                        "{} — {}",
-                        aide_d_action(o.nom(), Action::Selection(o)),
-                        o.legende()
-                    ),
-                )
-                .clicked()
-                {
-                    e.agir(Action::Selection(o));
-                }
+    // Au Monde, d'abord les outils de SÉLECTION : gauche et droit en posent
+    // les deux coins, comme WorldEdit ; la baguette, le pinceau et le lasso
+    // sont d'Axiom.
+    if e.mode == Mode::Edition {
+        for o in OutilSelection::TOUS {
+            let choisi = e.outil_en_main().is_none() && e.outil_selection == o;
+            let aide = format!(
+                "{} — {}",
+                aide_d_action(o.nom(), Action::Selection(o)),
+                o.legende()
+            );
+            if bouton_outil(ui, p, m, icone_selection(o), choisi, &aide).clicked() {
+                e.agir(Action::Selection(o));
             }
         }
-        Mode::Conception => {
-            let replies = &GroupeOutils::REPLI[..replis];
-            for g in GroupeOutils::TOUS {
-                if replies.contains(&g) {
-                    bouton_de_groupe(ui, e, p, m, g);
-                } else {
-                    for &o in g.outils() {
-                        let aide = format!(
-                            "{} — {}",
-                            aide_d_action(o.nom(), Action::Outil(o)),
-                            o.legende()
-                        );
-                        if bouton_outil(ui, p, m, icone_outil(o), e.outil == o, &aide).clicked() {
-                            e.agir(Action::Outil(o));
-                        }
-                    }
+    }
+    let replies = &GroupeOutils::repli(e.mode)[..replis];
+    for &g in GroupeOutils::du_mode(e.mode) {
+        if replies.contains(&g) {
+            bouton_de_groupe(ui, e, p, m, g);
+        } else {
+            for &o in g.outils() {
+                let aide = format!(
+                    "{} — {}",
+                    aide_d_action(o.nom(), Action::Outil(o)),
+                    o.legende()
+                );
+                if bouton_outil(ui, p, m, icone_outil(o), e.tient(o), &aide).clicked() {
+                    e.agir(Action::Outil(o));
                 }
             }
         }
@@ -1342,9 +1349,10 @@ fn outils_du_rail(ui: &mut Ui, e: &mut Etat, p: &Palette, m: MesureRail, replis:
 /// droit, raccourcis compris.
 fn bouton_de_groupe(ui: &mut Ui, e: &mut Etat, p: &Palette, m: MesureRail, g: GroupeOutils) {
     let id = egui::Id::new(("groupe d'outils", g.nom()));
-    let montre = if g.outils().contains(&e.outil) {
-        ui.data_mut(|d| d.insert_temp(id, e.outil));
-        e.outil
+    let en_main = e.outil_en_main().filter(|o| g.outils().contains(o));
+    let montre = if let Some(o) = en_main {
+        ui.data_mut(|d| d.insert_temp(id, o));
+        o
     } else {
         ui.data(|d| d.get_temp::<Outil>(id))
             .unwrap_or(g.outils()[0])
@@ -1362,7 +1370,7 @@ fn bouton_de_groupe(ui: &mut Ui, e: &mut Etat, p: &Palette, m: MesureRail, g: Gr
         g.nom(),
         autres.join(", ")
     );
-    let r = bouton_outil(ui, p, m, icone_outil(montre), e.outil == montre, &aide);
+    let r = bouton_outil(ui, p, m, icone_outil(montre), e.tient(montre), &aide);
     let coin = r.rect.right_bottom() - egui::vec2(4.0, 4.0);
     let t = (m.icone * 0.3).max(3.0);
     ui.painter().add(egui::Shape::convex_polygon(
@@ -1379,7 +1387,7 @@ fn bouton_de_groupe(ui: &mut Ui, e: &mut Etat, p: &Palette, m: MesureRail, g: Gr
                 .map(|k| k.combinaison())
                 .unwrap_or_default();
             let b = egui::Button::new(format!("{}  {}", icone_outil(o), o.nom()))
-                .selected(o == e.outil)
+                .selected(e.tient(o))
                 .shortcut_text(raccourci);
             if ui.add(b).clicked() {
                 // Retenu TOUT DE SUITE : un autre outil pris avant la
@@ -1606,6 +1614,27 @@ fn section(
                 .show(ui, dedans);
             ui.add(egui::Separator::default().spacing(0.0));
         }
+        // Le bandeau se peint SOUS la rangée du titre, une fois qu'on sait où
+        // elle est : une forme réservée avant, remplie après.
+        Sections::Bandeaux => {
+            let fond = ui.painter().add(egui::Shape::Noop);
+            let haut = ui.cursor().top();
+            egui::Frame::none()
+                .inner_margin(egui::Margin::symmetric(6.0, 0.0))
+                .show(ui, |ui| {
+                    ui.add_space(4.0);
+                    dedans(ui);
+                    // De l'air sous le contenu : la section suivante
+                    // commence à son bandeau, pas contre la dernière ligne.
+                    ui.add_space(4.0);
+                });
+            let titre = egui::Rect::from_min_max(
+                egui::pos2(ui.min_rect().left(), haut),
+                egui::pos2(ui.max_rect().right(), haut + a.controle + 4.0),
+            );
+            ui.painter()
+                .set(fond, egui::Shape::rect_filled(titre, a.rayon, p.carte));
+        }
     }
 }
 
@@ -1680,19 +1709,18 @@ fn inspecteur(ui: &mut Ui, e: &mut Etat) {
             amener = Some(place_depuis(ui, haut));
         }
     }
-    // Le pousser-tirer n'a de sens qu'en Conception : l'afficher en Édition
-    // proposerait un geste que les boutons n'y font pas.
-    match e.mode {
+    // La fiche de ce que la main TIENT : un outil de sélection, ou un outil.
+    match e.outil_en_main() {
         // La boîte n'a rien à régler : la barre d'état dit ses deux boutons.
-        Mode::Edition if e.outil_selection != OutilSelection::Boite => {
+        None if e.outil_selection != OutilSelection::Boite => {
             let o = e.outil_selection;
             let titre = format!("Outil · {}", o.nom());
             section(ui, "outil", icone_selection(o), &titre, true, |ui| {
                 fiche_selection(ui, e)
             });
         }
-        Mode::Edition => {}
-        Mode::Conception => {
+        None => {}
+        Some(_) => {
             let titre = format!("Outil · {}", e.outil.nom());
             section(ui, "outil", icone_outil(e.outil), &titre, true, |ui| {
                 fiche_outil(ui, e)
@@ -1740,20 +1768,27 @@ fn inspecteur(ui: &mut Ui, e: &mut Etat) {
                     type_d_element(ui, e, c)
                 });
             }
-            let ouverte = e.outil.trace();
-            section(ui, "niveaux", icone::BUILDINGS, "Niveaux", ouverte, |ui| {
-                niveaux(ui, e)
-            });
+            // Les niveaux portent le plan où l'on trace : ceux du DESSIN.
+            if e.mode == Mode::Conception {
+                let ouverte = e.outil.trace();
+                section(ui, "niveaux", icone::BUILDINGS, "Niveaux", ouverte, |ui| {
+                    niveaux(ui, e)
+                });
+            }
         }
     }
     let ic = icone::BOUNDING_BOX;
     section(ui, "selection", ic, "Sélection", true, |ui| {
         selection(ui, e)
     });
-    let ic = icone::SPARKLE;
-    section(ui, "operation", ic, "Opération", true, |ui| {
-        operations(ui, e)
-    });
+    // **Les opérations de masse sont au MONDE** — WorldEdit et le *Modify*
+    // d'Axiom. Le Dessin construit : ses gestes sont ses outils.
+    if e.mode == Mode::Edition {
+        let ic = icone::SPARKLE;
+        section(ui, "operation", ic, "Opération", true, |ui| {
+            operations(ui, e)
+        });
+    }
     let ic = icone::CLOCK_COUNTER_CLOCKWISE;
     section(ui, "historique", ic, "Historique", true, |ui| {
         historique(ui, e)
@@ -1771,12 +1806,16 @@ fn inspecteur(ui: &mut Ui, e: &mut Etat) {
         pli.set_open(true);
         pli.store(ui.ctx());
     }
-    let haut = ui.cursor().top();
-    section(ui, "projet", icone::TREE_VIEW, "Projet", false, |ui| {
-        navigateur(ui, e)
-    });
-    if montrer {
-        amener = Some(amener_jusqu_ici(ui, "projet", haut, &mut e.montrer_projet));
+    // Le navigateur de projet range ce que le DESSIN construit : niveaux,
+    // vues, types et leurs éléments, composants, notes.
+    if e.mode == Mode::Conception {
+        let haut = ui.cursor().top();
+        section(ui, "projet", icone::TREE_VIEW, "Projet", false, |ui| {
+            navigateur(ui, e)
+        });
+        if montrer {
+            amener = Some(amener_jusqu_ici(ui, "projet", haut, &mut e.montrer_projet));
+        }
     }
     // Ctrl+P ouvre la bibliothèque sur son rangement : la section se déplie
     // d'elle-même, sinon le champ du nom attendrait dans un pli fermé — et
@@ -1792,15 +1831,18 @@ fn inspecteur(ui: &mut Ui, e: &mut Etat) {
             ui.memory_mut(|m| m.request_focus(egui::Id::new(ID_NOM_DU_PLAN)));
         }
     }
-    let haut = ui.cursor().top();
-    let ic = icone::BOOKS;
-    section(ui, "plans", ic, "Bibliothèque", false, |ui| plans(ui, e));
-    // … et l'inspecteur défile jusqu'à elle : sous l'historique et la
-    // fiche d'une opération, elle est presque toujours SOUS le pli de
-    // l'écran, et un champ qui a la main sans se montrer reçoit un nom
-    // qu'on tape à l'aveugle.
-    if montrer {
-        amener = Some(place_depuis(ui, haut));
+    // La bibliothèque de plans est celle d'Axiom : au MONDE.
+    if e.mode == Mode::Edition {
+        let haut = ui.cursor().top();
+        let ic = icone::BOOKS;
+        section(ui, "plans", ic, "Bibliothèque", false, |ui| plans(ui, e));
+        // … et l'inspecteur défile jusqu'à elle : sous l'historique et la
+        // fiche d'une opération, elle est presque toujours SOUS le pli de
+        // l'écran, et un champ qui a la main sans se montrer reçoit un nom
+        // qu'on tape à l'aveugle.
+        if montrer {
+            amener = Some(place_depuis(ui, haut));
+        }
     }
     let ic = icone::EXPORT;
     section(ui, "echanges", ic, "Échanges", false, |ui| echanges(ui, e));
@@ -1815,6 +1857,8 @@ fn inspecteur(ui: &mut Ui, e: &mut Etat) {
         pli.set_open(true);
         pli.store(ui.ctx());
     }
+    // Dans les DEUX modes : un relevé qui ne change rien, et qui doit
+    // pouvoir arriver quel que soit le mode où l'on est passé entre-temps.
     let haut = ui.cursor().top();
     let ic = icone::LIST_CHECKS;
     section(ui, "nomenclature", ic, "Nomenclature", false, |ui| {
@@ -2048,11 +2092,14 @@ fn fiche_selection(ui: &mut Ui, e: &mut Etat) {
                 "Combien de blocs sous la surface VUE : 1 prend la peau, 3 une façade de \
                  trois blocs d'épaisseur. On ne traverse jamais un vide.",
             );
-            ui.checkbox(&mut r.non_solides, "prendre aussi fleurs, herbes, torches")
-                .on_hover_text(
-                    "Éteint, le lasso voit À TRAVERS ce qui ne bouche pas sa case : on entoure \
+            ui.add(Interrupteur::new(
+                &mut r.non_solides,
+                "prendre aussi fleurs, herbes, torches",
+            ))
+            .on_hover_text(
+                "Éteint, le lasso voit À TRAVERS ce qui ne bouche pas sa case : on entoure \
                      un terrain pour son sol, pas pour l'herbe qui le couvre.",
-                );
+            );
             ui.label(
                 RichText::new(
                     "Entourer ce qu'on VOIT, bouton tenu : gauche remplace · Ctrl + gauche \
@@ -3161,7 +3208,7 @@ fn fiche_forme(ui: &mut Ui, e: &mut Etat) {
         }
         let mut separees = !r.liees;
         if ui
-            .checkbox(&mut separees, "tailles séparées")
+            .add(Interrupteur::new(&mut separees, "tailles séparées"))
             .on_hover_text(
                 "Décoché, un seul nombre règle la forme et elle garde ses proportions. \
                  Coché, largeur, hauteur et profondeur se règlent chacune.",
@@ -3180,13 +3227,13 @@ fn fiche_forme(ui: &mut Ui, e: &mut Etat) {
         ui.add(egui::Slider::new(&mut r.creux, 0..=creux_max).text("creux"))
             .on_hover_text("0 : pleine. Sinon, l'épaisseur de la coque, en blocs.");
         if r.creux > 0 && r.a_une_base() {
-            ui.checkbox(&mut r.ouverte, "ouverte sur sa base")
+            ui.add(Interrupteur::new(&mut r.ouverte, "ouverte sur sa base"))
                 .on_hover_text(
                     "La coque reste ouverte du côté de la face où elle se pose : un dôme \
                  sans plancher, une tour sans fond, une pièce adossée au mur.",
                 );
         }
-        ui.checkbox(&mut r.garder, "garder ce qui est bâti")
+        ui.add(Interrupteur::new(&mut r.garder, "garder ce qui est bâti"))
             .on_hover_text("Ne remplit que l'AIR : ce qui est déjà construit reste.");
         ui.horizontal(|ui| {
             ui.label("pivot");
@@ -3296,9 +3343,9 @@ fn fiche_texte(ui: &mut Ui, e: &mut Etat) {
                 .on_hover_text("Où le curseur tombe dans chaque ligne");
             }
         });
-        ui.checkbox(&mut r.contour, "lettres creuses")
+        ui.add(Interrupteur::new(&mut r.contour, "lettres creuses"))
             .on_hover_text("Seul le BORD de chaque lettre, d'un bloc d'épaisseur.");
-        ui.checkbox(&mut r.garder, "garder ce qui est bâti")
+        ui.add(Interrupteur::new(&mut r.garder, "garder ce qui est bâti"))
             .on_hover_text("N'écrit que dans l'AIR : ce qui est déjà construit reste.");
     }
     match e.raster_texte() {
@@ -3378,7 +3425,7 @@ fn fiche_chemin(ui: &mut Ui, e: &mut Etat) {
                 "Le câble mesure la distance entre deux nœuds, plus ce pourcentage : à 0, \
                  il est tendu, donc droit.",
             );
-            ui.checkbox(&mut r.arche, "en arche")
+            ui.add(Interrupteur::new(&mut r.arche, "en arche"))
                 .on_hover_text("Le câble retourné : il monte au lieu de pendre.");
         }
         ui.add(egui::Slider::new(&mut r.rayon, 0..=RAYON_MAX).text("rayon"))
@@ -3401,14 +3448,15 @@ fn fiche_chemin(ui: &mut Ui, e: &mut Etat) {
                 }
             });
         }
-        ui.checkbox(&mut r.boucle, "bouclé")
+        ui.add(Interrupteur::new(&mut r.boucle, "bouclé"))
             .on_hover_text("Le dernier nœud se relie au premier.");
-        ui.checkbox(&mut r.creuser, "creuser").on_hover_text(
-            "Ce que le chemin traverse devient de l'air — et ses nœuds se posent DANS la \
+        ui.add(Interrupteur::new(&mut r.creuser, "creuser"))
+            .on_hover_text(
+                "Ce que le chemin traverse devient de l'air — et ses nœuds se posent DANS la \
              matière visée.",
-        );
+            );
         if !r.creuser {
-            ui.checkbox(&mut r.garder, "garder ce qui est bâti")
+            ui.add(Interrupteur::new(&mut r.garder, "garder ce qui est bâti"))
                 .on_hover_text("N'écrit que dans l'AIR : ce qui est déjà construit reste.");
         }
     }
@@ -3897,7 +3945,7 @@ fn nomenclature(ui: &mut Ui, e: &mut Etat) {
 /// sous la main, 1 à 9 pour les prendre. La case active RETIENT ce qu'on met
 /// en main par ailleurs.
 fn barre_de_blocs(ctx: &egui::Context, e: &mut Etat) {
-    let p = e.habit.palette();
+    let p = e.palette();
     let a = e.habit.allure();
     let zone = ctx.available_rect();
     let n = e.barre.cases.len() as f32;
@@ -3919,13 +3967,9 @@ fn barre_de_blocs(ctx: &egui::Context, e: &mut Etat) {
                         for (i, cle) in e.barre.cases.iter().enumerate() {
                             let actif = i == e.barre.active;
                             let nom = couper(&gestes::nom_court(cle), lettres);
-                            // Choisie : le texte sur le voile, comme le rail.
-                            let texte = RichText::new(format!("{}\n{nom}", i + 1))
-                                .small()
-                                .color(if actif { p.texte } else { p.texte_2 });
-                            let r = ui
-                                .add_sized([large, 38.0], egui::SelectableLabel::new(actif, texte))
-                                .on_hover_text(format!("{cle} — touche {}", i + 1));
+                            let r =
+                                case_de_la_barre(ui, &p, &e.vignettes, cle, &nom, i, actif, large)
+                                    .on_hover_text(format!("{cle} — touche {}", i + 1));
                             if r.clicked() {
                                 choisi = Some(i);
                             }
@@ -3936,6 +3980,202 @@ fn barre_de_blocs(ctx: &egui::Context, e: &mut Etat) {
                     });
                 });
         });
+}
+
+/// **Un interrupteur** — ce qu'une case à cocher dit, à la manière des
+/// réglages d'un générateur : une glissière qui se remplit de l'ACCENT quand
+/// elle est allumée, son bouton qui glisse, le libellé à droite, et toute la
+/// rangée cliquable. Même réponse qu'une case à cocher (`changed`, l'info
+/// d'accessibilité `Checkbox`) : il la remplace sans rien changer à ce qui
+/// l'écoute.
+pub struct Interrupteur<'a> {
+    allume: &'a mut bool,
+    texte: egui::WidgetText,
+}
+
+impl<'a> Interrupteur<'a> {
+    pub fn new(allume: &'a mut bool, texte: impl Into<egui::WidgetText>) -> Self {
+        Interrupteur {
+            allume,
+            texte: texte.into(),
+        }
+    }
+}
+
+impl egui::Widget for Interrupteur<'_> {
+    fn ui(self, ui: &mut Ui) -> egui::Response {
+        let p = pal(ui);
+        let haut = (ui.spacing().interact_size.y * 0.7).round();
+        let large = (haut * 1.75).round();
+        let ecart = ui.spacing().icon_spacing.max(6.0);
+        let galley = (!self.texte.is_empty()).then(|| {
+            let largeur = ui.available_width() - large - ecart;
+            self.texte
+                .into_galley(ui, None, largeur, egui::TextStyle::Button)
+        });
+        let mut taille = egui::vec2(large, haut);
+        if let Some(g) = &galley {
+            taille.x += ecart + g.size().x;
+            taille.y = taille.y.max(g.size().y);
+        }
+        taille.y = taille.y.max(ui.spacing().interact_size.y);
+        let (rect, mut r) = ui.allocate_exact_size(taille, egui::Sense::click());
+        if r.clicked() {
+            *self.allume = !*self.allume;
+            r.mark_changed();
+        }
+        let allume = *self.allume;
+        r.widget_info(|| {
+            egui::WidgetInfo::selected(
+                egui::WidgetType::Checkbox,
+                ui.is_enabled(),
+                allume,
+                galley.as_ref().map_or("", |g| g.text()),
+            )
+        });
+        if ui.is_rect_visible(rect) {
+            let t = ui.ctx().animate_bool_responsive(r.id, allume);
+            let piste = egui::Rect::from_min_size(
+                egui::pos2(rect.left(), rect.center().y - haut / 2.0),
+                egui::vec2(large, haut),
+            );
+            let melange = |a: Color32, b: Color32| {
+                let m = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
+                Color32::from_rgba_premultiplied(
+                    m(a.r(), b.r()),
+                    m(a.g(), b.g()),
+                    m(a.b(), b.b()),
+                    m(a.a(), b.a()),
+                )
+            };
+            let (mut fond, mut bord) = (
+                melange(p.champ, p.accent_plein),
+                melange(p.ligne_forte, p.accent_plein),
+            );
+            let (mut bouton, mut encre) = (melange(p.texte_2, p.sur_accent), p.texte);
+            if r.hovered() {
+                bord = p.accent;
+            }
+            if !ui.is_enabled() {
+                for c in [&mut fond, &mut bord, &mut bouton, &mut encre] {
+                    *c = c.gamma_multiply(0.45);
+                }
+            }
+            let peintre = ui.painter();
+            peintre.rect(
+                piste,
+                haut / 2.0,
+                fond,
+                egui::Stroke::new(habit::TRAIT, bord),
+            );
+            let rayon = haut / 2.0 - 2.5;
+            let x = egui::lerp(
+                (piste.left() + haut / 2.0)..=(piste.right() - haut / 2.0),
+                t,
+            );
+            peintre.circle_filled(egui::pos2(x, piste.center().y), rayon, bouton);
+            if let Some(g) = galley {
+                let pos = egui::pos2(piste.right() + ecart, rect.center().y - g.size().y / 2.0);
+                peintre.galley(pos, g, encre);
+            }
+        }
+        r
+    }
+}
+
+/// La hauteur d'une case de la barre de blocs : l'icône, et le nom dessous.
+const HAUT_DE_CASE: f32 = 54.0;
+/// Le côté de l'icône d'une case.
+const ICONE_DE_CASE: f32 = 30.0;
+
+/// **Une case de la barre de blocs** — celle d'un inventaire : l'ICÔNE du
+/// bloc, son numéro dans le coin, son nom dessous. Choisie, elle prend le
+/// voile et le trait de l'accent, comme l'outil choisi du rail.
+#[allow(clippy::too_many_arguments)]
+fn case_de_la_barre(
+    ui: &mut Ui,
+    p: &Palette,
+    v: &crate::vignettes::Vignettes,
+    cle: &str,
+    nom: &str,
+    i: usize,
+    actif: bool,
+    large: f32,
+) -> egui::Response {
+    let a = allure(ui);
+    let (rect, r) = ui.allocate_exact_size(egui::vec2(large, HAUT_DE_CASE), egui::Sense::click());
+    let peintre = ui.painter();
+    let (fond, bord) = if actif {
+        (p.voile(60), egui::Stroke::new(habit::TRAIT, p.accent))
+    } else if r.hovered() {
+        (p.voile(28), egui::Stroke::new(habit::TRAIT, p.ligne_forte))
+    } else {
+        (p.carte, egui::Stroke::new(habit::TRAIT, p.ligne))
+    };
+    peintre.rect(rect, a.rayon, fond, bord);
+    let icone = egui::Rect::from_center_size(
+        egui::pos2(rect.center().x, rect.top() + 4.0 + ICONE_DE_CASE / 2.0),
+        egui::Vec2::splat(ICONE_DE_CASE),
+    );
+    dessiner_vignette(ui, v, cle, icone);
+    peintre.text(
+        rect.left_top() + egui::vec2(5.0, 3.0),
+        egui::Align2::LEFT_TOP,
+        format!("{}", i + 1),
+        egui::FontId::monospace(10.0),
+        // Le texte, pas l'accent : posé sur le voile de l'accent, l'accent
+        // ne se lirait plus — le trait de la case dit déjà qu'elle est prise.
+        if actif { p.texte } else { p.texte_3 },
+    );
+    peintre.text(
+        egui::pos2(rect.center().x, rect.bottom() - 4.0),
+        egui::Align2::CENTER_BOTTOM,
+        nom,
+        egui::FontId::proportional(10.5),
+        if actif { p.texte } else { p.texte_2 },
+    );
+    r
+}
+
+/// **La texture egui de la vignette d'un bloc**, créée à sa première demande
+/// et gardée par le contexte sous la GÉNÉRATION des vignettes et le nom du
+/// bloc : une texture ne survit pas au pack qui l'a dessinée. `None` tant
+/// que les vignettes se dessinent, ou pour un bloc qui n'en a pas.
+fn texture_de_bloc(
+    ctx: &egui::Context,
+    v: &crate::vignettes::Vignettes,
+    cle: &str,
+) -> Option<egui::TextureHandle> {
+    let vignette = v.de(cle)?;
+    let nom = crate::vignettes::nom_du_bloc(cle);
+    let id = egui::Id::new(("vignette", v.generation(), &nom));
+    if let Some(t) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
+        return Some(t);
+    }
+    let cote = vignette.cote as usize;
+    let image = egui::ColorImage::from_rgba_unmultiplied([cote, cote], &vignette.rgba);
+    let t = ctx.load_texture(
+        format!("vignette {nom}"),
+        image,
+        egui::TextureOptions::LINEAR,
+    );
+    ctx.data_mut(|d| d.insert_temp(id, t.clone()));
+    Some(t)
+}
+
+/// L'icône d'un bloc dans `rect` — rien tant que les vignettes se
+/// dessinent : un emplacement vide vaut mieux qu'un carré faux.
+fn dessiner_vignette(ui: &Ui, v: &crate::vignettes::Vignettes, cle: &str, rect: egui::Rect) {
+    if let Some(t) = texture_de_bloc(ui.ctx(), v, cle) {
+        let uv = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
+        ui.painter().image(t.id(), rect, uv, Color32::WHITE);
+    }
+}
+
+/// L'icône d'un bloc, `cote` points de côté, à sa place dans la rangée.
+fn icone_de_bloc(ui: &mut Ui, v: &crate::vignettes::Vignettes, cle: &str, cote: f32) {
+    let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(cote), egui::Sense::hover());
+    dessiner_vignette(ui, v, cle, rect);
 }
 
 /// Ce qu'un onglet de vue demande — appliqué APRÈS la rangée : on ne change
@@ -3958,7 +4198,7 @@ enum GesteDeVue {
 /// faire ; « + » en enregistre une là où l'on est. Toujours là, même seule :
 /// c'est ce qui dit qu'elles existent.
 fn onglets_de_vues(ctx: &egui::Context, e: &mut Etat) {
-    let p = e.habit.palette();
+    let p = e.palette();
     let a = e.habit.allure();
     let zone = ctx.available_rect();
     let mut geste = None;
@@ -4151,7 +4391,11 @@ fn sous_le_curseur(ui: &mut Ui, e: &mut Etat) {
                 None => ui.label(RichText::new("poser  : rien (on est dedans)").color(p.texte_3)),
             };
             if let Some(b) = &e.bloc_vise {
-                ui.label(RichText::new(b).small().color(p.texte_3));
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    icone_de_bloc(ui, &e.vignettes, b, 18.0);
+                    ui.label(RichText::new(b).small().color(p.texte_3));
+                });
             }
         }
         _ => {
@@ -4365,7 +4609,7 @@ fn affichage(ui: &mut Ui, e: &mut Etat) {
     ui.separator();
     etiquette(ui, &p, "Vue");
     let mut en_plan = e.en_plan.is_some();
-    let r = ui.checkbox(&mut en_plan, "Vue en plan");
+    let r = ui.add(Interrupteur::new(&mut en_plan, "Vue en plan"));
     let r = match gestes::raccourci_de(Action::VueEnPlan) {
         Some(k) => r.on_hover_text(format!("{} — {}", k.combinaison(), k.texte)),
         None => r,
@@ -4374,7 +4618,10 @@ fn affichage(ui: &mut Ui, e: &mut Etat) {
         e.agir(Action::VueEnPlan);
     }
     let mut en_elevation = e.en_elevation.is_some();
-    let r = ui.checkbox(&mut en_elevation, "Élévation, coupée verticalement");
+    let r = ui.add(Interrupteur::new(
+        &mut en_elevation,
+        "Élévation, coupée verticalement",
+    ));
     let r = match gestes::raccourci_de(Action::VueEnElevation) {
         Some(k) => r.on_hover_text(format!("{} — {}", k.combinaison(), k.texte)),
         None => r,
@@ -4385,7 +4632,7 @@ fn affichage(ui: &mut Ui, e: &mut Etat) {
     let mut en_orbite = e.orbite.is_some();
     let r = ui.add_enabled(
         e.en_plan.is_none() && e.en_elevation.is_none(),
-        egui::Checkbox::new(&mut en_orbite, "Orbite autour du point visé"),
+        Interrupteur::new(&mut en_orbite, "Orbite autour du point visé"),
     );
     let r = match gestes::raccourci_de(Action::Orbite) {
         Some(k) => r.on_hover_text(format!(
@@ -4402,7 +4649,7 @@ fn affichage(ui: &mut Ui, e: &mut Etat) {
     let niveau = e.plan.hauteur().is_some();
     let r = ui.add_enabled(
         niveau && e.en_plan.is_none() && e.en_elevation.is_none(),
-        egui::Checkbox::new(&mut e.coupe_3d, "Couper la vue 3D au niveau"),
+        Interrupteur::new(&mut e.coupe_3d, "Couper la vue 3D au niveau"),
     );
     if let Some(k) = gestes::raccourci_de(Action::CouperLaVue) {
         r.on_hover_text(format!(
@@ -4439,14 +4686,14 @@ fn affichage(ui: &mut Ui, e: &mut Etat) {
     };
     ui.label(RichText::new(aide).small().color(p.texte_3));
     let n = e.notes.len();
-    ui.checkbox(
+    ui.add(Interrupteur::new(
         &mut e.montrer_notes,
         if n == 0 {
             "Notes".to_string()
         } else {
             format!("Notes ({n})")
         },
-    )
+    ))
     .on_hover_text("les notes posées avec l'outil Note — Ctrl+N");
     if ui
         .button(format!("{}  Navigateur de projet", icone::TREE_VIEW))
@@ -4455,7 +4702,7 @@ fn affichage(ui: &mut Ui, e: &mut Etat) {
         )
         .clicked()
     {
-        e.montrer_projet = true;
+        e.montrer_le_projet();
         ui.close_menu();
     }
     // Les *nomenclatures* de Revit sont au menu Vue : on y va voir ce qu'un
@@ -4487,14 +4734,20 @@ fn affichage(ui: &mut Ui, e: &mut Etat) {
     ui.separator();
     etiquette(ui, &p, "Découpage");
     let mut chunks = e.quadrillage.chunks.is_some();
-    if ui.checkbox(&mut chunks, "chunks (16)").changed() {
+    if ui
+        .add(Interrupteur::new(&mut chunks, "chunks (16)"))
+        .changed()
+    {
         e.quadrillage.chunks = chunks.then_some(2);
     }
     if let Some(r) = &mut e.quadrillage.chunks {
         ui.add(egui::Slider::new(r, 0..=8).text("rayon"));
     }
     let mut mca = e.quadrillage.mca.is_some();
-    if ui.checkbox(&mut mca, "fichiers .mca (512)").changed() {
+    if ui
+        .add(Interrupteur::new(&mut mca, "fichiers .mca (512)"))
+        .changed()
+    {
         e.quadrillage.mca = mca.then_some(1);
     }
     ui.label(
@@ -4514,7 +4767,7 @@ fn affichage(ui: &mut Ui, e: &mut Etat) {
     ui.separator();
     etiquette(ui, &p, "Plan de référence");
     ui.horizontal(|ui| {
-        ui.checkbox(&mut e.plan.actif, "viser le vide à y =");
+        ui.add(Interrupteur::new(&mut e.plan.actif, "viser le vide à y ="));
         ui.add_enabled(
             e.plan.actif,
             egui::DragValue::new(&mut e.plan.y)
@@ -4806,7 +5059,10 @@ fn fiche_note(ui: &mut Ui, e: &mut Etat) {
             None => {}
         }
     }
-    ui.checkbox(&mut e.montrer_notes, "Montrer les notes dans la vue");
+    ui.add(Interrupteur::new(
+        &mut e.montrer_notes,
+        "Montrer les notes dans la vue",
+    ));
 }
 
 /// **La fiche de la Symétrie** — le *Setup Symmetry* d'Axiom : le nœud, les
@@ -4828,9 +5084,10 @@ fn fiche_symetrie(ui: &mut Ui, e: &mut Etat) {
         }
         Some(n) => {
             ui.horizontal(|ui| {
-                ui.checkbox(&mut r.active, "active").on_hover_text(
-                    "Éteinte, elle garde son nœud — gris dans la vue, jaune allumée.",
-                );
+                ui.add(Interrupteur::new(&mut r.active, "active"))
+                    .on_hover_text(
+                        "Éteinte, elle garde son nœud — gris dans la vue, jaune allumée.",
+                    );
                 ui.label(
                     RichText::new(gestes::nom_du_noeud(n))
                         .monospace()
@@ -4839,9 +5096,9 @@ fn fiche_symetrie(ui: &mut Ui, e: &mut Etat) {
             });
         }
     }
-    ui.checkbox(&mut r.miroir_x, "miroir est-ouest")
+    ui.add(Interrupteur::new(&mut r.miroir_x, "miroir est-ouest"))
         .on_hover_text("Ce qui se pose à l'est du nœud se pose aussi à l'ouest.");
-    ui.checkbox(&mut r.miroir_z, "miroir nord-sud")
+    ui.add(Interrupteur::new(&mut r.miroir_z, "miroir nord-sud"))
         .on_hover_text("Ce qui se pose au sud du nœud se pose aussi au nord.");
     ui.horizontal(|ui| {
         ui.label("rotation");
@@ -5112,9 +5369,15 @@ fn fiche_ouverture(ui: &mut Ui, e: &mut Etat) {
         }
     }
     ui.horizontal_wrapped(|ui| {
-        ui.checkbox(&mut e.pose_ouverture.retourne, "tournée de l'autre côté")
-            .on_hover_text("Le clic droit bascule aussi : une porte qui s'ouvre vers le dehors");
-        ui.checkbox(&mut e.pose_ouverture.miroir, "charnière de l'autre côté");
+        ui.add(Interrupteur::new(
+            &mut e.pose_ouverture.retourne,
+            "tournée de l'autre côté",
+        ))
+        .on_hover_text("Le clic droit bascule aussi : une porte qui s'ouvre vers le dehors");
+        ui.add(Interrupteur::new(
+            &mut e.pose_ouverture.miroir,
+            "charnière de l'autre côté",
+        ));
     });
     ui.label(
         RichText::new(
@@ -5664,8 +5927,11 @@ fn fiche_volume(ui: &mut Ui, e: &mut Etat) {
     {
         e.agir(Action::Abandonner);
     }
-    ui.checkbox(&mut e.volume_en_main.garder, "garder ce qui est bâti")
-        .on_hover_text("Un volume tiré ne remplit que l'AIR : ce qui est déjà construit reste.");
+    ui.add(Interrupteur::new(
+        &mut e.volume_en_main.garder,
+        "garder ce qui est bâti",
+    ))
+    .on_hover_text("Un volume tiré ne remplit que l'AIR : ce qui est déjà construit reste.");
     bloc_en_main(ui, e);
 }
 
@@ -5825,7 +6091,7 @@ fn type_d_element(ui: &mut Ui, e: &mut Etat, c: Categorie) {
         Gabarit::Ouverture(_) | Gabarit::Toit(_) => {}
     }
     if ui
-        .checkbox(&mut avec, nom_cadre)
+        .add(Interrupteur::new(&mut avec, nom_cadre))
         .on_hover_text(aide_cadre)
         .changed()
     {
@@ -5935,7 +6201,7 @@ fn proprietes_toit(ui: &mut Ui, t: &mut TypeEnMain, aide: Aide, largeur: f32) {
     champ_de_bloc(ui, id, &mut g.faitage, aide, largeur);
     let mut avec = g.pignons.is_some();
     if ui
-        .checkbox(&mut avec, "pignons")
+        .add(Interrupteur::new(&mut avec, "pignons"))
         .on_hover_text(
             "Fermer sous le toit le contour de l'emprise, du niveau jusqu'aux marches : les \
              triangles des bouts, le mur haut d'un appentis",
@@ -6051,7 +6317,7 @@ fn proprietes_ouverture(
     });
     let mut avec = g.remplissage.is_some();
     if ui
-        .checkbox(&mut avec, "bouchée par un bloc")
+        .add(Interrupteur::new(&mut avec, "bouchée par un bloc"))
         .on_hover_text("Décochée : un passage, une baie, une meurtrière — de l'air")
         .changed()
     {
@@ -6071,7 +6337,7 @@ fn proprietes_ouverture(
             let possible = familles.peut_se_relier(b) != Some(false);
             ui.add_enabled(
                 possible || g.relier,
-                egui::Checkbox::new(&mut g.relier, "relier aux voisins"),
+                Interrupteur::new(&mut g.relier, "relier aux voisins"),
             )
             .on_hover_text(
                 "Une vitre posée hors du jeu ne se relie à rien tant qu'aucun voisin \
@@ -6463,8 +6729,8 @@ fn fiche_element(ui: &mut Ui, e: &mut Etat) {
                 if o.genre == elements::GenreOuverture::Porte && o.remplissage.is_some());
             if porte {
                 ui.horizontal_wrapped(|ui| {
-                    ui.checkbox(retourne, "tournée de l'autre côté");
-                    ui.checkbox(miroir, "charnière de l'autre côté");
+                    ui.add(Interrupteur::new(retourne, "tournée de l'autre côté"));
+                    ui.add(Interrupteur::new(miroir, "charnière de l'autre côté"));
                 });
             }
         }
@@ -7163,9 +7429,9 @@ fn fiche_tampon(ui: &mut Ui, e: &mut Etat) {
     ui.add_space(4.0);
     {
         let r = &mut e.reglage_tampon;
-        ui.checkbox(&mut r.tourner, "tourner au hasard")
+        ui.add(Interrupteur::new(&mut r.tourner, "tourner au hasard"))
             .on_hover_text("Chaque pose d'un quart de tour tiré au sort.");
-        ui.checkbox(&mut r.retourner, "retourner au hasard")
+        ui.add(Interrupteur::new(&mut r.retourner, "retourner au hasard"))
             .on_hover_text("Chaque pose telle quelle ou dans l'un des deux miroirs.");
     }
     if !e.reglage_tampon.tourner && !e.reglage_tampon.retourner {
@@ -7176,11 +7442,14 @@ fn fiche_tampon(ui: &mut Ui, e: &mut Etat) {
             }
         });
     }
-    ui.checkbox(&mut e.reglage_tampon.avec_air, "poser aussi l'air")
-        .on_hover_text(
-            "Non par défaut : on sème des arbres sur un terrain, sans creuser une boîte \
+    ui.add(Interrupteur::new(
+        &mut e.reglage_tampon.avec_air,
+        "poser aussi l'air",
+    ))
+    .on_hover_text(
+        "Non par défaut : on sème des arbres sur un terrain, sans creuser une boîte \
              autour de chacun.",
-        );
+    );
     ui.add_space(4.0);
     etiquette(ui, &p, "Prochain");
     match e.pose_du_tampon() {
@@ -7311,11 +7580,14 @@ fn coller(ui: &mut Ui, e: &mut Etat) {
             ui.selectable_value(&mut e.orientation, t, nom_orientation(t));
         }
     });
-    ui.checkbox(&mut e.echanges.avec_air, "coller aussi l'air")
-        .on_hover_text(
-            "Non par défaut, comme WorldEdit : on colle un bâtiment sur un terrain. \
+    ui.add(Interrupteur::new(
+        &mut e.echanges.avec_air,
+        "coller aussi l'air",
+    ))
+    .on_hover_text(
+        "Non par défaut, comme WorldEdit : on colle un bâtiment sur un terrain. \
              Oui pour reposer un extrait à l'identique, trous compris.",
-        );
+    );
 }
 
 /// L'identifiant du champ « bloc en main » : un seul dans l'interface, et
@@ -7438,7 +7710,7 @@ fn operations(ui: &mut Ui, e: &mut Etat) {
     // ── les réglages qui ne sont pas des paramètres d'opération
     ui.add_space(6.0);
     ui.horizontal(|ui| {
-        ui.checkbox(&mut e.compter, "compter les blocs")
+        ui.add(Interrupteur::new(&mut e.compter, "compter les blocs"))
             .on_hover_text(
                 "Coûte × 31 à l'étage palette : c'est le parcours qu'on vient \
                  d'éviter. Un choix, jamais un service rendu d'office.",
@@ -7545,7 +7817,7 @@ fn volume(ui: &mut Ui, e: &mut Etat) {
         } => {
             ui.add(egui::Slider::new(demi_base, 1.0..=256.0).text("demi-base"));
             ui.add(egui::Slider::new(hauteur, 1.0..=256.0).text("hauteur"));
-            ui.checkbox(renversee, "pointe en bas");
+            ui.add(Interrupteur::new(renversee, "pointe en bas"));
         }
         Volume::Murs { epaisseur } | Volume::Faces { epaisseur } => {
             ui.add(egui::Slider::new(epaisseur, 1.0..=32.0).text("épaisseur"));
@@ -7554,7 +7826,7 @@ fn volume(ui: &mut Ui, e: &mut Etat) {
     if !matches!(e.volume, Volume::Aucun) {
         let mut creux = e.creux.is_some();
         ui.horizontal(|ui| {
-            if ui.checkbox(&mut creux, "creuse").changed() {
+            if ui.add(Interrupteur::new(&mut creux, "creuse")).changed() {
                 e.creux = creux.then_some(1.0);
             }
             if let Some(ep) = &mut e.creux {
@@ -7718,8 +7990,13 @@ pub fn champ(ui: &mut Ui, p: &Param, v: &mut Valeur, aide: Aide) -> bool {
         // ce qui est très exactement la faute d'`ExeWorldEdit`. Des BANDES
         // sont la même liste dans un ordre qui compte : chaque ligne s'y
         // monte ou s'y descend.
-        (Saisie::Melange | Saisie::Bandes, Valeur::Melange(entrees)) => {
-            let ordonne = p.saisie == Saisie::Bandes;
+        // Un mélange se règle en PALETTE : l'ordre n'y compte pas.
+        (Saisie::Melange, Valeur::Melange(entrees)) => {
+            editeur_de_melange(ui, p.nom, entrees, aide);
+            true
+        }
+        (Saisie::Bandes, Valeur::Melange(entrees)) => {
+            let ordonne = true;
             let n = entrees.len();
             let mut retirer = None;
             let mut monter = None;
@@ -7783,6 +8060,175 @@ pub fn champ(ui: &mut Ui, p: &Param, v: &mut Valeur, aide: Aide) -> bool {
     }
 }
 
+/// Le côté d'une tuile de la palette d'un mélange.
+pub const TUILE_DE_MELANGE: f32 = 40.0;
+
+/// **La palette d'un mélange** — celle d'un générateur de sentiers : une
+/// grille de blocs, chacun son icône et son POIDS. La molette sur un bloc en
+/// met plus ou moins (Ctrl : dix d'un coup), un clic le retire ; dessous, la
+/// barre des PARTS, chaque bloc de sa couleur ; puis on en cherche un autre,
+/// ou « Assortir » propose celui dont la couleur va avec. Les gestes sont
+/// ceux de `melange`, purs : ce dessin ne décide rien.
+fn editeur_de_melange(ui: &mut Ui, nom: &str, entrees: &mut Vec<(u32, String)>, aide: Aide) {
+    let p = pal(ui);
+    let a = allure(ui);
+    let parts = crate::melange::parts(entrees);
+    let mut retirer = None;
+    let mut ajuster = None;
+    if entrees.is_empty() {
+        ui.label(
+            RichText::new("aucun bloc — en chercher un, ou en taper un ci-dessous")
+                .small()
+                .color(p.texte_3),
+        );
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
+        for (i, (poids, cle)) in entrees.iter().enumerate() {
+            let (rect, r) =
+                ui.allocate_exact_size(egui::Vec2::splat(TUILE_DE_MELANGE), egui::Sense::click());
+            let survol = r.hovered();
+            let (fond, bord) = if survol {
+                (p.voile(34), p.accent)
+            } else {
+                (p.carte, p.ligne)
+            };
+            ui.painter()
+                .rect(rect, a.rayon, fond, egui::Stroke::new(habit::TRAIT, bord));
+            let icone = egui::Rect::from_center_size(
+                rect.center() - egui::vec2(0.0, 4.0),
+                egui::Vec2::splat(TUILE_DE_MELANGE - 16.0),
+            );
+            if texture_de_bloc(ui.ctx(), aide.vignettes, cle).is_some() {
+                dessiner_vignette(ui, aide.vignettes, cle, icone);
+            } else {
+                ui.painter().text(
+                    icone.center(),
+                    egui::Align2::CENTER_CENTER,
+                    couper(&gestes::nom_court(cle), 6),
+                    egui::FontId::proportional(9.5),
+                    p.texte_2,
+                );
+            }
+            ui.painter().text(
+                rect.right_bottom() - egui::vec2(4.0, 2.0),
+                egui::Align2::RIGHT_BOTTOM,
+                format!("{poids}"),
+                egui::FontId::monospace(10.0),
+                if survol { p.texte } else { p.texte_2 },
+            );
+            let part = parts.get(i).copied().unwrap_or(0.0) * 100.0;
+            let r = r.on_hover_text(format!(
+                "{cle} — poids {poids}, {part:.0} %\nmolette : plus ou moins (Ctrl : dix) · \
+                 clic : retirer"
+            ));
+            if survol {
+                let (pas, ctrl) = ui.input(|i| (i.raw_scroll_delta.y, i.modifiers.ctrl));
+                if pas != 0.0 {
+                    let n = if ctrl { 10 } else { 1 };
+                    ajuster = Some((i, if pas > 0.0 { n } else { -n }));
+                    // La molette est au poids, pas à l'inspecteur : il ne
+                    // défile pas sous la main qui règle.
+                    ui.input_mut(|i| {
+                        i.raw_scroll_delta = egui::Vec2::ZERO;
+                        i.smooth_scroll_delta = egui::Vec2::ZERO;
+                    });
+                }
+            }
+            if r.clicked() {
+                retirer = Some(i);
+            }
+        }
+    });
+    if let Some((i, pas)) = ajuster {
+        crate::melange::ajuster(entrees, i, pas);
+    }
+    if let Some(i) = retirer {
+        entrees.remove(i);
+    }
+    barre_des_parts(ui, &p, entrees, aide.couleurs);
+
+    // Ajouter : ce qu'on cherche, ou ce qui va avec.
+    let memo = ui.make_persistent_id(("melange-ajout", nom));
+    let mut texte = ui.data(|d| d.get_temp::<String>(memo)).unwrap_or_default();
+    let large = (ui.available_width() - 150.0).max(80.0);
+    champ_de_bloc(ui, memo.with("champ"), &mut texte, aide, large);
+    ui.horizontal(|ui| {
+        if ui
+            .add_enabled(
+                !texte.trim().is_empty(),
+                egui::Button::new(format!("{}  Ajouter", icone::PLUS)),
+            )
+            .clicked()
+            && crate::melange::ajouter(entrees, &texte)
+        {
+            texte.clear();
+        }
+        let propose = crate::melange::assortir(entrees, aide.couleurs);
+        let aide_assortir = match &propose {
+            Some(b) => format!(
+                "ajoute {} — le bloc du pack dont la couleur va le mieux avec le mélange",
+                gestes::nom_court(b)
+            ),
+            None => "il faut d'abord un bloc dont la couleur est connue".to_string(),
+        };
+        if ui
+            .add_enabled(
+                propose.is_some(),
+                egui::Button::new(format!("{}  Assortir", icone::SPARKLE)),
+            )
+            .on_hover_text(aide_assortir)
+            .on_disabled_hover_text("il faut d'abord un bloc dont la couleur est connue")
+            .clicked()
+        {
+            if let Some(b) = propose {
+                crate::melange::ajouter(entrees, &b);
+            }
+        }
+        if ui
+            .add_enabled(!entrees.is_empty(), egui::Button::new("Vider"))
+            .clicked()
+        {
+            entrees.clear();
+        }
+    });
+    ui.data_mut(|d| d.insert_temp(memo, texte));
+}
+
+/// **La barre des parts** d'un mélange : un segment par bloc, aussi large
+/// que sa part, de la couleur que le bloc montre de loin — ce qu'on verra
+/// posé. Un bloc dont la couleur est inconnue y est gris.
+fn barre_des_parts(
+    ui: &mut Ui,
+    p: &Palette,
+    entrees: &[(u32, String)],
+    couleurs: &tf_assets::couleur::Couleurs,
+) {
+    let parts = crate::melange::parts(entrees);
+    if parts.iter().all(|&x| x <= 0.0) {
+        return;
+    }
+    let (rect, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 8.0), egui::Sense::hover());
+    let mut x = rect.left();
+    for ((_, cle), part) in entrees.iter().zip(&parts) {
+        let w = rect.width() * part;
+        let c = couleurs
+            .de(&crate::vignettes::nom_du_bloc(cle))
+            .map(|c| {
+                let [r, g, b] = c.lineaire.map(tf_assets::couleur::en_srgb8);
+                Color32::from_rgb(r, g, b)
+            })
+            .unwrap_or(p.texte_3);
+        let seg =
+            egui::Rect::from_min_max(egui::pos2(x, rect.top()), egui::pos2(x + w, rect.bottom()));
+        ui.painter().rect_filled(seg, 0.0, c);
+        x += w;
+    }
+    ui.painter()
+        .rect_stroke(rect, 2.0, egui::Stroke::new(habit::TRAIT, p.ligne_forte));
+}
+
 /// **Le champ d'un TRACÉ** (`Saisie::Directrice`) : il se tape comme il
 /// s'affiche — `0,0 20,0 20,20 fermé`, `cercle 5,5 10`… — et se lit par le
 /// MOTEUR (`Directrice::lire`), jamais par une seconde grammaire. Un texte
@@ -7835,12 +8281,20 @@ pub fn champ_de_trace(ui: &mut Ui, id: egui::Id, d: &mut Directrice) {
 /// c'est le dire après qu'on a regardé ailleurs.
 pub fn champ_de_bloc(ui: &mut Ui, id: egui::Id, s: &mut String, aide: Aide, largeur: f32) {
     let p = pal(ui);
-    let r = ui.add(
-        egui::TextEdit::singleline(s)
-            .id(id)
-            .desired_width(largeur)
-            .hint_text("stone, minecraft:oak_stairs[facing=east]…"),
-    );
+    // L'icône du bloc tapé, devant le champ : on voit ce qu'on va poser.
+    let cote = ui.spacing().interact_size.y;
+    let r = ui
+        .horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            icone_de_bloc(ui, aide.vignettes, s, cote);
+            ui.add(
+                egui::TextEdit::singleline(s)
+                    .id(id)
+                    .desired_width((largeur - cote - 4.0).max(40.0))
+                    .hint_text("stone, minecraft:oak_stairs[facing=east]…"),
+            )
+        })
+        .inner;
     let popup = id.with("propositions");
     // Ouverte tant que le champ a le focus — pas seulement quand il le
     // GAGNE : un focus donné avant l'image (la capture, un raccourci) ne
@@ -7877,6 +8331,8 @@ pub fn champ_de_bloc(ui: &mut Ui, id: egui::Id, s: &mut String, aide: Aide, larg
             }
             for c in props {
                 ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    icone_de_bloc(ui, aide.vignettes, &c.affiche, 20.0);
                     if ui.selectable_label(false, &c.affiche).clicked() {
                         pris = Some(c.affiche.clone());
                     }

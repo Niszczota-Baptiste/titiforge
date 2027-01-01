@@ -46,6 +46,7 @@ pub mod gestes;
 pub mod habit;
 pub mod interface;
 pub mod lasso;
+pub mod melange;
 pub mod moteur;
 pub mod navigateur;
 pub mod notes;
@@ -56,6 +57,7 @@ pub mod regles;
 pub mod scene;
 pub mod tampon;
 pub mod texte;
+pub mod vignettes;
 pub mod volume;
 pub mod vues;
 
