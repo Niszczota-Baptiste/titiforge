@@ -11,6 +11,11 @@
 //!    ce qu'un `//replace` doit viser pour ne rien rater ;
 //! 4. tout ce que le **pack** déclare.
 //!
+//! Un bloc du serveur porte aussi son NOM FRANÇAIS et sa CATÉGORIE, ceux du
+//! codex du site (`crate::minefield`) : la recherche lit le nom — « encrier »
+//! trouve `minefield:inkwell_with_feather`, comme le sélecteur du WorldEdit
+//! du site —, et le catalogue se range en RAYONS (`Rayon`).
+//!
 //! Pur : ce qui se décide ici — quel candidat, dans quel ordre, ce qui est
 //! connu — se teste sans fenêtre. L'interface le dessine, la coque le nourrit.
 
@@ -56,6 +61,38 @@ pub struct Candidat {
     pub origine: Origine,
 }
 
+/// Ce que le codex du site dit d'un bloc : son nom français, sa forme PLIÉE
+/// (minuscules, sans accent — ce qu'on cherche), sa catégorie.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Fiche {
+    nom: String,
+    plie: String,
+    categorie: String,
+}
+
+/// **Un rayon du catalogue** : tout, les blocs du jeu, ceux du serveur, ou
+/// une catégorie du codex du site — « Construction », « Décoration »…
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Rayon {
+    #[default]
+    Tout,
+    Minecraft,
+    Minefield,
+    Categorie(String),
+}
+
+impl Rayon {
+    /// Ce que le choix du rayon affiche.
+    pub fn nom(&self) -> String {
+        match self {
+            Rayon::Tout => "Tous les blocs".into(),
+            Rayon::Minecraft => "Minecraft".into(),
+            Rayon::Minefield => "Minefield".into(),
+            Rayon::Categorie(c) => format!("Minefield › {c}"),
+        }
+    }
+}
+
 /// Le nuancier.
 #[derive(Debug, Clone, Default)]
 pub struct Nuancier {
@@ -70,6 +107,9 @@ pub struct Nuancier {
     table: u32,
     /// Le plus récent d'abord.
     recents: Vec<String>,
+    /// Nom français et catégorie, par NOM de bloc (sans état) — ceux du
+    /// codex du site (`decrire`).
+    fiches: std::sync::Arc<std::collections::HashMap<String, Fiche>>,
 }
 
 impl Nuancier {
@@ -92,8 +132,136 @@ impl Nuancier {
     /// habitude de l'utilisateur, pas une propriété du monde.
     pub fn repartir<S: AsRef<str>>(&mut self, pack: impl IntoIterator<Item = S>) {
         let recents = std::mem::take(&mut self.recents);
+        let fiches = self.fiches.clone();
         *self = Nuancier::new(pack);
         self.recents = recents;
+        self.fiches = fiches;
+    }
+
+    /// **Donne leur nom français et leur catégorie aux blocs** — `(clé, nom,
+    /// catégorie)`, ceux du codex du site (`crate::minefield::fiches`). Ils
+    /// survivent à un changement de monde (`repartir`) : ils viennent de
+    /// l'application, pas du monde.
+    pub fn decrire<'a>(&mut self, fiches: impl IntoIterator<Item = (&'a str, &'a str, &'a str)>) {
+        let m = fiches
+            .into_iter()
+            .map(|(cle, nom, categorie)| {
+                (
+                    cle.to_string(),
+                    Fiche {
+                        nom: nom.to_string(),
+                        plie: crate::bibliotheque::plier(nom),
+                        categorie: categorie.to_string(),
+                    },
+                )
+            })
+            .collect();
+        self.fiches = std::sync::Arc::new(m);
+    }
+
+    /// La fiche d'un bloc, par son NOM : l'état n'y change rien.
+    fn fiche(&self, cle: &str) -> Option<&Fiche> {
+        let nom = cle.split_once('|').map_or(cle, |(n, _)| n);
+        self.fiches.get(nom)
+    }
+
+    /// **Le nom français d'un bloc**, s'il en a un — « Encrier avec plume ».
+    pub fn nom_francais(&self, cle: &str) -> Option<&str> {
+        self.fiche(cle)
+            .map(|f| f.nom.as_str())
+            .filter(|n| !n.is_empty())
+    }
+
+    /// **La catégorie d'un bloc** dans le codex du site, s'il en a une.
+    pub fn categorie(&self, cle: &str) -> Option<&str> {
+        self.fiche(cle)
+            .map(|f| f.categorie.as_str())
+            .filter(|c| !c.is_empty())
+    }
+
+    /// **Comment appeler un bloc** : son nom français s'il en a un, son nom
+    /// court sinon (`gestes::nom_court`) — le titre du Bloc actif, et ce dont
+    /// une tuile sans icône tire ses initiales.
+    pub fn titre(&self, cle: &str) -> String {
+        self.nom_francais(cle)
+            .map(str::to_string)
+            .unwrap_or_else(|| crate::gestes::nom_court(cle))
+    }
+
+    /// **La bulle d'un bloc** : son nom français, puis son identifiant et sa
+    /// catégorie — ou son nom court et son identifiant.
+    pub fn bulle(&self, cle: &str) -> String {
+        match (self.nom_francais(cle), self.categorie(cle)) {
+            (Some(nom), Some(cat)) => format!("{nom}\n{cle} · {cat}"),
+            (Some(nom), None) => format!("{nom}\n{cle}"),
+            (None, _) => format!("{} — {cle}", crate::gestes::nom_court(cle)),
+        }
+    }
+
+    /// **Ce bloc est-il dans ce rayon ?**
+    pub fn dans_le_rayon(&self, rayon: &Rayon, cle: &str) -> bool {
+        match rayon {
+            Rayon::Tout => true,
+            Rayon::Minecraft => cle.starts_with("minecraft:"),
+            Rayon::Minefield => cle.starts_with("minefield:"),
+            Rayon::Categorie(c) => self.categorie(cle) == Some(c.as_str()),
+        }
+    }
+
+    /// **Les rayons qui ont des blocs**, et combien : tous, les blocs du jeu,
+    /// ceux du serveur, puis chaque catégorie, de la plus fournie à la moins
+    /// fournie — l'ordre alphabétique départage. Un rayon vide n'est pas
+    /// proposé : il ne montrerait rien.
+    pub fn rayons(&self) -> Vec<(Rayon, usize)> {
+        let compte = |r: &Rayon| {
+            self.pack
+                .iter()
+                .filter(|c| self.dans_le_rayon(r, c))
+                .count()
+        };
+        let mut v: Vec<(Rayon, usize)> = [Rayon::Tout, Rayon::Minecraft, Rayon::Minefield]
+            .into_iter()
+            .map(|r| {
+                let n = compte(&r);
+                (r, n)
+            })
+            .filter(|(_, n)| *n > 0)
+            .collect();
+        let mut categories: std::collections::BTreeMap<&str, usize> = Default::default();
+        for c in &self.pack {
+            if let Some(cat) = self.categorie(c) {
+                *categories.entry(cat).or_default() += 1;
+            }
+        }
+        let mut categories: Vec<(&str, usize)> = categories.into_iter().collect();
+        categories.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+        v.extend(
+            categories
+                .into_iter()
+                .map(|(c, n)| (Rayon::Categorie(c.to_string()), n)),
+        );
+        v
+    }
+
+    /// **Ce que le catalogue montre** : le pack dans son ordre, ou ce qui
+    /// répond à la recherche dans l'ordre de `chercher` — dans le rayon
+    /// choisi, au plus `max`.
+    pub fn catalogue(&self, recherche: &str, rayon: &Rayon, max: usize) -> Vec<String> {
+        if recherche.trim().is_empty() {
+            self.pack
+                .iter()
+                .filter(|c| self.dans_le_rayon(rayon, c))
+                .take(max)
+                .cloned()
+                .collect()
+        } else {
+            self.chercher(recherche, None, usize::MAX)
+                .into_iter()
+                .map(|c| c.cle)
+                .filter(|c| self.dans_le_rayon(rayon, c))
+                .take(max)
+                .collect()
+        }
     }
 
     /// Combien d'états de la table de la scène ont déjà été lus.
@@ -256,7 +424,7 @@ impl Nuancier {
             }
             if q.vide() {
                 trouves.push((0, origine, cle));
-            } else if let Some(r) = q.rang(cle) {
+            } else if let Some(r) = q.rang(cle, self.fiche(cle).map(|f| f.plie.as_str())) {
                 trouves.push((r, origine, cle));
             }
         }
@@ -312,6 +480,9 @@ pub fn fichier_blocs(seances: &std::path::Path) -> Option<std::path::PathBuf> {
 /// propriétés tapé à la main trouve les états qui les portent.
 struct Requete {
     mots: Vec<String>,
+    /// Les mêmes mots PLIÉS — minuscules, sans accent —, lus dans le nom
+    /// français : « échelle » et « echelle » trouvent « Échelle en chêne ».
+    plies: Vec<String>,
 }
 
 impl Requete {
@@ -323,9 +494,9 @@ impl Requete {
             .filter(|c| *c != ']')
             .map(|c| if c == '[' { '|' } else { c })
             .collect();
-        Requete {
-            mots: t.split_whitespace().map(str::to_string).collect(),
-        }
+        let mots: Vec<String> = t.split_whitespace().map(str::to_string).collect();
+        let plies = mots.iter().map(|m| crate::bibliotheque::plier(m)).collect();
+        Requete { mots, plies }
     }
 
     fn vide(&self) -> bool {
@@ -338,24 +509,49 @@ impl Requete {
     /// `dark_oak_stool` à égalité avec `oak_stool`, parce que « st » y est
     /// dans les deux un début de mot — et perdait que « oak » COMMENCE l'un
     /// des deux noms.
-    fn rang(&self, cle: &str) -> Option<u32> {
+    ///
+    /// Un mot se lit aussi dans le NOM FRANÇAIS du bloc, plié (`nom_plie`),
+    /// et le meilleur des deux rangs compte : « chaise » trouve une chaise
+    /// que son identifiant appelle `chair`.
+    fn rang(&self, cle: &str, nom_plie: Option<&str>) -> Option<u32> {
         let nom = cle.split_once('|').map_or(cle, |(n, _)| n);
         let chemin = nom.split_once(':').map_or(nom, |(_, c)| c);
         let mut somme = 0u32;
-        for m in &self.mots {
-            let r = if cle == m || nom == m || chemin == m {
-                0
+        for (m, plie) in self.mots.iter().zip(&self.plies) {
+            let par_cle = if cle == m || nom == m || chemin == m {
+                Some(0)
             } else if cle.starts_with(m.as_str()) || chemin.starts_with(m.as_str()) {
-                1
+                Some(1)
             } else if chemin.split(['_', '/']).any(|w| w.starts_with(m.as_str())) {
-                2
+                Some(2)
             } else if cle.contains(m.as_str()) {
-                3
+                Some(3)
             } else {
-                return None;
+                None
             };
-            somme += r;
+            let par_nom = nom_plie.and_then(|n| rang_dans_le_nom(n, plie));
+            somme += match (par_cle, par_nom) {
+                (Some(a), Some(b)) => a.min(b),
+                (Some(a), None) | (None, Some(a)) => a,
+                (None, None) => return None,
+            };
         }
         Some(somme)
+    }
+}
+
+/// **Le rang d'un mot dans un nom français plié** : un mot ENTIER du nom
+/// (1), le début d'un mot (2), n'importe où (3) — ou `None`. Jamais 0 : le
+/// rang exact reste à l'identifiant, qu'on a tapé en entier.
+fn rang_dans_le_nom(nom_plie: &str, mot: &str) -> Option<u32> {
+    let mut mots = nom_plie.split(|c: char| !c.is_alphanumeric());
+    if mots.clone().any(|w| w == mot) {
+        Some(1)
+    } else if mots.any(|w| w.starts_with(mot)) {
+        Some(2)
+    } else if nom_plie.contains(mot) {
+        Some(3)
+    } else {
+        None
     }
 }

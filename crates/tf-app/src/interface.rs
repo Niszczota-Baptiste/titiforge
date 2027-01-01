@@ -2194,7 +2194,7 @@ fn tuile_de_bloc(ui: &mut Ui, e: &Etat, cle: &str) -> egui::Response {
     r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, cle));
     let fond = if r.hovered() { p.ligne_forte } else { p.champ };
     ui.painter().rect_filled(rect, a.rayon, fond);
-    dessiner_vignette(ui, &e.vignettes, cle, rect.shrink(4.0));
+    vignette_ou_initiales(ui, e, cle, rect.shrink(4.0));
     if cle == e.bloc_tirage {
         ui.painter().rect_stroke(
             rect.shrink(1.0),
@@ -2211,7 +2211,7 @@ fn tuile_de_bloc(ui: &mut Ui, e: &Etat, cle: &str) -> egui::Response {
             p.attention,
         );
     }
-    r.on_hover_text(format!("{} — {cle}", gestes::nom_court(cle)))
+    r.on_hover_text(e.nuancier.bulle(cle))
 }
 
 /// **Le menu d'un bloc**, au clic droit d'une tuile ou d'une case de la
@@ -2470,31 +2470,32 @@ fn catalogue(ui: &mut Ui, e: &mut Etat) {
     ui.add(
         egui::TextEdit::singleline(&mut e.recherche_catalogue)
             .hint_text(format!(
-                "{}  chercher — « oak », « minefield: », « stairs »",
+                "{}  chercher — « chaise », « oak », « minefield: »",
                 icone::MAGNIFYING_GLASS
             ))
             .desired_width(f32::INFINITY),
     );
+    // Les RAYONS, comme les catégories du sélecteur du site : tous, les
+    // blocs du jeu, ceux du serveur, puis chaque catégorie du codex.
+    let rayons = e.nuancier.rayons();
+    egui::ComboBox::from_id_salt("rayon du catalogue")
+        .selected_text(e.rayon_catalogue.nom())
+        .width(ui.available_width())
+        .show_ui(ui, |ui| {
+            for (r, n) in &rayons {
+                ui.selectable_value(
+                    &mut e.rayon_catalogue,
+                    r.clone(),
+                    format!("{}  ·  {n}", r.nom()),
+                );
+            }
+        });
     let q = e.recherche_catalogue.trim().to_string();
-    let blocs: Vec<String> = if q.is_empty() {
-        e.nuancier
-            .pack()
-            .iter()
-            .take(CATALOGUE_MAX)
-            .cloned()
-            .collect()
-    } else {
-        e.nuancier
-            .chercher(&q, None, CATALOGUE_MAX)
-            .into_iter()
-            .map(|c| c.cle)
-            .collect()
-    };
+    let blocs = e.nuancier.catalogue(&q, &e.rayon_catalogue, CATALOGUE_MAX);
     let texte = match (q.is_empty(), blocs.len()) {
-        (_, 0) => "aucun bloc ne porte ce nom".to_string(),
-        (true, n) => {
-            format!("{n} blocs dans le pack — clic : en main · clic droit : favori, palette, barre")
-        }
+        (true, 0) => "ce rayon est vide".to_string(),
+        (false, 0) => "aucun bloc ne porte ce nom".to_string(),
+        (true, n) => format!("{n} blocs — clic : en main · clic droit : favori, palette, barre"),
         (false, n) => format!("{n} bloc(s)"),
     };
     ui.label(RichText::new(texte).small().color(p.texte_3));
@@ -2544,14 +2545,19 @@ fn bloc_actif(ui: &mut Ui, e: &mut Etat) {
     ui.horizontal(|ui| {
         let (rect, _) = ui.allocate_exact_size(egui::vec2(52.0, 52.0), egui::Sense::hover());
         ui.painter().rect_filled(rect, a.rayon_carte, p.champ);
-        dessiner_vignette(ui, &e.vignettes, &cle, rect.shrink(5.0));
+        vignette_ou_initiales(ui, e, &cle, rect.shrink(5.0));
         ui.vertical(|ui| {
+            // Le nom FRANÇAIS d'un bloc du serveur, celui du site ; le nom
+            // court sinon.
             ui.label(
-                RichText::new(gestes::nom_court(&cle))
+                RichText::new(e.nuancier.titre(&cle))
                     .strong()
                     .color(p.texte),
             );
             ui.label(RichText::new(&nom).small().monospace().color(p.texte_3));
+            if let Some(cat) = e.nuancier.categorie(&cle) {
+                ui.label(RichText::new(cat).small().color(p.texte_3));
+            }
             let favori = e.palettes.est_favori(&cle);
             let t = RichText::new(format!("{}  favori", icone::STAR)).color(if favori {
                 p.attention
@@ -4993,11 +4999,34 @@ fn texture_de_bloc(
 
 /// L'icône d'un bloc dans `rect` — rien tant que les vignettes se
 /// dessinent : un emplacement vide vaut mieux qu'un carré faux.
-fn dessiner_vignette(ui: &Ui, v: &crate::vignettes::Vignettes, cle: &str, rect: egui::Rect) {
-    if let Some(t) = texture_de_bloc(ui.ctx(), v, cle) {
-        let uv = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
-        ui.painter().image(t.id(), rect, uv, Color32::WHITE);
+fn dessiner_vignette(
+    ui: &Ui,
+    v: &crate::vignettes::Vignettes,
+    cle: &str,
+    rect: egui::Rect,
+) -> bool {
+    let Some(t) = texture_de_bloc(ui.ctx(), v, cle) else {
+        return false;
+    };
+    let uv = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
+    ui.painter().image(t.id(), rect, uv, Color32::WHITE);
+    true
+}
+
+/// **L'icône d'un bloc, ou ses initiales** : un bloc que le pack ne dessine
+/// pas — un bloc du serveur quand son pack n'est pas là — montre deux
+/// lettres de son nom (`gestes::monogramme`), pas une case vide.
+fn vignette_ou_initiales(ui: &Ui, e: &Etat, cle: &str, rect: egui::Rect) {
+    if dessiner_vignette(ui, &e.vignettes, cle, rect) {
+        return;
     }
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        gestes::monogramme(&e.nuancier.titre(cle)),
+        egui::FontId::proportional((rect.height() * 0.42).clamp(9.0, 20.0)),
+        pal(ui).texte_2,
+    );
 }
 
 /// L'icône d'un bloc, `cote` points de côté, à sa place dans la rangée.
@@ -5222,7 +5251,11 @@ fn sous_le_curseur(ui: &mut Ui, e: &mut Etat) {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     icone_de_bloc(ui, &e.vignettes, &b, 18.0);
-                    ui.label(RichText::new(&b).small().color(p.texte_3));
+                    let r = match e.nuancier.nom_francais(&b) {
+                        Some(fr) => ui.label(RichText::new(fr).small().color(p.texte_2)),
+                        None => ui.label(RichText::new(&b).small().color(p.texte_3)),
+                    };
+                    r.on_hover_text(&b);
                 });
                 ui.horizontal(|ui| {
                     if ui
@@ -9193,6 +9226,9 @@ pub fn champ_de_bloc(ui: &mut Ui, id: egui::Id, s: &mut String, aide: Aide, larg
                     icone_de_bloc(ui, aide.vignettes, &c.affiche, 20.0);
                     if ui.selectable_label(false, &c.affiche).clicked() {
                         pris = Some(c.affiche.clone());
+                    }
+                    if let Some(fr) = aide.nuancier.nom_francais(&c.cle) {
+                        ui.label(RichText::new(fr).small().color(p.texte_2));
                     }
                     ui.label(RichText::new(c.origine.nom()).small().color(p.texte_3));
                 });

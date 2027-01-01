@@ -316,7 +316,7 @@ fn les_fenetres_de_blocs_disent_ce_qu_elles_tiennent() {
     let t = textes(&mut e, 1400.0);
     let n = e.nuancier.pack().len();
     assert!(n >= 2, "témoin : {:?}", e.nuancier.pack());
-    assert!(t.contains(&format!("{n} blocs dans le pack")), "{t}");
+    assert!(t.contains(&format!("{n} blocs — clic")), "{t}");
 
     let mut props = tf_app::palettes::Proprietes::new();
     props.insert(
@@ -530,4 +530,93 @@ fn une_etoile_refusee_n_ecrit_rien() {
     e.basculer_favori("minecraft:stone");
     assert!(!e.palettes_a_ecrire, "{}", e.message);
     assert!(e.message.contains("au plus"), "{}", e.message);
+}
+
+/// **Un bloc du serveur se montre par son nom français**, celui du site : le
+/// Bloc actif le titre et dit sa catégorie ; sa tuile du catalogue, sans
+/// icône (aucun pack ici), porte ses initiales ; le choix du rayon le range,
+/// et hors de son rayon il n'est plus montré. Le témoin : la pierre, sans
+/// fiche, garde son nom court.
+#[test]
+fn un_bloc_du_serveur_se_montre_par_son_nom_francais() {
+    use tf_app::nuancier::{Nuancier, Rayon};
+    let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
+    e.nuancier = Nuancier::new(["minecraft:stone", "minefield:inkwell_with_feather"]);
+    e.nuancier.decrire([(
+        "minefield:inkwell_with_feather",
+        "Encrier avec plume",
+        "Alchimie",
+    )]);
+    let m = e.mode;
+    e.disposition.montrer(m, Fenetre::Catalogue);
+    e.disposition.montrer(m, Fenetre::BlocActif);
+    e.bloc_tirage = "minefield:inkwell_with_feather".into();
+    let t = textes(&mut e, 1400.0);
+    let ligne = |t: &str, a: &str| t.lines().any(|l| l == a);
+    let compte = |t: &str, a: &str| t.lines().filter(|l| *l == a).count();
+    assert!(
+        ligne(&t, "Encrier avec plume"),
+        "le Bloc actif le nomme : {t}"
+    );
+    assert!(ligne(&t, "Alchimie"), "et dit sa catégorie : {t}");
+    // Ses initiales DEUX fois : sa tuile du catalogue, et le carré du Bloc
+    // actif — aucun pack ne le dessine ici.
+    assert_eq!(compte(&t, "EP"), 2, "{t}");
+    assert_eq!(
+        compte(&t, "St"),
+        1,
+        "témoin : la pierre, par son nom court : {t}"
+    );
+    assert!(ligne(&t, "Tous les blocs"), "le rayon choisi : {t}");
+    e.rayon_catalogue = Rayon::Minecraft;
+    let t = textes(&mut e, 1400.0);
+    assert_eq!(
+        compte(&t, "EP"),
+        1,
+        "hors de son rayon, plus de tuile : {t}"
+    );
+    assert_eq!(compte(&t, "St"), 1, "{t}");
+    e.rayon_catalogue = Rayon::Categorie("Alchimie".into());
+    let t = textes(&mut e, 1400.0);
+    assert_eq!((compte(&t, "EP"), compte(&t, "St")), (2, 0), "{t}");
+    e.rayon_catalogue = Rayon::Categorie("Rien".into());
+    let t = textes(&mut e, 1400.0);
+    assert!(ligne(&t, "ce rayon est vide"), "{t}");
+    e.bloc_tirage = "minecraft:stone".into();
+    let t = textes(&mut e, 1400.0);
+    assert!(ligne(&t, "stone"), "sans fiche, le nom court : {t}");
+    assert_eq!(compte(&t, "Encrier avec plume"), 0, "{t}");
+    // « Sous le curseur » le nomme aussi, et ne montre plus l'identifiant.
+    e.vise.case = Some(tf_world::coords::BlockPos::new(0, 0, 0));
+    e.bloc_vise = Some("minefield:inkwell_with_feather".into());
+    let t = textes(&mut e, 1400.0);
+    assert_eq!(compte(&t, "Encrier avec plume"), 1, "{t}");
+    assert_eq!(compte(&t, "minefield:inkwell_with_feather"), 0, "{t}");
+    // Le témoin : un bloc sans nom y montre son identifiant — une fois de
+    // plus que le Bloc actif, qui tient déjà la pierre.
+    let avant = compte(&t, "minecraft:stone");
+    e.bloc_vise = Some("minecraft:stone".into());
+    let t = textes(&mut e, 1400.0);
+    assert_eq!(compte(&t, "minecraft:stone"), avant + 1, "{t}");
+    // Avec son ICÔNE — le pack du serveur est là —, plus d'initiales : la
+    // tuile et le Bloc actif montrent l'icône.
+    e.vignettes = tf_app::vignettes::Vignettes::depuis(
+        [(
+            "minefield:inkwell_with_feather".to_string(),
+            tf_assets::vignette::Vignette {
+                cote: 32,
+                rgba: vec![200; 32 * 32 * 4],
+            },
+        )]
+        .into(),
+    );
+    e.rayon_catalogue = Rayon::Tout;
+    e.bloc_tirage = "minefield:inkwell_with_feather".into();
+    let t = textes(&mut e, 1400.0);
+    assert_eq!(compte(&t, "EP"), 0, "{t}");
+    assert_eq!(
+        compte(&t, "St"),
+        1,
+        "témoin : la pierre n'a toujours pas d'icône : {t}"
+    );
 }

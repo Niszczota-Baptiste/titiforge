@@ -285,6 +285,7 @@ impl ApplicationHandler for Coque {
                     g.etat.message = m;
                 }
                 g.etat.nuancier = tf_app::nuancier::Nuancier::new(self.ouvert.assets.noms());
+                g.etat.nuancier.decrire(tf_app::minefield::fiches());
                 g.etat.familles = self.ouvert.assets.familles();
                 g.etat.poser_couleurs(self.ouvert.assets.couleurs());
                 g.etat.vignettes = self.ouvert.assets.vignettes();

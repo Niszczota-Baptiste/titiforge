@@ -1170,6 +1170,39 @@ impl Default for Barre {
     }
 }
 
+/// **Deux lettres pour un bloc sans icône** — la tuile d'un bloc que le pack
+/// ne sait pas dessiner (un bloc du serveur quand son pack n'est pas là) :
+/// les initiales des deux premiers mots qui comptent (« Encrier avec plume »
+/// → « EP »), les deux premières lettres d'un mot seul (« Ardoise » →
+/// « Ar »), « ? » s'il n'y a rien à lire.
+pub fn monogramme(nom: &str) -> String {
+    const PETITS: [&str; 18] = [
+        "de", "du", "des", "d", "la", "le", "les", "l", "en", "et", "a", "à", "au", "aux", "avec",
+        "sur", "of", "the",
+    ];
+    let mots: Vec<&str> = nom
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty() && !PETITS.contains(&w.to_lowercase().as_str()))
+        .collect();
+    let majuscule = |c: char| c.to_uppercase().collect::<String>();
+    match mots.as_slice() {
+        [] => "?".to_string(),
+        [seul] => {
+            let mut c = seul.chars();
+            let premiere = c.next().map(majuscule).unwrap_or_default();
+            let seconde: String = c
+                .next()
+                .map(|x| x.to_lowercase().collect())
+                .unwrap_or_default();
+            premiere + &seconde
+        }
+        [a, b, ..] => {
+            let initiale = |w: &str| w.chars().next().map(majuscule).unwrap_or_default();
+            initiale(a) + &initiale(b)
+        }
+    }
+}
+
 /// Le nom court d'un bloc pour une case de la barre : sans espace de noms
 /// vanilla, sans état, soulignés en espaces. Un `minefield:*` GARDE son
 /// espace de noms abrégé — il ne se confond jamais avec un vanilla.

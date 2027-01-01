@@ -34,6 +34,9 @@
 //!   gardé d'une séance à l'autre. Pur, testable.
 //! - `palettes` : les blocs qu'on garde sous la main — favoris, palettes
 //!   nommées — et la règle qui règle une propriété du bloc actif. Pur.
+//! - `minefield` : les blocs `minefield:*` du serveur, EMBARQUÉS — la liste
+//!   du WorldEdit du site, avec nom français, catégorie et propriétés —, pour
+//!   qu'ils soient dans la liste des blocs même sans le pack du serveur. Pur.
 //! - `navigateur` : le *Project Browser* de Revit — ce que le monde porte
 //!   (niveaux, vues, types et éléments, composants et instances, notes) en
 //!   un arbre, et un clic qui y mène en le laissant VOIR. Pur, testable.
@@ -53,6 +56,7 @@ pub mod habit;
 pub mod interface;
 pub mod lasso;
 pub mod melange;
+pub mod minefield;
 pub mod moteur;
 pub mod navigateur;
 pub mod notes;

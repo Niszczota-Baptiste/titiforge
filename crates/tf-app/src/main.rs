@@ -125,6 +125,11 @@ fn lancer() {
     let mut palettes_tapees: Vec<(String, Vec<String>)> = Vec::new();
     let mut fenetres: Vec<tf_app::disposition::Fenetre> = Vec::new();
     let mut vues_de_plus: Vec<String> = Vec::new();
+    // Le CATALOGUE : ce qu'on y cherche (`--catalogue "chaise"`) et son rayon
+    // (`--rayon-catalogue minefield`, `--rayon-catalogue decoration` — sans
+    // accent ; `--rayon` est celui du chargement).
+    let mut recherche_catalogue: Option<String> = None;
+    let mut rayon_tape: Option<String> = None;
     // Le NAVIGATEUR DE PROJET déplié (`--projet`), et sa recherche si un
     // texte suit (`--projet "etage"`).
     let mut projet: Option<String> = None;
@@ -327,6 +332,8 @@ fn lancer() {
             // `--vue-de-plus plan` : une vue de plus à côté de la principale,
             // en plan, en élévation ou en 3D.
             "--vue-de-plus" => vues_de_plus.push(args.next().unwrap_or_default()),
+            "--catalogue" => recherche_catalogue = args.next(),
+            "--rayon-catalogue" => rayon_tape = args.next(),
             "--choisir" => choisir = args.next(),
             "--nomenclature" => nomenclature = true,
             "--projet" => {
@@ -808,6 +815,7 @@ fn lancer() {
                 tf_app::accueil::Accueil::explorer(&installations, seances.as_deref(), &recents)
             });
             let mut nuancier = tf_app::nuancier::Nuancier::new(ouvert.assets.noms());
+            nuancier.decrire(tf_app::minefield::fiches());
             nuancier.suivre_monde(
                 ouvert.rechargements,
                 ouvert.monde.etats(),
@@ -903,6 +911,8 @@ fn lancer() {
                     palettes: palettes_tapees,
                     fenetres,
                     vues_de_plus,
+                    recherche_catalogue,
+                    rayon: rayon_tape,
                     bloc: bloc_tape,
                     operation,
                     params: params_tapes,
@@ -996,6 +1006,9 @@ struct AMontrer {
     fenetres: Vec<tf_app::disposition::Fenetre>,
     /// Des vues de plus, et ce qu'elles montrent (`plan`, `elevation`, `3d`).
     vues_de_plus: Vec<String>,
+    /// Ce qu'on cherche dans le catalogue, et son rayon tapé.
+    recherche_catalogue: Option<String>,
+    rayon: Option<String>,
     bloc: Option<String>,
     /// L'opération dont la fiche s'affiche, et ce qu'on a tapé dans ses
     /// champs de bloc.
@@ -1331,6 +1344,8 @@ fn capturer(
         palettes,
         fenetres,
         vues_de_plus,
+        recherche_catalogue,
+        rayon,
     } = montrer;
     let app = match Appareil::ouvrir() {
         Ok(a) => a,
@@ -1783,6 +1798,31 @@ fn capturer(
     for f in &fenetres {
         let mode = etat.mode;
         etat.disposition.montrer(mode, *f);
+    }
+    if recherche_catalogue.is_some() || rayon.is_some() {
+        let mode = etat.mode;
+        etat.disposition
+            .montrer(mode, tf_app::disposition::Fenetre::Catalogue);
+        etat.recherche_catalogue = recherche_catalogue.unwrap_or_default();
+    }
+    if let Some(r) = rayon {
+        use tf_app::nuancier::Rayon;
+        let voulu = sans_accent(&r);
+        let trouve = etat
+            .nuancier
+            .rayons()
+            .into_iter()
+            .map(|(r, _)| r)
+            .find(|x| match x {
+                Rayon::Tout => voulu == "tout" || voulu == "tous",
+                Rayon::Minecraft => voulu == "minecraft",
+                Rayon::Minefield => voulu == "minefield",
+                Rayon::Categorie(c) => sans_accent(c) == voulu,
+            });
+        match trouve {
+            Some(x) => etat.rayon_catalogue = x,
+            None => eprintln!("rayon inconnu : « {r} »"),
+        }
     }
     if !vues_de_plus.is_empty() {
         // La vue principale vient de céder la moitié de sa place : son cadre

@@ -412,6 +412,44 @@ fn un_bloc_tape_avec_son_etat_est_reconnu() {
         "des propositions ne se doublent d'aucune phrase : {debut:?}"
     );
     let exact = lire("stone");
+    // Le nom français d'un bloc du serveur s'affiche à côté de sa clé.
+    let mut nomme = Nuancier::new(["minefield:inkwell_with_feather"]);
+    nomme.decrire([(
+        "minefield:inkwell_with_feather",
+        "Encrier avec plume",
+        "Alchimie",
+    )]);
+    let ctx = egui::Context::default();
+    let id = egui::Id::new("essai-bloc-nomme");
+    let mut s = "encrier".to_string();
+    ctx.memory_mut(|m| m.request_focus(id));
+    let mut vus = Vec::new();
+    for _ in 0..2 {
+        let aide = Aide {
+            nuancier: &nomme,
+            vise: None,
+            vignettes: &Default::default(),
+            couleurs: &Default::default(),
+            points: Default::default(),
+        };
+        let sortie = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                champ_de_bloc(ui, id, &mut s, aide, 200.0);
+            });
+        });
+        vus = textes_et_rognures(&sortie)
+            .into_iter()
+            .map(|(t, _, _)| t)
+            .collect();
+    }
+    assert!(
+        vus.iter().any(|t| t == "minefield:inkwell_with_feather"),
+        "{vus:?}"
+    );
+    assert!(
+        vus.iter().any(|t| t == "Encrier avec plume"),
+        "le nom, à côté : {vus:?}"
+    );
     assert!(
         exact.iter().any(|t| t == "minecraft:stone"),
         "témoin : un bloc connu ET des propositions — {exact:?}"

@@ -495,21 +495,33 @@ impl Assets {
         crate::regles::Regles::deriver_en_fond(self.cat.clone())
     }
 
-    /// **Les noms de blocs que le pack déclare** — ce que le sélecteur
-    /// propose sous « pack ».
+    /// **Les noms de blocs que le pack déclare**, et les blocs `minefield:*`
+    /// embarqués (`crate::minefield`) — ce que le sélecteur propose sous
+    /// « pack » et que le catalogue montre : les blocs du serveur y sont même
+    /// quand le pack du serveur n'est pas là. Un nom qui est des deux côtés
+    /// passe deux fois ; le nuancier dédoublonne.
     pub fn noms(&self) -> impl Iterator<Item = &str> + '_ {
-        self.cat.blocs().map(|(n, _)| n.as_str())
+        // Une référence qu'on laisse raccourcir à la durée de `self` : les
+        // deux moitiés de la chaîne doivent rendre le MÊME type.
+        let embarques: &[crate::minefield::BlocMinefield] = crate::minefield::embarques();
+        self.cat
+            .blocs()
+            .map(|(n, _)| n.as_str())
+            .chain(embarques.iter().map(|b| b.cle.as_str()))
     }
 
     /// **Les propriétés d'état de chaque bloc**, telles que son blockstate les
-    /// déclare — ce que la fenêtre « Bloc actif » propose de régler.
+    /// déclare — ce que la fenêtre « Bloc actif » propose de régler —,
+    /// complétées par celles des blocs `minefield:*` embarqués que le pack ne
+    /// déclare pas.
     pub fn proprietes(&self) -> std::sync::Arc<crate::palettes::Proprietes> {
-        std::sync::Arc::new(
-            self.cat
-                .blocs()
-                .map(|(n, b)| (n.clone(), b.valeurs()))
-                .collect(),
-        )
+        let mut p: crate::palettes::Proprietes = self
+            .cat
+            .blocs()
+            .map(|(n, b)| (n.clone(), b.valeurs()))
+            .collect();
+        crate::minefield::completer(&mut p, crate::minefield::embarques());
+        std::sync::Arc::new(p)
     }
 
     /// **Ce que le pack dit des blocs** : lesquels se relient, lesquels sont

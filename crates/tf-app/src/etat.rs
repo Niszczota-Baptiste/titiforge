@@ -2497,6 +2497,9 @@ pub struct Etat {
     pub renommage_palette: Option<(usize, String)>,
     /// Ce qu'on cherche dans le catalogue des blocs.
     pub recherche_catalogue: String,
+    /// Le rayon du catalogue — tous, Minecraft, Minefield ou une catégorie du
+    /// codex du site.
+    pub rayon_catalogue: crate::nuancier::Rayon,
     /// **Ce que le pack dit des propriétés de chaque bloc** — ce que la
     /// fenêtre « Bloc actif » propose de régler.
     pub proprietes: Arc<crate::palettes::Proprietes>,
@@ -3239,6 +3242,7 @@ impl Etat {
             palettes_a_ecrire: false,
             renommage_palette: None,
             recherche_catalogue: String::new(),
+            rayon_catalogue: crate::nuancier::Rayon::Tout,
             proprietes: Arc::default(),
         }
     }

@@ -222,7 +222,7 @@ sur un multiple de seize — passe par le complément : **7,7 ms au lieu de
 ## Commandes
 
 ```bash
-cargo test            # tous les crates (2634 tests aujourd’hui)
+cargo test            # tous les crates (2651 tests aujourd’hui)
 cargo clippy --all-targets
 cargo fmt
 
@@ -403,6 +403,14 @@ cargo run --release -p tf-app -- ../titisite/public/codex --capture dessin.png -
 # bloc-actif, presse-papiers…) ; des FAVORIS et des PALETTES nommées
 cargo run --release -p tf-app -- ../titisite/public/codex --capture vues.png --vue-de-plus plan --curseur 500,420
 cargo run --release -p tf-app -- ../titisite/public/codex --capture blocs.png --fenetre catalogue --fenetre bloc-actif --favoris "stone;glass" --palette "Sable:sand,sandstone" --bloc "oak_stairs[facing=east]"
+# le CATALOGUE : une recherche (le nom français compte) et un rayon (tout,
+# minecraft, minefield, ou une catégorie du codex, sans accent)
+cargo run --release -p tf-app -- ../titisite/public/codex --capture chaises.png --catalogue "chaise" --rayon-catalogue decoration
+# la liste des blocs du SERVEUR embarquée, réengendrée depuis le codex du site
+# — écrite par Rust, jamais par `>` (PowerShell écrirait de l'UTF-16) —, puis
+# croisée au codex
+cargo run --release -p tf-app --example engendrer_minefield -- ../titisite/public/codex crates/tf-app/src/minefield.txt
+TF_PACK=../titisite/public/codex cargo test -p tf-app --test minefield
 # une MESURE du mètre, figée, et son étiquette dans la vue (deux cases ; le
 # nom d'outil se tape sans accent)
 cargo run --release -p tf-app -- ../titisite/public/codex --capture metre.png --outil metre --mesure "0,-10,63 62,-10,63"
@@ -850,6 +858,16 @@ crates/
                · SÉLECTEUR DE BLOCS ✅ (`nuancier.rs`) : chaque champ de
                  bloc propose le visé, les récents, ce que le monde porte
                  sous l'état EXACT, puis le pack ; pipette (Alt + clic)
+               · BLOCS DU SERVEUR EMBARQUÉS ✅ (`minefield.rs`,
+                 `minefield.txt`) : les 1 678 `minefield:*` du codex du site,
+                 avec nom français, catégorie et propriétés — dans la liste
+                 des blocs même sans le pack du serveur. Le fichier est du
+                 TEXTE engendré (`examples/engendrer_minefield.rs`), relu au
+                 moindre doute, croisé au codex quand `TF_PACK` le désigne.
+                 La recherche lit le nom français (« chaise » trouve les
+                 `chair`), le catalogue se range en RAYONS (`Rayon` : tout,
+                 Minecraft, Minefield, chaque catégorie), un bloc sans icône
+                 montre ses initiales (`gestes::monogramme`)
                · COMPOSANTS ✅ : l'outil « Composant » (poser, tourner,
                  mettre à jour, détacher), leurs contours dans la vue, et le
                  document PUBLIÉ par le fil — l'interface ne décode rien
@@ -1340,6 +1358,8 @@ couvriront le même terrain.
 | Ce que `level.dat` doit dire de plus | `tf-world/src/niveau.rs` — un champ lu, jamais écrit : le jeu y garde l'inventaire du joueur en solo |
 | Un endroit où l'on tape un BLOC | `interface::champ_de_bloc` — jamais un `TextEdit` nu : c'est lui qui propose (`Nuancier`) et qui dit tout de suite ce qui ne se lit pas. Côté moteur rien à faire : un paramètre `Saisie::Bloc` passe par `cle_de_bloc` dans le normaliseur |
 | Une source de propositions de blocs | une `Origine` dans `nuancier.rs` — son RANG dans l'enum est sa préférence à correspondance égale — et sa place dans la chaîne de `chercher` |
+| Ce qu'un bloc du SERVEUR porte de plus dans la liste (une icône, des mots-clés) | un champ de `BlocMinefield` (`tf-app/src/minefield.rs`), son encodage dans `encoder` — un champ de plus à la ligne, AVANT le nom qui la finit, l'en-tête passant en version 2 —, sa lecture dans `decoder`, qui refuse ce qu'il ne sait pas tenir, et son remplissage dans `depuis_le_codex` ; puis `engendrer_minefield` et le croisement `TF_PACK=… cargo test -p tf-app --test minefield`. Jamais une retouche à la main de `minefield.txt` : un test exige qu'il soit ce que l'encodeur écrit. Ce que la coque en LIT passe par le nuancier (`decrire`, `nom_francais`, `categorie`, `titre`, `bulle`), pur |
+| Un RAYON du catalogue (une autre façon de ranger) | `Rayon` (`nuancier.rs`) : sa variante, son `nom`, son bras dans `dans_le_rayon` et sa place dans `rayons`, qui ne propose jamais un rayon vide ; la coque le lit par `Nuancier::catalogue`, rien à écrire dans l'interface |
 | Une opération à PLUSIEURS passes (ou une passe de plus à une opération) | chaque passe après la première se branche par `match … Err(e) => return Err(echouer(staging, &total, e))` (`edition.rs`) — jamais un `?` nu : ce que les passes d'avant ont écrit resterait hors de tout journal. Un test la fait échouer À CETTE PASSE (`MemorySource::tomber_en_panne`, avec son dossier) |
 | Une ACTION sur les composants | sa fonction dans `tf-ops/src/composant.rs`, qui rend une `Action` sans rien pousser au journal — c'est `composant::faire` qui lit le document, l'appelle et en fait UNE entrée. Si elle écrit en plusieurs fois, une erreur en route passe par `abandonner` ; si elle écrit sous une instance, le terrain se vérifie AVANT la première écriture. Côté coque : sa variante d'`ActionComposant` et son bras dans `Chantier::composant` (`moteur.rs`), sa `demande_*` dans `Etat`, son bouton dans la fiche (`interface::composants`) |
 | Un champ au document des composants | `Projet::encoder` / `lire_definition` / `lire_instance`, À LA FIN du blob de la définition ou de l'instance — c'est ce que l'enveloppe permet. Un champ qui change le SENS du document demande une version de plus : `decoder` refuse ce qui est plus récent que lui |
@@ -4366,3 +4386,16 @@ propres à ce dépôt.
   ne disait qu'elles existaient — la molette les aurait ramenées, encore
   fallait-il le savoir. Vu sur la capture finale, pas dans un test : la
   barre n'apparaît que quand ça déborde, et elle reste.
+- **Une valeur de propriété peut être NÉGATIVE.** La liane du serveur porte
+  `left_level=-1`. La première règle du fichier embarqué, écrite d'intuition
+  sur le vanilla (`[a-z0-9_]`), refusait la liste ENTIÈRE à la génération —
+  heureusement au moindre doute plutôt qu'à moitié. Elle reprend maintenant
+  celle de `cle_de_bloc`, et un test relit chaque valeur embarquée par
+  `cle_de_bloc` : deux règles qui divergeraient proposeraient au Bloc actif
+  un état que le champ refuse.
+- **Une option de ligne de commande peut en cacher une autre.** `--rayon`
+  (pour le rayon du catalogue) tombait avant le `--rayon` du chargement
+  dans le même `match` : rustc n'a dit qu'« unreachable pattern », un
+  avertissement, et l'ancienne option ne répondait plus. Renommée
+  `--rayon-catalogue` ; un avertissement de motif inatteignable dans ce
+  `match` est une régression, pas du bruit.

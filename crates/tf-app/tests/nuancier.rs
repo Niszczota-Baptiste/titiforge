@@ -384,3 +384,283 @@ fn un_bloc_a_etat_tape_nu_dans_un_masque_exact_se_signale() {
     assert_eq!(e.conseil_d_etat(), None, "l'autre voie vise par nom");
     assert!(e.message.contains("tous leurs états"), "{}", e.message);
 }
+
+/// Un nuancier aux blocs du serveur NOMMÉS, comme la coque le monte avec la
+/// liste embarquée (`minefield::fiches`).
+fn nuancier_nomme() -> Nuancier {
+    let mut n = Nuancier::new([
+        "minecraft:stone",
+        "minecraft:oak_planks",
+        "minefield:inkwell_with_feather",
+        "minefield:oak_chair",
+        "minefield:feather_duster",
+        "minefield:quill",
+    ]);
+    n.decrire([
+        (
+            "minefield:inkwell_with_feather",
+            "Encrier avec plume",
+            "Alchimie",
+        ),
+        ("minefield:oak_chair", "Chaise en chêne", "Décoration"),
+        ("minefield:feather_duster", "Plumeau", "Décoration"),
+        ("minefield:quill", "Plume", "Divers"),
+    ]);
+    n
+}
+
+/// **Le nom français se cherche, sans casse ni accent** — « encrier »,
+/// « ENCRIER », « chene », « chaise chêne » —, comme dans le sélecteur du
+/// site. Sans les fiches, les mêmes mots ne trouvent rien : c'est bien le nom
+/// qui répond.
+#[test]
+fn le_nom_francais_se_cherche_sans_casse_ni_accent() {
+    let n = nuancier_nomme();
+    let premier = |q: &str| n.chercher(q, None, 5).first().map(|c| c.cle.clone());
+    assert_eq!(
+        premier("encrier").as_deref(),
+        Some("minefield:inkwell_with_feather")
+    );
+    assert_eq!(
+        premier("ENCRIER").as_deref(),
+        Some("minefield:inkwell_with_feather")
+    );
+    assert_eq!(premier("chene").as_deref(), Some("minefield:oak_chair"));
+    assert_eq!(
+        premier("chaise chêne").as_deref(),
+        Some("minefield:oak_chair")
+    );
+    assert_eq!(
+        premier("haise").as_deref(),
+        Some("minefield:oak_chair"),
+        "au milieu d'un mot"
+    );
+    assert!(
+        n.chercher("encrier table", None, 5).is_empty(),
+        "chaque mot doit répondre"
+    );
+    let nu = Nuancier::new(["minefield:inkwell_with_feather", "minefield:oak_chair"]);
+    assert!(
+        nu.chercher("encrier", None, 5).is_empty(),
+        "témoin : sans nom français"
+    );
+    assert!(nu.chercher("chaise", None, 5).is_empty());
+}
+
+/// **Un mot entier du nom passe avant un début de mot, qui passe avant un
+/// bout de mot** — « plume » : la Plume, puis le Plumeau ; et l'identifiant
+/// tapé en entier passe avant tout nom français.
+#[test]
+fn le_nom_francais_se_classe_mot_entier_debut_puis_milieu() {
+    let n = nuancier_nomme();
+    let cles =
+        |q: &str| -> Vec<String> { n.chercher(q, None, 10).into_iter().map(|c| c.cle).collect() };
+    let plume = cles("plume");
+    assert_eq!(
+        &plume[..3],
+        [
+            "minefield:quill",
+            "minefield:inkwell_with_feather",
+            "minefield:feather_duster"
+        ],
+        "Plume et « avec plume » (mot entier), puis Plumeau (début) : {plume:?}"
+    );
+    let lum = cles("lume");
+    assert_eq!(lum.len(), 3, "le milieu d'un mot répond aussi : {lum:?}");
+    let pl = cles("plum");
+    assert_eq!(
+        pl,
+        [
+            "minefield:quill",
+            "minefield:feather_duster",
+            "minefield:inkwell_with_feather"
+        ],
+        "trois débuts de mot à égalité : la clé la plus courte d'abord"
+    );
+    // L'identifiant tapé en entier (rang 0) passe avant le mot entier d'un
+    // nom (rang 1) — même face à une clé plus courte, qui gagnerait une
+    // égalité.
+    let mut m = Nuancier::new(["minefield:plume", "minefield:a"]);
+    m.decrire([("minefield:a", "Plume", "Divers")]);
+    let ordre: Vec<String> = m
+        .chercher("plume", None, 5)
+        .into_iter()
+        .map(|c| c.cle)
+        .collect();
+    assert_eq!(ordre, ["minefield:plume", "minefield:a"]);
+}
+
+/// **La fiche se lit par le NOM** : un état n'y change rien ; un bloc sans
+/// fiche n'a ni nom ni catégorie ; un changement de monde les garde.
+#[test]
+fn la_fiche_se_lit_par_le_nom_et_survit_au_changement_de_monde() {
+    let mut n = nuancier_nomme();
+    assert_eq!(
+        n.nom_francais("minefield:oak_chair|facing=east"),
+        Some("Chaise en chêne")
+    );
+    assert_eq!(
+        n.categorie("minefield:oak_chair|facing=east"),
+        Some("Décoration")
+    );
+    assert_eq!(n.nom_francais("minecraft:stone"), None);
+    assert_eq!(n.categorie("minecraft:stone"), None);
+    n.decrire([("minefield:vide", "", "")]);
+    assert_eq!(
+        n.nom_francais("minefield:vide"),
+        None,
+        "un nom vide n'est pas un nom"
+    );
+    assert_eq!(n.categorie("minefield:vide"), None);
+    let mut n = nuancier_nomme();
+    n.repartir(["minefield:oak_chair"]);
+    assert_eq!(
+        n.nom_francais("minefield:oak_chair"),
+        Some("Chaise en chêne")
+    );
+    assert_eq!(n.chercher("chaise", None, 5).len(), 1);
+}
+
+/// **Les rayons du catalogue** : tous, les blocs du jeu, ceux du serveur,
+/// puis chaque catégorie de la plus fournie à la moins fournie — l'ordre
+/// alphabétique départage —, chacun avec son compte ; un rayon vide n'est
+/// pas proposé.
+#[test]
+fn les_rayons_comptent_le_pack() {
+    use tf_app::nuancier::Rayon;
+    let n = nuancier_nomme();
+    assert_eq!(
+        n.rayons(),
+        vec![
+            (Rayon::Tout, 7),
+            (Rayon::Minecraft, 3),
+            (Rayon::Minefield, 4),
+            (Rayon::Categorie("Décoration".into()), 2),
+            (Rayon::Categorie("Alchimie".into()), 1),
+            (Rayon::Categorie("Divers".into()), 1),
+        ],
+        "l'air compte parmi les blocs du jeu"
+    );
+    let vanilla = Nuancier::new(["minecraft:stone"]);
+    assert_eq!(
+        vanilla.rayons(),
+        vec![(Rayon::Tout, 2), (Rayon::Minecraft, 2)],
+        "sans bloc du serveur, ni rayon Minefield ni catégorie"
+    );
+    // Un bloc d'un TROISIÈME espace de noms — un mod — n'est ni du jeu ni du
+    // serveur : il n'est que dans « tous ».
+    let mele = Nuancier::new(["minecraft:stone", "autre:bloc", "minefield:a"]);
+    assert_eq!(
+        mele.rayons(),
+        vec![
+            (Rayon::Tout, 4),
+            (Rayon::Minecraft, 2),
+            (Rayon::Minefield, 1)
+        ]
+    );
+    assert_eq!(
+        Rayon::Categorie("Alchimie".into()).nom(),
+        "Minefield › Alchimie"
+    );
+    assert_eq!(Rayon::Tout.nom(), "Tous les blocs");
+}
+
+/// **Le catalogue range dans le rayon choisi**, qu'on cherche ou non : le
+/// pack dans son ordre, ou ce qui répond, dans l'ordre de la recherche ; au
+/// plus `max`.
+#[test]
+fn le_catalogue_range_et_cherche_dans_un_rayon() {
+    use tf_app::nuancier::Rayon;
+    let n = nuancier_nomme();
+    let mf = n.catalogue("", &Rayon::Minefield, 100);
+    assert_eq!(
+        mf,
+        [
+            "minefield:feather_duster",
+            "minefield:inkwell_with_feather",
+            "minefield:oak_chair",
+            "minefield:quill"
+        ]
+    );
+    assert_eq!(
+        n.catalogue("", &Rayon::Minecraft, 100),
+        ["minecraft:air", "minecraft:oak_planks", "minecraft:stone"]
+    );
+    assert_eq!(n.catalogue("", &Rayon::Tout, 100).len(), 7);
+    assert_eq!(n.catalogue("", &Rayon::Tout, 2).len(), 2, "au plus max");
+    assert_eq!(
+        n.catalogue("", &Rayon::Categorie("Décoration".into()), 100),
+        ["minefield:feather_duster", "minefield:oak_chair"]
+    );
+    assert_eq!(
+        n.catalogue("plume", &Rayon::Categorie("Décoration".into()), 100),
+        ["minefield:feather_duster"]
+    );
+    assert_eq!(
+        n.catalogue("plume", &Rayon::Tout, 100),
+        n.chercher("plume", None, 100)
+            .into_iter()
+            .map(|c| c.cle)
+            .collect::<Vec<_>>(),
+        "dans l'ordre de la recherche"
+    );
+    assert_eq!(
+        n.catalogue("plume", &Rayon::Tout, 1),
+        ["minefield:quill"],
+        "au plus max, les premiers"
+    );
+    assert!(n.catalogue("chaise", &Rayon::Minecraft, 100).is_empty());
+    assert!(n
+        .catalogue("", &Rayon::Categorie("Rien".into()), 100)
+        .is_empty());
+}
+
+/// **Le titre et la bulle d'un bloc** : le nom français s'il y en a un — la
+/// bulle y ajoute l'identifiant et la catégorie —, le nom court sinon.
+#[test]
+fn le_titre_et_la_bulle_disent_le_nom_francais() {
+    let mut n = nuancier_nomme();
+    assert_eq!(
+        n.titre("minefield:oak_chair|facing=east"),
+        "Chaise en chêne"
+    );
+    assert_eq!(n.titre("minecraft:oak_planks"), "oak planks");
+    assert_eq!(
+        n.titre("minefield:inconnu"),
+        "m·inconnu",
+        "le nom court d'un bloc du serveur"
+    );
+    assert_eq!(
+        n.bulle("minefield:oak_chair"),
+        "Chaise en chêne\nminefield:oak_chair · Décoration"
+    );
+    assert_eq!(n.bulle("minecraft:stone"), "stone — minecraft:stone");
+    n.decrire([("minefield:seul", "Seul", "")]);
+    assert_eq!(
+        n.bulle("minefield:seul"),
+        "Seul\nminefield:seul",
+        "sans catégorie"
+    );
+    n.decrire([("minefield:sans_nom", "", "Divers")]);
+    assert_eq!(
+        n.bulle("minefield:sans_nom"),
+        "m·sans nom — minefield:sans_nom"
+    );
+}
+
+/// **Un mot qui répond par l'identifiant ET par le nom prend le MEILLEUR des
+/// deux rangs** : « rouge » est un début de mot de `aa_rouge` (2) mais un mot
+/// entier de « Rouge » (1) — à égalité avec `rouge_long_nom` (1, par
+/// l'identifiant), la clé la plus courte passe d'abord. Le pire des deux
+/// l'aurait mise derrière.
+#[test]
+fn le_meilleur_des_deux_rangs_compte() {
+    let mut n = Nuancier::new(["minefield:aa_rouge", "minefield:rouge_long_nom"]);
+    n.decrire([("minefield:aa_rouge", "Rouge", "Divers")]);
+    let ordre: Vec<String> = n
+        .chercher("rouge", None, 5)
+        .into_iter()
+        .map(|c| c.cle)
+        .collect();
+    assert_eq!(ordre, ["minefield:aa_rouge", "minefield:rouge_long_nom"]);
+}

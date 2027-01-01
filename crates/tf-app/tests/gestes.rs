@@ -2358,3 +2358,28 @@ fn l_aide_des_raccourcis_nomme_le_mode_de_l_outil() {
     assert_eq!(nom_du_mode(Mode::Edition), "Monde");
     assert_eq!(nom_du_mode(Mode::Conception), "Dessin");
 }
+
+/// **Deux lettres pour un bloc sans icône** : les initiales des deux premiers
+/// mots qui comptent — les petits mots sautés —, les deux premières lettres
+/// d'un mot seul, « ? » quand il n'y a rien à lire.
+#[test]
+fn le_monogramme_prend_les_mots_qui_comptent() {
+    use tf_app::gestes::monogramme;
+    for (nom, attendu) in [
+        ("Encrier avec plume", "EP"),
+        ("Bûche en acacia taillée (variante 1)", "BA"),
+        ("Chaise de la reine", "CR"),
+        ("De la chaux", "Ch"),
+        ("Ardoise", "Ar"),
+        ("ardoise", "Ar"),
+        ("ÉTAGÈRE", "Ét"),
+        ("x", "X"),
+        ("oak stairs", "OS"),
+        ("m·oak chair", "MO"),
+        ("", "?"),
+        ("de la", "?"),
+        ("  —  ", "?"),
+    ] {
+        assert_eq!(monogramme(nom), attendu, "« {nom} »");
+    }
+}

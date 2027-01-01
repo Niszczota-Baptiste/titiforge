@@ -165,7 +165,12 @@ son PC », « mettre des blocs en favoris ».
   `palettes.txt`, relues au bit près.
 - **Le Catalogue** (*Inventory*) : tous les blocs du pack en icônes,
   cherchés par leur nom ; un défilement qui ne dessine que les rangées à
-  l'écran.
+  l'écran. Les **1 678 blocs du serveur y sont toujours**, avec leur nom
+  français et leurs propriétés, embarqués depuis le codex du site
+  (`minefield.rs`) — même quand le pack du serveur n'est pas là, et alors
+  une tuile montre les initiales du bloc. La recherche lit aussi le nom
+  français (« chaise »), et des **rayons** rangent comme le sélecteur du
+  site : tous, Minecraft, Minefield, chaque catégorie.
 - **Le Bloc actif** (*Active Block*) : l'icône, le nom, l'identifiant,
   l'étoile, la pipette, et les PROPRIÉTÉS d'état que le pack déclare —
   `facing`, `half`, `snowy`… — réglables d'un clic ; « — » laisse le jeu
