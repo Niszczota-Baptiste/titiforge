@@ -1605,3 +1605,235 @@ fn remailler_ce_que_le_contenu_touche_avec_de_l_eau_donne_le_maillage_complet() 
         }
     }
 }
+
+// ── le voisinage, la carte d'opacité et le saut des modèles, croisés ────────
+
+/// Un tirage déterministe, pour des sections au hasard.
+struct Tirage(u32);
+
+impl Tirage {
+    fn sous(&mut self, n: u32) -> u32 {
+        self.0 = self.0.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (self.0 >> 8) % n.max(1)
+    }
+}
+
+/// Une section au hasard, et de TOUTES les sortes que le voisinage doit
+/// tenir : homogène, palette vide, à grosse palette, à l'ancien packing,
+/// avec des indices que la palette ne porte pas, ou un tableau d'indices
+/// trop court.
+fn section_au_hasard(y: i8, t: &mut Tirage, etats: &[StateId]) -> Section {
+    let genre = t.sous(7);
+    let n = match genre {
+        0 => 1,
+        1 => 0,
+        2 => 20 + t.sous(300) as usize,
+        _ => 2 + t.sous(6) as usize,
+    };
+    let palette: Vec<StateId> = (0..n)
+        .map(|k| {
+            if k < etats.len() && t.sous(2) == 0 {
+                etats[k]
+            } else {
+                etats[t.sous(etats.len() as u32) as usize]
+            }
+        })
+        .collect();
+    if n <= 1 {
+        return Section {
+            y,
+            palette,
+            bits: 4,
+            data: Box::new([]),
+            packing: Packing::NoStraddle,
+        };
+    }
+    let bits = bits_for(n);
+    // Genre 5 : jusqu'au bout de la LARGEUR, donc hors de la palette.
+    let haut = if genre == 5 { 1u32 << bits } else { n as u32 };
+    let idx: Vec<u16> = (0..4096).map(|_| t.sous(haut) as u16).collect();
+    let packing = if genre == 4 {
+        Packing::Straddle
+    } else {
+        Packing::NoStraddle
+    };
+    let mut data = pack(&idx, bits as usize, packing);
+    if genre == 6 {
+        data.truncate(data.len() / 3);
+    }
+    Section {
+        y,
+        palette,
+        bits,
+        data: data.into_boxed_slice(),
+        packing,
+    }
+}
+
+/// Vingt-sept sections autour de `(0, 0, 0)`, certaines absentes.
+fn grille_au_hasard(t: &mut Tirage, etats: &[StateId]) -> Grille {
+    let mut g = Grille::new();
+    for sy in -1..=1i8 {
+        for cz in -1..=1 {
+            for cx in -1..=1 {
+                if t.sous(5) == 0 {
+                    continue;
+                }
+                g.poser(cx, cz, section_au_hasard(sy, t, etats));
+            }
+        }
+    }
+    g
+}
+
+/// **Le voisinage tel qu'il se remplissait case par case** — le cœur dépacké
+/// d'un coup, chaque case de peau lue chez sa voisine par `Section::get`.
+fn voisinage_case_par_case(g: &Grille, a: tf_mesh::Adresse) -> Vec<StateId> {
+    let (cx, cz, sy) = a;
+    let mut ids = Vec::with_capacity(tf_mesh::VOL_PAD);
+    for y in -1..=16i32 {
+        for z in -1..=16i32 {
+            for x in -1..=16i32 {
+                let cle = (
+                    cx + x.div_euclid(16),
+                    cz + z.div_euclid(16),
+                    i8::try_from(sy as i32 + y.div_euclid(16)),
+                );
+                let Ok(ny) = cle.2 else {
+                    ids.push(tf_mesh::ABSENT);
+                    continue;
+                };
+                let (lx, ly, lz) = (x.rem_euclid(16), y.rem_euclid(16), z.rem_euclid(16));
+                let id = match g.section((cle.0, cle.1, ny)) {
+                    None => tf_mesh::ABSENT,
+                    Some(s) if Voisinage::dedans(x, y, z) => {
+                        let idx = s.unpack();
+                        s.palette
+                            .get(idx[(ly * 256 + lz * 16 + lx) as usize] as usize)
+                            .copied()
+                            .unwrap_or(tf_mesh::ABSENT)
+                    }
+                    Some(s) => s
+                        .get(lx as usize, ly as usize, lz as usize)
+                        .unwrap_or(tf_mesh::ABSENT),
+                };
+                ids.push(id);
+            }
+        }
+    }
+    ids
+}
+
+/// **Le voisinage rempli d'un coup est celui qu'on remplissait case par
+/// case**, les 5 832 cases : des grilles tirées au hasard, des sections de
+/// toutes les sortes, des voisines absentes, et trois adresses — le centre,
+/// un coin de la grille (la moitié de ses voisines manque) et une colonne
+/// au bord du monde en hauteur.
+#[test]
+fn le_voisinage_est_celui_de_la_lecture_case_par_case() {
+    let mut t = Tirage(0x5EC7);
+    let etats = [AIR, PIERRE, DALLE, 7, 11, 12, 300];
+    let mut v = Voisinage::new();
+    for cas in 0..60 {
+        let g = grille_au_hasard(&mut t, &etats);
+        for a in [(0, 0, 0), (1, -1, 1), (-1, 1, -1)] {
+            g.voisinage(a, &mut v);
+            let attendu = voisinage_case_par_case(&g, a);
+            assert_eq!(&v.ids()[..], &attendu[..], "cas {cas}, section {a:?}");
+        }
+    }
+    // Une grille au bord du monde en hauteur : la voisine du dessus n'a pas
+    // d'adresse (`i8`), et vaut de l'air comme une voisine absente.
+    let mut g = Grille::new();
+    g.poser(0, 0, pleine(i8::MAX, PIERRE));
+    g.poser(0, 0, pleine(i8::MAX - 1, DALLE));
+    g.voisinage((0, 0, i8::MAX), &mut v);
+    assert_eq!(
+        &v.ids()[..],
+        &voisinage_case_par_case(&g, (0, 0, i8::MAX))[..]
+    );
+}
+
+/// **La carte d'opacité est la lecture de chaque case**, bit pour bit : la
+/// case, sa rangée, et les deux drapeaux qui font sauter la passe gloutonne
+/// — sur des voisinages au hasard, tout opaque, tout transparent, et tout
+/// opaque SAUF une case de peau.
+#[test]
+fn la_carte_d_opacite_est_la_lecture_de_chaque_case() {
+    let table = table();
+    let mut t = Tirage(0x0BA0);
+    let verifier = |v: &Voisinage, quoi: &str| {
+        let op = tf_mesh::Opacite::relever(v, &table);
+        let mut tout = true;
+        let mut rien = true;
+        for y in -1..=16i32 {
+            for z in -1..=16i32 {
+                let mut rangee = 0u32;
+                for x in -1..=16i32 {
+                    let o = tf_mesh::Formes::opaque(&table, v.get(x, y, z));
+                    assert_eq!(op.est(x, y, z), o, "{quoi} : ({x}, {y}, {z})");
+                    rangee |= u32::from(o) << (x + 1);
+                    tout &= o;
+                    rien &= !o;
+                }
+                assert_eq!(op.rangee(y, z), rangee, "{quoi} : rangée ({y}, {z})");
+            }
+        }
+        assert_eq!(op.bouchee, tout, "{quoi} : bouchée");
+        assert_eq!(op.vide, rien, "{quoi} : vide");
+    };
+    for cas in 0..200 {
+        let mut v = Voisinage::new();
+        let densite = t.sous(11);
+        v.remplir(|_, _, _| match t.sous(10) < densite {
+            true => PIERRE,
+            false => [AIR, DALLE, 99][t.sous(3) as usize],
+        });
+        verifier(&v, &format!("cas {cas}"));
+    }
+    let mut v = Voisinage::new();
+    v.remplir(|_, _, _| PIERRE);
+    verifier(&v, "tout opaque");
+    v.set(16, 16, 16, AIR);
+    verifier(&v, "tout opaque sauf un coin de peau");
+    v.remplir(|_, _, _| AIR);
+    verifier(&v, "tout transparent");
+}
+
+/// **Sauter la passe de modèles sur une palette qui n'en porte pas ne perd
+/// aucune pose** : le chantier rend, section par section, les poses que la
+/// passe rend quand on la fait tourner quand même. Des palettes avec et sans
+/// modèle, et des modèles que la palette porte sans qu'aucune case les
+/// désigne.
+#[test]
+fn sauter_la_passe_de_modeles_ne_perd_aucune_pose() {
+    let table = table();
+    let mut t = Tirage(0xD411E);
+    let mut avec = 0;
+    let mut sans = 0;
+    for cas in 0..40 {
+        let etats: &[StateId] = if cas % 2 == 0 {
+            &[AIR, PIERRE, DALLE]
+        } else {
+            &[AIR, PIERRE, 9]
+        };
+        let g = grille_au_hasard(&mut t, etats);
+        let chantier = g.mailler(&table);
+        let mut v = Voisinage::new();
+        for lot in &chantier.lots {
+            g.voisinage(lot.adresse, &mut v);
+            let mut poses = tf_mesh::Instances::new();
+            tf_mesh::modeles::instancier(&v, &table, &mut poses);
+            assert_eq!(lot.poses.poses, poses.poses, "cas {cas}, {:?}", lot.adresse);
+            if g.porte_des_modeles(lot.adresse, &table) {
+                avec += 1;
+            } else {
+                sans += 1;
+            }
+        }
+    }
+    assert!(
+        avec > 20 && sans > 20,
+        "{avec} sections avec modèles, {sans} sans"
+    );
+}

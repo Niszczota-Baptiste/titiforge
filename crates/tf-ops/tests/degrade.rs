@@ -761,7 +761,9 @@ fn l_etage_bloc_rend_ce_que_le_chemin_lent_rend() {
                     let mut s = section(&idx, &[AIR, PIERRE]);
                     let avant = etats(&s);
                     let r = plan.appliquer(&mut s, &sel, pos);
-                    assert_eq!(r.etage, Etage::Bloc, "un dégradé voit chaque case");
+                    // Ce dégradé-ci est plus court que la section : elle
+                    // traverse ses bandes, donc chaque case se tire.
+                    assert_eq!(r.etage, Etage::Bloc, "ce dégradé traverse la section");
                     let apres = etats(&s);
                     let mut changes = 0u64;
                     for y in 0..16 {
@@ -790,6 +792,176 @@ fn l_etage_bloc_rend_ce_que_le_chemin_lent_rend() {
                 }
             }
         }
+    }
+}
+
+/// **Une section qui tient dans une bande pure prend l'étage palette, et rend
+/// ce que le chemin lent rend** — case par case, compte compris. Des dégradés
+/// tirés au hasard : plans et sphères, les trois passages, bornés ou non, des
+/// bandes de largeurs inégales ; des sections posées un peu partout le long
+/// de leur axe — dans une bande, à cheval sur un passage, au-delà d'un bout
+/// borné —, pleines de pierre ou mêlées d'air, couvertes entières ou
+/// bordées. Le verdict annonce l'étage pris, et chaque étage doit servir :
+/// un croisement où le raccourci ne se prendrait jamais ne prouverait rien.
+#[test]
+fn une_section_dans_une_bande_pure_rend_le_chemin_lent() {
+    const AIR: StateId = 0;
+    const PIERRE: StateId = 1;
+    let mut graine = 0x1234_5678u32;
+    let mut tirer = |n: u32| -> u32 {
+        graine = graine.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (graine >> 8) % n.max(1)
+    };
+    let mut n = 0x9E37_79B9u32;
+    let mele: Vec<u16> = (0..VOL)
+        .map(|_| {
+            n = n.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (n >> 16).is_multiple_of(3) as u16
+        })
+        .collect();
+    let mut vus: BTreeMap<String, usize> = BTreeMap::new();
+    for cas in 0..1200 {
+        let mut forme = FormeDegrade::TOUTES[tirer(2) as usize];
+        let passage = Passage::TOUS[tirer(3) as usize];
+        let mut borne = tirer(3) == 0;
+        let mut bandes: Vec<(u32, StateId)> = (0..1 + tirer(4))
+            .map(|k| (1 + tirer(60), [A, B, C, D][k as usize % 4]))
+            .collect();
+        let mut depuis = [
+            tirer(160) as i32 - 80,
+            tirer(160) as i32 - 80,
+            tirer(160) as i32 - 80,
+        ];
+        let mut vers = depuis;
+        vers[tirer(3) as usize] += 20 + tirer(300) as i32;
+        if tirer(2) == 0 {
+            vers[tirer(3) as usize] -= tirer(200) as i32;
+        }
+        if vers == depuis {
+            vers[0] += 1;
+        }
+        // Le premier cas est écrit à la main : une sphère COURTE centrée au
+        // milieu de la section 0. Sa première bande finit à r² ≈ 139, et la
+        // section s'étend du centre à r² = 192 — le plus petit écart y est
+        // NUL, pas celui du bout le plus proche (49 par axe, soit 147), qui
+        // la croirait toute dans la dernière bande.
+        if cas == 0 {
+            (forme, borne, depuis, vers) = (FormeDegrade::Sphere, false, [8, 8, 8], [63, 8, 8]);
+            bandes = vec![(1, A), (6, B)];
+        }
+        let d = degrade(&bandes, depuis, vers, forme, passage, borne);
+        let plan = Plan::nouveau(
+            Masque::Non(Box::new(Masque::parmi(vec![AIR]))),
+            Motif::degrade(d),
+        )
+        .avec_seed(42)
+        .en_comptant();
+        // La moitié des sections le long de l'AXE, de −20 % à 120 % de sa
+        // longueur : c'est là que les frontières de bande traversent les
+        // sections, à toutes les cases près — et le départ, centre d'une
+        // sphère, tombe dans l'une d'elles. L'autre moitié, n'importe où.
+        let pos = if cas == 0 {
+            SectionPos { x: 0, y: 0, z: 0 }
+        } else if cas % 2 == 0 {
+            let t = tirer(1400) as i64 - 200;
+            let p: Vec<i32> = (0..3)
+                .map(|a| {
+                    let le_long = (vers[a] - depuis[a]) as i64 * t / 1000;
+                    (depuis[a] as i64 + le_long) as i32 + tirer(17) as i32 - 8
+                })
+                .collect();
+            SectionPos {
+                x: p[0].div_euclid(16),
+                y: p[1].div_euclid(16),
+                z: p[2].div_euclid(16),
+            }
+        } else {
+            SectionPos {
+                x: tirer(40) as i32 - 20,
+                y: tirer(40) as i32 - 20,
+                z: tirer(40) as i32 - 20,
+            }
+        };
+        let base = [pos.x * 16, pos.y * 16, pos.z * 16];
+        let entiere = BBox::new(
+            BlockPos::new(base[0], base[1], base[2]),
+            BlockPos::new(base[0] + 15, base[1] + 15, base[2] + 15),
+        );
+        let bordee = BBox::new(
+            BlockPos::new(base[0] + 1, base[1], base[2]),
+            BlockPos::new(base[0] + 15, base[1] + 15, base[2] + 14),
+        );
+        for sel in [entiere, bordee] {
+            for pleine in [true, false] {
+                let mut s = if pleine {
+                    Section::uniform(0, PIERRE)
+                } else {
+                    section(&mele, &[AIR, PIERRE])
+                };
+                let avant = etats(&s);
+                let verdict = plan.etage(&s, &sel, pos);
+                let r = plan.appliquer(&mut s, &sel, pos);
+                assert_eq!(
+                    r.etage, verdict,
+                    "cas {cas} : le verdict annonce l'étage pris"
+                );
+                *vus.entry(format!("{:?}", r.etage)).or_default() += 1;
+                let apres = etats(&s);
+                let mut changes = 0u64;
+                for (i, (&a, &b)) in avant.iter().zip(&apres).enumerate() {
+                    let p = BlockPos::new(
+                        base[0] + (i & 15) as i32,
+                        base[1] + (i >> 8) as i32,
+                        base[2] + ((i >> 4) & 15) as i32,
+                    );
+                    let voulu = if sel.contains(p) && a != AIR {
+                        plan.motif.choisir(p.x, p.y, p.z, 42, a)
+                    } else {
+                        a
+                    };
+                    assert_eq!(b, voulu, "cas {cas}, {:?}, en {p:?}", r.etage);
+                    changes += u64::from(voulu != a);
+                }
+                assert_eq!(
+                    r.blocs,
+                    Some(changes),
+                    "cas {cas}, {:?} : le compte",
+                    r.etage
+                );
+            }
+        }
+    }
+    for etage in ["Section", "Palette", "Complement", "Bloc"] {
+        assert!(
+            vus.get(etage).copied().unwrap_or(0) >= 20,
+            "l'étage {etage} doit servir : {vus:?}"
+        );
+    }
+    // Et là où il DOIT se prendre : avant le départ et au-delà de l'arrivée
+    // d'un dégradé qui n'est pas borné, la première et la dernière bande
+    // couvrent tout — mais pas au milieu d'un passage.
+    let d = degrade(
+        &[(1, A), (1, B), (1, C)],
+        [0, 0, 0],
+        [96, 0, 0],
+        FormeDegrade::Plan,
+        Passage::Lineaire,
+        false,
+    );
+    let plan = Plan::nouveau(Masque::Tout, Motif::degrade(d));
+    let s = section(&mele, &[AIR, PIERRE]);
+    let tout = BBox::new(
+        BlockPos::new(-100_000, -64, -100_000),
+        BlockPos::new(100_000, 319, 100_000),
+    );
+    // Le masque accepte tout : la section entière prend la bande, d'un coup.
+    for (x, voulu) in [
+        (-40, Etage::Section),
+        (40, Etage::Section),
+        (2, Etage::Bloc),
+    ] {
+        let pos = SectionPos { x, y: 0, z: 0 };
+        assert_eq!(plan.etage(&s, &tout, pos), voulu, "la section {x}");
     }
 }
 

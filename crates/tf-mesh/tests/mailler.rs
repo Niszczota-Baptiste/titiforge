@@ -566,3 +566,204 @@ fn le_glouton_couvre_exactement_les_memes_cases_que_le_naif() {
         "le glouton et le naïf ne couvrent pas les mêmes cases"
     );
 }
+
+// ── la passe gloutonne, croisée à sa version d'avant ────────────────────────
+
+/// **La passe gloutonne d'avant l'occupation par bits, recopiée telle
+/// quelle** : elle balayait les 256 cases de chaque tranche non vide pour
+/// trouver ses faces, et marquait les faces sur X case par case. C'est la
+/// référence : la passe rapide doit rendre ses quads — les mêmes, dans le
+/// MÊME ordre.
+fn glouton_de_reference(v: &Voisinage, f: &dyn Formes, op: &tf_mesh::Opacite, out: &mut Maillage) {
+    use tf_mesh::Opacite;
+    fn cle(v: &Voisinage, f: &dyn Formes, x: i32, y: i32, z: i32) -> u64 {
+        let id = v.get(x, y, z);
+        let base = id as u64 + 1;
+        if f.teinte_biome(id) {
+            base | (v.biome(x, y, z) as u64 + 1) << 32
+        } else {
+            base
+        }
+    }
+    let compose = |axe: usize, d: i32, u: i32, w: i32| -> [i32; 3] {
+        match axe {
+            0 => [d, u, w],
+            1 => [u, d, w],
+            _ => [u, w, d],
+        }
+    };
+    if op.vide || op.bouchee {
+        return;
+    }
+    let n = COTE as i32;
+    let mut masque = [0u64; COTE * COTE];
+    let mut vis_x = [0u32; COTE * COTE];
+    for face in FACES {
+        let axe = face.axe();
+        let positif = face.positif();
+        if axe == 0 {
+            for iv in 0..n {
+                for iu in 0..n {
+                    vis_x[(iv * n + iu) as usize] = Opacite::visibles_x(op.rangee(iu, iv), positif);
+                }
+            }
+        }
+        for d in 0..n {
+            let mut vide = true;
+            match axe {
+                0 => {
+                    let bit = 1u32 << (d + 1);
+                    for iv in 0..n {
+                        for iu in 0..n {
+                            if vis_x[(iv * n + iu) as usize] & bit == 0 {
+                                continue;
+                            }
+                            masque[(iv * n + iu) as usize] = cle(v, f, d, iu, iv);
+                            vide = false;
+                        }
+                    }
+                }
+                1 => {
+                    let dv = if positif { d + 1 } else { d - 1 };
+                    for iv in 0..n {
+                        let mut vis = Opacite::visibles_entre(op.rangee(d, iv), op.rangee(dv, iv));
+                        while vis != 0 {
+                            let iu = vis.trailing_zeros() as i32 - 1;
+                            vis &= vis - 1;
+                            masque[(iv * n + iu) as usize] = cle(v, f, iu, d, iv);
+                            vide = false;
+                        }
+                    }
+                }
+                _ => {
+                    let dv = if positif { d + 1 } else { d - 1 };
+                    for iv in 0..n {
+                        let mut vis = Opacite::visibles_entre(op.rangee(iv, d), op.rangee(iv, dv));
+                        while vis != 0 {
+                            let iu = vis.trailing_zeros() as i32 - 1;
+                            vis &= vis - 1;
+                            masque[(iv * n + iu) as usize] = cle(v, f, iu, iv, d);
+                            vide = false;
+                        }
+                    }
+                }
+            }
+            if vide {
+                continue;
+            }
+            for iv in 0..n {
+                let mut iu = 0;
+                while iu < n {
+                    let marque = masque[(iv * n + iu) as usize];
+                    if marque == 0 {
+                        iu += 1;
+                        continue;
+                    }
+                    let mut w = 1;
+                    while iu + w < n && masque[(iv * n + iu + w) as usize] == marque {
+                        w += 1;
+                    }
+                    let mut h = 1;
+                    'hauteur: while iv + h < n {
+                        for k in 0..w {
+                            if masque[((iv + h) * n + iu + k) as usize] != marque {
+                                break 'hauteur;
+                            }
+                        }
+                        h += 1;
+                    }
+                    for ddv in 0..h {
+                        for ddu in 0..w {
+                            masque[((iv + ddv) * n + iu + ddu) as usize] = 0;
+                        }
+                    }
+                    let profondeur = if positif { d + 1 } else { d };
+                    let min = compose(axe, profondeur, iu, iv);
+                    out.quads.push(Quad {
+                        min: [
+                            min[0] as f32 * 16.0,
+                            min[1] as f32 * 16.0,
+                            min[2] as f32 * 16.0,
+                        ],
+                        taille: [(w * 16) as f32, (h * 16) as f32],
+                        face,
+                        id: (marque & 0xFFFF_FFFF) as u32 - 1,
+                        biome: match marque >> 32 {
+                            0 => 0,
+                            b => (b - 1) as u32,
+                        },
+                    });
+                    out.quads_glouton += 1;
+                    iu += w;
+                }
+            }
+        }
+    }
+}
+
+/// **La passe gloutonne rend, quad pour quad et dans le même ordre, ce que
+/// sa version d'avant rendait.** Sur des voisinages tirés au hasard — du
+/// plein, du creux, des couches, des murs, une herbe TEINTÉE sur des biomes
+/// qui changent de cellule en cellule, des modèles qui ne bouchent rien —, la
+/// peau comprise : c'est elle qui décide des faces du bord.
+#[test]
+fn la_passe_gloutonne_rend_les_quads_de_sa_version_d_avant() {
+    let mut t = table();
+    let herbe = t.pousser(false, true, Vec::new());
+    t.marquer_teinte(herbe);
+    let mut graine = 0x2027u32;
+    let mut tirer = move |n: u32| {
+        graine = graine.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (graine >> 8) % n
+    };
+    let mut fusions = 0usize;
+    for cas in 0..240u32 {
+        let mut v = Voisinage::new();
+        // Une densité et une manière de remplir par cas : la fusion ne se
+        // voit que sur des aplats, ses bords que sur du désordre.
+        let genre = cas % 6;
+        let densite = 1 + tirer(9);
+        let etats = [PIERRE, AUTRE, herbe, DALLE, FLEUR];
+        let mut cases = vec![AIR; tf_mesh::VOL_PAD];
+        for (i, c) in cases.iter_mut().enumerate() {
+            let (x, y, z) = (i % 18, i / 324, (i / 18) % 18);
+            let plein = match genre {
+                0 => tirer(10) < densite,
+                1 => y < 2 + (densite as usize) + (x + z) % 3,
+                2 => x % 5 == 0 || z % 7 == 1,
+                3 => (x / 4 + y / 4 + z / 4) % 2 == 0,
+                4 => tirer(10) < 9,
+                _ => (x + y) % 3 != 0 && tirer(10) < densite,
+            };
+            if plein {
+                *c = match genre {
+                    1 | 3 => etats[(y / 3) % 3],
+                    _ => etats[tirer(etats.len() as u32) as usize],
+                };
+            }
+        }
+        let mut k = 0;
+        v.remplir(|_, _, _| {
+            k += 1;
+            cases[k - 1]
+        });
+        let biomes: Vec<u32> = (0..64).map(|_| tirer(3)).collect();
+        v.poser_biomes(&biomes);
+        let op = tf_mesh::Opacite::relever(&v, &t);
+        let mut attendu = Maillage::new();
+        glouton_de_reference(&v, &t, &op, &mut attendu);
+        let mut obtenu = Maillage::new();
+        tf_mesh::glouton::mailler_avec(&v, &t, &op, &mut obtenu);
+        assert_eq!(obtenu.quads, attendu.quads, "cas {cas}, genre {genre}");
+        assert_eq!(obtenu.quads_glouton, attendu.quads_glouton, "cas {cas}");
+        fusions += attendu
+            .quads
+            .iter()
+            .filter(|q| q.aire() > 16.0 * 16.0)
+            .count();
+    }
+    assert!(
+        fusions > 1000,
+        "{fusions} quads fusionnés : la fixture doit fusionner"
+    );
+}

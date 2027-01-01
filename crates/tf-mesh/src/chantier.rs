@@ -22,7 +22,7 @@ use tf_anvil::{Section, StateId};
 use crate::forme::{Face, Formes, FACES};
 use crate::maillage::{FaceFluide, Instances, Maillage};
 use crate::opacite::Opacite;
-use crate::voisinage::{Voisinage, COTE};
+use crate::voisinage::Voisinage;
 
 /// Où vit une section : coordonnées de chunk MONDE, et hauteur de section.
 pub type Adresse = (i32, i32, i8);
@@ -299,6 +299,19 @@ impl Grille {
             .is_some_and(|s| s.palette.iter().any(|id| f.fluide(*id).is_some()))
     }
 
+    /// **Vrai si la palette de la section porte un état à CUBOÏDES** — ce
+    /// sans quoi la passe de modèles ne pose rien. Faux, elle ne poserait
+    /// rien : elle ne lit que les cases du cœur, dont chaque état vient de
+    /// cette palette — ou vaut `ABSENT`, qui n'en a pas. La passe demande en
+    /// plus ni air ni opaque ; ne pas le redemander ici ne peut que la faire
+    /// tourner pour rien, jamais la faire sauter à tort — comme une entrée
+    /// que plus aucune case ne désigne.
+    pub fn porte_des_modeles<F: Formes + ?Sized>(&self, a: Adresse, f: &F) -> bool {
+        self.sections
+            .get(&a)
+            .is_some_and(|s| s.palette.iter().any(|&id| !f.cuboides(id).is_empty()))
+    }
+
     /// **Maille UNE section**, les trois passes — ou rien si elle n'a pas de
     /// contenu.
     ///
@@ -327,7 +340,12 @@ impl Grille {
         let op = Opacite::relever(v, f);
         let mut lot = Lot::vide(a);
         crate::glouton::mailler_avec(v, f, &op, &mut lot.quads);
-        crate::modeles::instancier_avec(v, f, &op, &mut lot.poses);
+        // Même règle pour les modèles : une section de sous-sol n'en porte
+        // aucun, et leur passe parcourait quand même ses 4 096 cases — 4,2 µs
+        // par section de terrain pour ne rien poser.
+        if self.porte_des_modeles(a, f) {
+            crate::modeles::instancier_avec(v, f, &op, &mut lot.poses);
+        }
         // La passe de fluides ne tourne que là où la palette en porte : une
         // section de pierre ou de ciel ne paie rien de plus qu'avant.
         if self.porte_du_fluide(a, f) {
@@ -364,75 +382,15 @@ impl Grille {
             None => v.poser_biomes(&[]),
         }
 
-        // Le cœur vient de la section elle-même, dépackée d'un coup : 4 096
-        // extractions de bits valent mieux que 4 096 appels qui redécident du
-        // packing à chaque case.
-        let n = COTE as i32;
-        match autour[13] {
-            Some(s) => {
-                let idx = s.unpack();
-                for i in 0..4096usize {
-                    let y = (i / 256) as i32;
-                    let z = ((i / 16) % 16) as i32;
-                    let x = (i % 16) as i32;
-                    // Un indice que la palette ne contient pas vient d'un
-                    // `.mca` corrompu ou forgé : `bits` se DÉDUIT de la
-                    // longueur de palette, donc deux entrées se lisent sur
-                    // quatre bits et seize valeurs sont représentables. Le
-                    // mailleur ne doit pas mourir dessus — on ne DESSINE pas ce
-                    // qu'on ne comprend pas, on rend de l'air.
-                    v.set(
-                        x,
-                        y,
-                        z,
-                        s.palette.get(idx[i] as usize).copied().unwrap_or(ABSENT),
-                    );
-                }
-            }
-            None => {
-                for y in 0..n {
-                    for z in 0..n {
-                        for x in 0..n {
-                            v.set(x, y, z, ABSENT);
-                        }
-                    }
-                }
-            }
-        }
-
-        // La peau. Ce qui manque vaut de l'air et non « opaque » : au bord
-        // d'une zone chargée, supposer opaque effacerait des faces RÉELLES.
-        // Entre deux erreurs, on prend celle qui se voit.
-        let cote = |k: i32| {
-            if k < 0 {
-                -1
-            } else if k >= n {
-                1
-            } else {
-                0
-            }
-        };
-        for y in -1..=n {
-            for z in -1..=n {
-                for x in -1..=n {
-                    if Voisinage::dedans(x, y, z) {
-                        continue;
-                    }
-                    let k = ((cote(y) + 1) * 9 + (cote(z) + 1) * 3 + (cote(x) + 1)) as usize;
-                    let id = match autour[k] {
-                        Some(s) => s
-                            .get(
-                                x.rem_euclid(16) as usize,
-                                y.rem_euclid(16) as usize,
-                                z.rem_euclid(16) as usize,
-                            )
-                            .unwrap_or(ABSENT),
-                        None => ABSENT,
-                    };
-                    v.set(x, y, z, id);
-                }
-            }
-        }
+        // Le cœur et la peau. Ce qui manque vaut de l'air et non « opaque » :
+        // au bord d'une zone chargée, supposer opaque effacerait des faces
+        // RÉELLES — entre deux erreurs, on prend celle qui se voit. Un indice
+        // que la palette ne contient pas vient d'un `.mca` corrompu ou
+        // forgé : `bits` se DÉDUIT de la longueur de palette, donc deux
+        // entrées se lisent sur quatre bits et seize valeurs sont
+        // représentables. Le mailleur ne doit pas mourir dessus — on ne
+        // DESSINE pas ce qu'on ne comprend pas, on rend de l'air.
+        v.remplir_depuis(&autour, ABSENT);
     }
 
     /// **Les sections qu'une écriture oblige à remailler.**

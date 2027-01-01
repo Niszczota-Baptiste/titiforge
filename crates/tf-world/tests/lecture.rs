@@ -486,3 +486,237 @@ fn un_chunk_a_mi_generation_ne_s_affiche_pas() {
     assert_eq!(bilan.illisibles, 0, "ce n'est pas un défaut du fichier");
     assert_eq!(bilan.pourquoi(), "");
 }
+
+// ── la lecture parallèle rend ce que la lecture séquentielle rendait ────────
+
+/// **La lecture SÉQUENTIELLE, écrite à part** — l'algorithme d'avant le
+/// décodage parallèle, un chunk après l'autre avec UN interner : ce que
+/// `sections_de_si` doit rendre au bit près, identifiants compris.
+fn relire_a_la_main(
+    src: &MemorySource,
+    sel: &BBox,
+    garder: impl Fn(tf_world::coords::ChunkPos) -> bool,
+    interner: &mut Interner,
+) -> (tf_world::Bilan, Vec<tf_world::SectionLue>) {
+    use tf_world::source::RegionSource;
+    let mut bilan = tf_world::Bilan::default();
+    let mut vues = Vec::new();
+    let (a, b) = (sel.min.chunk(), sel.max.chunk());
+    let (ymin, ymax) = (sel.min.y.div_euclid(16), sel.max.y.div_euclid(16));
+    let dans = |c: tf_world::coords::ChunkPos| c.x >= a.x && c.x <= b.x && c.z >= a.z && c.z <= b.z;
+    for pos in sel.regions() {
+        let Ok(octets) = src.read_region(&Dimension::Overworld, Folder::Region, pos) else {
+            continue;
+        };
+        let region = tf_anvil::region::read(&octets, pos.x, pos.z).unwrap();
+        bilan.regions += 1;
+        for brut in region.iter() {
+            let approx = tf_world::coords::ChunkPos {
+                x: pos.x * 32 + (brut.index % 32) as i32,
+                z: pos.z * 32 + (brut.index / 32) as i32,
+            };
+            if !dans(approx) || !garder(approx) {
+                continue;
+            }
+            bilan.decompresses += 1;
+            let inflated = tf_anvil::inflate(&brut.payload, brut.compression).unwrap();
+            let sc = tf_anvil::scan(&inflated).unwrap();
+            let chunk = tf_world::coords::ChunkPos {
+                x: sc.x_pos.unwrap_or(approx.x),
+                z: sc.z_pos.unwrap_or(approx.z),
+            };
+            if !dans(chunk) || !garder(chunk) {
+                continue;
+            }
+            if sc.incomplet {
+                bilan.incomplets += 1;
+                continue;
+            }
+            bilan.chunks += 1;
+            for s in &sc.sections {
+                if s.spans.is_none() {
+                    bilan.sans_blocs += 1;
+                    continue;
+                }
+                if (s.y as i32) < ymin || (s.y as i32) > ymax {
+                    continue;
+                }
+                match tf_anvil::decode_section(&inflated, &sc, s, interner).unwrap() {
+                    Some(section) => {
+                        bilan.sections += 1;
+                        let biomes = match tf_anvil::decode_biomes(&inflated, s, interner) {
+                            Ok(Some(b)) => {
+                                bilan.avec_biomes += 1;
+                                let idx = b.unpack();
+                                Some(
+                                    idx.iter()
+                                        .map(|&k| b.palette.get(k as usize).copied().unwrap_or(0))
+                                        .collect(),
+                                )
+                            }
+                            _ => None,
+                        };
+                        vues.push(tf_world::SectionLue {
+                            chunk,
+                            section,
+                            biomes,
+                        });
+                    }
+                    None => bilan.sans_blocs += 1,
+                }
+            }
+        }
+    }
+    (bilan, vues)
+}
+
+/// **La lecture parallèle rend ce que la lecture séquentielle rendait, au
+/// bit près** : les mêmes sections, dans le même ordre, les mêmes
+/// IDENTIFIANTS d'état — la fusion interne au fil des palettes posées, donc
+/// chaque état prend le numéro que la lecture séquentielle lui donnait —, les
+/// mêmes biomes et le même bilan. Sur du terrain avec biomes et sur un
+/// bâtiment aux grosses palettes, une région entière (plusieurs lots), une
+/// emprise coupée en hauteur et de biais, et un filtre de chunks.
+#[test]
+fn la_lecture_parallele_rend_la_lecture_sequentielle() {
+    // Neuf chunks de côté : 81, donc deux lots de décodage.
+    let terrain = tf_bench::region(&Terrain {
+        side: 9,
+        sections: 4,
+        biomes: true,
+        ..Terrain::default()
+    });
+    let build = tf_bench::build::region(&tf_bench::Build {
+        side: 4,
+        ..Default::default()
+    });
+    let cas: Vec<(&str, Vec<u8>, BBox)> = vec![
+        ("terrain entier", terrain.clone(), boite(0, 0, 511, 511)),
+        (
+            "terrain coupé",
+            terrain,
+            BBox::new(
+                BlockPos {
+                    x: 17,
+                    y: -40,
+                    z: 5,
+                },
+                BlockPos {
+                    x: 150,
+                    y: 20,
+                    z: 170,
+                },
+            ),
+        ),
+        ("bâtiment entier", build.clone(), boite(0, 0, 511, 511)),
+        (
+            "bâtiment coupé",
+            build,
+            BBox::new(
+                BlockPos { x: 40, y: 0, z: 0 },
+                BlockPos {
+                    x: 120,
+                    y: 90,
+                    z: 100,
+                },
+            ),
+        ),
+    ];
+    for (nom, octets, sel) in cas {
+        let src = MemorySource::new();
+        src.write_region(
+            &Dimension::Overworld,
+            Folder::Region,
+            RegionPos::new(0, 0),
+            &octets,
+        )
+        .unwrap();
+        for filtre in [false, true] {
+            let garder = |c: tf_world::coords::ChunkPos| !filtre || (c.x + 2 * c.z) % 3 != 0;
+            let (mut i1, mut i2) = (Interner::new(), Interner::new());
+            // Un état déjà connu de l'appelant : la fusion doit le retrouver,
+            // pas le renuméroter.
+            for i in [&mut i1, &mut i2] {
+                i.intern("minecraft:stone");
+            }
+            let mut vues = Vec::new();
+            let bilan = tf_world::sections_de_si(
+                &src,
+                &Dimension::Overworld,
+                Folder::Region,
+                &sel,
+                garder,
+                &mut i1,
+                |s| vues.push(s),
+            );
+            let (attendu, ref_vues) = relire_a_la_main(&src, &sel, garder, &mut i2);
+            let cas = format!("{nom}, filtre {filtre}");
+            assert_eq!(bilan, attendu, "{cas}");
+            assert!(bilan.sections > 0, "{cas}");
+            assert_eq!(vues.len(), ref_vues.len(), "{cas}");
+            for (v, r) in vues.iter().zip(&ref_vues) {
+                assert_eq!((v.chunk, v.section.y), (r.chunk, r.section.y), "{cas}");
+                assert_eq!(
+                    v.section.palette, r.section.palette,
+                    "{cas} : les identifiants"
+                );
+                assert_eq!(v.section.data, r.section.data, "{cas}");
+                assert_eq!(v.section.bits, r.section.bits, "{cas}");
+                assert_eq!(v.biomes, r.biomes, "{cas} : les biomes");
+            }
+            assert_eq!(i1.len(), i2.len(), "{cas}");
+            for id in 0..i1.len() as u32 {
+                assert_eq!(i1.resolve(id), i2.resolve(id), "{cas} : l'état {id}");
+            }
+        }
+    }
+}
+
+/// **Un `.mca` rangé sous le nom d'un autre : le CONTENU fait foi.** Les
+/// chunks de `r.0.0` copiés sous le nom `r.1.0` disent, par leur contenu,
+/// qu'ils sont en (0…31, 0…31). Une emprise sur la région (1, 0) les
+/// décompresse — l'index les y range — puis les laisse : ils n'y sont pas.
+/// Une emprise qui couvre les deux régions les prend, à leur vraie place.
+#[test]
+fn un_chunk_qui_ment_sur_sa_place_n_entre_pas_dans_l_emprise() {
+    let t = Terrain {
+        side: 2,
+        sections: 2,
+        ..Terrain::default()
+    };
+    let src = MemorySource::new();
+    src.write_region(
+        &Dimension::Overworld,
+        Folder::Region,
+        RegionPos::new(1, 0),
+        &region_en(&t, 0, 0),
+    )
+    .unwrap();
+    let lire_dans = |sel: BBox| {
+        let mut interner = Interner::new();
+        let mut chunks = std::collections::BTreeSet::new();
+        let bilan = sections_de(
+            &src,
+            &Dimension::Overworld,
+            Folder::Region,
+            &sel,
+            &mut interner,
+            |s| {
+                chunks.insert((s.chunk.x, s.chunk.z));
+            },
+        );
+        (bilan, chunks)
+    };
+    let (bilan, chunks) = lire_dans(boite(512, 0, 1023, 511));
+    assert!(
+        bilan.decompresses > 0,
+        "l'index les range dans la région (1, 0)"
+    );
+    assert_eq!(bilan.chunks, 0, "leur contenu dit qu'ils n'y sont pas");
+    assert!(chunks.is_empty());
+    let (_, chunks) = lire_dans(boite(0, 0, 1023, 511));
+    assert_eq!(
+        chunks,
+        [(0, 0), (0, 1), (1, 0), (1, 1)].into_iter().collect()
+    );
+}

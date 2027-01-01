@@ -7,7 +7,7 @@
 mod common;
 use common::fixture::{bits_for as fixture_bits, li, pack, Rng};
 
-use tf_anvil::{bits_for, local_index, Packing, Section, MAX_PALETTE, VOL};
+use tf_anvil::{bits_for, local_index, Packing, Section, MARQUEES_PACKEES, MAX_PALETTE, VOL};
 
 fn section_from(palette_len: usize, indices: &[u16]) -> Section {
     let mut s = Section {
@@ -572,4 +572,196 @@ fn une_palette_pleine_ne_prend_pas_de_doublon() {
         };
         assert_eq!(e, attendu, "case {i}");
     }
+}
+
+// ── le comptage sur les mots packés ─────────────────────────────────────────
+
+/// **Compter sur les mots packés rend le compte d'un dépack**, case par
+/// case : à chaque largeur du format et à ses bouts — là où le dernier long
+/// n'est qu'à moitié plein, et où un champ vide vaut l'entrée 0 —, de zéro à
+/// huit entrées marquées (les mots jusqu'à `MARQUEES_PACKEES`, le dépack
+/// au-delà), des marques au-delà de la palette, l'ancien packing à cheval,
+/// une section homogène, et des indices que la palette ne porte pas — jamais
+/// comptés.
+#[test]
+fn compter_sur_les_mots_rend_le_compte_d_un_depack() {
+    let mut rng = Rng::new(2027);
+    let compte_lent = |s: &Section, m: &[bool]| -> u64 {
+        if s.is_uniform() {
+            return if m.first().copied().unwrap_or(false) && !s.palette.is_empty() {
+                VOL as u64
+            } else {
+                0
+            };
+        }
+        let idx = s.unpack();
+        idx.iter()
+            .filter(|&&v| {
+                (v as usize) < s.palette.len() && m.get(v as usize).copied().unwrap_or(false)
+            })
+            .count() as u64
+    };
+    let mut en_mots = 0;
+    for n in [
+        2usize, 5, 16, 17, 31, 33, 64, 65, 100, 257, 1000, 2049, 4096,
+    ] {
+        for a_cheval in [false, true] {
+            let idx: Vec<u16> = (0..VOL).map(|_| rng.below(n) as u16).collect();
+            let mut s = section_from(n, &idx);
+            if a_cheval {
+                s.packing = Packing::Straddle;
+                s.repack(&idx);
+            }
+            for k in 0..=8usize {
+                let mut m = vec![false; n + 2];
+                for _ in 0..k {
+                    m[rng.below(n + 2)] = true;
+                }
+                let marquees = m.iter().take(n).filter(|&&x| x).count();
+                if !a_cheval && marquees > 0 && marquees <= MARQUEES_PACKEES {
+                    en_mots += 1;
+                }
+                assert_eq!(
+                    s.compter_marquees(&m),
+                    compte_lent(&s, &m),
+                    "{n} entrées, {k} marques"
+                );
+                assert_eq!(
+                    s.compter_marquees(&m[..n / 2]),
+                    compte_lent(&s, &m[..n / 2])
+                );
+            }
+        }
+    }
+    assert!(en_mots > 30, "{en_mots} comptes sur les mots");
+    // Un tableau d'indices trop COURT : le dépack rend l'entrée 0 pour ce
+    // qui manque, et les mots packés n'ont rien à dire de ces cases — il
+    // faut dépacker.
+    for n in [5usize, 17, 100] {
+        let idx: Vec<u16> = (0..VOL).map(|_| rng.below(n) as u16).collect();
+        let mut s = section_from(n, &idx);
+        let court = s.data.len() / 2;
+        s.data = s.data[..court].to_vec().into();
+        for m in [vec![true], vec![true, true], vec![false, true]] {
+            assert_eq!(
+                s.compter_marquees(&m),
+                compte_lent(&s, &m),
+                "{n} entrées, tronquée, {m:?}"
+            );
+        }
+    }
+    // Des indices que la palette ne porte pas : trois entrées sur quatre
+    // bits, donc seize valeurs représentables.
+    let mut idx: Vec<u16> = (0..VOL).map(|i| (i % 3) as u16).collect();
+    for i in (0..VOL).step_by(7) {
+        idx[i] = 3 + (i % 13) as u16;
+    }
+    let mut s = section_from(3, &idx);
+    s.data = tf_anvil::pack(&idx, 4, Packing::NoStraddle).into();
+    for m in [
+        [true, false, false],
+        [false, true, true],
+        [true, true, true],
+    ] {
+        assert_eq!(s.compter_marquees(&m), compte_lent(&s, &m), "{m:?}");
+    }
+    // **Le drapeau de packing fait foi**, même quand la longueur du tableau
+    // est celle du format 1.16+ : le dépack lit alors à cheval, les mots
+    // packés n'ont rien à en dire. En mémoire, rien n'empêche cet accord
+    // trompeur — cinq bits, 342 longs, l'ancien packing.
+    let idx: Vec<u16> = (0..VOL).map(|_| rng.below(20) as u16).collect();
+    let mut s = section_from(20, &idx);
+    assert_eq!(s.bits, 5);
+    s.packing = Packing::Straddle;
+    for m in [vec![true], vec![false, true, true], vec![true; 20]] {
+        assert_eq!(
+            s.compter_marquees(&m),
+            compte_lent(&s, &m),
+            "à cheval, {m:?}"
+        );
+    }
+    // Homogène — une entrée, ou plusieurs sans tableau d'indices : toutes
+    // les cases valent alors l'entrée 0.
+    let mut deux = Section::uniform(0, 9);
+    deux.palette.push(10);
+    assert_eq!(deux.compter_marquees(&[false, true]), 0);
+    assert_eq!(deux.compter_marquees(&[true, false]), VOL as u64);
+    let h = Section::uniform(0, 9);
+    assert_eq!(h.compter_marquees(&[true]), VOL as u64);
+    assert_eq!(h.compter_marquees(&[false, true]), 0);
+    assert_eq!(h.count_of(9), VOL);
+    assert_eq!(h.count_of(8), 0);
+}
+
+// ── plusieurs cases d'un coup ───────────────────────────────────────────────
+
+/// **Lire des cases d'un coup rend ce que `get` rend case par case** — à
+/// chaque largeur du format (les seize instanciées et le repli), dans les
+/// deux packings, avec des indices que la palette ne porte pas, un tableau
+/// d'indices trop court, une palette vide, et des cases hors de la section :
+/// partout où `get` dit `None`, la lecture rend le défaut.
+#[test]
+fn les_etats_des_cases_sont_ceux_de_get() {
+    let mut rng = Rng::new(4242);
+    const DEFAUT: u32 = 0xDEAD;
+    let mut cases: Vec<u16> = (0..VOL as u16).collect();
+    for i in (1..cases.len()).rev() {
+        cases.swap(i, rng.below(i + 1));
+    }
+    cases.extend([4096, 4097, 5000, 65535]);
+    let verifier = |s: &Section, quoi: &str| {
+        let mut out = vec![0u32; cases.len()];
+        s.etats_des_cases(&cases, DEFAUT, &mut out);
+        for (&n, &e) in cases.iter().zip(&out) {
+            let n = usize::from(n);
+            let attendu = if n < VOL {
+                s.get(n & 15, n >> 8, (n >> 4) & 15).unwrap_or(DEFAUT)
+            } else {
+                DEFAUT
+            };
+            assert_eq!(e, attendu, "{quoi} : case {n}");
+        }
+    };
+    for n in [2usize, 3, 5, 16, 17, 33, 100, 257, 1000, 2049, 4096] {
+        for packing in [Packing::NoStraddle, Packing::Straddle] {
+            // Des indices jusqu'au bout de la LARGEUR, donc hors de la
+            // palette quand elle n'est pas pleine.
+            let bits = bits_for(n);
+            let haut = 1usize << bits;
+            let idx: Vec<u16> = (0..VOL)
+                .map(|_| rng.below(haut.min(n + 3)) as u16)
+                .collect();
+            let mut s = Section {
+                y: 0,
+                palette: (0..n as u32).map(|k| 1000 + k).collect(),
+                bits,
+                data: tf_anvil::pack(&idx, usize::from(bits), packing).into(),
+                packing,
+            };
+            verifier(&s, &format!("{n} entrées, {packing:?}"));
+            // Un tableau d'indices trop court : la fin se lit en défaut.
+            let court = s.data.len() / 2;
+            s.data = s.data[..court].to_vec().into();
+            verifier(&s, &format!("{n} entrées, {packing:?}, tronquée"));
+        }
+    }
+    // Les largeurs qu'aucune palette du format ne donne : instanciées
+    // quand même, et le repli au-delà.
+    for bits in [1u8, 2, 3, 13, 14, 15, 16, 17] {
+        let b = usize::from(bits).min(16);
+        let idx: Vec<u16> = (0..VOL).map(|_| rng.below(1 << b.min(12)) as u16).collect();
+        let s = Section {
+            y: 0,
+            palette: (0..40u32).map(|k| 1000 + k).collect(),
+            bits,
+            data: tf_anvil::pack(&idx, b, Packing::NoStraddle).into(),
+            packing: Packing::NoStraddle,
+        };
+        verifier(&s, &format!("{bits} bits"));
+    }
+    // Homogènes : avec une entrée, sans aucune.
+    verifier(&Section::uniform(0, 77), "homogène");
+    let mut vide = Section::uniform(0, 77);
+    vide.palette.clear();
+    verifier(&vide, "palette vide");
 }

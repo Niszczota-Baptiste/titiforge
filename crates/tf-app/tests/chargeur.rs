@@ -307,6 +307,82 @@ fn la_table_rendue_couvre_les_palettes_rendues() {
     c.arreter();
 }
 
+/// **Ce que le fil rend se relit EN NOMS comme une lecture directe** — blocs
+/// et biomes, section par section. La table d'une réponse est retaillée sur
+/// sa cellule (`resserrer`) : un identifiant renuméroté de travers, ou un
+/// biome rendu sous le nom par défaut, donnerait une palette parfaitement
+/// relisible, et fausse.
+#[test]
+fn le_fil_rend_les_memes_noms_qu_une_lecture_directe() {
+    use std::collections::BTreeMap;
+    let src = monde(1, 8);
+    let mut table = tf_anvil::Interner::new();
+    let mut lues_direct = Vec::new();
+    tf_world::sections_de(
+        &*src,
+        &Dimension::Overworld,
+        tf_world::Folder::Region,
+        &tf_world::BBox::new(BlockPos::new(0, -64, 0), BlockPos::new(511, 319, 511)),
+        &mut table,
+        |s| lues_direct.push(s),
+    );
+    let noms_directs = |ids: &[u32]| -> Vec<String> {
+        ids.iter()
+            .map(|&id| table.resolve(id).unwrap_or("?").to_string())
+            .collect()
+    };
+    // Par section : les noms de sa palette, puis ceux de ses biomes.
+    type Noms = (Vec<String>, Vec<String>);
+    let direct: BTreeMap<(i32, i32, i8), Noms> = lues_direct
+        .iter()
+        .map(|s| {
+            let biomes = s.biomes.as_deref().map(noms_directs).unwrap_or_default();
+            (
+                (s.chunk.x, s.chunk.z, s.section.y),
+                (noms_directs(&s.section.palette), biomes),
+            )
+        })
+        .collect();
+    let mut c = Chargeur::lancer(src, Dimension::Overworld);
+    let lots = demande(BlockPos::new(64, 64, 64), 2);
+    let n: usize = lots.iter().map(|l| l.cellules.len()).sum();
+    c.demander(lots);
+    let recues = ramasser(&mut c, n, Duration::from_secs(30));
+    let (mut sections, mut biomes) = (0, 0);
+    for r in &recues {
+        let Reponse::Prete {
+            sections: lues,
+            interner,
+            ..
+        } = r
+        else {
+            continue;
+        };
+        for s in lues {
+            let noms = |ids: &[u32]| -> Vec<String> {
+                ids.iter()
+                    .map(|&id| interner.resolve(id).unwrap_or("?").to_string())
+                    .collect()
+            };
+            let cle = (s.chunk.x, s.chunk.z, s.section.y);
+            let (palette, attendus) = direct.get(&cle).expect("une section que la save porte");
+            assert_eq!(&noms(&s.section.palette), palette, "section {cle:?}");
+            let rendus = s.biomes.as_deref().map(noms).unwrap_or_default();
+            assert_eq!(&rendus, attendus, "biomes de la section {cle:?}");
+            sections += 1;
+            biomes += usize::from(!rendus.is_empty());
+        }
+    }
+    // Des biomes qui varient, sinon les rendre tous sous le même nom passerait.
+    let distincts: std::collections::BTreeSet<&String> =
+        direct.values().flat_map(|(_, b)| b.iter()).collect();
+    assert!(
+        sections > 100 && biomes > 100 && distincts.len() > 1,
+        "{sections} sections, {biomes} avec biomes, {distincts:?}"
+    );
+    c.arreter();
+}
+
 /// Une région ABSENTE n'est pas une anomalie : le monde est un semis, pas une
 /// grille pleine. Ses cellules reviennent vides, et elles reviennent.
 #[test]

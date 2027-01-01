@@ -424,14 +424,32 @@ impl Plan {
             return (Etage::Bloc, couverture);
         }
         if let Some(zone) = bordee {
-            return (self.etage_borde(section, zone), couverture);
+            return (self.etage_borde(section, zone, pos), couverture);
         }
-        let etage = match self.motif.uniforme() {
+        let etage = match self.uniforme_sur(pos) {
             None => Etage::Bloc,
             Some(_) if self.masque.accepte_toute(&section.palette) => Etage::Section,
             Some(_) => Etage::Palette,
         };
         (etage, couverture)
+    }
+
+    /// **L'état que le motif pose dans TOUTE cette section, s'il n'en pose
+    /// qu'un** : un bloc seul, partout ; un dégradé, là où la section tient
+    /// entière dans une bande pure (`TirageDegrade::bande_de_la_boite`). C'est
+    /// ce qui ouvre au dégradé les étages section, palette et complément —
+    /// et le verdict le lit sans rien dépacker : c'est une question sur la
+    /// GÉOMÉTRIE de la section, pas sur ses cases.
+    fn uniforme_sur(&self, pos: SectionPos) -> Option<StateId> {
+        match &self.motif {
+            Motif::Degrade(d) => {
+                let min = [pos.x * 16, pos.y * 16, pos.z * 16];
+                let max = min.map(|v| v + 15);
+                let i = d.compiler().bande_de_la_boite(min, max)?;
+                d.bandes().get(i).map(|&(_, id)| id)
+            }
+            m => m.uniforme(),
+        }
     }
 
     /// **L'étage d'une section que la SÉLECTION ne couvre qu'en partie** — la
@@ -444,8 +462,8 @@ impl Plan {
     /// tout —, sur une section que `Section::complement_possible` accepte :
     /// la règle que `changer_dans` relit, donc il ne refusera jamais ce que
     /// ce verdict accepte, et `etage` dit vrai sans rien dépacker.
-    fn etage_borde(&self, section: &Section, zone: LocalBox) -> Etage {
-        let Some(cible) = self.motif.uniforme() else {
+    fn etage_borde(&self, section: &Section, zone: LocalBox, pos: SectionPos) -> Etage {
+        let Some(cible) = self.uniforme_sur(pos) else {
             return Etage::Bloc;
         };
         let couverts = (zone.x1 - zone.x0 + 1) * (zone.y1 - zone.y0 + 1) * (zone.z1 - zone.z0 + 1);
@@ -472,7 +490,7 @@ impl Plan {
         match etage {
             Etage::Rien => Rapport::RIEN,
             Etage::Section => {
-                let cible = self.motif.uniforme().expect("l'étage section l'exige");
+                let cible = self.uniforme_sur(pos).expect("l'étage section l'exige");
                 let avant = self.compter.then(|| section.count_of(cible) as u64);
                 section.set_uniform(cible);
                 Rapport {
@@ -482,7 +500,7 @@ impl Plan {
                 }
             }
             Etage::Palette => {
-                let cible = self.motif.uniforme().expect("l'étage palette l'exige");
+                let cible = self.uniforme_sur(pos).expect("l'étage palette l'exige");
                 // La table du masque devient celle des entrées qui CHANGENT :
                 // une entrée qui valait déjà la cible est acceptée et ne
                 // change rien — la compter annonçait des cases qui n'avaient
@@ -505,11 +523,10 @@ impl Plan {
                     if !touchees {
                         return 0;
                     }
-                    // Le coût qu'on vient d'éviter, payé sciemment.
-                    let idx = section.unpack();
-                    idx.iter()
-                        .filter(|&&v| changent.get(v as usize).copied().unwrap_or(false))
-                        .count() as u64
+                    // Le coût qu'on vient d'éviter, payé sciemment — sur les
+                    // mots packés, sans dépacker, tant que peu d'entrées
+                    // changent.
+                    section.compter_marquees(&changent)
                 });
                 Rapport {
                     etage,
@@ -520,7 +537,7 @@ impl Plan {
                 }
             }
             Etage::Complement => {
-                let cible = self.motif.uniforme().expect("l'étage complément l'exige");
+                let cible = self.uniforme_sur(pos).expect("l'étage complément l'exige");
                 let zone = sel
                     .clip_to_section(pos)
                     .expect("l'étage complément l'exige");
@@ -666,9 +683,7 @@ impl Plan {
                     // porter le même état deux fois, et compter un
                     // « changement » qui n'en est pas remplirait le journal
                     // d'entrées vides.
-                    if palette[idx[i] as usize] != palette[neuf as usize] {
-                        n += 1;
-                    }
+                    n += u64::from(palette[idx[i] as usize] != palette[neuf as usize]);
                     idx[i] = neuf;
                 }
             }

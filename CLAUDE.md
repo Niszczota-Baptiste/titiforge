@@ -217,7 +217,7 @@ sur un multiple de seize — passe par le complément : **7,7 ms au lieu de
 ## Commandes
 
 ```bash
-cargo test            # tous les crates (2546 tests aujourd’hui)
+cargo test            # tous les crates (2558 tests aujourd’hui)
 cargo clippy --all-targets
 cargo fmt
 
@@ -517,6 +517,10 @@ crates/
   tf-world/    adressage ✅ · résidence ✅ · source ✅ · staging ✅ · journal ✅
                (typé, ajout seul, avec paramètres de REJEU) · découpage ✅
                (cellules de chunk et de .mca, `//chunk` et les sections)
+               LECTURE D'UNE PORTION sur tous les cœurs ✅ (`sections_de_si`) :
+               par lots de chunks, chaque fil dans SA table d'états, puis
+               une fusion dans l'ordre des chunks — mêmes sections, mêmes
+               numéros d'état que la lecture séquentielle
                SÉANCE ✅ (`session.rs`) : copie de travail et annulation qui
                survivent à la fermeture ; la copie connaît la BASE de chaque
                région et refuse d'écrire par-dessus ce que le jeu a changé
@@ -615,8 +619,13 @@ crates/
                prolongé ou borné. Arithmétique ENTIÈRE et exacte (demi-
                unités, `r²` sur 128 bits), tramage haché sur la position
                avec un sel figé ; ce que les types ne tiendraient pas est
-               REFUSÉ et nommé. Toujours l'étage bloc, par le chemin du
-               mélange (`Tireur`, monomorphisé). Un passage est centré
+               REFUSÉ et nommé. L'étage bloc, par le chemin du mélange
+               (`Tireur`, monomorphisé) — sauf une section qui tient
+               entière dans une bande PURE, ni passage ni bout borné :
+               elle prend l'étage section, palette ou complément, et le
+               verdict le lit sur sa GÉOMÉTRIE sans rien dépacker
+               (`TirageDegrade::bande_de_la_boite`, `Plan::uniforme_sur`).
+               Un passage est centré
                sur le BORD de deux bandes, sur la moitié de la plus
                étroite : chaque bloc garde sa PART, largeurs inégales
                comprises
@@ -764,6 +773,10 @@ crates/
   tf-mesh/     glouton ✅ · modèles ✅ · instances ✅ · teinte par BIOME ✅
                (gloutonne ET modèles) · FLUIDES ✅ (la passe du jeu, croisée à
                une référence indépendante ; le remaillage lit en DIAGONALE)
+               · voisinage par BANDES (`Voisinage::remplir_depuis`), carte
+               d'opacité sans branche, gloutonne qui ne visite que les bits
+               POSÉS, passe de modèles sautée sur une palette qui n'en porte
+               pas — chacun croisé à sa version d'avant
                · AO, LOD à venir
   tf-render/   wgpu : arène ✅ · hors écran ✅ · modèles ✅ · teinte ✅
                · fluides ✅ (lave opaque, eau translucide après le reste)
@@ -1326,6 +1339,7 @@ couvriront le même terrain.
 | Une FIGURE de tracé (une étoile, une spirale…) | son générateur dans `tf-ops/src/figure.rs` : des RANGÉES exactes, puis `polygone_des_rangees`, qui en fait le contour que la dalle et le mur relisent — jamais des sommets posés sur la courbe (voir les pièges). `verifier` (`tests/figure.rs`) exige la face exacte, l'anneau égal au bord en 8-voisinage et au plus quatre sommets par rangée ; un plafond de largeur qui tienne dans `POINTS_MAX`. Une figure OUVERTE (l'arc d'un mur) est une polyligne qu'un mur d'une case couvre EXACTEMENT, chaque case une fois (`verifier_arc`), et elle le dit dans `ModeDeTrace::fermee` : l'état n'envoie alors pas de mur fermé, et l'aperçu ne trace pas de corde. Puis sa variante de `ModeDeTrace` (`tf-app/src/gestes.rs`) : sa place dans `TOUS` — l'ordre de R —, `nom`, `depuis_le_centre`, `grandeur`, ses bras dans `figure` et `mesure_de_figure` (et `figure_de_rayon` si elle part d'un centre) ; son aide dans `interface::bascule_de_trace` et son conseil dans `interface::conseil_de_saisie`, que le compilateur exige. Un réglage qui ne se CLIQUE pas (des côtés, un angle) est un champ de `ReglageFigure`, rempli par `Etat::reglage_de_figure`, et son champ dans `bascule_de_trace`. L'état, l'aperçu et le volume n'ont rien d'autre à écrire |
 | Un outil qui TRACE sur une face quelconque (pas seulement sur le niveau) | `PlanDeVolume` (`tf-app/src/volume.rs`) : `dans_le_plan`, `coin` et `noms` prennent le repère de `tf_ops::trace::du_plan` — celui du générateur, sur les trois axes ; une seconde convention enverrait l'aperçu dans le mur d'à côté, et `le_repere_du_dessin_est_celui_du_generateur` les croise. La case visée vient de `SousLeCurseur::pour_le_volume` (`viser_frontiere` sur un plan fixé), et `Etat::vise_du_trace` la donne au tracé, longueurs tapées comprises |
 | Un ÉTAGE d'exécution (une autre façon de ne pas itérer) | sa variante d'`Etage` (`tf-ops/src/plan.rs`) À LA FIN, son rang dans `rang_etage` (`edition.rs`) et une case de plus à `RapportRegion::etages` — les premiers gardent leur rang, les hôtes les lisent par position —, son verdict dans `etage_et_couverture`, qui ne DÉPACKE rien et doit annoncer l'étage que `appliquer` prendra, puis son bras dans `appliquer`. Si sa règle porte sur la section, UNE fonction de `Section` que le verdict et l'exécution lisent tous les deux (`complement_possible`) : deux copies d'une règle divergent, et l'exécution refuserait ce que le verdict a promis. Son croisement au chemin lent, case par case et compte compris, sur des sections tirées au hasard (`le_complement_rend_le_monde_du_chemin_lent`), un bout en bout qui relit le fichier (`tests/edition.rs`), et son compte dans le bench (`compte_etages`) |
+| Un MOTIF qui peut être UNIFORME sur une section (un bruit à seuil, un dégradé borné qui la rate entière) | son bras dans `Plan::uniforme_sur` (`tf-ops/src/plan.rs`) : c'est lui que le verdict ET les étages section, palette et complément lisent, donc un motif qui y répond prend les trois étages rapides sans une ligne de plus. Sa règle est une question sur la GÉOMÉTRIE de la section, jamais sur ses cases — le verdict ne dépacke rien —, écrite comme la règle case par case du motif (`TirageDegrade::bande_de_la_boite` reprend la boucle de `choisir` sur les bornes de la position dans la boîte). Son croisement au chemin lent sur des sections posées un peu partout, qui EXIGE que chaque étage serve (`une_section_dans_une_bande_pure_rend_le_chemin_lent`) : un raccourci qui ne se prend jamais passe tous les tests |
 | Un piège rencontré | ici, en disant ce qu'il a COÛTÉ et comment on l'a mesuré |
 
 ## Pièges déjà rencontrés
@@ -4164,3 +4178,58 @@ propres à ce dépôt.
   un compte d'étages faux est exactement ce que le bench existe pour éviter.
   Le verdict dit maintenant `Rien`, et le croisement au hasard exige que le
   verdict SOIT l'étage pris.
+- **Lire une case par `Section::get`, c'est payer deux divisions.** La peau
+  d'un voisinage — 1 736 cases chez vingt-six voisines — passait par `get`,
+  qui divise l'indice par une largeur connue seulement à l'exécution :
+  mesuré, les deux tiers des 23,9 µs du remplissage, plus que toute la passe
+  gloutonne d'un terrain. `Section::etats_des_cases` instancie la largeur
+  comme le dépack, et la peau se lit bande par bande : 9,6 µs.
+- **Soixante-quatre écritures dans le MÊME mot s'attendent.** La carte
+  d'opacité faisait `bits[i >> 6] |= …` pour chaque case opaque : sur du
+  sous-sol tout l'est, et chaque écriture attendait la précédente — 10 µs
+  par section de terrain, deux fois ce qu'elle coûtait sur un bâtiment. La
+  rangée se bâtit dans un registre, la carte se remplit après : 2,9 µs.
+- **Une fusion qui balaie les cases VIDES pour trouver les pleines.** La
+  gloutonne parcourait les 256 cases de chaque tranche non vide, jusqu'à
+  96 tranches par section. Une occupation par rangée en bits, visitée par
+  `trailing_zeros` : 22,8 → 12,3 µs par section bâtie, les mêmes quads dans
+  le même ordre — croisé à la version d'avant, recopiée dans le test.
+- **Un banc qui bâtit son voisinage à sa façon mesure sa façon.**
+  `mailler_build` remplissait le sien chunk par chunk, la peau horizontale
+  en air, chaque case de peau cherchant sa section dans une liste. Ses
+  24 µs ressemblaient à ceux de l'application par coïncidence. Il passe
+  maintenant par `Grille::voisinage` : ce qu'un banc mesure doit être le
+  chemin de l'application, pas une copie.
+- **Une image lente sous lavapipe n'est pas une image lente.** Toutes les
+  images de vol au-delà de 6 ms étaient des images où un tampon GPU
+  grandit : le fil principal y travaillait 0,3 ms, et `soumettre` de 5 à
+  14 ms — le pilote logiciel exécute sur le processeur la copie GPU → GPU
+  de l'ancien contenu, qu'une vraie carte fait de son côté. Un pic
+  s'attribue image par image (`TF_PHASES=1`), jamais à la médiane.
+- **Réinterner par NOM ce qui a déjà un numéro.** Le chargeur renumérotait
+  chaque entrée de palette d'une cellule par son texte : un hachage de
+  chaîne par entrée, un million par région bâtie, 48 ms sur son fil. Une
+  table indexée par l'identifiant, réutilisée d'une cellule à l'autre et
+  effacée seulement là où elle a écrit : 5 ms, la même numérotation.
+- **Analyser deux fois les mêmes octets.** Décoder une entrée de palette —
+  nom, propriétés, tri, clé — coûte 180 ns, et une région bâtie en porte un
+  million pour 866 états. Les mêmes octets donnent le même état : l'interner
+  retient ceux de chaque entrée déjà vue. Décoder une région bâtie, sur un
+  fil : 194 → 108 ms.
+- **Une table d'états remplie en parallèle numérote dans l'ordre où les
+  fils FINISSENT.** Deux lectures du même monde n'auraient plus donné les
+  mêmes identifiants. Chaque fil décode dans SA table, et la fusion reprend
+  les chunks dans l'ordre : mêmes sections, mêmes numéros que la lecture
+  séquentielle — croisé sur du terrain et du bâti, coupés de biais. Une
+  région bâtie décodée : 495 → 119 ms sur quatre cœurs.
+- **Estimer la part éligible d'un raccourci, c'est la mesurer.** J'attendais
+  deux tiers des sections d'un dégradé dans une bande pure ; c'est un tiers,
+  parce qu'un passage court du CENTRE d'une bande au centre de la suivante :
+  trois bandes égales ne laissent pures que les deux moitiés extérieures.
+  Mesuré : −19 % sur le plan, −7 % sur la sphère, là où j'annonçais le
+  double. Le raccourci reste juste — il n'est simplement pas le gros poste.
+- **Ce que la coque demande d'office se paie à chaque opération.** Le
+  comptage exact est allumé par défaut, et il dépackait chaque section que
+  l'étage palette venait de ne PAS dépacker : 27,9 ms pour un remplacement
+  de 1,2. Compté sur les mots packés, seize cases à la fois par entrée
+  changée (`Section::compter_marquees`) : 13,5 ms, au bloc près.

@@ -67,6 +67,13 @@ pub fn split_key(key: &str) -> (&str, Vec<(String, String)>) {
 pub struct Interner {
     map: HashMap<Box<str>, StateId>,
     names: Vec<Box<str>>,
+    /// **Les octets NBT d'une entrée de palette déjà décodée**, et l'état
+    /// qu'ils ont donné. Décoder une entrée, c'est lire son nom et ses
+    /// propriétés, allouer une chaîne par propriété, les trier et fabriquer
+    /// la clé : 180 ns, un million de fois par région bâtie. Les mêmes octets
+    /// donnent toujours le même état — l'analyse ne dépend de rien d'autre —,
+    /// donc la deuxième fois, on ne regarde plus que les octets.
+    octets: HashMap<Box<[u8]>, StateId>,
 }
 
 impl Interner {
@@ -83,6 +90,16 @@ impl Interner {
         self.names.push(boxed.clone());
         self.map.insert(boxed, id);
         id
+    }
+
+    /// L'état que ces octets d'entrée de palette ont déjà donné.
+    pub(crate) fn etat_des_octets(&self, octets: &[u8]) -> Option<StateId> {
+        self.octets.get(octets).copied()
+    }
+
+    /// Retient l'état que ces octets d'entrée de palette ont donné.
+    pub(crate) fn retenir_octets(&mut self, octets: &[u8], id: StateId) {
+        self.octets.insert(octets.into(), id);
     }
 
     /// Interne sans créer : sert à demander « cet état existe-t-il ? » sans

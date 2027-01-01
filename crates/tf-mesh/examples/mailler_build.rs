@@ -11,7 +11,7 @@ use tf_anvil::{decode_section, inflate, read, scan, Interner, StateId};
 use tf_bench::catalogue::{Forme, BLOCS, PIRE_CAS};
 use tf_bench::{build, Build};
 use tf_mesh::forme::Cuboide;
-use tf_mesh::{mailler, mailler_pour_gpu, TableFormes, Voisinage};
+use tf_mesh::{mailler, mailler_pour_gpu, Grille, TableFormes, Voisinage};
 
 /// Fabrique un cuboïde plausible pour le n-ième élément d'un modèle.
 ///
@@ -73,8 +73,6 @@ fn main() {
     ] {
         let octets = build::region(&b);
         let r = read(&octets, 0, 0).unwrap();
-
-        let mut t_charge = 0u128;
         let mut t_voisinage = 0u128;
         let mut t_maille = 0u128;
         let mut t_gpu = 0u128;
@@ -82,66 +80,55 @@ fn main() {
         let mut quads_m = 0usize;
         let mut poses = 0usize;
         let mut sections = 0usize;
-
         let debut = Instant::now();
+        // **Charger comme l'application** : une grille, UNE table d'états
+        // pour toutes les sections — la peau d'une section se lit chez ses
+        // voisines, donc leurs identifiants doivent se comparer.
+        let t0 = Instant::now();
+        let mut interner = Interner::new();
+        let mut grille = Grille::new();
         for cz in 0..b.side as i32 {
             for cx in 0..b.side as i32 {
-                let t0 = Instant::now();
                 let brut = r.get(cx, cz).unwrap();
                 let inflated = inflate(&brut.payload, brut.compression).unwrap();
                 let sc = scan(&inflated).unwrap();
-                let mut interner = Interner::new();
-                let mut decodees = Vec::new();
                 for s in &sc.sections {
                     if let Some(sec) = decode_section(&inflated, &sc, s, &mut interner).unwrap() {
-                        decodees.push((s.y, sec));
+                        grille.poser(cx, cz, sec);
                     }
                 }
-                let mut table = TableFormes::new();
-                let mut connus = HashMap::new();
-                table_depuis(&interner, &mut table, &mut connus);
-                t_charge += t0.elapsed().as_nanos();
-
-                for (sy, sec) in &decodees {
-                    let t1 = Instant::now();
-                    let idx = sec.unpack();
-                    let mut v = Voisinage::new();
-                    // La peau vient des sections voisines ; ici on la prend
-                    // dans la même colonne quand elle existe, et de l'air
-                    // sinon. Un vrai hôte irait la chercher chez le voisin.
-                    v.remplir(|x, y, z| {
-                        if !Voisinage::dedans(x, y, z) {
-                            let vy = *sy as i32 * 16 + y;
-                            let voisine = decodees
-                                .iter()
-                                .find(|(s, _)| *s as i32 * 16 <= vy && vy < *s as i32 * 16 + 16);
-                            if let Some((s2, sec2)) = voisine {
-                                if (0..16).contains(&x) && (0..16).contains(&z) {
-                                    let ly = vy - *s2 as i32 * 16;
-                                    return sec2
-                                        .get(x as usize, ly as usize, z as usize)
-                                        .unwrap_or(0);
-                                }
-                            }
-                            return 0;
-                        }
-                        sec.palette[idx[(y * 256 + z * 16 + x) as usize] as usize]
-                    });
-                    t_voisinage += t1.elapsed().as_nanos();
-
-                    let t2 = Instant::now();
-                    let m = mailler(&v, &table);
-                    t_maille += t2.elapsed().as_nanos();
-                    quads_g += m.quads_glouton;
-                    quads_m += m.quads_modele;
-
-                    let t3 = Instant::now();
-                    let (_, inst) = mailler_pour_gpu(&v, &table);
-                    t_gpu += t3.elapsed().as_nanos();
-                    poses += inst.len();
-                    sections += 1;
-                }
             }
+        }
+        let mut table = TableFormes::new();
+        let mut connus = HashMap::new();
+        table_depuis(&interner, &mut table, &mut connus);
+        let t_charge = t0.elapsed().as_nanos();
+
+        // **Le voisinage de l'application** (`Grille::voisinage`), peau
+        // comprise, chez les vraies voisines. Cet exemple en bâtissait un à sa
+        // façon — la peau horizontale valait de l'air, et chaque case de peau
+        // cherchait sa section dans une liste : 24 µs par section, qui ne
+        // mesuraient que lui.
+        let mut v = Voisinage::new();
+        for a in grille.adresses() {
+            if grille.sans_contenu(a, &table) {
+                continue;
+            }
+            let t1 = Instant::now();
+            grille.voisinage(a, &mut v);
+            t_voisinage += t1.elapsed().as_nanos();
+
+            let t2 = Instant::now();
+            let m = mailler(&v, &table);
+            t_maille += t2.elapsed().as_nanos();
+            quads_g += m.quads_glouton;
+            quads_m += m.quads_modele;
+
+            let t3 = Instant::now();
+            let (_, inst) = mailler_pour_gpu(&v, &table);
+            t_gpu += t3.elapsed().as_nanos();
+            poses += inst.len();
+            sections += 1;
         }
         let total = debut.elapsed();
         let ms = |n: u128| n as f64 / 1e6;

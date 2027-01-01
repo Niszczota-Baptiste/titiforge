@@ -9,7 +9,8 @@
 //! trait au bord laisse un mur de faces fantômes le long de la frontière, et il
 //! faut tout remailler pour le faire disparaître.
 
-use tf_anvil::StateId;
+use std::sync::OnceLock;
+use tf_anvil::{Section, StateId, VOL};
 
 pub const COTE: usize = 16;
 pub const PAD: usize = 1;
@@ -30,6 +31,9 @@ pub struct Voisinage {
     /// côté-ci de la frontière, et lui donner une peau ferait déborder sa
     /// couleur d'un bloc.
     biomes: Box<[StateId; VOL_BIOME]>,
+    /// Les indices de palette du cœur, dépackés ici plutôt que dans une
+    /// allocation par section (`remplir_depuis`).
+    indices: Box<[u16]>,
 }
 
 /// Cellules de biome dans une section.
@@ -53,8 +57,61 @@ impl Default for Voisinage {
         Voisinage {
             ids: Box::new([0; VOL_PAD]),
             biomes: Box::new([0; VOL_BIOME]),
+            indices: vec![0; VOL].into_boxed_slice(),
         }
     }
+}
+
+/// Une bande de la peau : ce qu'on lit chez UNE voisine — son rang dans
+/// `autour`, les cases lues (indices LOCAUX de la voisine, ordre YZX) et leur
+/// place dans le tampon paddé.
+struct Bande {
+    rang: usize,
+    cases: Vec<u16>,
+    pad: Vec<u16>,
+}
+
+/// Les vingt-six bandes de la peau — six faces de 256 cases, douze arêtes de
+/// seize, huit coins —, calculées une fois.
+fn peau() -> &'static [Bande] {
+    static PEAU: OnceLock<Vec<Bande>> = OnceLock::new();
+    PEAU.get_or_init(|| {
+        let b = COTE as i32;
+        // Sur un axe : les coordonnées paddées que la bande couvre, et la
+        // coordonnée LOCALE qu'elles ont chez la voisine.
+        let axe = |d: i32| -> Vec<(i32, i32)> {
+            match d {
+                -1 => vec![(-1, b - 1)],
+                0 => (0..b).map(|k| (k, k)).collect(),
+                _ => vec![(b, 0)],
+            }
+        };
+        let mut bandes = Vec::with_capacity(26);
+        for dy in -1..=1i32 {
+            for dz in -1..=1i32 {
+                for dx in -1..=1i32 {
+                    if (dx, dy, dz) == (0, 0, 0) {
+                        continue;
+                    }
+                    let mut bande = Bande {
+                        rang: ((dy + 1) * 9 + (dz + 1) * 3 + (dx + 1)) as usize,
+                        cases: Vec::new(),
+                        pad: Vec::new(),
+                    };
+                    for &(y, ly) in &axe(dy) {
+                        for &(z, lz) in &axe(dz) {
+                            for &(x, lx) in &axe(dx) {
+                                bande.cases.push((ly * b * b + lz * b + lx) as u16);
+                                bande.pad.push(index_pad(x, y, z) as u16);
+                            }
+                        }
+                    }
+                    bandes.push(bande);
+                }
+            }
+        }
+        bandes
+    })
 }
 
 /// Index dans le tampon paddé, pour des coordonnées locales de `-1` à `16`.
@@ -118,6 +175,60 @@ impl Voisinage {
 
     pub fn ids(&self) -> &[StateId; VOL_PAD] {
         &self.ids
+    }
+
+    /// **Le cœur et la peau depuis les sections, d'un coup.** `autour` range
+    /// les vingt-sept sections par `(dy + 1) * 9 + (dz + 1) * 3 + (dx + 1)`,
+    /// la sienne au rang 13 ; `None` là où rien n'est posé, et ce qui manque
+    /// vaut `absent`, comme une case dont l'indice sort de la palette.
+    ///
+    /// Le cœur se dépacke d'un coup et se recopie rangée par rangée : seize
+    /// cases contiguës de part et d'autre. La peau se lit bande par bande —
+    /// une par voisine, ses cases tirées d'une table calculée une fois
+    /// (`peau`) —, chacune en un appel à [`Section::etats_des_cases`], qui ne
+    /// divise pas par une largeur connue seulement à l'exécution. Lire ses
+    /// 1 736 cases une par une, par `Section::get`, coûtait les deux tiers
+    /// des 23 µs de ce remplissage.
+    pub fn remplir_depuis(&mut self, autour: &[Option<&Section>; 27], absent: StateId) {
+        match autour[13] {
+            Some(s) if !s.is_uniform() => {
+                s.unpack_into(&mut self.indices);
+                for y in 0..COTE {
+                    for z in 0..COTE {
+                        let b = index_pad(0, y as i32, z as i32);
+                        let i = y * COTE * COTE + z * COTE;
+                        for (case, &k) in self.ids[b..b + COTE]
+                            .iter_mut()
+                            .zip(&self.indices[i..i + COTE])
+                        {
+                            *case = s.palette.get(usize::from(k)).copied().unwrap_or(absent);
+                        }
+                    }
+                }
+            }
+            centre => {
+                let id = centre
+                    .and_then(|s| s.palette.first().copied())
+                    .unwrap_or(absent);
+                for y in 0..COTE as i32 {
+                    for z in 0..COTE as i32 {
+                        let b = index_pad(0, y, z);
+                        self.ids[b..b + COTE].fill(id);
+                    }
+                }
+            }
+        }
+        let mut etats = [absent; COTE * COTE];
+        for bande in peau() {
+            let etats = &mut etats[..bande.cases.len()];
+            match autour[bande.rang] {
+                Some(s) => s.etats_des_cases(&bande.cases, absent, etats),
+                None => etats.fill(absent),
+            }
+            for (&i, &e) in bande.pad.iter().zip(etats.iter()) {
+                self.ids[usize::from(i)] = e;
+            }
+        }
     }
     /// Le biome de la cellule qui porte ce bloc.
     #[inline]

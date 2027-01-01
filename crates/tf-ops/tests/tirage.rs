@@ -150,3 +150,50 @@ fn les_proportions_suivent_les_poids_meme_tres_desequilibrees() {
         );
     }
 }
+
+/// **Le tirage pondéré est FIGÉ**, au bit près : un build fait avec une
+/// graine doit se rejouer à l'identique, et changer la façon de tirer
+/// changerait tous les mondes déjà construits, sans que rien ne le signale.
+/// Croisé à la formule telle qu'elle s'écrivait — la RECHERCHE du premier
+/// seuil que le tirage n'atteint pas, là où le tireur les compte
+/// aujourd'hui —, puis à une empreinte figée.
+#[test]
+fn le_tirage_pondere_est_fige() {
+    let melanges: [&[(u32, u32)]; 4] = [
+        &[(3, 1), (1, 2)],
+        &[(1, 1), (1, 2), (1, 3)],
+        &[(7, 1), (2, 2), (5, 3), (1, 4)],
+        &[(1, 1), (1000, 2)],
+    ];
+    let mut empreinte = 0xCBF2_9CE4_8422_2325u64;
+    for m in melanges {
+        let t = Motif::melange(m.to_vec()).tirage().expect("un mélange");
+        let mut seuils = Vec::new();
+        let mut total = 0u64;
+        for (p, _) in m {
+            total += u64::from(*p);
+            seuils.push(total);
+        }
+        for seed in [0u64, 7, u64::MAX] {
+            for x in -20..20 {
+                for y in -5..5 {
+                    for z in -20..20 {
+                        let h = hash3(x, y, z, seed);
+                        let tirage = ((h as u128 * total as u128) >> 64) as u64;
+                        let avant = seuils
+                            .iter()
+                            .position(|&s| tirage < s)
+                            .unwrap_or(seuils.len() - 1);
+                        let k = t.indice(x, y, z, seed).expect("un mélange pose");
+                        assert_eq!(k, avant, "{m:?}, graine {seed}, en ({x}, {y}, {z})");
+                        empreinte = (empreinte ^ k as u64).wrapping_mul(0x0100_0000_01B3);
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(
+        empreinte, 0x10C6_AE40_08C6_C193,
+        "empreinte du tirage : {empreinte:#018X}"
+    );
+}

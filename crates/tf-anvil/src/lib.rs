@@ -44,6 +44,8 @@ pub use region::{
     region_of_chunk, write, Compression, ExternalFile, RawChunk, ReadError, Region, WriteError,
     WriteOutput, CHUNKS, EXTERNAL_FLAG, HEADER, MAX_SECTORS, MAX_SECTOR_OFFSET, SECTOR,
 };
-pub use section::{bits_for, in_section, local_index, Section, MAX_BITS, MAX_PALETTE, VOL};
+pub use section::{
+    bits_for, in_section, local_index, Section, MARQUEES_PACKEES, MAX_BITS, MAX_PALETTE, VOL,
+};
 pub use state::{split_key, state_key, Interner, StateId};
 pub use vide::{chunk_vide, DV_1_18, SECTIONS_SURFACE};

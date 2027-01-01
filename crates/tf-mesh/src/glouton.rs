@@ -94,10 +94,6 @@ pub fn mailler_avec<F: Formes + ?Sized>(v: &Voisinage, f: &F, op: &Opacite, out:
         return;
     }
     let n = COTE as i32;
-    // Le masque est nettoyé UNE fois. La fusion remet à zéro chaque case
-    // qu'elle consomme, et elle les consomme toutes : il ressort propre. Le
-    // reblanchir à chaque tranche coûterait 24 576 écritures par section —
-    // exactement le coût qu'on vient de retirer.
     // **La clé de fusion est un `u64`, pas un `u32`.** Les 32 bits du bas
     // portent l'identifiant plus un ; les bits du haut portent la CELLULE DE
     // BIOME, et seulement pour les états dont la couleur en dépend. Un quad ne
@@ -110,89 +106,91 @@ pub fn mailler_avec<F: Formes + ?Sized>(v: &Voisinage, f: &F, op: &Opacite, out:
     // couleur), prendre celui de la section (des coutures tous les seize
     // blocs), ou renoncer à la fusion (× 400 de quads sur une muraille).
     let mut masque = [0u64; COTE * COTE];
-    // Les rangées visibles d'une face sur X, relevées une fois : une rangée
-    // court le long de X, donc elle TRAVERSE les seize tranches. La recalculer
-    // par tranche la referait seize fois.
-    let mut vis_x = [0u32; COTE * COTE];
-
+    // **Ce que la tranche porte, en bits** : le bit `iu` de `lignes[iv]` dit
+    // que la case `(iu, iv)` a une face à fusionner, pas encore prise. La
+    // fusion ne regarde plus les cases VIDES — elle balayait les 256 cases de
+    // chaque tranche non vide, soit l'essentiel de la passe sur un bâtiment —,
+    // et le masque n'a plus à être remis à zéro : une clé n'est lue que là où
+    // son bit est posé.
+    let mut lignes = [0u16; COTE];
+    // Les faces visibles sur X, TRANSPOSÉES une fois par face : une rangée
+    // court le long de X, donc elle traverse les seize tranches ; on la
+    // relève une fois, et chaque tranche reçoit ses bits à elle
+    // (`tranches_x[d][iv]`, bit `iu`).
+    let mut tranches_x = [[0u16; COTE]; COTE];
     for face in FACES {
         let axe = face.axe();
         let positif = face.positif();
-
         if axe == 0 {
+            tranches_x = [[0; COTE]; COTE];
             for iv in 0..n {
                 for iu in 0..n {
-                    // u = Y, v = Z
-                    vis_x[(iv * n + iu) as usize] = Opacite::visibles_x(op.rangee(iu, iv), positif);
+                    // u = Y, v = Z ; le bit `d + 1` de la rangée est la tranche `d`.
+                    let mut vis = (Opacite::visibles_x(op.rangee(iu, iv), positif) >> 1) & 0xFFFF;
+                    while vis != 0 {
+                        let d = vis.trailing_zeros() as usize;
+                        vis &= vis - 1;
+                        tranches_x[d][iv as usize] |= 1 << iu;
+                    }
                 }
             }
         }
-
         for d in 0..n {
             // ── 1. marquer les faces visibles de cette tranche, par RANGÉES
             let mut vide = true;
-            match axe {
-                0 => {
-                    let bit = 1u32 << (d + 1);
-                    for iv in 0..n {
-                        for iu in 0..n {
-                            if vis_x[(iv * n + iu) as usize] & bit == 0 {
-                                continue;
-                            }
-                            masque[(iv * n + iu) as usize] = cle(v, f, d, iu, iv);
-                            vide = false;
-                        }
+            for iv in 0..n {
+                let ligne = match axe {
+                    0 => tranches_x[d as usize][iv as usize],
+                    // ±Y : la profondeur est Y. La rangée (d, z) et sa voisine
+                    // (d ± 1, z) donnent seize faces d'un coup. u = X, v = Z.
+                    1 => {
+                        let dv = if positif { d + 1 } else { d - 1 };
+                        ((Opacite::visibles_entre(op.rangee(d, iv), op.rangee(dv, iv)) >> 1)
+                            & 0xFFFF) as u16
                     }
-                }
-                // ±Y : la profondeur est Y. La rangée (d, z) et sa voisine
-                // (d ± 1, z) donnent seize faces d'un coup.
-                1 => {
-                    let dv = if positif { d + 1 } else { d - 1 };
-                    for iv in 0..n {
-                        // u = X, v = Z
-                        let mut vis = Opacite::visibles_entre(op.rangee(d, iv), op.rangee(dv, iv));
-                        while vis != 0 {
-                            let iu = vis.trailing_zeros() as i32 - 1;
-                            vis &= vis - 1;
-                            masque[(iv * n + iu) as usize] = cle(v, f, iu, d, iv);
-                            vide = false;
-                        }
+                    // ±Z : la profondeur est Z. Rangée (y, d) contre (y, d ± 1).
+                    // u = X, v = Y.
+                    _ => {
+                        let dv = if positif { d + 1 } else { d - 1 };
+                        ((Opacite::visibles_entre(op.rangee(iv, d), op.rangee(iv, dv)) >> 1)
+                            & 0xFFFF) as u16
                     }
-                }
-                // ±Z : la profondeur est Z. Rangée (y, d) contre (y, d ± 1).
-                _ => {
-                    let dv = if positif { d + 1 } else { d - 1 };
-                    for iv in 0..n {
-                        // u = X, v = Y
-                        let mut vis = Opacite::visibles_entre(op.rangee(iv, d), op.rangee(iv, dv));
-                        while vis != 0 {
-                            let iu = vis.trailing_zeros() as i32 - 1;
-                            vis &= vis - 1;
-                            masque[(iv * n + iu) as usize] = cle(v, f, iu, iv, d);
-                            vide = false;
-                        }
-                    }
+                };
+                lignes[iv as usize] = ligne;
+                vide &= ligne == 0;
+                let mut reste = ligne;
+                while reste != 0 {
+                    let iu = reste.trailing_zeros() as i32;
+                    reste &= reste - 1;
+                    masque[(iv * n + iu) as usize] = match axe {
+                        0 => cle(v, f, d, iu, iv),
+                        1 => cle(v, f, iu, d, iv),
+                        _ => cle(v, f, iu, iv, d),
+                    };
                 }
             }
             if vide {
                 continue;
             }
-
-            // ── 2. fusionner les rectangles
+            // ── 2. fusionner les rectangles, de bit posé en bit posé
             for iv in 0..n {
-                let mut iu = 0;
-                while iu < n {
+                while lignes[iv as usize] != 0 {
+                    let ligne = lignes[iv as usize];
+                    let iu = ligne.trailing_zeros() as i32;
                     let marque = masque[(iv * n + iu) as usize];
-                    if marque == 0 {
-                        iu += 1;
-                        continue;
-                    }
                     let mut w = 1;
-                    while iu + w < n && masque[(iv * n + iu + w) as usize] == marque {
+                    while iu + w < n
+                        && ligne & (1 << (iu + w)) != 0
+                        && masque[(iv * n + iu + w) as usize] == marque
+                    {
                         w += 1;
                     }
+                    let bande = (((1u32 << w) - 1) << iu) as u16;
                     let mut h = 1;
                     'hauteur: while iv + h < n {
+                        if lignes[(iv + h) as usize] & bande != bande {
+                            break;
+                        }
                         for k in 0..w {
                             if masque[((iv + h) * n + iu + k) as usize] != marque {
                                 break 'hauteur;
@@ -200,12 +198,9 @@ pub fn mailler_avec<F: Formes + ?Sized>(v: &Voisinage, f: &F, op: &Opacite, out:
                         }
                         h += 1;
                     }
-                    for ddv in 0..h {
-                        for ddu in 0..w {
-                            masque[((iv + ddv) * n + iu + ddu) as usize] = 0;
-                        }
+                    for r in iv..iv + h {
+                        lignes[r as usize] &= !bande;
                     }
-
                     // Le plan de la face est du côté POSITIF de la case quand
                     // la face l'est : sinon les deux faces d'un même bloc
                     // sortiraient au même endroit.
@@ -232,15 +227,12 @@ pub fn mailler_avec<F: Formes + ?Sized>(v: &Voisinage, f: &F, op: &Opacite, out:
                         },
                     });
                     out.quads_glouton += 1;
-
-                    iu += w;
                 }
             }
             debug_assert!(
-                masque.iter().all(|c| *c == 0),
-                "la fusion doit laisser le masque propre : la tranche suivante \
-                 ne le nettoie pas, et des marques oubliées produiraient des \
-                 quads fantômes à la mauvaise profondeur"
+                lignes.iter().all(|l| *l == 0),
+                "la fusion doit prendre toutes les faces de la tranche : une \
+                 face oubliée serait un trou dans le mur"
             );
         }
     }

@@ -9,6 +9,9 @@ description = "Monde résident : adressage, streaming plafonné en octets, stagi
 [dependencies]
 tf-anvil.workspace = true
 tf-nbt.workspace = true
+# Le décodage d'une portion de save, chunk par chunk sur tous les fils
+# (`lecture::sections_de_si`).
+rayon.workspace = true
 
 # tf-anvil est déjà une dépendance, mais un test d'intégration est un crate
 # à part : il ne voit que l'API publique du crate testé et ses dev-dependencies.

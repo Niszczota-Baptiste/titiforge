@@ -829,3 +829,84 @@ fn un_nom_plus_court_se_resserre_malgre_le_decalage() {
         "et l'aller-retour reste exact"
     );
 }
+
+// ── le mémo des entrées de palette ──────────────────────────────────────────
+
+/// **Une entrée retrouvée par ses octets donne l'état que l'analyse
+/// complète donnerait.** Des palettes qui se recoupent d'une section et d'un
+/// chunk à l'autre — les mêmes entrées, parfois leurs propriétés écrites
+/// dans un AUTRE ordre, qui sont d'autres octets pour le même état —
+/// décodées avec UN interner, où le mémo sert dès la deuxième rencontre, et
+/// avec un interner NEUF par section, où il ne sert jamais : mêmes états,
+/// nommés pareil, section par section.
+#[test]
+fn une_entree_retrouvee_par_ses_octets_est_l_etat_de_l_analyse() {
+    let props = |ordre: bool| {
+        let mut p = vec![
+            ("facing".to_string(), "east".to_string()),
+            ("half".to_string(), "bottom".to_string()),
+            ("waterlogged".to_string(), "false".to_string()),
+        ];
+        if !ordre {
+            p.reverse();
+        }
+        p
+    };
+    let entree = |k: usize, ordre: bool| match k % 4 {
+        0 => ("minecraft:stone".to_string(), vec![]),
+        1 => ("minefield:oak_chair".to_string(), props(ordre)),
+        2 => (format!("minecraft:bloc_{k}"), vec![]),
+        _ => ("minecraft:oak_stairs".to_string(), props(ordre)),
+    };
+    let mut rng = fixture::Rng::new(77);
+    let chunks: Vec<Vec<u8>> = (0..4)
+        .map(|c| {
+            let sections: Vec<SectionSpec> = (0..6)
+                .map(|y| {
+                    let n = 3 + rng.below(6);
+                    let palette = (0..n)
+                        .map(|k| entree(k + c + y as usize, (k + y as usize).is_multiple_of(2)))
+                        .collect();
+                    let indices = (0..4096).map(|_| rng.below(n) as u16).collect();
+                    SectionSpec {
+                        y,
+                        palette,
+                        indices,
+                    }
+                })
+                .collect();
+            fixture::chunk_nbt(c as i32, 0, &sections)
+        })
+        .collect();
+    let mut chaud = tf_anvil::Interner::new();
+    let mut rencontrees = 0;
+    for nbt in &chunks {
+        let sc = tf_anvil::scan(nbt).unwrap();
+        for s in &sc.sections {
+            let Some(a) = decode_section(nbt, &sc, s, &mut chaud).unwrap() else {
+                continue;
+            };
+            let mut froid = tf_anvil::Interner::new();
+            let b = decode_section(nbt, &sc, s, &mut froid).unwrap().unwrap();
+            let noms = |sec: &tf_anvil::Section, i: &tf_anvil::Interner| -> Vec<String> {
+                sec.palette
+                    .iter()
+                    .map(|&id| i.resolve(id).unwrap().to_string())
+                    .collect()
+            };
+            assert_eq!(noms(&a, &chaud), noms(&b, &froid), "section {}", s.y);
+            assert_eq!(a.data, b.data);
+            rencontrees += a.palette.len();
+        }
+    }
+    // Les mêmes états sous deux ordres de propriétés : une seule entrée
+    // d'interner chacun.
+    assert!(chaud
+        .get("minefield:oak_chair|facing=east,half=bottom,waterlogged=false")
+        .is_some());
+    assert!(
+        chaud.len() < rencontrees / 3,
+        "{} états pour {rencontrees} entrées",
+        chaud.len()
+    );
+}

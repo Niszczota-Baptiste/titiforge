@@ -256,14 +256,14 @@ impl Tirage {
             total => {
                 let h = hash3(x, y, z, seed);
                 let tirage = ((h as u128 * total as u128) >> 64) as u64;
-                // Les mélanges ont deux à dix entrées : une recherche linéaire
-                // y bat une binaire, qui paierait ses branchements.
-                Some(
-                    self.seuils
-                        .iter()
-                        .position(|&s| tirage < s)
-                        .unwrap_or(self.seuils.len() - 1),
-                )
+                // **Le rang du premier seuil que le tirage n'atteint pas,
+                // c'est le NOMBRE de seuils qu'il atteint** : les seuils sont
+                // cumulés, donc croissants. Compter n'a pas de branche, là où
+                // la recherche s'arrêtait sur un seuil tiré au hasard — le
+                // processeur s'y trompait une fois sur deux. Et le compte ne
+                // dépasse jamais le dernier rang : le tirage est sous `total`,
+                // qui est le dernier seuil.
+                Some(self.seuils.iter().map(|&s| usize::from(s <= tirage)).sum())
             }
         }
     }

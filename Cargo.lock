@@ -2286,6 +2286,7 @@ dependencies = [
 name = "tf-world"
 version = "0.1.0"
 dependencies = [
+ "rayon",
  "tf-anvil",
  "tf-bench",
  "tf-nbt",

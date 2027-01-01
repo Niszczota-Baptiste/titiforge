@@ -720,7 +720,37 @@ fn read_palette_list(c: &mut Cur, interner: &mut Interner) -> R<Vec<StateId>> {
     Ok(out)
 }
 
+/// **Une entrée de palette, par ses OCTETS d'abord.** On enjambe le compound
+/// sans rien allouer (`skip_payload`) : ses octets sont la clé du mémo de
+/// l'interner. Déjà vus, l'état est connu ; sinon on l'analyse
+/// (`analyser_entree`) et on le retient. La clé est l'entrée ENTIÈRE, sa
+/// balise d'ouverture comprise : ne la confondre qu'avec une entrée de même
+/// longueur qui n'en diffère que par cet octet demanderait deux lectures
+/// valides des mêmes octets, ce qu'aucun tirage ne fabrique — c'est le seul
+/// mutant de cette fonction que les tests ne tuent pas. Un compound que le
+/// saut refuse —
+/// tronqué, ou imbriqué au-delà du plafond —, l'analyse le refusait aussi :
+/// elle lit les mêmes octets par le même `skip_payload`.
 fn read_palette_entry(c: &mut Cur, interner: &mut Interner) -> R<StateId> {
+    let (buf, debut) = (c.buf(), c.pos());
+    let mut saut = Cur::at(buf, debut);
+    saut.skip_payload(tag::COMPOUND)?;
+    let octets = &buf[debut..saut.pos()];
+    if let Some(id) = interner.etat_des_octets(octets) {
+        *c = saut;
+        return Ok(id);
+    }
+    let id = analyser_entree(c, interner)?;
+    debug_assert_eq!(
+        c.pos(),
+        saut.pos(),
+        "l'analyse et le saut finissent au même octet"
+    );
+    interner.retenir_octets(octets, id);
+    Ok(id)
+}
+
+fn analyser_entree(c: &mut Cur, interner: &mut Interner) -> R<StateId> {
     let mut name = "";
     let mut props: Vec<(String, String)> = Vec::new();
     while let Some((t, key)) = c.next_field()? {

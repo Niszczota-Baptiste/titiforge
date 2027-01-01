@@ -48,19 +48,33 @@ impl Opacite {
         let mut vide = true;
         let mut bouchee = true;
         let ids = v.ids();
-        for (r, sortie) in rangees.iter_mut().enumerate() {
-            let base = r * COTE_PAD;
+        // **Sans branche, et sans écrire la carte de bits case par case.**
+        // Chaque case opaque faisait `bits[i >> 6] |= …` : soixante-quatre
+        // écritures de suite dans le MÊME mot, chacune attendant la
+        // précédente — sur du sous-sol, où tout est opaque, la carte coûtait
+        // deux fois ce qu'elle coûte sur un bâtiment. La rangée se bâtit dans
+        // un registre, et la carte se remplit après, une rangée à la fois.
+        for (sortie, cases) in rangees.iter_mut().zip(ids.chunks_exact(COTE_PAD)) {
             let mut rangee = 0u32;
-            for k in 0..COTE_PAD {
-                if f.opaque(ids[base + k]) {
-                    rangee |= 1 << k;
-                    let i = base + k;
-                    bits[i >> 6] |= 1u64 << (i & 63);
-                }
+            for (k, &id) in cases.iter().enumerate() {
+                rangee |= u32::from(f.opaque(id)) << k;
             }
             *sortie = rangee;
             vide &= rangee == 0;
             bouchee &= rangee == (1 << COTE_PAD) - 1;
+        }
+        // Les rangées sont contiguës dans l'ordre du tampon : la rangée `r`
+        // occupe les bits `r × 18` à `r × 18 + 17`, à cheval sur deux mots
+        // quand elle passe le bout du premier. Sur 128 bits, les deux moitiés
+        // s'écrivent sans condition — celle du second mot vaut zéro quand la
+        // rangée tient dans le premier, et le dernier mot existe toujours
+        // (`MOTS` arrondit au-dessus).
+        for (r, &rangee) in rangees.iter().enumerate() {
+            let i = r * COTE_PAD;
+            let (mot, decalage) = (i >> 6, i & 63);
+            let double = u128::from(rangee) << decalage;
+            bits[mot] |= double as u64;
+            bits[mot + 1] |= (double >> 64) as u64;
         }
         Opacite {
             bits,

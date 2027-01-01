@@ -44,6 +44,11 @@ pub fn bits_for(len: usize) -> u8 {
 /// Bits par indice au maximum du format : 12, soit 4096 entrées de palette.
 pub const MAX_BITS: u8 = 12;
 
+/// Au-delà de tant d'entrées marquées, `compter_marquees` dépacke : chaque
+/// entrée coûte un passage sur les mots, et quatre passages valent à peu près
+/// un dépack suivi d'un filtre.
+pub const MARQUEES_PACKEES: usize = 4;
+
 /// Index local d'un bloc dans une section, en ordre YZX.
 ///
 /// Les trois coordonnées doivent être dans `[0, 15]`. Au-delà, les bits
@@ -227,6 +232,44 @@ impl Section {
         self.palette.get(i).copied()
     }
 
+    /// **Les états de plusieurs cases d'un coup** : `out[k]` reçoit celui de
+    /// la case d'indice local `cases[k]` (ordre YZX, `local_index`), et
+    /// `defaut` là où [`Section::get`] rendrait `None` — un indice que la
+    /// palette ne porte pas, un tableau d'indices trop court, une case hors de
+    /// la section.
+    ///
+    /// C'est `get` sans ses deux divisions par une largeur connue seulement à
+    /// l'exécution : la largeur est instanciée (`etats_en`), comme au dépack.
+    /// La peau d'un voisinage de maillage lisait ainsi 1 736 cases une par une
+    /// chez ses voisines — mesuré, les deux tiers des 23 µs qu'il coûtait par
+    /// section, plus que toute la passe gloutonne d'un terrain.
+    pub fn etats_des_cases(&self, cases: &[u16], defaut: StateId, out: &mut [StateId]) {
+        debug_assert_eq!(cases.len(), out.len(), "une sortie par case");
+        if self.is_uniform() {
+            let etat = self.palette.first().copied().unwrap_or(defaut);
+            for (o, &n) in out.iter_mut().zip(cases) {
+                *o = if usize::from(n) < VOL { etat } else { defaut };
+            }
+            return;
+        }
+        if self.packing == Packing::NoStraddle {
+            macro_rules! largeurs {
+                ($($b:literal)*) => {
+                    match self.bits {
+                        $($b => return etats_en::<$b>(&self.data, &self.palette, cases, defaut, out),)*
+                        _ => {}
+                    }
+                };
+            }
+            largeurs!(1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16);
+        }
+        // L'ancien packing, ou une largeur hors du format : case par case.
+        for (o, &n) in out.iter_mut().zip(cases) {
+            let n = usize::from(n);
+            *o = self.get(n & 15, n >> 8, (n >> 4) & 15).unwrap_or(defaut);
+        }
+    }
+
     /// Compte les blocs valant `id`.
     ///
     /// Cherche **toutes** les occurrences dans la palette, jamais la première :
@@ -236,24 +279,51 @@ impl Section {
         // Une TABLE indexée sur la palette, pas une recherche par bloc. La
         // version en `contains()` coûtait O(palette × 4096) : mesuré à 340 µs
         // pour une section à grosse palette, soit 8,4 s pour une région.
-        let mut cible = vec![false; self.palette.len()];
-        let mut aucune = true;
-        for (i, &e) in self.palette.iter().enumerate() {
-            if e == id {
-                cible[i] = true;
-                aucune = false;
-            }
-        }
-        if aucune {
+        let cible: Vec<bool> = self.palette.iter().map(|&e| e == id).collect();
+        self.compter_marquees(&cible) as usize
+    }
+
+    /// **Combien de cases portent une entrée MARQUÉE** (`marquees[i]` pour
+    /// l'entrée `i` ; au-delà de la table, non marquée). Un indice hors de la
+    /// palette n'est jamais compté.
+    ///
+    /// Sur les MOTS PACKÉS quand peu d'entrées sont marquées — seize cases à
+    /// la fois par entrée, sans dépacker (`swar::compter_entree`) : c'est le
+    /// comptage exact de tout remplacement, que la coque demande d'office, et
+    /// qui coûtait vingt-sept fois l'opération à l'étage palette. Au-delà de
+    /// [`MARQUEES_PACKEES`] entrées, dépacker une fois redevient moins cher.
+    pub fn compter_marquees(&self, marquees: &[bool]) -> u64 {
+        let marquee = |i: usize| marquees.get(i).copied().unwrap_or(false);
+        let entrees: Vec<u16> = (0..self.palette.len())
+            .filter(|&i| marquee(i))
+            .map(|i| i as u16)
+            .collect();
+        if entrees.is_empty() {
             return 0;
         }
         if self.is_uniform() {
-            return VOL;
+            return if marquee(0) { VOL as u64 } else { 0 };
+        }
+        let en_mots = entrees.len() <= MARQUEES_PACKEES
+            && self.packing == format::Packing::NoStraddle
+            && self.data.len()
+                == format::longs_for(VOL, usize::from(self.bits), format::Packing::NoStraddle);
+        if en_mots {
+            macro_rules! largeurs {
+                ($($b:literal)*) => {
+                    match self.bits {
+                        $($b => return entrees
+                            .iter()
+                            .map(|&e| u64::from(swar::compter_entree::<$b>(&self.data, e)))
+                            .sum(),)*
+                        _ => {}
+                    }
+                };
+            }
+            largeurs!(4 5 6 7 8 9 10 11 12);
         }
         let idx = self.unpack();
-        idx.iter()
-            .filter(|&&v| cible.get(v as usize).copied().unwrap_or(false))
-            .count()
+        idx.iter().filter(|&&v| marquee(v as usize)).count() as u64
     }
 
     // ── ÉTAGE SECTION ───────────────────────────────────────────────────────
@@ -443,14 +513,37 @@ impl Section {
     }
 }
 
-/// L'étage complément, une largeur par instanciation : la place d'une case
-/// dans son long est une division par une CONSTANTE.
-mod complement {
-    use super::{Section, StateId, VOL};
+/// [`Section::etats_des_cases`] à la largeur `B`, connue à la compilation :
+/// la place d'une case dans son long est une division par une CONSTANTE.
+fn etats_en<const B: usize>(
+    data: &[u64],
+    palette: &[StateId],
+    cases: &[u16],
+    defaut: StateId,
+    out: &mut [StateId],
+) {
+    let par_long = 64 / B;
+    let masque = (1u64 << B) - 1;
+    for (o, &n) in out.iter_mut().zip(cases) {
+        let n = usize::from(n);
+        *o = match data.get(n / par_long) {
+            Some(&w) if n < VOL => palette
+                .get(((w >> ((n % par_long) * B)) & masque) as usize)
+                .copied()
+                .unwrap_or(defaut),
+            _ => defaut,
+        };
+    }
+}
+
+/// **Compter sur les mots packés**, une largeur par instanciation — le
+/// comptage exact et l'étage complément s'en servent.
+mod swar {
+    use super::VOL;
 
     /// Le motif « `v` dans chaque champ » d'un long de `B` bits, et les
     /// champs valides : le dernier long d'une section peut en avoir moins.
-    fn champs<const B: usize>(nb: usize) -> u64 {
+    pub(super) fn champs<const B: usize>(nb: usize) -> u64 {
         (0..nb).fold(0u64, |m, k| m | (1u64 << (k * B)))
     }
 
@@ -460,7 +553,7 @@ mod complement {
     /// passe au voisin — `L` est la moitié basse de chaque champ, et deux
     /// moitiés basses ne débordent jamais du champ. Les champs vides du
     /// dernier long ne comptent pas.
-    fn compter_entree<const B: usize>(data: &[u64], v: u16) -> u32 {
+    pub(super) fn compter_entree<const B: usize>(data: &[u64], v: u16) -> u32 {
         let par_long = 64 / B;
         let un = champs::<B>(par_long);
         let motif = un * u64::from(v);
@@ -480,6 +573,13 @@ mod complement {
         }
         n
     }
+}
+
+/// L'étage complément, une largeur par instanciation : la place d'une case
+/// dans son long est une division par une CONSTANTE.
+mod complement {
+    use super::swar::compter_entree;
+    use super::{Section, StateId};
 
     fn lire<const B: usize>(data: &[u64], i: usize) -> u16 {
         let par_long = 64 / B;

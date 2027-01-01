@@ -33,7 +33,7 @@
 
 use std::sync::mpsc::{channel, Receiver, Sender, SyncSender, TryRecvError};
 
-use tf_anvil::Interner;
+use tf_anvil::{Interner, StateId};
 use tf_world::coords::{BBox, BlockPos};
 use tf_world::demande::Lot;
 use tf_world::lecture::SectionLue;
@@ -371,8 +371,9 @@ fn servir<S: RegionSource + ?Sized>(
     // celui de la région entière ferait fusionner à l'hôte des états qu'il ne
     // verra peut-être jamais — et surtout, il serait le même objet pour
     // plusieurs réponses, donc à cloner autant de fois.
+    let mut table = Table::default();
     for (cellule, sections) in paquets {
-        let (sections, local) = resserrer(sections, &interner);
+        let (sections, local) = resserrer(sections, &interner, &mut table);
         if reponses
             .send(Reponse::Prete {
                 cellule,
@@ -393,23 +394,73 @@ fn servir<S: RegionSource + ?Sized>(
 /// Sans ça, chaque cellule d'une région partirait avec la table de la région
 /// entière : l'hôte fusionnerait les mêmes centaines d'états autant de fois
 /// qu'il y a de cellules, pour le même résultat.
-fn resserrer(mut sections: Vec<SectionLue>, source: &Interner) -> (Vec<SectionLue>, Interner) {
+///
+/// **Par identifiant, pas par texte.** Chaque entrée de palette passait par
+/// son NOM — un hachage de chaîne par entrée, un million par région bâtie :
+/// 48 ms, contre 5 par la table (`--example sonde_decodage`, retirée depuis).
+/// Un état prend son numéro à sa première rencontre, comme avant : la table
+/// ne change que le chemin, jamais la numérotation.
+fn resserrer(
+    mut sections: Vec<SectionLue>,
+    source: &Interner,
+    table: &mut Table,
+) -> (Vec<SectionLue>, Interner) {
     let mut local = Interner::new();
-    // Une table de correspondance par SECTION serait refaite pour rien : la
-    // palette d'une section est courte, mais on en traite des milliers.
     for s in &mut sections {
         for id in s.section.palette.iter_mut() {
-            let nom = source.resolve(*id).unwrap_or("minecraft:air");
-            *id = local.intern(nom);
+            *id = table.local(*id, source, &mut local, "minecraft:air");
         }
         if let Some(b) = s.biomes.as_mut() {
             for id in b.iter_mut() {
-                let nom = source.resolve(*id).unwrap_or("minecraft:plains");
-                *id = local.intern(nom);
+                *id = table.local(*id, source, &mut local, "minecraft:plains");
             }
         }
     }
+    table.oublier();
     (sections, local)
+}
+
+/// La correspondance d'un identifiant de la RÉGION vers celui de la
+/// CELLULE, réutilisée d'une cellule à l'autre : une région porte mille
+/// cellules, et réserver une table par cellule paierait mille fois sa taille.
+/// On n'efface que ce qu'on a posé.
+#[derive(Default)]
+struct Table {
+    vers: Vec<Option<StateId>>,
+    poses: Vec<usize>,
+}
+
+impl Table {
+    fn local(
+        &mut self,
+        id: StateId,
+        source: &Interner,
+        local: &mut Interner,
+        defaut: &str,
+    ) -> StateId {
+        let k = id as usize;
+        if let Some(Some(l)) = self.vers.get(k) {
+            return *l;
+        }
+        // Un identifiant qui ne se résout pas ne doit pas faire grandir la
+        // table jusqu'à lui : elle reste bornée par la table source.
+        let Some(nom) = source.resolve(id) else {
+            return local.intern(defaut);
+        };
+        let l = local.intern(nom);
+        if self.vers.len() <= k {
+            self.vers.resize(source.len().max(k + 1), None);
+        }
+        self.vers[k] = Some(l);
+        self.poses.push(k);
+        l
+    }
+
+    fn oublier(&mut self) {
+        for k in self.poses.drain(..) {
+            self.vers[k] = None;
+        }
+    }
 }
 
 /// L'emprise qui couvre toutes les cellules d'un lot.

@@ -395,6 +395,73 @@ impl TirageDegrade {
         Some(self.choisir(pos, case, graine))
     }
 
+    /// **La bande que prend TOUTE une boîte de cases, si elle n'en prend
+    /// qu'une** — aucune case dans un passage, aucune laissée telle quelle
+    /// par un bout borné. Bornes comprises, en coordonnées de blocs.
+    ///
+    /// C'est ce qui sort le dégradé de l'étage bloc : une bande large couvre
+    /// des sections entières, qui n'avaient rien à tirer — mesuré, deux tiers
+    /// des sections de trois bandes sur la hauteur d'une région. Même règle
+    /// que `choisir`, sur les bornes de la position dans la boîte : elle est
+    /// LINÉAIRE le long d'un plan, et le carré d'une distance le long d'une
+    /// sphère — dans les deux cas, ses bornes se lisent axe par axe. Si tout
+    /// l'intervalle tombe avant le passage de la bande où tombe son bas, ou
+    /// dans la dernière bande, chaque case y tombe. Le début d'un passage
+    /// compte encore pour sa bande : la fraction y vaut zéro, et les trois
+    /// passages y rendent la bande de départ.
+    pub fn bande_de_la_boite(&self, min: [i32; 3], max: [i32; 3]) -> Option<usize> {
+        let n = self.departs.len();
+        if n == 0 {
+            return None;
+        }
+        let (bas, haut) = self.etendue(min, max)?;
+        let mut i = 0;
+        while i + 1 < n && bas >= self.fins[i] {
+            i += 1;
+        }
+        (i + 1 == n || haut <= self.debuts[i]).then_some(i)
+    }
+
+    /// Les bornes de `position` sur une boîte — `None` si un bout borné
+    /// peut en laisser une case.
+    fn etendue(&self, min: [i32; 3], max: [i32; 3]) -> Option<(i128, i128)> {
+        // Sur chaque axe, l'écart à l'origine du dégradé, du bas au haut.
+        let ecarts = |a: usize| {
+            (
+                min[a] as i128 - self.depuis[a] as i128,
+                max[a] as i128 - self.depuis[a] as i128,
+            )
+        };
+        let (mut bas, mut haut) = (0i128, 0i128);
+        if self.sphere {
+            for a in 0..3 {
+                let (lo, hi) = ecarts(a);
+                // L'écart le plus PETIT en valeur absolue : nul si l'axe
+                // passe par l'origine, son bout le plus proche sinon.
+                let m = lo.max(-hi).max(0);
+                bas += m * m;
+                haut += (lo * lo).max(hi * hi);
+            }
+            if self.borne && haut > self.d2 as i128 {
+                return None;
+            }
+            let w2 = self.deux_w as i128 * self.deux_w as i128;
+            Some((w2 * bas, w2 * haut))
+        } else {
+            for a in 0..3 {
+                let (lo, hi) = ecarts(a);
+                let k = self.axe[a] as i128;
+                bas += (k * lo).min(k * hi);
+                haut += (k * lo).max(k * hi);
+            }
+            if self.borne && (bas < 0 || haut > self.d2 as i128) {
+                return None;
+            }
+            let w = self.deux_w as i128;
+            Some((w * bas, w * haut))
+        }
+    }
+
     /// **Le choix, la position connue** : le passage, puis net ou tramé.
     /// Une seule règle pour le dégradé et pour ce qui en reprend les bandes.
     #[inline]
