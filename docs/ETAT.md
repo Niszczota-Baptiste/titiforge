@@ -445,10 +445,15 @@ différemment —, et le banc, qui passe par un objet de trait, la donne à
   --gpu synchro`, puis les phases de chaque image au-delà du budget.
 - **Le vol ne voit pas le chargement** : il intègre deux cellules par image
   au plus (`CELLULES_PAR_IMAGE`), et le chargeur en fournit davantage.
-- **Le niveau de compression de la copie de travail.** Passer de 2 à 1
-  retirerait environ 20 % de la chaîne d'édition, pour des fichiers de
-  travail 35 % plus gros (`cargo run --release -p tf-ops --example
-  compression`). Un choix de place, pas de justesse : non tranché.
+- **Le niveau de compression de la copie de travail : tranché, niveau 1.**
+  Un choix de place, pas de justesse, que l'utilisateur a fait pour la
+  vitesse. Médianes de trois passes alternées des deux binaires
+  (`cargo bench -p tf-ops --bench edition -- "edition/0_chaine"`) : la
+  chaîne complète **95,2 → 76,2 ms** (− 20 %), la chaîne bordée 95,2 →
+  77,3 ms. Les chunks réécrits pèsent 36 % de plus qu'au niveau 2
+  (`cargo run --release -p tf-ops --example compression`) — dans la copie
+  de travail, et dans la save pour les seuls chunks édités, jusqu'à ce que
+  le jeu les réécrive.
 - **La fraction d'un passage de dégradé en sphère** — une division et une
   racine sur 128 bits par case, là où le passage couvre l'essentiel du
   volume. Et le champ de bruit, 46 ns par case en Perlin, 246 en cellules

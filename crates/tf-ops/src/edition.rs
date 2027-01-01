@@ -565,16 +565,21 @@ pub fn verifier_materialisable(sel: &BBox, octets_par_case: u64) -> Result<u64, 
 /// | 6 | 550 ms | 5,0 Mo | la référence, et celui de `deflate` |
 /// | 9 | 4 371 ms | 4,7 Mo | × 8 plus lent pour −6 % — jamais |
 ///
-/// Le niveau 2 est le point d'équilibre, et le raisonnement est le même que
-/// pour le cache d'aperçu d'`ExeWorldEdit` : **la copie de travail se réécrit à
-/// chaque opération**, pendant que l'utilisateur attend, alors que la
-/// sauvegarde finale ne s'écrit qu'une fois. Un cache s'optimise pour le temps.
+/// Le raisonnement est le même que pour le cache d'aperçu d'`ExeWorldEdit` :
+/// **la copie de travail se réécrit à chaque opération**, pendant que
+/// l'utilisateur attend, alors que la sauvegarde finale ne s'écrit qu'une
+/// fois. Un cache s'optimise pour le temps.
 ///
-/// La contrepartie est réelle et assumée : la copie de travail pèse 11,8 % de
-/// plus, et si elle est validée telle quelle, la save aussi — jusqu'à ce que le
-/// jeu réécrive ces chunks à son propre niveau. C'est **le seul endroit** à
-/// changer pour en décider autrement.
-pub(crate) const NIVEAU_STAGING: u32 = 2;
+/// **Le niveau 1, choisi après l'audit de 2027** : le niveau 2 était le point
+/// d'équilibre, et l'utilisateur a tranché pour la vitesse — sur la machine de
+/// l'audit, 88 ms de recompression au lieu de 166 sur un fil, pour des chunks
+/// réécrits 36 % plus lourds que niveau 2 (`cargo run --release -p tf-ops
+/// --example compression`). La contrepartie est réelle et assumée : la copie
+/// de travail pèse davantage, et si elle est validée telle quelle, la save
+/// aussi — pour les seuls chunks ÉDITÉS, jusqu'à ce que le jeu les réécrive à
+/// son propre niveau. C'est **le seul endroit** à changer pour en décider
+/// autrement.
+pub(crate) const NIVEAU_STAGING: u32 = 1;
 
 /// Ce qu'il y a à faire sur UN chunk : sa charge, telle qu'elle est sur disque.
 struct Travail {

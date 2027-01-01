@@ -1738,8 +1738,10 @@ propres à ce dépôt.
   5,0 Mo, niveau 2 **230 ms pour 5,6 Mo**, niveau 9 **4 371 ms** pour 4,7 Mo —
   huit fois plus lent pour 6 % de gain. La copie de travail se réécrit à chaque
   opération pendant que l'utilisateur attend ; elle s'optimise pour le TEMPS,
-  comme le cache d'aperçu d'`ExeWorldEdit`. La contrepartie (+11,8 % de taille)
-  est réelle et tient dans une constante, `NIVEAU_STAGING`.
+  comme le cache d'aperçu d'`ExeWorldEdit`. La contrepartie est réelle et tient
+  dans une constante, `NIVEAU_STAGING` — passée au niveau 1 après l'audit de
+  2027, par choix de l'utilisateur : la recompression deux fois plus rapide,
+  pour des chunks réécrits 36 % plus lourds que niveau 2.
 - **Un résultat qui dépend du nombre de cœurs est un bug silencieux.** Deux
   utilisateurs obtiendraient deux mondes différents de la même opération, et un
   journal qui ne défait pas ce qu'il croit défaire. Ce qui rend la propriété
