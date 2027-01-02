@@ -50,6 +50,7 @@ fn gabarit(forme: FormeToit, debord: u32, pignons: bool) -> GabaritToit {
         faitage: DALLE.into(),
         pignons: pignons.then(|| PLANCHES.into()),
         debord,
+        formes: None,
     }
 }
 
@@ -985,6 +986,7 @@ fn le_gabarit_se_normalise_ou_se_refuse() {
         faitage: "spruce_slab".into(),
         pignons: Some("minecraft:Spruce_Planks".into()),
         debord: 4,
+        formes: None,
     });
     assert_eq!(
         g.normaliser().unwrap(),
@@ -1115,4 +1117,125 @@ fn l_orientation_naturelle_suit_le_long_cote() {
         "à égalité, le faîtage court est-ouest"
     );
     assert_eq!(Orientation::naturelle(&[[4, 4]]), Orientation::Sud);
+}
+
+// ── le toit au huitième près ────────────────────────────────────────────────
+
+fn huitiemes(
+    forme: FormeToit,
+    points: &[[i32; 2]],
+    orientation: Orientation,
+    debord: u32,
+    pente: u32,
+) -> tf_ops::huitiemes::Huitiemes {
+    Toit {
+        points,
+        forme,
+        orientation,
+        base: BASE,
+        debord,
+        pignons: false,
+    }
+    .huitiemes(pente, MONDE.min_y, MONDE.max_y)
+    .unwrap()
+}
+
+const BAS_: u8 = 0x0F;
+const HAUT_: u8 = 0xF0;
+
+/// **À 45°, le toit au huitième près EST le toit d'escaliers** : mêmes
+/// cases, et chaque case hors du faîtage a la forme d'une marche — le bas
+/// plein, la moitié haute du côté de l'amont, six huitièmes.
+#[test]
+fn a_45_degres_le_toit_au_huitieme_est_le_toit_d_escaliers() {
+    for forme in [FormeToit::DeuxPans, FormeToit::Croupe] {
+        let pts = rect(0, 0, 9, 13);
+        let h = huitiemes(forme, &pts, Orientation::Nord, 1, 2);
+        let t = Toit {
+            points: &pts,
+            forme,
+            orientation: Orientation::Nord,
+            base: BASE,
+            debord: 1,
+            pignons: false,
+        }
+        .calculer(MONDE.min_y, MONDE.max_y)
+        .unwrap();
+        let mut classiques: Vec<BlockPos> = t.pieces().map(|(p, _)| p).collect();
+        classiques.sort();
+        let mut fins: Vec<BlockPos> = h.cases().cases().collect();
+        fins.sort();
+        assert_eq!(fins, classiques, "{forme:?}");
+        let mut marches = 0;
+        for (p, piece) in t.pieces() {
+            if let tf_ops::toit::Piece::Escalier { .. } = piece {
+                let m = h.masque(p);
+                if m.count_ones() == 6 && m & BAS_ == BAS_ {
+                    marches += 1;
+                }
+            }
+        }
+        assert!(
+            marches * 10 >= t.pieces().count() * 7,
+            "{forme:?} : {marches}"
+        );
+    }
+}
+
+/// **Un toit bas est fait de dalles** : à une demi-case par bloc, chaque
+/// case du pan est une dalle — du bas ou du haut, alternées en montant.
+#[test]
+fn un_toit_bas_est_fait_de_dalles_alternees() {
+    let h = huitiemes(
+        FormeToit::DeuxPans,
+        &rect(0, 0, 9, 13),
+        Orientation::Nord,
+        0,
+        1,
+    );
+    let (mut bas, mut haut) = (0, 0);
+    for p in h.cases().cases() {
+        match h.masque(p) {
+            BAS_ => bas += 1,
+            HAUT_ => haut += 1,
+            // Le faîtage, au milieu, peut réunir les deux pans.
+            m => assert!(m == 0xFF || p.z == 6 || p.z == 7, "{p:?} : {m:08b}"),
+        }
+    }
+    assert!(bas > 20 && haut > 20, "{bas} {haut}");
+}
+
+/// **Un toit raide est étanche** : à deux blocs par bloc, chaque colonne du
+/// pan se tient d'un seul tenant, et touche sa voisine d'aval — aucune
+/// fente entre deux rangées de marches.
+#[test]
+fn un_toit_raide_est_etanche() {
+    let h = huitiemes(
+        FormeToit::DeuxPans,
+        &rect(0, 0, 9, 13),
+        Orientation::Nord,
+        0,
+        4,
+    );
+    let mut colonnes: BTreeMap<(i32, i32), Vec<i32>> = BTreeMap::new();
+    for p in h.cases().cases() {
+        colonnes.entry((p.x, p.z)).or_default().push(p.y);
+    }
+    for ((x, z), mut ys) in colonnes.clone() {
+        ys.sort();
+        assert_eq!(
+            ys.last().unwrap() - ys[0] + 1,
+            ys.len() as i32,
+            "({x}, {z}) troué"
+        );
+        // La voisine vers le bord (z − 1 sur le pan nord) ne passe pas
+        // au-dessus du bas de celle-ci sans la toucher.
+        if let Some(v) = colonnes.get(&(x, z - 1)) {
+            let (vb, vh) = (*v.iter().min().unwrap(), *v.iter().max().unwrap());
+            assert!(
+                vh + 1 >= ys[0] && vb <= *ys.last().unwrap(),
+                "({x}, {z}) décollée"
+            );
+        }
+    }
 }

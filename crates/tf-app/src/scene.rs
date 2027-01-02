@@ -3873,7 +3873,8 @@ fn trace_en_cours(e: &crate::etat::Etat, l: &mut Lignes) {
             {
                 if let Ok(elements::Gabarit::Toit(g)) = e.type_toit.gabarit.normaliser() {
                     let o = e.orientation_du_toit(&r);
-                    for (p, q) in filaire_toit(a, b, g.forme, o, g.debord, e.plan.y) {
+                    let montee = g.formes.as_ref().map_or(1.0, |h| h.pente as f32 / 2.0);
+                    for (p, q) in filaire_toit(a, b, g.forme, o, g.debord, e.plan.y, montee) {
                         l.segment(p, q, elastique);
                     }
                 }
@@ -4233,6 +4234,8 @@ fn carre_a_plat(l: &mut Lignes, q: [i32; 2], y: f32, couleur: u32) {
 /// l'emprise, en cases ; le filaire est en coordonnées du SOLIDE (un bloc va
 /// de `x` à `x + 1`), sur le plan à 45° que les marches dessinent — au ras de
 /// leurs creux, donc au ras exact du faîtage, quelle que soit la parité.
+/// `montee` est ce que le pan gagne par bloc : 1 pour les escaliers, la
+/// moitié de la pente d'un toit en formes, qui monte en demi-blocs.
 pub fn filaire_toit(
     a: [i32; 2],
     b: [i32; 2],
@@ -4240,6 +4243,7 @@ pub fn filaire_toit(
     orientation: tf_ops::toit::Orientation,
     debord: u32,
     base: i32,
+    montee: f32,
 ) -> Vec<([f32; 3], [f32; 3])> {
     use tf_ops::toit::{FormeToit, Orientation};
     let d = debord.min(tf_ops::toit::DEBORD_MAX) as f32;
@@ -4247,7 +4251,7 @@ pub fn filaire_toit(
     let x1 = a[0].max(b[0]) as f32 + 1.0 + d;
     let z0 = a[1].min(b[1]) as f32 - d;
     let z1 = a[1].max(b[1]) as f32 + 1.0 + d;
-    let bas = base as f32 - d;
+    let bas = base as f32 - d * montee;
     let (w, p) = (x1 - x0, z1 - z0);
     let at = |c: [f32; 2], y: f32| [c[0], y, c[1]];
     let coins = [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
@@ -4258,7 +4262,7 @@ pub fn filaire_toit(
     let nord_sud = matches!(orientation, Orientation::Nord | Orientation::Sud);
     match forme {
         FormeToit::DeuxPans if nord_sud => {
-            let (zm, haut) = ((z0 + z1) / 2.0, bas + p / 2.0);
+            let (zm, haut) = ((z0 + z1) / 2.0, bas + montee * p / 2.0);
             v.push(([x0, haut, zm], [x1, haut, zm]));
             for x in [x0, x1] {
                 v.push(([x, bas, z0], [x, haut, zm]));
@@ -4266,7 +4270,7 @@ pub fn filaire_toit(
             }
         }
         FormeToit::DeuxPans => {
-            let (xm, haut) = ((x0 + x1) / 2.0, bas + w / 2.0);
+            let (xm, haut) = ((x0 + x1) / 2.0, bas + montee * w / 2.0);
             v.push(([xm, haut, z0], [xm, haut, z1]));
             for z in [z0, z1] {
                 v.push(([x0, bas, z], [xm, haut, z]));
@@ -4277,7 +4281,7 @@ pub fn filaire_toit(
             // Le faîtage : ce qui reste de la longueur une fois les deux
             // croupes montées ; un carré n'en a pas, c'est une pointe.
             let demi = w.min(p) / 2.0;
-            let haut = bas + demi;
+            let haut = bas + montee * demi;
             let (f0, f1) = if w >= p {
                 let zm = (z0 + z1) / 2.0;
                 ([x0 + demi, haut, zm], [x1 - demi, haut, zm])
@@ -4298,13 +4302,13 @@ pub fn filaire_toit(
         }
         FormeToit::Appentis => {
             // Le bord HAUT est à l'opposé de celui que le pan regarde.
-            let (bas_a, bas_b, haut_a, haut_b, montee) = match orientation {
+            let (bas_a, bas_b, haut_a, haut_b, montee_du_pan) = match orientation {
                 Orientation::Sud => ([x0, z1], [x1, z1], [x0, z0], [x1, z0], p),
                 Orientation::Nord => ([x0, z0], [x1, z0], [x0, z1], [x1, z1], p),
                 Orientation::Est => ([x1, z0], [x1, z1], [x0, z0], [x0, z1], w),
                 Orientation::Ouest => ([x0, z0], [x0, z1], [x1, z0], [x1, z1], w),
             };
-            let haut = bas + montee;
+            let haut = bas + montee_du_pan * montee;
             v.push((at(haut_a, haut), at(haut_b, haut)));
             v.push((at(bas_a, bas), at(haut_a, haut)));
             v.push((at(bas_b, bas), at(haut_b, haut)));

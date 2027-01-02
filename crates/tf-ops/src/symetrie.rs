@@ -347,8 +347,50 @@ impl Symetrie {
         match f {
             Forme::Boite => Some(Forme::Boite),
             Forme::Cases(e) => Some(Forme::cases(self.ensemble(im, e))),
+            Forme::Huitiemes(h) => {
+                Some(Forme::Huitiemes(std::sync::Arc::new(self.huitiemes(im, h))))
+            }
             _ => None,
         }
+    }
+
+    /// **L'image d'une forme au huitième près** : chaque case va où va la
+    /// case, et ses huitièmes tournent avec elle — la partie LINÉAIRE de
+    /// l'image, lue sur les deux pas unitaires, envoie le huitième du côté
+    /// `(±½, ±½)` du centre sur celui de son image. La hauteur ne change pas :
+    /// la symétrie n'a pas de miroir haut-bas.
+    pub fn huitiemes(
+        &self,
+        im: Image,
+        h: &crate::huitiemes::Huitiemes,
+    ) -> crate::huitiemes::Huitiemes {
+        use crate::huitiemes::{bit, Huitiemes};
+        if im == Image::IDENTITE {
+            return h.clone();
+        }
+        let (ax, az) = im.ecart(1, 0);
+        let (bx, bz) = im.ecart(0, 1);
+        let permuter = |m: u8| -> u8 {
+            let mut r = 0u8;
+            for y in 0..2u8 {
+                for z in 0..2u8 {
+                    for x in 0..2u8 {
+                        if m & bit(x, y, z) == 0 {
+                            continue;
+                        }
+                        let (sx, sz) = (2 * x as i64 - 1, 2 * z as i64 - 1);
+                        let (nx, nz) = (ax * sx + bx * sz, az * sx + bz * sz);
+                        r |= bit(((nx + 1) / 2) as u8, y, ((nz + 1) / 2) as u8);
+                    }
+                }
+            }
+            r
+        };
+        let mut out = Huitiemes::new();
+        for p in h.cases().cases() {
+            out.poser(self.case(im, p), permuter(h.masque(p)));
+        }
+        out
     }
 
     /// L'image d'un ÉTAT par la règle du pack, dans l'ordre de ses
@@ -515,9 +557,17 @@ fn unir(a: &Forme, sa: &BBox, b: &Forme, sb: &BBox) -> Result<Forme, String> {
             return Ok(Forme::Boite);
         }
     }
+    // Deux formes au huitième près s'unissent au huitième près : une case
+    // que les deux images touchent prend les huitièmes des deux.
+    if let (Forme::Huitiemes(x), Forme::Huitiemes(y)) = (a, b) {
+        let mut u = (**x).clone();
+        u.unir(y);
+        return Ok(Forme::Huitiemes(std::sync::Arc::new(u)));
+    }
     let cases = |f: &Forme, s: &BBox| -> Result<Ensemble, String> {
         match f {
             Forme::Cases(e) => Ok((**e).clone()),
+            Forme::Huitiemes(h) => Ok(h.cases().clone()),
             Forme::Boite => {
                 if Ensemble::octets_d_une_boite(s) > OCTETS_UNION_MAX {
                     return Err(

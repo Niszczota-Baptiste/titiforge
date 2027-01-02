@@ -1742,6 +1742,69 @@ impl ReglageForme {
         }
     }
 
+    /// **Le point `p` est-il dans la forme ?** — `contient` pour un point
+    /// quelconque de la boîte, en cases (le centre de la case `i` est à
+    /// `i + ½`) : la même forme, la même coque, jugée plus finement. C'est ce
+    /// que les huitièmes échantillonnent.
+    pub fn contient_point(&self, p: [f64; 3]) -> bool {
+        let s = self.taille_serree();
+        if !dedans_la_boite_point(self.genre, p, s) {
+            return false;
+        }
+        let e = self.creux;
+        if e == 0 {
+            return true;
+        }
+        let bas = if self.ouverte && self.a_une_base() {
+            0
+        } else {
+            e
+        };
+        let interieur = [
+            s[0].saturating_sub(2 * e),
+            s[1].saturating_sub(e.saturating_add(bas)),
+            s[2].saturating_sub(2 * e),
+        ];
+        if interieur.contains(&0) {
+            return true;
+        }
+        let q = [
+            p[0] - f64::from(e),
+            p[1] - f64::from(bas),
+            p[2] - f64::from(e),
+        ];
+        !dedans_la_boite_point(self.genre, q, interieur)
+    }
+
+    /// **La forme posée dans `boite`, au HUITIÈME près** : ses cases, et pour
+    /// celles du bord — une case dont une voisine, même en diagonale, n'est
+    /// pas de la forme, et ces voisines —, les huitièmes dont le CENTRE est
+    /// dans la forme (`contient_point`). Ce qu'il faut à « Poser en formes »
+    /// pour habiller le dessus, les flancs ET le dessous.
+    pub fn huitiemes_dans(
+        &self,
+        boite: &BBox,
+        haut: [i32; 3],
+    ) -> Option<tf_ops::huitiemes::Huitiemes> {
+        let cases = self.cases_dans(boite, haut)?;
+        let (axes, renverse) = axes_de_forme(haut)?;
+        let s = self.taille_serree();
+        // Un point du monde, en cases depuis le coin de la boîte, dans le
+        // repère de la forme — la même règle que `cases_dans`, en réels.
+        let dedans = |o: [f64; 3]| {
+            let j = o[axes[1]];
+            let j = if renverse { f64::from(s[1]) - j } else { j };
+            self.contient_point([o[axes[0]], j, o[axes[2]]])
+        };
+        Some(habiller_le_bord(cases, boite, |c, (ox, oy, oz)| {
+            dedans([
+                f64::from(c.x - boite.min.x) + 0.25 + 0.5 * f64::from(ox),
+                f64::from(c.y - boite.min.y) + 0.25 + 0.5 * f64::from(oy),
+                f64::from(c.z - boite.min.z) + 0.25 + 0.5 * f64::from(oz),
+            ])
+        }))
+    }
+
     /// La forme a-t-elle une BASE plate, en bas de sa boîte — ce qu'une
     /// coque peut laisser ouvert ? La sphère et le tore n'en ont pas.
     pub const fn a_une_base(&self) -> bool {
@@ -1864,6 +1927,65 @@ pub fn placer_forme(
     };
     let taille = taille_monde(r.taille_serree(), haut)?;
     Some((boite_de_forme(taille, appui, haut, r.pivot)?, haut))
+}
+
+/// **Le bord d'une forme au huitième près** : ses `cases` pleines, et pour
+/// chaque case du bord — dont une voisine, même en diagonale, n'est pas de
+/// la forme — et chacune de ces voisines prise dans `boite`, les huitièmes
+/// que `dedans` retient, par case et par huitième `(x, y, z)`. Une case que
+/// la forme remplit avec toutes ses voisines reste pleine sans rien juger.
+pub fn habiller_le_bord(
+    cases: Ensemble,
+    boite: &BBox,
+    dedans: impl Fn(BlockPos, (u8, u8, u8)) -> bool,
+) -> tf_ops::huitiemes::Huitiemes {
+    use tf_ops::huitiemes::{bit, Huitiemes};
+    let mut a_juger: Vec<BlockPos> = Vec::new();
+    let mut vues = std::collections::HashSet::new();
+    for c in cases.cases() {
+        let mut bord = false;
+        for dy in -1..=1 {
+            for dz in -1..=1 {
+                for dx in -1..=1 {
+                    let q = BlockPos::new(c.x + dx, c.y + dy, c.z + dz);
+                    if cases.contient(q) {
+                        continue;
+                    }
+                    bord = true;
+                    if boite.contains(q) && vues.insert(q) {
+                        a_juger.push(q);
+                    }
+                }
+            }
+        }
+        if bord && vues.insert(c) {
+            a_juger.push(c);
+        }
+    }
+    let mut h = Huitiemes::depuis_cases(cases);
+    for c in a_juger {
+        let mut m = 0u8;
+        for o in 0..8u8 {
+            let (ox, oy, oz) = (o & 1, o >> 2, (o >> 1) & 1);
+            if dedans(c, (ox, oy, oz)) {
+                m |= bit(ox, oy, oz);
+            }
+        }
+        h.poser(c, m);
+    }
+    h
+}
+
+/// Le point `c` d'une boîte de taille `s` est-il dans la forme PLEINE ?
+/// `dedans_la_boite`, pour un point quelconque — le centre de la case `i`
+/// est à `i + ½`, donc les deux se lisent exactement pareil.
+fn dedans_la_boite_point(g: GenreDeForme, c: [f64; 3], s: [u32; 3]) -> bool {
+    if (0..3).any(|k| c[k] < 0.0 || c[k] >= f64::from(s[k])) {
+        return false;
+    }
+    let n = |c: f64, s: u32| (2.0 * c - f64::from(s)) / f64::from(s);
+    let pas = s.map(|t| 2.0 / f64::from(t));
+    g.dedans(n(c[0], s[0]), n(c[1], s[1]), n(c[2], s[2]), pas, s)
 }
 
 /// La case `c` d'une boîte de taille `s` est-elle dans la forme PLEINE ?

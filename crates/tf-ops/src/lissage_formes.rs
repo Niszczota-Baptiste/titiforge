@@ -251,6 +251,19 @@ fn avec(cle: &str, k: &str, v: &str) -> String {
 /// n'a pas est ABSENTE — la famille le dit, l'opération pose ce qui existe.
 /// Un refus nomme ce qui manque.
 pub fn famille(noms: &dyn Noms, d: &Demande) -> Result<Famille, String> {
+    famille_selon(noms, d, false)
+}
+
+/// **La famille dans TOUTES ses orientations** — ce qu'une forme habillée au
+/// huitième près demande : en plus de ce qui tient debout, les dalles du
+/// haut, les escaliers retournés, les quarts de bloc du haut, les formes
+/// verticales tournées vers le bas. Les escaliers restent DROITS : leurs
+/// coins, c'est la règle du jeu qui les donne, des deux moitiés.
+pub fn famille_toutes(noms: &dyn Noms, d: &Demande) -> Result<Famille, String> {
+    famille_selon(noms, d, true)
+}
+
+fn famille_selon(noms: &dyn Noms, d: &Demande, toutes: bool) -> Result<Famille, String> {
     let nom = nom_de(&d.matiere);
     let Some(etats) = noms.formes(nom) else {
         return Err(format!("« {} » est inconnu du pack", d.matiere));
@@ -318,7 +331,8 @@ pub fn famille(noms: &dyn Noms, d: &Demande) -> Result<Famille, String> {
             verticales_vues |= vertical;
             let voulue = if vertical { verticales } else { droites };
             let droite = !escaliers || propriete(cle, "shape").is_none_or(|s| s == "straight");
-            if !voulue || !droite || *o == 0 || *o == PLEINE || !debout(*o) || vues.contains(o) {
+            let tient = toutes || debout(*o);
+            if !voulue || !droite || *o == 0 || *o == PLEINE || !tient || vues.contains(o) {
                 continue;
             }
             vues.push(*o);
@@ -365,6 +379,40 @@ fn escalier_de(cle: &str, regle: bool, etats: &[(String, u8)]) -> Option<Escalie
     })
 }
 
+/// **La forme d'un escalier, par la règle du jeu**
+/// (`StairBlock.getStairsShape`) : devant, un escalier de même moitié et
+/// perpendiculaire fait une marche EXTÉRIEURE ; sinon derrière, une marche
+/// INTÉRIEURE ; sinon droite. `peut` est le `canTakeShape` du jeu.
+/// `escalier_en` dit l'escalier que l'opération pose en une case —
+/// `(facing, du bas)` —, lu sur ce qu'elle pose, chunk voisin compris. Rend
+/// le rang dans [`FORMES_D_ESCALIER`]. Une seule règle pour tout ce qui pose
+/// des escaliers en formes.
+pub fn forme_d_escalier(
+    escalier_en: &dyn Fn(i32, i32, i32) -> Option<(u8, bool)>,
+    (x, y, z): (i32, i32, i32),
+    f: u8,
+    bas: bool,
+) -> usize {
+    let (dx, dz) = PAS[f as usize];
+    let meme_axe = |a: u8| a % 2 == f % 2;
+    let antihoraire = (f + 3) % 4;
+    let peut = |cote: u8| {
+        let (cx, cz) = PAS[cote as usize];
+        escalier_en(x + cx, y, z + cz) != Some((f, bas))
+    };
+    if let Some((d1, b1)) = escalier_en(x + dx, y, z + dz) {
+        if b1 == bas && !meme_axe(d1) && peut((d1 + 2) % 4) {
+            return if d1 == antihoraire { 3 } else { 4 };
+        }
+    }
+    if let Some((d2, b2)) = escalier_en(x - dx, y, z - dz) {
+        if b2 == bas && !meme_axe(d2) && peut(d2) {
+            return if d2 == antihoraire { 1 } else { 2 };
+        }
+    }
+    0
+}
+
 /// Ce qu'une case reçoit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Choix {
@@ -387,6 +435,25 @@ pub fn choisir(visee: u8, formes: &[u8]) -> Choix {
     }
     if (ecart(PLEINE), 8) < (meilleur.0, meilleur.1) {
         meilleur = (ecart(PLEINE), 8, Choix::Plein);
+    }
+    meilleur.2
+}
+
+/// **La forme la plus proche qui COUVRE le plus** : le moins de huitièmes
+/// différents ; à égalité, la PLUS pleine — celle qui laisse le moins de
+/// huitièmes voulus dehors —, puis la première. Ce que l'habilleur prend
+/// pour une case qui perdait un huitième.
+pub fn choisir_couvrant(visee: u8, formes: &[u8]) -> Choix {
+    let ecart = |o: u8| (o ^ visee).count_ones();
+    let mut meilleur = (ecart(0), 0u32, Choix::Vide);
+    for (i, &o) in formes.iter().enumerate() {
+        let c = (ecart(o), o.count_ones());
+        if c.0 < meilleur.0 || (c.0 == meilleur.0 && c.1 > meilleur.1) {
+            meilleur = (c.0, c.1, Choix::Forme(i));
+        }
+    }
+    if ecart(PLEINE) <= meilleur.0 {
+        meilleur.2 = Choix::Plein;
     }
     meilleur.2
 }
@@ -744,25 +811,8 @@ impl LissageEnFormes<'_> {
     /// perpendiculaire fait une marche EXTÉRIEURE ; sinon derrière, une
     /// marche INTÉRIEURE ; sinon droite. `peut` est le `canTakeShape` du jeu.
     /// Rend le rang dans [`FORMES_D_ESCALIER`].
-    fn forme_d_escalier(&self, sel: &BBox, (x, y, z): (i32, i32, i32), f: u8, bas: bool) -> usize {
-        let (dx, dz) = PAS[f as usize];
-        let meme_axe = |a: u8| a % 2 == f % 2;
-        let antihoraire = (f + 3) % 4;
-        let peut = |cote: u8| {
-            let (cx, cz) = PAS[cote as usize];
-            self.escalier_en(sel, x + cx, y, z + cz) != Some((f, bas))
-        };
-        if let Some((d1, b1)) = self.escalier_en(sel, x + dx, y, z + dz) {
-            if b1 == bas && !meme_axe(d1) && peut((d1 + 2) % 4) {
-                return if d1 == antihoraire { 3 } else { 4 };
-            }
-        }
-        if let Some((d2, b2)) = self.escalier_en(sel, x - dx, y, z - dz) {
-            if b2 == bas && !meme_axe(d2) && peut(d2) {
-                return if d2 == antihoraire { 1 } else { 2 };
-            }
-        }
-        0
+    fn forme_d_escalier(&self, sel: &BBox, case: (i32, i32, i32), f: u8, bas: bool) -> usize {
+        forme_d_escalier(&|x, y, z| self.escalier_en(sel, x, y, z), case, f, bas)
     }
 
     /// Ce que la case doit devenir — `None` : rien à y changer.
@@ -891,4 +941,352 @@ impl Operation for LissageEnFormes<'_> {
             bornes,
         }
     }
+}
+
+/// **L'habilleur au huitième près** : ce que chaque case du bord porte —
+/// rien, le plein, ou une forme de la famille sous la variante que la règle
+/// du jeu donne à un escalier —, choisi pour qu'AUCUN huitième demandé ne se
+/// perde. D'abord la forme la plus proche (à égalité la moins pleine : une
+/// miette de surface ne mérite pas un bloc) ; puis, pour chaque case dont la
+/// forme posée — escalier tourné compris — laisse un huitième dehors, la
+/// plus proche qui COUVRE à égalité ; puis le bloc plein. Une case montée
+/// de cran peut changer la forme des escaliers voisins : on recommence tant
+/// qu'une case perd un huitième. Les crans ne font que monter et le plein
+/// couvre tout : c'est fini, et étanche — un toit, une coque, un tube n'ont
+/// pas de trou.
+pub struct Habilleur<'a> {
+    huitiemes: &'a crate::huitiemes::Huitiemes,
+    famille: &'a Famille,
+    masques: Vec<u8>,
+    /// L'occupation de chaque forme sous chaque variante d'escalier.
+    occupations: Vec<[u8; 5]>,
+    /// Le cran de chaque case qui a dû monter (0 sinon).
+    crans: HashMap<BlockPos, u8>,
+}
+
+/// Ce qu'une case porte.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Porte {
+    Vide,
+    Plein,
+    /// La forme `i` de la famille, sous la variante `v` de
+    /// [`FORMES_D_ESCALIER`] (0 : droite, ou pas un escalier).
+    Forme(usize, usize),
+}
+
+impl<'a> Habilleur<'a> {
+    pub fn nouveau(huitiemes: &'a crate::huitiemes::Huitiemes, famille: &'a Famille) -> Self {
+        let connues: HashMap<&str, u8> = famille
+            .connues
+            .iter()
+            .map(|(c, o)| (c.as_str(), *o))
+            .collect();
+        let occupations = famille
+            .formes
+            .iter()
+            .map(|f| match &f.escalier {
+                Some(e) if e.regle => e
+                    .variantes
+                    .each_ref()
+                    .map(|k| *connues.get(k.as_str()).unwrap_or(&f.occupation)),
+                _ => [f.occupation; 5],
+            })
+            .collect();
+        let mut h = Habilleur {
+            huitiemes,
+            famille,
+            masques: famille.formes.iter().map(|f| f.occupation).collect(),
+            occupations,
+            crans: HashMap::new(),
+        };
+        loop {
+            let monter: Vec<BlockPos> = huitiemes
+                .bord()
+                .filter(|&(p, m)| {
+                    m & !h.occupation(h.porte(p)) != 0 && h.crans.get(&p).copied().unwrap_or(0) < 2
+                })
+                .map(|(p, _)| p)
+                .collect();
+            if monter.is_empty() {
+                break;
+            }
+            for p in monter {
+                *h.crans.entry(p).or_insert(0) += 1;
+            }
+        }
+        h
+    }
+
+    fn choix(&self, p: BlockPos) -> Choix {
+        match (
+            self.huitiemes.masque(p),
+            self.crans.get(&p).copied().unwrap_or(0),
+        ) {
+            (0, _) => Choix::Vide,
+            (PLEINE, _) | (_, 2..) => Choix::Plein,
+            (m, 1) => choisir_couvrant(m, &self.masques),
+            (m, _) => choisir(m, &self.masques),
+        }
+    }
+
+    fn escalier_en(&self, x: i32, y: i32, z: i32) -> Option<(u8, bool)> {
+        match self.choix(BlockPos { x, y, z }) {
+            Choix::Forme(i) => self.famille.formes[i]
+                .escalier
+                .as_ref()
+                .map(|e| (e.facing, e.bas)),
+            _ => None,
+        }
+    }
+
+    /// Ce que la case porte, escalier tourné par la règle du jeu.
+    pub fn porte(&self, p: BlockPos) -> Porte {
+        match self.choix(p) {
+            Choix::Vide => Porte::Vide,
+            Choix::Plein => Porte::Plein,
+            Choix::Forme(i) => match &self.famille.formes[i].escalier {
+                Some(e) if e.regle => {
+                    let en = |x, y, z| self.escalier_en(x, y, z);
+                    Porte::Forme(i, forme_d_escalier(&en, (p.x, p.y, p.z), e.facing, e.bas))
+                }
+                _ => Porte::Forme(i, 0),
+            },
+        }
+    }
+
+    /// Les huitièmes qu'une case porte.
+    pub fn occupation(&self, porte: Porte) -> u8 {
+        match porte {
+            Porte::Vide => 0,
+            Porte::Plein => PLEINE,
+            Porte::Forme(i, v) => self.occupations[i][v],
+        }
+    }
+
+    /// La clé de bloc de ce qu'une case porte — `None` : rien.
+    pub fn cle(&self, porte: Porte) -> Option<&str> {
+        match porte {
+            Porte::Vide => None,
+            Porte::Plein => Some(&self.famille.plein),
+            Porte::Forme(i, v) => Some(match &self.famille.formes[i].escalier {
+                Some(e) if e.regle => &e.variantes[v],
+                _ => &self.famille.formes[i].cle,
+            }),
+        }
+    }
+
+    pub fn huitiemes(&self) -> &crate::huitiemes::Huitiemes {
+        self.huitiemes
+    }
+}
+
+/// **Ce qu'un [`Habilleur`] écrit dans le monde** — l'opération de « Poser
+/// en formes » au huitième près.
+pub struct HabitEnHuitiemes<'a> {
+    pub habilleur: &'a Habilleur<'a>,
+    pub pret: &'a Pret,
+    pub garder: bool,
+    pub compter: bool,
+}
+
+impl HabitEnHuitiemes<'_> {
+    /// L'état que la case doit porter — `None` : elle reste vide.
+    pub fn cible(&self, x: i32, y: i32, z: i32) -> Option<StateId> {
+        match self.habilleur.porte(BlockPos { x, y, z }) {
+            Porte::Vide => None,
+            Porte::Plein => Some(self.pret.plein),
+            Porte::Forme(i, v) => Some(match self.pret.posees[i].escalier {
+                Some(e) if e.regle => e.etats[v],
+                _ => self.pret.posees[i].id,
+            }),
+        }
+    }
+}
+
+impl Operation for HabitEnHuitiemes<'_> {
+    fn appliquer(
+        &self,
+        section: &mut tf_anvil::Section,
+        sel: &BBox,
+        pos: tf_world::coords::SectionPos,
+    ) -> Rapport {
+        let Some(bits) = self.habilleur.huitiemes().cases().bits(pos) else {
+            return Rapport::RIEN;
+        };
+        let base = pos.min_block();
+        let mut idx = section.unpack();
+        let mut voulus: Vec<(usize, StateId)> = Vec::new();
+        for i in 0..4096usize {
+            if !bits.get(i) {
+                continue;
+            }
+            let (x, y, z) = (
+                base.x + (i & 15) as i32,
+                base.y + (i >> 8) as i32,
+                base.z + ((i >> 4) & 15) as i32,
+            );
+            if !sel.contains(BlockPos { x, y, z }) {
+                continue;
+            }
+            let Some(id) = self.cible(x, y, z) else {
+                continue;
+            };
+            let actuel = section.palette.get(idx[i] as usize).copied();
+            if actuel == Some(id) {
+                continue;
+            }
+            if self.garder && !actuel.is_some_and(|a| self.pret.airs.contains(&a)) {
+                continue;
+            }
+            voulus.push((i, id));
+        }
+        if voulus.is_empty() {
+            return Rapport::RIEN;
+        }
+        let mut bornes: Option<BBox> = None;
+        for &(i, id) in &voulus {
+            let j = match section.palette.iter().position(|&e| e == id) {
+                Some(j) => j,
+                None => {
+                    section.palette.push(id);
+                    section.palette.len() - 1
+                }
+            };
+            idx[i] = j as u16;
+            let p = BlockPos {
+                x: base.x + (i & 15) as i32,
+                y: base.y + (i >> 8) as i32,
+                z: base.z + ((i >> 4) & 15) as i32,
+            };
+            match bornes.as_mut() {
+                Some(b) => b.extend(p),
+                None => bornes = Some(BBox::single(p)),
+            }
+        }
+        section.repack(&idx);
+        Rapport {
+            etage: Etage::Bloc,
+            blocs: self.compter.then_some(voulus.len() as u64),
+            bornes,
+        }
+    }
+
+    fn compte(&self) -> bool {
+        self.compter
+    }
+}
+
+/// **Ce qu'une famille lit du pack, FIGÉ** : les blocs que [`famille`]
+/// consulte pour une matière — elle-même, puis la dalle, l'escalier et le
+/// quart de bloc qu'il lui trouve —, chacun avec ses états et leur
+/// occupation, dans l'ordre du pack. C'est une [`Noms`] à lui seul : la
+/// famille se re-dérive DESSUS par la même fonction, au bit près, sans le
+/// pack. Ce qu'un TYPE d'élément garde : son rendu doit se rejouer tel qu'il
+/// a été écrit, même quand le pack change ou manque.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FamilleFigee {
+    pub blocs: Vec<(String, Vec<(String, u8)>)>,
+}
+
+impl FamilleFigee {
+    /// Ce que la famille de `matiere` lit dans `noms`, toutes les formes
+    /// demandées : une demande plus étroite n'en lit qu'une partie. Vide si
+    /// le pack ne connaît pas la matière.
+    pub fn depuis(noms: &dyn Noms, matiere: &str) -> FamilleFigee {
+        struct Releve<'a> {
+            noms: &'a dyn Noms,
+            vus: std::sync::Mutex<FamilleFigee>,
+        }
+        impl Noms for Releve<'_> {
+            fn declarees(&self, nom: &str) -> Option<&tf_blocks::Declarees> {
+                self.noms.declarees(nom)
+            }
+            fn formes(&self, nom: &str) -> Option<&[(String, u8)]> {
+                let e = self.noms.formes(nom)?;
+                let mut vus = self.vus.lock().unwrap_or_else(|p| p.into_inner());
+                if !vus.blocs.iter().any(|(n, _)| n == nom) {
+                    vus.blocs.push((nom.to_string(), e.to_vec()));
+                }
+                Some(e)
+            }
+        }
+        let r = Releve {
+            noms,
+            vus: Default::default(),
+        };
+        let _ = famille_toutes(&r, &Demande::toute(matiere));
+        r.vus.into_inner().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Est-ce la famille de `matiere` ? Son premier bloc est la matière.
+    pub fn est_celle_de(&self, matiere: &str) -> bool {
+        self.blocs
+            .first()
+            .is_some_and(|(n, _)| n == nom_de(matiere))
+    }
+}
+
+impl Noms for FamilleFigee {
+    fn declarees(&self, _nom: &str) -> Option<&tf_blocks::Declarees> {
+        None
+    }
+
+    fn formes(&self, nom: &str) -> Option<&[(String, u8)]> {
+        self.blocs
+            .iter()
+            .find(|(n, _)| n == nom)
+            .map(|(_, e)| e.as_slice())
+    }
+}
+
+impl Demande {
+    /// Toutes les formes de la matière, sans lissage.
+    pub fn toute(matiere: &str) -> Demande {
+        Demande {
+            matiere: matiere.to_string(),
+            escaliers: true,
+            escaliers_verticaux: true,
+            dalles: true,
+            dalles_verticales: true,
+            quarts: true,
+            rayon: 0,
+            passes: 0,
+        }
+    }
+}
+
+/// **L'habit au huitième près, par CLÉ de bloc** — le même choix que
+/// [`HabitEnHuitiemes`] et la même règle du jeu pour les escaliers, rendu en
+/// couches : ce que dessine un élément typé, qui n'écrit pas lui-même. Une
+/// case que rien n'habille — une miette plus proche du vide que de toute
+/// forme — n'y est pas. Les couches sont rangées par clé.
+pub fn habit_en_cles(
+    h: &crate::huitiemes::Huitiemes,
+    f: &Famille,
+) -> Vec<(String, crate::ensemble::Ensemble)> {
+    use crate::ensemble::Ensemble;
+    let habilleur = Habilleur::nouveau(h, f);
+    // Par ce qu'elle porte, puis par clé : une clé se fabrique une fois par
+    // forme, pas une fois par case.
+    let mut par: std::collections::BTreeMap<(usize, usize), Ensemble> = Default::default();
+    for p in h.cases().cases() {
+        let k = match habilleur.porte(p) {
+            Porte::Vide => continue,
+            Porte::Plein => (usize::MAX, 0),
+            Porte::Forme(i, v) => (i, v),
+        };
+        par.entry(k).or_default().inserer(p);
+    }
+    let mut couches: std::collections::BTreeMap<String, Ensemble> = Default::default();
+    for ((i, v), e) in par {
+        let porte = if i == usize::MAX {
+            Porte::Plein
+        } else {
+            Porte::Forme(i, v)
+        };
+        if let Some(cle) = habilleur.cle(porte) {
+            couches.entry(cle.to_string()).or_default().unir(&e);
+        }
+    }
+    couches.into_iter().collect()
 }

@@ -406,6 +406,31 @@ pub fn executer<S: RegionSource, O: RegionStore>(
                     pourquoi,
                 }
             })?;
+            // Une forme au huitième près s'habille dans TOUTES les
+            // orientations, d'une passe : dessus, flancs, dessous.
+            if let Forme::Huitiemes(h) = &opts.forme {
+                let fam =
+                    crate::lissage_formes::famille_toutes(noms, famille).map_err(|pourquoi| {
+                        Erreur::Famille {
+                            operation: OPERATION,
+                            pourquoi,
+                        }
+                    })?;
+                let pret = crate::lissage_formes::preparer(&fam, interner);
+                let habilleur = crate::lissage_formes::Habilleur::nouveau(h, &fam);
+                let op = crate::lissage_formes::HabitEnHuitiemes {
+                    habilleur: &habilleur,
+                    pret: &pret,
+                    garder: *garder,
+                    compter: opts.compter,
+                };
+                let portee = h
+                    .bornes()
+                    .and_then(|b| sel.intersection(&b))
+                    .unwrap_or(*sel);
+                cr.rapport = appliquer(staging, dim, folder, &portee, &op, interner)?;
+                return Ok(cr);
+            }
             let pret = crate::lissage_formes::preparer(&fam, interner);
             // 1. La forme, du bloc PLEIN — dans l'air seul si l'on garde ce
             //    qui est bâti.
@@ -823,6 +848,11 @@ pub fn dessus_de_la_forme(
         Forme::Boite => {}
         Forme::Cases(e) => {
             for c in e.cases().filter(|c| b.contains(*c)) {
+                haut(c.x, c.y, c.z);
+            }
+        }
+        Forme::Huitiemes(h) => {
+            for c in h.cases().cases().filter(|c| b.contains(*c)) {
                 haut(c.x, c.y, c.z);
             }
         }

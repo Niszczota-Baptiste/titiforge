@@ -128,6 +128,11 @@ pub struct ReglageTexte {
     pub contour: bool,
     /// N'écrit que dans l'AIR (*Keep Existing*).
     pub garder: bool,
+    /// **En formes** : les lettres au DEMI-bloc — un raster deux fois plus
+    /// fin, habillé de dalles, d'escaliers et de quarts de bloc de la famille
+    /// du bloc en main, verticaux sur un mur. La hauteur reste celle d'une
+    /// capitale, en blocs.
+    pub en_formes: bool,
 }
 
 impl Default for ReglageTexte {
@@ -140,12 +145,13 @@ impl Default for ReglageTexte {
             alignement: Alignement::Gauche,
             contour: false,
             garder: false,
+            en_formes: false,
         }
     }
 }
 
 /// Ce qui décide du raster, et rien d'autre : la clé de son cache.
-pub type CleRaster = (String, Police, u32, Alignement, bool);
+pub type CleRaster = (String, Police, u32, Alignement, bool, bool);
 
 impl ReglageTexte {
     /// Ce qui DESSINE : le texte, la police, la hauteur, l'alignement et le
@@ -158,12 +164,19 @@ impl ReglageTexte {
             self.hauteur,
             self.alignement,
             self.contour,
+            self.en_formes,
         )
     }
 
-    /// Le raster de ce réglage.
+    /// Le raster de ce réglage — en DEMI-blocs s'il est en formes : une
+    /// capitale de `hauteur` blocs y fait `2 · hauteur` cases.
     pub fn rasteriser(&self) -> Result<Raster, String> {
-        let r = rasteriser(&self.texte, self.police, self.hauteur, self.alignement)?;
+        let hauteur = if self.en_formes {
+            self.hauteur.saturating_mul(2)
+        } else {
+            self.hauteur
+        };
+        let r = rasteriser(&self.texte, self.police, hauteur, self.alignement)?;
         Ok(if self.contour { r.contour() } else { r })
     }
 
@@ -526,6 +539,9 @@ pub struct PlacementTexte {
     /// graver.
     pub epaisseur: [i32; 3],
     pub profondeur: u32,
+    /// Le raster est en DEMI-blocs (« en formes ») : deux cases par bloc sur
+    /// la droite et le haut, l'épaisseur en blocs entiers.
+    pub demi: bool,
 }
 
 impl PlacementTexte {
@@ -554,10 +570,74 @@ impl PlacementTexte {
         let (x0, y0) = (r.min[0], r.min[1]);
         let x1 = x0.checked_add(r.largeur as i32 - 1)?;
         let y1 = y0.checked_add(r.hauteur as i32 - 1)?;
+        let bloc = |v: i32| if self.demi { v.div_euclid(2) } else { v };
+        let (x0, y0, x1, y1) = (bloc(x0), bloc(y0), bloc(x1), bloc(y1));
         let k1 = self.profondeur.clamp(1, PROFONDEUR_MAX) as i32 - 1;
         let a = self.case(x0, y0, 0)?;
         let b = self.case(x1, y1, k1)?;
         Some(BBox::new(a, b))
+    }
+
+    /// **Le texte au HUITIÈME près** — un raster en demi-blocs (`demi`) :
+    /// chaque case du raster est un quart de la face d'un bloc, sur toute son
+    /// épaisseur. Ses huitièmes suivent la droite et le haut du texte dans le
+    /// monde, dans le sens de chacun : sur un axe négatif, la moitié « de
+    /// gauche » est l'autre. Ce que « Poser en formes » habille, dalles et
+    /// escaliers verticaux compris.
+    pub fn huitiemes(
+        &self,
+        r: &Raster,
+        monde: Height,
+    ) -> Result<(BBox, tf_ops::huitiemes::Huitiemes), String> {
+        use tf_ops::huitiemes::{bit, Huitiemes};
+        let k1 = self.profondeur.clamp(1, PROFONDEUR_MAX);
+        let total = r.compte() as u64 * u64::from(k1);
+        if total > CASES_POSEES_MAX {
+            return Err(format!(
+                "texte trop lourd : {total} demi-cases, au-delà de {CASES_POSEES_MAX} — moins \
+                 épais, ou plus petit"
+            ));
+        }
+        // Le huitième (0 ou 1) d'un axe du monde, pour une moitié de raster :
+        // sur un axe positif la moitié 0 est le bas de l'axe, sur un négatif
+        // le haut.
+        let axe = |dir: [i32; 3]| dir.iter().position(|&c| c != 0).unwrap_or(0);
+        let (ad, ah, ae) = (axe(self.droite), axe(self.haut), axe(self.epaisseur));
+        let mut masques: std::collections::HashMap<BlockPos, u8> = std::collections::HashMap::new();
+        for [x, y] in r.cases() {
+            let (bx, by) = (x.div_euclid(2), y.div_euclid(2));
+            // Le long de la droite : la moitié gauche est 0 ; le long du haut,
+            // y descend : la moitié du HAUT de la case est y pair.
+            let sd = x.rem_euclid(2) as u8;
+            let sh = 1 - y.rem_euclid(2) as u8;
+            let oriente = |s: u8, dir: [i32; 3], a: usize| if dir[a] > 0 { s } else { 1 - s };
+            let od = oriente(sd, self.droite, ad);
+            let oh = oriente(sh, self.haut, ah);
+            let mut m = 0u8;
+            for oe in 0..2u8 {
+                let mut o = [0u8; 3];
+                o[ad] = od;
+                o[ah] = oh;
+                o[ae] = oe;
+                m |= bit(o[0], o[1], o[2]);
+            }
+            for k in 0..k1 as i32 {
+                let Some(p) = self.case(bx, by, k) else {
+                    return Err("le texte sort du domaine des coordonnées".into());
+                };
+                if p.y >= monde.min_y && p.y <= monde.max_y {
+                    *masques.entry(p).or_insert(0) |= m;
+                }
+            }
+        }
+        let mut h = Huitiemes::new();
+        for (p, m) in masques {
+            h.poser(p, m);
+        }
+        let bornes = h
+            .bornes()
+            .ok_or_else(|| "le texte tombe hors de la hauteur du monde".to_string())?;
+        Ok((bornes, h))
     }
 
     /// **Les cases du texte**, et leurs bornes EXACTES — ce que l'opération
@@ -599,12 +679,13 @@ impl PlacementTexte {
     /// demi-pas `(1 − s) / 2`.
     pub fn coin(&self, u: i32, v: i32, kappa: f32) -> [f32; 3] {
         let o = [self.origine.x, self.origine.y, self.origine.z];
+        let pas = if self.demi { 0.5 } else { 1.0 };
         let mut p = [0f32; 3];
         for a in 0..3 {
             let mut c = f64::from(o[a]);
             for (dir, t) in [
-                (self.droite[a], f64::from(u)),
-                (self.haut[a], -f64::from(v)),
+                (self.droite[a], pas * f64::from(u)),
+                (self.haut[a], -pas * f64::from(v)),
                 (self.epaisseur[a], f64::from(kappa)),
             ] {
                 if dir != 0 {
@@ -688,5 +769,6 @@ pub fn placer_texte(
         haut,
         epaisseur,
         profondeur: profondeur.clamp(1, PROFONDEUR_MAX),
+        demi: false,
     })
 }

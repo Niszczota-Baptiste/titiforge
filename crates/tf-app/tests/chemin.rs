@@ -1123,3 +1123,67 @@ fn une_coupe_sur_un_segment_nul_est_une_boule() {
         }
     }
 }
+
+/// **Un tube au huitième près** : ses cases pleines sont des cases du tube,
+/// son bord est aussi symétrique que lui — de part et d'autre de son axe, en
+/// haut et en bas —, et un trait d'une case n'a pas de bord à juger.
+#[test]
+fn un_tube_au_huitieme_est_symetrique_autour_de_son_axe() {
+    use tf_ops::huitiemes::{bit, PLEINE};
+    let r = epais(Courbe::Droite, 3, Section::Ronde);
+    let n = noeuds(&[[0, 64, 0], [30, 64, 0]]);
+    let (_, e) = cases(&n, &r, Height::MODERNE).unwrap();
+    let (_, h) = tf_app::chemin::huitiemes(&n, &r, Height::MODERNE).unwrap();
+    let inverse = |m: u8, axe: usize| {
+        let mut out = 0u8;
+        for y in 0..2u8 {
+            for z in 0..2u8 {
+                for x in 0..2u8 {
+                    if m & bit(x, y, z) != 0 {
+                        let mut o = [x, y, z];
+                        o[axe] = 1 - o[axe];
+                        out |= bit(o[0], o[1], o[2]);
+                    }
+                }
+            }
+        }
+        out
+    };
+    let mut bord = 0;
+    for x in 5..=25 {
+        for y in 58..=70 {
+            for z in -6..=6 {
+                let p = bp([x, y, z]);
+                let m = h.masque(p);
+                if m == PLEINE {
+                    assert!(e.contient(p), "{p:?}");
+                }
+                if m != 0 && m != PLEINE {
+                    bord += 1;
+                }
+                // L'axe passe au centre des cases (x, 64, 0) : en z, la case
+                // −z est l'image de z ; en y, 128 − y.
+                assert_eq!(h.masque(bp([x, y, -z])), inverse(m, 2), "{p:?}");
+                assert_eq!(h.masque(bp([x, 128 - y, z])), inverse(m, 1), "{p:?}");
+            }
+        }
+    }
+    assert!(bord > 100, "{bord}");
+    let fin = epais(Courbe::Droite, 0, Section::Ronde);
+    let (_, h) = tf_app::chemin::huitiemes(&n, &fin, Height::MODERNE).unwrap();
+    assert_eq!(h.bord().count(), 0, "un trait d'une case reste plein");
+    // Même en diagonale et en pente : ses cases sont celles du trait.
+    let biais = noeuds(&[[0, 64, 0], [17, 70, 11]]);
+    let (_, e) = cases(&biais, &fin, Height::MODERNE).unwrap();
+    let (_, h) = tf_app::chemin::huitiemes(&biais, &fin, Height::MODERNE).unwrap();
+    assert_eq!(h.bord().count(), 0, "un trait en biais reste plein");
+    assert_eq!(h.cases(), &e);
+    // Au plafond du monde : rien ne se juge au-dessus.
+    let haut = Height::MODERNE.max_y;
+    let plafond = noeuds(&[[0, haut - 1, 0], [20, haut - 1, 0]]);
+    let (_, h) = tf_app::chemin::huitiemes(&plafond, &r, Height::MODERNE).unwrap();
+    assert!(
+        h.cases().cases().all(|p| p.y <= haut),
+        "une case au-dessus du monde"
+    );
+}

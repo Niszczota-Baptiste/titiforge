@@ -974,6 +974,83 @@ fn tube(
     Ok(())
 }
 
+/// Au-delà, un chemin ne s'habille pas au huitième près : chacune de ses
+/// cases du bord se juge huit fois contre les segments qui l'approchent.
+pub const CASES_EN_HUITIEMES_MAX: u64 = 2_000_000;
+
+/// **Le chemin au HUITIÈME près** — ses cases, et pour celles du bord les
+/// huitièmes dont le CENTRE est dans la coupe promenée : la même coupe que
+/// les cases, jugée un demi-pas plus finement. Ce que « Poser en formes »
+/// habille dans toutes les orientations. Un trait d'une case n'a pas de bord
+/// à juger ; les segments se rangent par seaux de seize blocs, la place
+/// qu'un segment peut atteindre comprise.
+pub fn huitiemes(
+    noeuds: &[BlockPos],
+    r: &ReglageChemin,
+    monde: Height,
+) -> Result<(BBox, tf_ops::huitiemes::Huitiemes), String> {
+    let (bornes, cases) = cases(noeuds, r, monde)?;
+    if r.rayon == 0 {
+        return Ok((bornes, tf_ops::huitiemes::Huitiemes::depuis_cases(cases)));
+    }
+    if cases.len() > CASES_EN_HUITIEMES_MAX {
+        return Err(format!(
+            "chemin trop lourd pour l'habiller en formes : au-delà de \
+             {CASES_EN_HUITIEMES_MAX} blocs — le poser sans formes, ou plus court"
+        ));
+    }
+    let rayon = f64::from(r.rayon.min(RAYON_MAX)) + 0.5;
+    let ligne = ligne_du_tube(noeuds, r)?;
+    let coupes: Vec<Coupe> = ligne
+        .windows(2)
+        .map(|w| Coupe::new(w[0], w[1], rayon, r.section))
+        .collect();
+    let seau = |v: f64| (v / 16.0).floor() as i64;
+    let mut seaux: std::collections::HashMap<[i64; 3], Vec<usize>> =
+        std::collections::HashMap::new();
+    for (i, w) in ligne.windows(2).enumerate() {
+        let bas: [i64; 3] = std::array::from_fn(|j| seau(w[0][j].min(w[1][j]) - rayon - 1.0));
+        let haut: [i64; 3] = std::array::from_fn(|j| seau(w[0][j].max(w[1][j]) + rayon + 1.0));
+        for x in bas[0]..=haut[0] {
+            for y in bas[1]..=haut[1] {
+                for z in bas[2]..=haut[2] {
+                    seaux.entry([x, y, z]).or_default().push(i);
+                }
+            }
+        }
+    }
+    let dedans = |p: [f64; 3]| {
+        seaux
+            .get(&p.map(seau))
+            .is_some_and(|v| v.iter().any(|&i| coupes[i].prise(p).is_some()))
+    };
+    // Le bord se juge jusqu'à une case autour des cases, dans la hauteur du
+    // monde : ce qui en sortirait n'est pas posé.
+    let autour = BBox::new(
+        BlockPos::new(
+            bornes.min.x - 1,
+            (bornes.min.y - 1).max(monde.min_y),
+            bornes.min.z - 1,
+        ),
+        BlockPos::new(
+            bornes.max.x + 1,
+            (bornes.max.y + 1).min(monde.max_y),
+            bornes.max.z + 1,
+        ),
+    );
+    let h = crate::gestes::habiller_le_bord(cases, &autour, |c, (ox, oy, oz)| {
+        dedans([
+            f64::from(c.x) + 0.25 + 0.5 * f64::from(ox),
+            f64::from(c.y) + 0.25 + 0.5 * f64::from(oy),
+            f64::from(c.z) + 0.25 + 0.5 * f64::from(oz),
+        ])
+    });
+    let bornes = h
+        .bornes()
+        .ok_or_else(|| "le chemin tombe hors de la hauteur du monde".to_string())?;
+    Ok((bornes, h))
+}
+
 /// **Combien de cases le tube PASSE à l'ensemble, doublons compris** — ce
 /// qu'il coûte en insertions. Sur un segment seul, chaque case n'y passe
 /// qu'UNE fois : c'est ce que l'appartenance par projection achète, et un

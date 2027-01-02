@@ -2383,3 +2383,156 @@ fn le_monogramme_prend_les_mots_qui_comptent() {
         assert_eq!(monogramme(nom), attendu, "« {nom} »");
     }
 }
+
+// ── la forme au huitième près ───────────────────────────────────────────────
+
+fn boite_de(f: &tf_app::gestes::ReglageForme, haut: [i32; 3]) -> BBox {
+    let w = tf_app::gestes::taille_monde(f.taille_serree(), haut).unwrap();
+    let min = BlockPos::new(100, -20, 7);
+    BBox::new(
+        min,
+        BlockPos::new(
+            min.x + w[0] as i32 - 1,
+            min.y + w[1] as i32 - 1,
+            min.z + w[2] as i32 - 1,
+        ),
+    )
+}
+
+/// **Une sphère au huitième près** : ses cases pleines sont des cases de la
+/// sphère ; son bord est aussi symétrique qu'elle — une case et son image
+/// est-ouest portent des huitièmes miroirs, et de même haut-bas ; et un point
+/// au centre d'une case se juge comme la case.
+#[test]
+fn une_sphere_au_huitieme_est_symetrique_et_suit_ses_cases() {
+    use tf_app::gestes::{GenreDeForme, ReglageForme};
+    use tf_ops::huitiemes::{bit, PLEINE};
+    let f = ReglageForme {
+        genre: GenreDeForme::Sphere,
+        taille: [11, 11, 11],
+        ..ReglageForme::default()
+    };
+    let b = boite_de(&f, [0, 1, 0]);
+    let cases = f.cases_dans(&b, [0, 1, 0]).unwrap();
+    let h = f.huitiemes_dans(&b, [0, 1, 0]).unwrap();
+    let miroir = |m: u8, axe: usize| {
+        let mut r = 0u8;
+        for y in 0..2u8 {
+            for z in 0..2u8 {
+                for x in 0..2u8 {
+                    if m & bit(x, y, z) != 0 {
+                        let mut o = [x, y, z];
+                        o[axe] = 1 - o[axe];
+                        r |= bit(o[0], o[1], o[2]);
+                    }
+                }
+            }
+        }
+        r
+    };
+    let mut bord = 0;
+    for p in Ensemble::depuis_boite(&b).cases() {
+        let m = h.masque(p);
+        if m == PLEINE {
+            assert!(cases.contient(p), "{p:?} pleine hors de la sphère");
+        }
+        if m != 0 && m != PLEINE {
+            bord += 1;
+        }
+        let ex = BlockPos::new(b.min.x + b.max.x - p.x, p.y, p.z);
+        assert_eq!(h.masque(ex), miroir(m, 0), "{p:?} / {ex:?}");
+        let hb = BlockPos::new(p.x, b.min.y + b.max.y - p.y, p.z);
+        assert_eq!(h.masque(hb), miroir(m, 1), "{p:?} / {hb:?}");
+        let o = [p.x - b.min.x, p.y - b.min.y, p.z - b.min.z].map(|v| v as u32);
+        assert_eq!(
+            f.contient_point(o.map(|v| f64::from(v) + 0.5)),
+            f.contient(o[0], o[1], o[2]),
+            "{p:?}"
+        );
+    }
+    assert!(bord > 50, "{bord} cases de bord seulement");
+    // Creuse, ouverte ou non, et un dôme creux ouvert : le point au centre
+    // d'une case se juge toujours comme la case.
+    for (genre, creux, ouverte) in [
+        (GenreDeForme::Sphere, 2, false),
+        (GenreDeForme::Dome, 2, true),
+        (GenreDeForme::Cylindre, 1, true),
+        (GenreDeForme::Sphere, 6, false),
+    ] {
+        let f = ReglageForme {
+            genre,
+            taille: [11, 11, 11],
+            creux,
+            ouverte,
+            ..ReglageForme::default()
+        };
+        let s = f.taille_serree();
+        for x in 0..s[0] {
+            for y in 0..s[1] {
+                for z in 0..s[2] {
+                    assert_eq!(
+                        f.contient_point([x, y, z].map(|v| f64::from(v) + 0.5)),
+                        f.contient(x, y, z),
+                        "{genre:?} creux {creux} ouverte {ouverte} : ({x}, {y}, {z})"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// **Un cube n'a pas de bord à habiller** — ses huitièmes sont tous dedans —,
+/// et la BASE d'un dôme, plate, reste pleine : l'habit n'arrondit que ce
+/// qui est rond.
+#[test]
+fn un_cube_reste_vif_et_la_base_d_un_dome_reste_plate() {
+    use tf_app::gestes::{GenreDeForme, ReglageForme};
+    use tf_ops::huitiemes::PLEINE;
+    let cube = ReglageForme {
+        genre: GenreDeForme::Cube,
+        taille: [6, 6, 6],
+        ..ReglageForme::default()
+    };
+    let b = boite_de(&cube, [0, 1, 0]);
+    let h = cube.huitiemes_dans(&b, [0, 1, 0]).unwrap();
+    assert_eq!(h.bord().count(), 0);
+    assert_eq!(h.len(), 216);
+    let dome = ReglageForme {
+        genre: GenreDeForme::Dome,
+        taille: [13, 7, 13],
+        ..ReglageForme::default()
+    };
+    let b = boite_de(&dome, [0, 1, 0]);
+    let h = dome.huitiemes_dans(&b, [0, 1, 0]).unwrap();
+    let cases = dome.cases_dans(&b, [0, 1, 0]).unwrap();
+    for p in cases.cases().filter(|p| p.y == b.min.y) {
+        let m = h.masque(p);
+        // Le dessous de la base : ses quatre huitièmes du bas sont pleins
+        // dès que ceux du haut le sont — la base ne se creuse pas.
+        if m & 0xF0 == 0xF0 {
+            assert_eq!(m & 0x0F, 0x0F, "{p:?} : {m:08b}");
+        }
+    }
+    assert!(
+        h.bord().any(|(p, _)| p.y > b.min.y + 2),
+        "le dôme s'habille en haut"
+    );
+    assert!(h.masque(BlockPos::new(b.min.x + 6, b.min.y, b.min.z + 6)) == PLEINE);
+    // Pendu à un plafond (haut vers −Y), la base est EN HAUT de la boîte.
+    let b = boite_de(&dome, [0, -1, 0]);
+    let h = dome.huitiemes_dans(&b, [0, -1, 0]).unwrap();
+    let cases = dome.cases_dans(&b, [0, -1, 0]).unwrap();
+    assert_eq!(
+        h.masque(BlockPos::new(b.min.x + 6, b.max.y, b.min.z + 6)),
+        PLEINE
+    );
+    assert_eq!(
+        h.masque(BlockPos::new(b.min.x + 6, b.min.y, b.min.z + 6)) & 0x0F,
+        0x0F & h.masque(BlockPos::new(b.min.x + 6, b.min.y, b.min.z + 6))
+    );
+    for p in h.cases().cases() {
+        if h.masque(p) == PLEINE {
+            assert!(cases.contient(p), "{p:?} pleine hors du dôme renversé");
+        }
+    }
+}

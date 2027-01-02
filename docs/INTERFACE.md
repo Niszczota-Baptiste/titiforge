@@ -191,8 +191,13 @@ son PC », « mettre des blocs en favoris ».
   fiches du mélange, du dégradé et du bruit « Garder les formes » (un
   escalier repeint reste un escalier), *Relief* et *Pente* « En formes » (la
   famille, ses genres et sa carte n'apparaissent qu'allumé), *Chemin* et
-  *Forme* « Habiller le dessus », dans la famille du bloc EN MAIN. Chaque
-  carte de famille est lue dans le pack par la même règle que le moteur.
+  *Forme* « Habiller en formes » — au huitième près, dessus, flancs et
+  dessous —, *Texte* « Lettres au demi-bloc » (deux fois plus fines, en
+  dalles et escaliers verticaux sur un mur), dans la famille du bloc EN
+  MAIN ; le *Toit* « en formes » dans sa fiche de type : la matière, ses
+  genres, la PENTE en demi-blocs par bloc, la carte de la famille figée
+  dans le type. Chaque carte de famille est lue dans le pack par la même
+  règle que le moteur.
 
 **Écarts assumés.** Une vue ne flotte pas au-dessus des autres fenêtres : la
 scène se rend SOUS l'interface, et une fenêtre flottante passerait sous les

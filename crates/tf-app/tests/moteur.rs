@@ -1392,6 +1392,7 @@ fn une_forme_hors_de_sa_boite_revient_en_echec() {
             reglage: ReglageForme::default(),
             boite: BBox::new(BlockPos::new(0, -50, 0), BlockPos::new(7, -43, 7)),
             haut: [0, 1, 0],
+            huitiemes: false,
         },
         compter: false,
         seed: 0,

@@ -222,7 +222,7 @@ sur un multiple de seize — passe par le complément : **7,7 ms au lieu de
 ## Commandes
 
 ```bash
-cargo test            # tous les crates (2719 tests aujourd’hui)
+cargo test            # tous les crates (2744 tests aujourd’hui)
 cargo clippy --all-targets
 cargo fmt
 
@@ -617,9 +617,19 @@ crates/
                POSER EN FORMES ✅ (`poser-formes`) : la forme posée du bloc
                plein d'une famille, puis son DESSUS — moyenné le long d'elle
                seule, jamais du terrain d'à côté — habillé dans la case du
-               dessus et celle d'au-dessus ; l'outil Chemin et l'outil Forme
-               le prennent. Les flancs et le dessous d'une sphère ne
-               s'habillent pas encore
+               dessus et celle d'au-dessus. Une forme AU HUITIÈME PRÈS
+               (`Forme::Huitiemes`, `huitiemes.rs` : des cases, et le masque
+               des cases du bord ; la symétrie en permute les bits, l'union
+               les réunit) s'habille dans TOUTES les orientations — dalles
+               du haut, escaliers retournés, dalles et escaliers verticaux,
+               quarts de bloc (`famille_toutes`)
+               L'HABILLEUR ✅ (`lissage_formes::Habilleur`) : la forme la plus
+               proche, la règle du jeu pour les escaliers, puis chaque case
+               qui laisserait un huitième dehors monte d'un CRAN — la plus
+               proche qui couvre à égalité, puis le plein — jusqu'à ce
+               qu'aucune n'en perde : ÉTANCHE, un toit, une coque, un tube
+               n'ont pas de trou. Le même sert au monde (`HabitEnHuitiemes`)
+               et aux éléments typés (`habit_en_cles`)
                COMPOSANTS ✅ (`composant.rs`) : une définition, N instances,
                la mise à jour PARTOUT (toutes les dimensions) en une entrée
                de journal ; n'écrit que ce qui CHANGE entre deux définitions,
@@ -654,7 +664,15 @@ crates/
                depuis une EMPRISE tracée comme une dalle ; débord, pignons,
                faîtage ; chaque marche porte la forme que le jeu lui
                recalculerait — croisé à une transcription indépendante de
-               `getStairsShape` (document en version 3)
+               `getStairsShape` (document en version 3). EN FORMES
+               (`HabitToit`, document en version 4) : au huitième près, à une
+               PENTE libre en demi-blocs par bloc (`Toit::huitiemes` : les
+               rangs du toit d'escaliers sur une grille deux fois plus fine,
+               chaque demi-colonne descendant jusqu'au fond de sa case et
+               au-dessus de sa voisine d'aval), habillé par l'habilleur dans
+               une famille FIGÉE dans le type (`FamilleFigee`) — le rendu
+               reste pur, se rejoue sans le pack, et ne change pas quand le
+               pack change ; pignons sous la plus basse case du contour
                MODIFIER UN ÉLÉMENT ✅ (`elements::modifier`) : son type —
                dans sa catégorie — et son implantation ; il garde son
                numéro, donc son RANG dans le composite, et ses ouvertures
@@ -934,8 +952,15 @@ crates/
                  pinceau de peinture (et la fiche du mélange, du dégradé, du
                  bruit) « Garde les formes » ; le Relief et la Pente ont
                  « En formes », la famille et sa carte n'apparaissant
-                 qu'allumé ; le Chemin et la Forme « Habillent le dessus »
-                 dans la famille du bloc EN MAIN (`Etat::params_de_pose`).
+                 qu'allumé ; la Forme et le Chemin rond s'habillent au
+                 HUITIÈME près (`ReglageForme::huitiemes_dans`,
+                 `chemin::huitiemes` : les huitièmes dont le centre est dans
+                 la forme continue, pour les seules cases du bord), une route
+                 à plat par son dessus ; le Texte passe AU DEMI-BLOC (un
+                 raster deux fois plus fin, `PlacementTexte::huitiemes` :
+                 chaque demi-case est un quart de la face du bloc, du bon
+                 côté de chaque axe) — tous dans la famille du bloc EN MAIN
+                 (`Etat::params_de_pose`).
                  Chaque carte de famille est lue par la même règle
                  (`Etat::famille_depuis`)
                · COMPOSANTS ✅ : l'outil « Composant » (poser, tourner,
@@ -1053,7 +1078,12 @@ crates/
                · TOITS ✅ : l'outil « Toit » (T) trace une emprise ; la fiche
                  choisit forme, escaliers, faîtage, pignons, débord et sens ;
                  le FILAIRE montre le toit debout pendant le tracé, et le
-                 pack dit ce qui est un escalier à cinq formes
+                 pack dit ce qui est un escalier à cinq formes. « En formes »
+                 : la matière (proposée d'après les escaliers de la
+                 couverture), ses genres, la PENTE en demi-blocs et la carte
+                 de la famille, figée dans le type à chaque image
+                 (`Etat::figer_famille_du_toit`) et avant chaque tracé ; le
+                 filaire suit la pente
                · VUE EN PLAN ✅ (F5) : orthogonale, nord en haut, COUPÉE un
                  bloc et demi au-dessus du niveau ; on y entre sur ce qu'on
                  regardait, on en sort où l'on était ; les gestes gardent
@@ -1493,6 +1523,8 @@ couvriront le même terrain.
 | Un PEINTRE qui doit pouvoir garder les formes | `GARDER_LES_FORMES` dans les paramètres de son descripteur, et `peintre(id, plan, &p)` dans son bras de `construire` : allumé, le même masque et le même motif partent par `Composee::GarderFormes` (`garde_forme.rs`). `chaque_peintre_garde_les_formes_sur_demande` boucle sur les peintres ; la fiche le dessine seule |
 | Une FORME de plus que la peinture sait garder (un suffixe de bloc) | `SUFFIXES_DE_FORME` (`tf-ops/src/garde_forme.rs`), le plus LONG d'abord quand l'un finit l'autre (`_flat_stairs` avant `_stairs`) — un test l'exige. La famille se cherche par `lissage_formes::candidats`, la forme se vérifie par l'occupation : rien d'autre à écrire |
 | Une opération qui HABILLE une surface de formes (un relief, un tracé) | la surface VOULUE en `UN`-ièmes de bloc (`lissage_formes::Surface`, le haut de ce qui est rempli), la famille par `famille` puis `preparer`, et l'écrivain `Pret::ecrivain` sur les cases de `cases_des_changements` — jamais un second écrivain. Ses paramètres : `EN_FORMES` et `PARAMS_DE_FAMILLE` (`catalogue.rs`), que `besoin_du_pack` lit pour que l'hôte attende le pack ; côté coque, `interface::en_formes` (un relief) ou `pose_en_formes` (un outil qui pose), et `Etat::famille_depuis` pour la carte |
+| Un outil qui pose une forme AU HUITIÈME PRÈS (une forme, un tube, un texte) | ses cases et les huitièmes de son bord dans un `Huitiemes` (`tf-ops/src/huitiemes.rs`) — pour une forme continue, `gestes::habiller_le_bord`, qui ne juge que les cases du bord et leurs voisines —, puis `Forme::Huitiemes` dans sa `Trace` (`moteur.rs`) et l'opération « poser-formes » avec `Etat::params_de_pose`. L'habillage est celui de l'`Habilleur`, rien à écrire : il est étanche par construction, et `un_toit_en_formes_ne_perd_aucun_huitieme` le tient |
+| Un TYPE d'élément EN FORMES (un mur, une dalle) | comme `HabitToit` : la matière, les genres, et une `FamilleFigee` dans le gabarit — remplie par la coque depuis le pack (`FamilleFigee::depuis`), jamais lue au rendu dans le pack —, son encodage à la fin du blob avec une version de document de plus, son refus dans `normaliser` (la famille doit se re-dériver), et son rendu par `habit_en_cles` ; `bornes`, `contient` et l'emprise la suivent (croisés au rendu) |
 | Ce qu'une opération doit savoir des FORMES des blocs (leur occupation) | `Noms::formes` (`tf-ops/src/renommer.rs`), que la table des règles remplit (`Table::formes`, `tf_assets::occupation`) ; l'opération le déclare par `Cout::pack`, et l'hôte passe la table. Jamais une table de formes écrite à la main : la moitié des formes du serveur n'existent pas en vanilla |
 | Un piège rencontré | ici, en disant ce qu'il a COÛTÉ et comment on l'a mesuré |
 
@@ -4538,3 +4570,20 @@ propres à ce dépôt.
   binaire sur 170 : tout ce qui suivait n'avait pas tourné, et le résumé ne
   le disait pas autrement que par son silence. `--no-fail-fast` pour une
   vérification complète.
+- **Une miette jetée est un trou.** Le choix de forme départageait une
+  égalité vers la MOINS pleine — juste pour un terrain, où une miette de
+  surface ne mérite pas un bloc. Sur un toit à croupe, l'arêtier demande
+  « une dalle et un huitième » (la forme d'un escalier en coin) : la dalle
+  gagnait, le coin perdait son huitième, et le ciel se voyait à travers.
+  Mesuré sur le pack du serveur : 28 à 30 huitièmes perdus par toit à
+  croupe, 16 cases vidées aux pointes ; la capture le montrait, aucun test
+  ne le disait. L'habilleur fait maintenant monter de cran toute case qui
+  perd un huitième, et le test d'étanchéité boucle sur chaque forme et
+  chaque pente.
+- **Un rendu qui lit le pack ne se rejoue pas.** Le rendu d'un élément typé
+  doit redonner ce qui a été écrit, pour que « changer le type » n'écrive
+  que la différence. Lire la famille d'un toit en formes dans le pack au
+  moment du rendu l'aurait lié au pack du JOUR : un autre pack, et le
+  redessin effaçait ce qu'il croyait avoir posé. La famille est FIGÉE dans
+  le type (`FamilleFigee`), et sa re-dérivation est croisée à celle du pack
+  pour chaque demande.

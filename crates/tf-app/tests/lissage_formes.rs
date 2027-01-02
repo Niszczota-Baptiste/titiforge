@@ -44,6 +44,14 @@ fn table(dir: &Path) -> tf_blocks::Table {
             "type=bottom": {"model": "t:block/dalle"},
             "type=top": {"model": "t:block/dalle_haut"},
             "type=double": {"model": "t:block/pierre"}}},
+        "t:bois_planks": {"variants": {"": {"model": "t:block/pierre"}}},
+        "t:bois_slab": {"variants": {
+            "type=bottom": {"model": "t:block/dalle"},
+            "type=top": {"model": "t:block/dalle_haut"},
+            "type=double": {"model": "t:block/pierre"}}},
+        "t:bois_stairs": {"variants": {
+            "facing=east,half=bottom,shape=straight": {"model": "t:block/marche"},
+            "facing=west,half=bottom,shape=straight": {"model": "t:block/marche", "y": 180}}},
         "t:pierre_stairs": {"variants": {
             "facing=east,half=bottom,shape=straight": {"model": "t:block/marche"},
             "facing=south,half=bottom,shape=straight": {"model": "t:block/marche", "y": 90},
@@ -353,4 +361,172 @@ fn le_chemin_en_formes_pose_en_formes_le_bloc_en_main() {
         panic!()
     };
     assert_eq!(op, "peindre");
+}
+
+/// **Une sphère en formes s'habille dessous comme dessus** : l'outil Forme,
+/// « Habiller le dessus » allumé, envoie sa forme au HUITIÈME près, et le fil
+/// pose des dalles du bas sur le haut de la boule ET des dalles du haut sous
+/// elle — dans la famille du bloc en main.
+#[test]
+fn une_sphere_en_formes_s_habille_dessous_comme_dessus() {
+    use tf_app::gestes::{GenreDeForme, ReglageForme};
+    let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
+    e.bloc_tirage = "t:pierre".into();
+    let params = e.params_de_pose(false);
+    let noms = falaise_lissee(|_| Commande::Geste {
+        libelle: "Poser une sphère en formes".into(),
+        op: "poser-formes",
+        params,
+        trace: tf_app::moteur::Trace::Forme {
+            reglage: ReglageForme {
+                genre: GenreDeForme::Sphere,
+                taille: [11, 11, 11],
+                ..ReglageForme::default()
+            },
+            boite: BBox::new(BlockPos::new(8, -33, 8), BlockPos::new(18, -23, 18)),
+            haut: [0, 1, 0],
+            huitiemes: true,
+        },
+        compter: true,
+        seed: 0,
+    });
+    assert!(
+        noms.iter().any(|n| n == "t:pierre_slab|type=bottom"),
+        "dessus"
+    );
+    assert!(
+        noms.iter().any(|n| n == "t:pierre_slab|type=top"),
+        "dessous"
+    );
+}
+
+/// **Un tube en formes s'habille au huitième près, une route à plat par son
+/// dessus** : ce que le Chemin envoie dépend de sa COUPE.
+#[test]
+fn le_chemin_rond_part_au_huitieme_et_la_route_par_son_dessus() {
+    let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
+    e.bloc_tirage = "t:pierre".into();
+    e.chemin_en_formes = true;
+    e.reglage_chemin.rayon = 2;
+    for (section, huitiemes) in [
+        (tf_app::chemin::Section::Ronde, true),
+        (tf_app::chemin::Section::APlat, false),
+    ] {
+        e.reglage_chemin.section = section;
+        e.noeuds_chemin = vec![BlockPos::new(4, -30, 16), BlockPos::new(27, -26, 16)];
+        let Some(Commande::Geste {
+            trace: tf_app::moteur::Trace::Chemin { huitiemes: h, .. },
+            ..
+        }) = e.poser_chemin()
+        else {
+            panic!("{}", e.message)
+        };
+        assert_eq!(h, huitiemes, "{section:?}");
+    }
+}
+
+/// **Un toit en formes se fige sur le pack, puis part au fil moteur** : sans
+/// règles, la fiche attend ; avec elles, la famille de la matière se fige
+/// dans le type — une matière inconnue est refusée avec la phrase du
+/// moteur —, la matière proposée suit la couverture, et le toit tracé à
+/// l'outil se pose en escaliers de la famille, sans un bloc d'ailleurs.
+#[test]
+fn un_toit_en_formes_se_fige_sur_le_pack_et_se_pose() {
+    use tf_app::etat::Outil;
+    use tf_app::gestes::ModeDeTrace;
+    use tf_ops::elements::{Gabarit, HabitToit};
+    let j = Jetable::neuf("toit-formes");
+    let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
+    e.choisir_outil(Outil::Toit);
+    e.plan.y = -30;
+    e.bloc_tirage = "t:pierre".into();
+    let Gabarit::Toit(g) = &mut e.type_toit.gabarit else {
+        panic!("le toit en main n'est pas un toit")
+    };
+    g.formes = Some(HabitToit {
+        matiere: "t:pierre".into(),
+        pente: 2,
+        escaliers: true,
+        escaliers_verticaux: true,
+        dalles: true,
+        dalles_verticales: true,
+        quarts: true,
+        famille: Default::default(),
+    });
+    e.figer_famille_du_toit();
+    assert!(
+        matches!(
+            e.famille_du_toit(),
+            Some(FamilleDeLissage::EnCours | FamilleDeLissage::SansPack)
+        ),
+        "sans règles, la fiche attend le pack"
+    );
+    e.regles = Regles::pretes(table(j.chemin()));
+    e.figer_famille_du_toit();
+    let Some(FamilleDeLissage::Trouvee(f)) = e.famille_du_toit() else {
+        panic!("{:?}", e.famille_du_toit().map(|_| ()))
+    };
+    assert!(f
+        .blocs
+        .iter()
+        .any(|(genre, b)| *genre == "escaliers" && b == "t:pierre_stairs"));
+    // Une matière que le pack ne connaît pas : la phrase du moteur.
+    if let Gabarit::Toit(g) = &mut e.type_toit.gabarit {
+        g.formes.as_mut().unwrap().matiere = "t:inconnue".into();
+    }
+    e.figer_famille_du_toit();
+    match e.famille_du_toit() {
+        Some(FamilleDeLissage::Refusee(m)) => assert!(m.contains("inconnu du pack"), "{m}"),
+        _ => panic!("une matière inconnue n'est pas refusée"),
+    }
+    if let Gabarit::Toit(g) = &mut e.type_toit.gabarit {
+        g.formes.as_mut().unwrap().matiere = "t:pierre".into();
+        g.couverture = "t:pierre_stairs".into();
+    }
+    e.figer_famille_du_toit();
+    assert_eq!(
+        e.matiere_pour_le_toit(),
+        "t:pierre",
+        "la famille des escaliers"
+    );
+    // Des escaliers de planches : la matière est la planche.
+    if let Gabarit::Toit(g) = &mut e.type_toit.gabarit {
+        g.couverture = "t:bois_stairs".into();
+    }
+    assert_eq!(e.matiere_pour_le_toit(), "t:bois_planks");
+    // Une couverture sans famille : le bloc en main.
+    if let Gabarit::Toit(g) = &mut e.type_toit.gabarit {
+        g.couverture = "t:pierre_slab".into();
+    }
+    assert_eq!(e.matiere_pour_le_toit(), "t:pierre");
+    if let Gabarit::Toit(g) = &mut e.type_toit.gabarit {
+        g.couverture = "t:pierre_stairs".into();
+    }
+    // Le tracé fige lui-même ce que la fiche n'a pas figé.
+    if let Gabarit::Toit(g) = &mut e.type_toit.gabarit {
+        g.formes.as_mut().unwrap().famille = Default::default();
+    }
+    assert!(e.choisir_mode_de_trace(ModeDeTrace::Rectangle));
+    e.vise.au_niveau = Some([4, 4]);
+    assert!(e.cliquer_trace().is_none());
+    e.vise.au_niveau = Some([15, 11]);
+    let pignons = match &e.type_toit.gabarit {
+        Gabarit::Toit(g) => g.pignons.clone(),
+        _ => None,
+    };
+    let c = e.cliquer_trace().unwrap_or_else(|| panic!("{}", e.message));
+    let noms = falaise_lissee(|_| c);
+    assert!(
+        noms.iter().any(|n| n.starts_with("t:pierre_stairs")),
+        "pas d'escalier"
+    );
+    // Rien d'autre que la famille — et les pignons du type, qui restent.
+    let autres: std::collections::BTreeSet<&String> = noms
+        .iter()
+        .filter(|n| !n.starts_with("t:pierre") && *n != "minecraft:air")
+        .collect();
+    assert!(
+        autres.iter().all(|n| Some(*n) == pignons.as_ref()),
+        "un bloc hors de la famille : {autres:?}"
+    );
 }

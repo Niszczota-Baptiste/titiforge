@@ -47,6 +47,10 @@ use crate::trace::{self, Refus};
 /// Le plus grand débord : quatre blocs de saillie, celle d'un grand chalet.
 pub const DEBORD_MAX: u32 = 4;
 
+/// La pente la plus raide d'un toit en formes, en demi-blocs de montée par
+/// bloc : quatre blocs pour un — un clocher.
+pub const PENTE_MAX: u32 = 8;
+
 /// Les colonnes de la boîte d'un toit, au plus : deux millions — un carré de
 /// 1 448 de côté. Un toit couvre un bâtiment ; à croupe, il aurait déjà
 /// percé le plafond du monde à 768 de large.
@@ -367,6 +371,160 @@ impl Toit<'_> {
             });
         }
         Ok(t)
+    }
+
+    /// **Le toit au HUITIÈME près, à une pente libre** — `pente` en
+    /// demi-blocs de montée par bloc : 2, les 45° des escaliers ; 1, un toit
+    /// bas en dalles alternées ; 4, un toit raide. Les rangs se calculent
+    /// comme ceux du toit d'escaliers, par les mêmes fonctions, sur une
+    /// grille DEUX FOIS plus fine — une demi-case par colonne, le débord
+    /// compris —, donc arêtiers, noues et pignons droits sont les mêmes.
+    /// Chaque demi-colonne porte sa couche de demi-bloc, `2·base +
+    /// ⌊(r − 2·débord)·pente / 2⌋` — la marche posée sur le contour reste sur
+    /// le haut des murs —, et descend jusqu'à la plus basse de sa case, ou
+    /// jusqu'au-dessus de sa voisine d'aval : le pan est ÉTANCHE à toute
+    /// pente. Ni pignons ni faîtage à part : l'habit du pan les donne.
+    pub fn huitiemes(
+        &self,
+        pente: u32,
+        min_y: i32,
+        max_y: i32,
+    ) -> Result<crate::huitiemes::Huitiemes, Refus> {
+        use crate::huitiemes::{bit, Huitiemes};
+        let mut h = Huitiemes::new();
+        if self.points.is_empty() || min_y > max_y {
+            return Ok(h);
+        }
+        let pente = i64::from(pente.clamp(1, PENTE_MAX));
+        let debord = self.debord.min(DEBORD_MAX) as i64;
+        let emprise = trace::dalle(self.points, 0, 1)?;
+        let rangees = emprise.rangees();
+        let (Some(premiere), Some(derniere)) = (rangees.first(), rangees.last()) else {
+            return Ok(h);
+        };
+        let xmin = rangees.iter().map(|r| r.1).min().unwrap_or(0) as i64;
+        let xmax = rangees.iter().map(|r| r.2).max().unwrap_or(0) as i64;
+        // La grille FINE : deux demi-colonnes par colonne, sur chaque axe.
+        let (x0, x1) = (2 * (xmin - debord), 2 * (xmax + debord) + 1);
+        let (z0, z1) = (
+            2 * (premiere.0 as i64 - debord),
+            2 * (derniere.0 as i64 + debord) + 1,
+        );
+        let (w, d) = ((x1 - x0 + 1) as u64, (z1 - z0 + 1) as u64);
+        let colonnes = w.saturating_mul(d);
+        if colonnes > 4 * COLONNES_MAX {
+            return Err(Refus::TropLarge {
+                colonnes: colonnes / 4,
+                plafond: COLONNES_MAX,
+            });
+        }
+        let (w, d) = (w as usize, d as usize);
+        let mut rangs = vec![DEHORS; w * d];
+        for &(z, a, b) in rangees {
+            let (xa, xb) = (
+                (2 * (a as i64 - debord) - x0) as usize,
+                (2 * (b as i64 + debord) + 1 - x0) as usize,
+            );
+            for zz in (2 * (z as i64 - debord))..=(2 * (z as i64 + debord) + 1) {
+                let ligne = (zz - z0) as usize * w;
+                rangs[ligne + xa..=ligne + xb].fill(0);
+            }
+        }
+        match self.forme {
+            FormeToit::Croupe => tchebychev(&mut rangs, w, d),
+            FormeToit::DeuxPans => {
+                le_long(&mut rangs, w, d, meme_axe(self.orientation.rang(), 0));
+            }
+            FormeToit::Appentis => plan(&mut rangs, w, d, self.orientation),
+        }
+        let couche =
+            |r: u32| 2 * self.base as i64 + ((r as i64 - 2 * debord) * pente).div_euclid(2);
+        let rang = |x: i64, z: i64| {
+            if x < 0 || z < 0 || x >= w as i64 || z >= d as i64 {
+                return DEHORS;
+            }
+            rangs[z as usize * w + x as usize]
+        };
+        let mut masques: std::collections::HashMap<BlockPos, u8> = std::collections::HashMap::new();
+        for fz in 0..d as i64 {
+            for fx in 0..w as i64 {
+                let r = rang(fx, fz);
+                if r == DEHORS {
+                    continue;
+                }
+                let haut = couche(r);
+                // La plus basse couche de sa CASE — les quatre demi-colonnes
+                // d'une case ont le même fond : une marche, pas un zigzag.
+                let (cx, cz) = (fx - fx.rem_euclid(2), fz - fz.rem_euclid(2));
+                let mut bas = haut;
+                for (dx, dz) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                    let v = rang(cx + dx, cz + dz);
+                    if v != DEHORS {
+                        bas = bas.min(couche(v));
+                    }
+                }
+                // Jusqu'au-dessus de sa voisine d'aval : une pente raide
+                // monte de plus d'une couche par demi-colonne.
+                for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                    let v = rang(fx + dx, fz + dz);
+                    if v != DEHORS && v < r {
+                        bas = bas.min(couche(v) + 1);
+                    }
+                }
+                let (mx, mz) = (x0 + fx, z0 + fz);
+                for l in bas..=haut {
+                    let y = l.div_euclid(2);
+                    if y < min_y as i64 || y > max_y as i64 {
+                        continue;
+                    }
+                    let c =
+                        BlockPos::new(mx.div_euclid(2) as i32, y as i32, mz.div_euclid(2) as i32);
+                    *masques.entry(c).or_insert(0) |= bit(
+                        mx.rem_euclid(2) as u8,
+                        l.rem_euclid(2) as u8,
+                        mz.rem_euclid(2) as u8,
+                    );
+                }
+            }
+        }
+        for (c, m) in masques {
+            h.poser(c, m);
+        }
+        Ok(h)
+    }
+
+    /// **Les PIGNONS d'un toit au huitième près** : sur le contour de
+    /// l'emprise, du niveau jusqu'à la case sous la plus basse que le toit
+    /// occupe dans la colonne — `(z, x, y0, y1)`, bornes incluses, triées,
+    /// comme ceux d'un toit d'escaliers. `toit` est ce que l'habit a posé.
+    pub fn pignons_sous_l_habit(
+        &self,
+        toit: &crate::ensemble::Ensemble,
+        min_y: i32,
+        max_y: i32,
+    ) -> Vec<(i32, i32, i32, i32)> {
+        let mut dessous: std::collections::HashMap<(i32, i32), i32> =
+            std::collections::HashMap::new();
+        for p in toit.cases() {
+            let y = dessous.entry((p.x, p.z)).or_insert(p.y);
+            *y = (*y).min(p.y);
+        }
+        let mut v = Vec::new();
+        for (a, b) in trace::segments(self.points, true) {
+            for [x, z] in trace::ligne_sol(a, b) {
+                let Some(&y) = dessous.get(&(x, z)) else {
+                    continue;
+                };
+                let haut = (y as i64 - 1).min(max_y as i64);
+                let bas = (self.base as i64).max(min_y as i64);
+                if bas <= haut {
+                    v.push((z, x, bas as i32, haut as i32));
+                }
+            }
+        }
+        v.sort_unstable();
+        v.dedup();
+        v
     }
 
     /// **Le `facing` d'une colonne, ou le faîtage.**

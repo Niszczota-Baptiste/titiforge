@@ -32,6 +32,7 @@ pub mod figure;
 pub mod forme;
 pub mod garde_forme;
 pub mod hash;
+pub mod huitiemes;
 pub mod lissage_formes;
 pub mod masque;
 pub mod mobiles;

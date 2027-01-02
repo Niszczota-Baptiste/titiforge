@@ -4181,7 +4181,17 @@ fn fiche_forme(ui: &mut Ui, e: &mut Etat) {
         .color(p.texte_3),
     );
     bloc_en_main(ui, e);
-    pose_en_formes(ui, e, |e| &mut e.forme_en_formes);
+    pose_en_formes(
+        ui,
+        e,
+        |e| &mut e.forme_en_formes,
+        "Habiller en formes",
+        "Pose dans le bloc en main, au huitième près, habillé de sa famille : dalles du bas \
+         et du haut, escaliers à l'endroit et retournés, dalles et escaliers verticaux, quarts \
+         de bloc — une sphère arrondie dessus, sur ses flancs et dessous. Rien ne s'y perd : \
+         une case qui laisserait un huitième dehors prend la forme qui le couvre. Creuser \
+         reste creuser",
+    );
 }
 
 /// L'identifiant du champ de l'outil Texte : un test y tape comme au
@@ -4247,17 +4257,33 @@ fn fiche_texte(ui: &mut Ui, e: &mut Etat) {
         ui.add(Interrupteur::new(&mut r.garder, "garder ce qui est bâti"))
             .on_hover_text("N'écrit que dans l'AIR : ce qui est déjà construit reste.");
     }
+    pose_en_formes(
+        ui,
+        e,
+        |e| &mut e.reglage_texte.en_formes,
+        "Lettres au demi-bloc",
+        "Les lettres deux fois plus fines, habillées de la famille du bloc en main : dalles \
+         et escaliers — VERTICAUX sur un mur —, quarts de bloc pour les pointes. La hauteur \
+         d'une capitale ne change pas. Graver reste au bloc près",
+    );
     match e.raster_texte() {
         Ok(t) => {
             let r = &t.raster;
             let posees = r.compte() as u64 * u64::from(e.reglage_texte.profondeur);
-            ui.label(
-                RichText::new(format!(
+            let texte = if e.reglage_texte.en_formes {
+                format!(
+                    "{} × {} blocs au demi-bloc près · {} demi-case(s) par couche",
+                    r.largeur.div_ceil(2),
+                    r.hauteur.div_ceil(2),
+                    r.compte()
+                )
+            } else {
+                format!(
                     "{} × {} blocs · {} bloc(s) posé(s)",
                     r.largeur, r.hauteur, posees
-                ))
-                .color(p.ok),
-            );
+                )
+            };
+            ui.label(RichText::new(texte).color(p.ok));
             if t.aretes.len() > crate::texte::ARETES_APERCU_MAX {
                 ui.label(
                     RichText::new(
@@ -4458,23 +4484,33 @@ fn fiche_chemin(ui: &mut Ui, e: &mut Etat) {
         .color(p.texte_3),
     );
     bloc_en_main(ui, e);
-    pose_en_formes(ui, e, |e| &mut e.chemin_en_formes);
+    pose_en_formes(
+        ui,
+        e,
+        |e| &mut e.chemin_en_formes,
+        "Habiller en formes",
+        "Pose dans le bloc en main, habillé de sa famille : un tube ROND au huitième près — \
+         dessus, flancs et dessous —, une route À PLAT par son dessus, moyenné le long \
+         d'elle, en dalles sur une pente douce et en escaliers à 45°. Creuser reste creuser",
+    );
 }
 
 /// **« En formes »** dans la fiche d'un outil qui POSE (la forme, le
 /// chemin) : l'interrupteur, puis — allumé — les genres de formes de la
 /// famille du bloc en main, le lissage du dessus, et la famille que le pack
 /// lui donne, lue par la règle du moteur (`Etat::famille_de_pose`).
-fn pose_en_formes(ui: &mut Ui, e: &mut Etat, quel: fn(&mut Etat) -> &mut bool) {
+fn pose_en_formes(
+    ui: &mut Ui,
+    e: &mut Etat,
+    quel: fn(&mut Etat) -> &mut bool,
+    libelle: &str,
+    aide: &str,
+) {
     let p = pal(ui);
     ui.add_space(4.0);
     etiquette(ui, &p, "En formes");
-    ui.add(Interrupteur::new(quel(e), "Habiller le dessus"))
-        .on_hover_text(
-            "Pose dans le bloc en main, puis habille le DESSUS de dalles, d'escaliers et de \
-             quarts de bloc de sa famille : le dessus se moyenne le long de ce qu'on pose \
-             seul — une route en pente douce, un dôme arrondi. Creuser reste creuser",
-        );
+    ui.add(Interrupteur::new(quel(e), libelle))
+        .on_hover_text(aide);
     if !*quel(e) {
         return;
     }
@@ -7013,6 +7049,14 @@ fn type_d_element(ui: &mut Ui, e: &mut Etat, c: Categorie) {
     // les relever emprunte tout l'état. Aucun champ de position ne s'y
     // dessine aujourd'hui ; le jour où il y en aura un, il proposera juste.
     let points = e.points_proposes();
+    // La matière qu'un toit passé en formes prendrait — lue avant que la
+    // fiche tienne son type en écriture, et seulement s'il peut y passer.
+    let matiere_proposee = match &e.type_toit.gabarit {
+        Gabarit::Toit(g) if c == Categorie::Toit && g.formes.is_none() => {
+            Some(e.matiere_pour_le_toit())
+        }
+        _ => None,
+    };
     let t = match c {
         Categorie::Mur => &mut e.type_mur,
         Categorie::Dalle => &mut e.type_dalle,
@@ -7037,7 +7081,11 @@ fn type_d_element(ui: &mut Ui, e: &mut Etat, c: Categorie) {
         return;
     }
     if c == Categorie::Toit {
-        proprietes_toit(ui, t, aide, largeur);
+        proprietes_toit(ui, t, aide, largeur, matiere_proposee.as_deref());
+        e.figer_famille_du_toit();
+        if let Some(f) = e.famille_du_toit() {
+            famille_du_lissage(ui, e, &f);
+        }
         if let Some(a) = e.avertissement_toit() {
             ui.label(RichText::new(a).small().color(p.attention));
         }
@@ -7138,7 +7186,13 @@ fn type_d_element(ui: &mut Ui, e: &mut Etat, c: Categorie) {
 /// faîtage, ses pignons, son débord. Le SENS des pans n'en est pas : il est
 /// au toit posé, dans la fiche de l'outil — deux toits du même type se
 /// tournent le dos.
-fn proprietes_toit(ui: &mut Ui, t: &mut TypeEnMain, aide: Aide, largeur: f32) {
+fn proprietes_toit(
+    ui: &mut Ui,
+    t: &mut TypeEnMain,
+    aide: Aide,
+    largeur: f32,
+    matiere_proposee: Option<&str>,
+) {
     use elements::FormeToit;
     let p = pal(ui);
     let Gabarit::Toit(g) = &mut t.gabarit else {
@@ -7170,22 +7224,79 @@ fn proprietes_toit(ui: &mut Ui, t: &mut TypeEnMain, aide: Aide, largeur: f32) {
         ui.label(RichText::new(texte).small().color(p.texte_2))
             .on_hover_text(survol);
     };
-    legende(
-        ui,
-        "escaliers",
-        "Leur sens et leur forme — droite, intérieure, extérieure — sont posés par la règle \
+    let mut en_formes = g.formes.is_some();
+    if ui
+        .add(Interrupteur::new(&mut en_formes, "en formes"))
+        .on_hover_text(
+            "Le toit au huitième près, à la pente qu'on veut, habillé dans la famille d'un bloc \
+             plein — escaliers à l'endroit et retournés, dalles du bas et du haut, quarts de \
+             bloc, les formes Minefield comprises",
+        )
+        .changed()
+    {
+        g.formes = en_formes.then(|| elements::HabitToit {
+            matiere: matiere_proposee.unwrap_or("minecraft:stone").to_string(),
+            pente: 2,
+            escaliers: true,
+            escaliers_verticaux: true,
+            dalles: true,
+            dalles_verticales: true,
+            quarts: true,
+            famille: Default::default(),
+        });
+    }
+    if let Some(h) = &mut g.formes {
+        legende(
+            ui,
+            "matière",
+            "Le bloc PLEIN dont le toit prend la famille : ses dalles, ses escaliers, ses \
+             quarts de bloc, lus dans le pack",
+        );
+        let id = ui.make_persistent_id(("type-matiere", "toit"));
+        champ_de_bloc(ui, id, &mut h.matiere, aide, largeur);
+        ui.horizontal_wrapped(|ui| {
+            ui.add(Interrupteur::new(&mut h.escaliers, "escaliers"));
+            ui.add(Interrupteur::new(
+                &mut h.escaliers_verticaux,
+                "escaliers verticaux",
+            ));
+            ui.add(Interrupteur::new(&mut h.dalles, "dalles"));
+            ui.add(Interrupteur::new(
+                &mut h.dalles_verticales,
+                "dalles verticales",
+            ));
+            ui.add(Interrupteur::new(&mut h.quarts, "quarts de bloc"));
+        });
+        let degres = (f64::from(h.pente) / 2.0).atan().to_degrees();
+        ui.add(
+            egui::DragValue::new(&mut h.pente)
+                .speed(0.05)
+                .range(1..=elements::PENTE_MAX)
+                .prefix("pente ")
+                .suffix(format!(" demi-bloc(s) par bloc — {degres:.0}°")),
+        )
+        .on_hover_text(
+            "De combien le toit monte à chaque bloc, en demi-blocs : 1, un toit bas de dalles \
+             alternées ; 2, les 45° des escaliers ; 4 et plus, un toit raide",
+        );
+    } else {
+        legende(
+            ui,
+            "escaliers",
+            "Leur sens et leur forme — droite, intérieure, extérieure — sont posés par la règle \
          du jeu : aucune mise à jour de bloc ne redessinera le toit",
-    );
-    let id = ui.make_persistent_id(("type-couverture", "toit"));
-    champ_de_bloc(ui, id, &mut g.couverture, aide, largeur);
-    legende(
-        ui,
-        "faîtage",
-        "Ce qui coiffe une arête d'une case de large et le sommet d'une croupe : une dalle \
+        );
+        let id = ui.make_persistent_id(("type-couverture", "toit"));
+        champ_de_bloc(ui, id, &mut g.couverture, aide, largeur);
+        legende(
+            ui,
+            "faîtage",
+            "Ce qui coiffe une arête d'une case de large et le sommet d'une croupe : une dalle \
          prolonge la pente d'une demi-case, un bloc plein fait une poutre faîtière",
-    );
-    let id = ui.make_persistent_id(("type-faitage", "toit"));
-    champ_de_bloc(ui, id, &mut g.faitage, aide, largeur);
+        );
+        let id = ui.make_persistent_id(("type-faitage", "toit"));
+        champ_de_bloc(ui, id, &mut g.faitage, aide, largeur);
+    }
     let mut avec = g.pignons.is_some();
     if ui
         .add(Interrupteur::new(&mut avec, "pignons"))

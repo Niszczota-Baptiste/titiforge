@@ -109,6 +109,11 @@ pub enum Forme {
     /// section à chaque clic. Un ensemble VIDE n'a pas de bornes ; il
     /// n'accepte alors aucune case, et une opération ne l'écrit nulle part.
     Cases(Arc<Ensemble>),
+    /// Une forme au HUITIÈME près (`huitiemes.rs`) : ses cases, et pour
+    /// celles du bord les huitièmes qu'elle remplit. Pour tout ce qui ne lit
+    /// que des cases, c'est l'ensemble de ses cases ; « Poser en formes »
+    /// l'habille dans toutes les orientations.
+    Huitiemes(Arc<crate::huitiemes::Huitiemes>),
 }
 
 impl Forme {
@@ -205,7 +210,9 @@ impl Forme {
         Some(match self {
             // Un ensemble ne se rétrécit pas par une formule : sa coque serait
             // une diffusion, c'est-à-dire `//hollow`, pas une forme.
-            Forme::Boite | Forme::Coque { .. } | Forme::Cases(_) => return None,
+            Forme::Boite | Forme::Coque { .. } | Forme::Cases(_) | Forme::Huitiemes(_) => {
+                return None
+            }
             Forme::Pave { min, max } => Forme::Pave {
                 min: [min[0] + e as i32, min[1] + e as i32, min[2] + e as i32],
                 max: [max[0] - e as i32, max[1] - e as i32, max[2] - e as i32],
@@ -315,6 +322,7 @@ impl Forme {
             // La coque tient dans son extérieur.
             Forme::Coque { dehors, .. } => return dehors.bornes(),
             Forme::Cases(e) => return e.bornes(),
+            Forme::Huitiemes(h) => return h.bornes(),
         })
     }
 
@@ -375,6 +383,7 @@ impl Forme {
                 dehors.contient(x, y, z) && !dedans.contient(x, y, z)
             }
             Forme::Cases(e) => e.contient(BlockPos::new(x, y, z)),
+            Forme::Huitiemes(h) => h.cases().contient(BlockPos::new(x, y, z)),
         }
     }
 
@@ -385,6 +394,7 @@ impl Forme {
     pub fn bits_de_section(&self, pos: SectionPos) -> Option<&Bits> {
         match self {
             Forme::Cases(e) => e.bits(pos),
+            Forme::Huitiemes(h) => h.cases().bits(pos),
             _ => None,
         }
     }
@@ -489,6 +499,7 @@ impl Forme {
                 }
             }
             Forme::Cases(e) => e.couverture_boite(lo, hi),
+            Forme::Huitiemes(h) => h.cases().couverture_boite(lo, hi),
         }
     }
 }

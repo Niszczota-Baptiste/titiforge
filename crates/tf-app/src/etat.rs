@@ -7325,6 +7325,7 @@ impl Etat {
                 reglage: r,
                 boite,
                 haut,
+                huitiemes: en_formes,
             },
             compter: self.compter,
             seed: self.seed,
@@ -7448,14 +7449,18 @@ impl Etat {
     /// compris (`Etat::camera`). `None` si rien n'est visé.
     pub fn placement_de_texte(&self, graver: bool) -> Option<crate::texte::PlacementTexte> {
         let (avant, _, haut) = self.camera(&tf_render::Camera::default()).base();
-        crate::texte::placer_texte(
+        let mut p = crate::texte::placer_texte(
             self.vise.case?,
             self.vise.pose?,
             avant,
             haut,
             graver,
             self.reglage_texte.profondeur,
-        )
+        )?;
+        // Le raster en main est en demi-blocs dès qu'il est en formes : son
+        // aperçu, pose ou gravure, se lit au demi-bloc.
+        p.demi = self.reglage_texte.en_formes;
+        Some(p)
     }
 
     /// **Écrit le texte réglé du bloc en main — ou le grave** (`graver`).
@@ -7470,27 +7475,46 @@ impl Etat {
             self.message = "rien à graver : c'est le plan de référence".into();
             return None;
         }
-        let t = match self.raster_texte() {
+        // Graver en formes n'existe pas — il faudrait retailler la matière
+        // visée, pas poser celle qu'on tient : la gravure reste au bloc, son
+        // raster à lui.
+        let en_formes = self.reglage_texte.en_formes && !graver;
+        let t = if graver && self.reglage_texte.en_formes {
+            crate::texte::TexteRasterise::depuis(&crate::texte::ReglageTexte {
+                en_formes: false,
+                ..self.reglage_texte.clone()
+            })
+            .map(Arc::new)
+        } else {
+            self.raster_texte()
+        };
+        let t = match t {
             Ok(t) => t,
             Err(m) => {
                 self.message = format!("texte : {m}");
                 return None;
             }
         };
-        let Some(placement) = self.placement_de_texte(graver) else {
+        let Some(mut placement) = self.placement_de_texte(graver) else {
             self.message = "rien sous le curseur : viser une face pour y écrire".into();
             return None;
         };
+        placement.demi = en_formes;
         let r = &self.reglage_texte;
-        let (op, bloc) = if graver {
-            ("peindre", "minecraft:air".to_string())
-        } else if r.garder {
-            ("ajouter", self.bloc_tirage.clone())
+        let (op, params) = if en_formes {
+            ("poser-formes", self.params_de_pose(r.garder))
         } else {
-            ("poser", self.bloc_tirage.clone())
+            let (op, bloc) = if graver {
+                ("peindre", "minecraft:air".to_string())
+            } else if r.garder {
+                ("ajouter", self.bloc_tirage.clone())
+            } else {
+                ("poser", self.bloc_tirage.clone())
+            };
+            let mut params = Params::new();
+            params.poser("bloc", Valeur::Texte(bloc));
+            (op, params)
         };
-        let mut params = Params::new();
-        params.poser("bloc", Valeur::Texte(bloc));
         let verbe = if graver { "Graver" } else { "Écrire" };
         let c = Some(Commande::Geste {
             libelle: format!("{verbe} « {} »", r.extrait()),
@@ -7606,10 +7630,15 @@ impl Etat {
             ),
             op,
             params,
+            // Une coupe RONDE s'habille au huitième près — dessus, flancs,
+            // dessous ; une route À PLAT garde l'habit de son seul dessus :
+            // au huitième, son dessous creuserait des demi-vides dans le
+            // terrain qu'elle épouse.
             trace: crate::moteur::Trace::Chemin {
                 noeuds,
                 reglage: r,
                 monde: self.hauteur_du_monde(),
+                huitiemes: en_formes && r.section == crate::chemin::Section::Ronde,
             },
             compter: self.compter,
             seed: self.seed,
@@ -9525,7 +9554,8 @@ impl Etat {
         let Ok(Gabarit::Toit(g)) = self.type_toit.gabarit.normaliser() else {
             return None;
         };
-        if self.familles.est_un_escalier(&g.couverture) == Some(false) {
+        // En formes, la couverture ne sert pas : l'habit prend la famille.
+        if g.formes.is_none() && self.familles.est_un_escalier(&g.couverture) == Some(false) {
             let nom = tf_ops::catalogue::bloc_affiche(&g.couverture);
             return Some(format!(
                 "« {nom} » n'est pas un escalier à cinq formes d'après le pack — en prendre \
@@ -9534,6 +9564,83 @@ impl Etat {
             ));
         }
         None
+    }
+
+    /// **Fige la famille du toit en formes** d'après le pack, quand ce qui
+    /// est figé n'est pas la famille de sa matière — la fiche le fait à
+    /// chaque image, le tracé avant de partir. Sans règles, rien ne change :
+    /// le gabarit reste refusé, et la fiche dit qu'il attend le pack. Ce qui
+    /// est figé ne se refige pas quand le pack change : un type se rend tel
+    /// qu'il a été réglé.
+    pub fn figer_famille_du_toit(&mut self) {
+        let Gabarit::Toit(g) = &mut self.type_toit.gabarit else {
+            return;
+        };
+        let Some(h) = &mut g.formes else {
+            return;
+        };
+        let Ok(m) = catalogue::cle_de_bloc(&h.matiere) else {
+            return;
+        };
+        if h.famille.est_celle_de(&m) {
+            return;
+        }
+        if let Some(Some(table)) = self.regles.sans_attendre() {
+            h.famille = tf_ops::lissage_formes::FamilleFigee::depuis(table, &m);
+        }
+    }
+
+    /// **La famille du toit en formes**, comme la fiche du lissage la montre
+    /// — `None` : un toit d'escaliers.
+    pub fn famille_du_toit(&self) -> Option<FamilleDeLissage> {
+        let Gabarit::Toit(g) = &self.type_toit.gabarit else {
+            return None;
+        };
+        let h = g.formes.as_ref()?;
+        if h.famille.blocs.is_empty() {
+            match self.regles.sans_attendre() {
+                None => return Some(FamilleDeLissage::EnCours),
+                Some(None) => return Some(FamilleDeLissage::SansPack),
+                Some(Some(_)) => {}
+            }
+        }
+        Some(match h.famille() {
+            Ok(f) => FamilleDeLissage::Trouvee(f),
+            Err(e) => FamilleDeLissage::Refusee(e),
+        })
+    }
+
+    /// **La matière proposée quand un toit passe en formes** : le bloc plein
+    /// dont la famille porte les escaliers de sa couverture (des escaliers de
+    /// sapin : les planches de sapin), sinon le bloc en main, sinon la pierre.
+    pub fn matiere_pour_le_toit(&self) -> String {
+        use tf_ops::lissage_formes::{famille_toutes, Demande, FamilleFigee};
+        let Some(Some(table)) = self.regles.sans_attendre() else {
+            return "minecraft:stone".into();
+        };
+        let a_une_famille =
+            |m: &str| famille_toutes(&FamilleFigee::depuis(table, m), &Demande::toute(m)).ok();
+        let couverture = match &self.type_toit.gabarit {
+            Gabarit::Toit(g) => g.couverture.split('|').next().unwrap_or("").to_string(),
+            _ => String::new(),
+        };
+        if let Some(tige) = couverture.strip_suffix("_stairs") {
+            for m in [
+                tige.to_string(),
+                format!("{tige}_planks"),
+                format!("{tige}_block"),
+                format!("{tige}s"),
+            ] {
+                if a_une_famille(&m).is_some_and(|f| f.blocs.iter().any(|(_, b)| *b == couverture))
+                {
+                    return m;
+                }
+            }
+        }
+        match catalogue::cle_de_bloc(&self.bloc_tirage) {
+            Ok(m) if a_une_famille(&m).is_some() => m,
+            _ => "minecraft:stone".into(),
+        }
     }
 
     /// **Vers où regarderont les pans du toit tracé sur `points`** : le
@@ -9548,6 +9655,9 @@ impl Etat {
     fn choix_de_trace(&mut self, c: Categorie) -> Result<(Choix, Gabarit), String> {
         if let Some(e) = &self.elements.erreur {
             return Err(format!("{e} — rien n'y sera écrit"));
+        }
+        if c == Categorie::Toit {
+            self.figer_famille_du_toit();
         }
         let t = self.type_en_main(c);
         let gabarit = t

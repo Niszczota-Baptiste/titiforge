@@ -122,6 +122,31 @@ fn escaliers(nom: &str, avec_verticaux: bool) -> Vec<(String, u8)> {
                 format!("{nom}|facing={facing},half=top,shape=straight,vertical=false"),
                 retourne,
             ));
+            // Ses formes tournantes, MESURÉES sur le pack du serveur
+            // (`tf_assets::occupation`, croisées par
+            // `le_pack_des_tests_est_celui_du_serveur`) : la règle du jeu les
+            // donne aux escaliers retournés comme aux autres.
+            let tournantes: [u8; 5] = match facing {
+                "east" => [0xFB, 0xFE, 0x00, 0xF2, 0xF8],
+                "north" => [0xF7, 0xFB, 0x00, 0xF1, 0xF2],
+                "south" => [0xFE, 0xFD, 0x00, 0xF8, 0xF4],
+                _ => [0xFD, 0xF7, 0x00, 0xF4, 0xF1],
+            };
+            for (shape, o) in [
+                "inner_left",
+                "inner_right",
+                "outer",
+                "outer_left",
+                "outer_right",
+            ]
+            .iter()
+            .zip(tournantes)
+            {
+                v.push((
+                    format!("{nom}|facing={facing},half=top,shape={shape},vertical=false"),
+                    o,
+                ));
+            }
         } else {
             v.push((
                 format!("{nom}|facing={facing},half=top,shape=straight"),
@@ -544,8 +569,10 @@ fn la_famille_de_la_pierre_reunit_vingt_et_une_formes() {
         e.variantes[1],
         "minecraft:stone_stairs|facing=north,half=bottom,shape=inner_left,vertical=true"
     );
-    // Tout ce que la famille connaît, posé ou non : 1 + 24 + 52 + 21.
-    assert_eq!(f.connues.len(), 1 + 24 + 52 + 21);
+    // Tout ce que la famille connaît, posé ou non : le bloc plein, 24 dalles,
+    // 72 escaliers (dont les 20 formes tournantes des escaliers retournés),
+    // 21 quarts de bloc.
+    assert_eq!(f.connues.len(), 1 + 24 + 72 + 21);
     // Un escalier dont le pack ne déclare QUE la forme droite : ses formes
     // tournantes retombent sur elle — jamais un état inventé.
     let g = famille(&pack(), &tout("minecraft:granite")).unwrap();
@@ -2088,6 +2115,257 @@ fn sans_pack_poser_en_formes_refuse() {
         .all(|n| n == AIR));
 }
 
+// ── l'habit au huitième près ────────────────────────────────────────────────
+
+/// Une boule échantillonnée au CENTRE de chaque huitième : ce qu'un hôte qui
+/// connaît la forme exacte donne au moteur.
+fn boule(centre: [f64; 3], r: f64) -> tf_ops::huitiemes::Huitiemes {
+    let mut h = tf_ops::huitiemes::Huitiemes::new();
+    let (lo, hi) = (
+        (centre[1] - r).floor() as i32 - 1,
+        (centre[1] + r).ceil() as i32 + 1,
+    );
+    let lx = (
+        (centre[0] - r).floor() as i32 - 1,
+        (centre[0] + r).ceil() as i32 + 1,
+    );
+    let lz = (
+        (centre[2] - r).floor() as i32 - 1,
+        (centre[2] + r).ceil() as i32 + 1,
+    );
+    for y in lo..=hi {
+        for z in lz.0..=lz.1 {
+            for x in lx.0..=lx.1 {
+                let mut m = 0u8;
+                for o in 0..8u8 {
+                    let (ox, oy, oz) = (o & 1, o >> 2, (o >> 1) & 1);
+                    let p = [
+                        x as f64 + 0.25 + 0.5 * ox as f64,
+                        y as f64 + 0.25 + 0.5 * oy as f64,
+                        z as f64 + 0.25 + 0.5 * oz as f64,
+                    ];
+                    let d2: f64 = (0..3).map(|k| (p[k] - centre[k]).powi(2)).sum();
+                    if d2 <= r * r {
+                        m |= bit(ox as usize, oy as usize, oz as usize);
+                    }
+                }
+                h.poser(BlockPos::new(x, y, z), m);
+            }
+        }
+    }
+    h
+}
+
+/// L'occupation d'un état de la famille, par le pack.
+fn occupation(p: &Pack, n: &str) -> u8 {
+    if n == AIR {
+        return 0;
+    }
+    let nom = n.split_once('|').map_or(n, |(a, _)| a);
+    p.formes(nom)
+        .and_then(|v| v.iter().find(|(c, _)| c == n))
+        .map_or(PLEINE, |(_, o)| *o)
+}
+
+fn poser_en_huitiemes(st: &St, h: tf_ops::huitiemes::Huitiemes, p: &Pack) -> CompteRendu {
+    let mut prm = descripteur("poser-formes").unwrap().defauts();
+    prm.poser("matiere", Valeur::texte(PIERRE));
+    let mut i = Interner::new();
+    let t = construire("poser-formes", &prm, &mut i).unwrap();
+    let sel = h.bornes().unwrap();
+    let o = Options {
+        forme: Forme::Huitiemes(std::sync::Arc::new(h)),
+        ..avec_pack(p)
+    };
+    executer(&t, st, &SURFACE, Folder::Region, &sel, &mut i, &o).unwrap()
+}
+
+/// **Une boule au huitième près s'habille dans TOUTES les orientations** :
+/// dessus en dalles du bas et en escaliers, DESSOUS en dalles du haut et en
+/// escaliers retournés, flancs en dalles verticales et en quarts de bloc.
+/// Chaque case porte une forme à trois huitièmes au plus de ce que la boule y
+/// remplit — deux pour le choix, un de plus quand la règle du jeu tourne un
+/// escalier en coin —, chaque escalier a la forme que le jeu lui donnerait,
+/// et rien ne s'écrit hors de la boule.
+#[test]
+fn une_boule_au_huitieme_s_habille_dans_toutes_les_orientations() {
+    let p = pack();
+    let st = monde();
+    let centre = [32.0, -40.0, 32.0];
+    let h = boule(centre, 7.3);
+    let cr = poser_en_huitiemes(&st, h.clone(), &p);
+    assert!(cr.rapport.blocs.unwrap() > 0);
+    let autour = boite((22, -52, 22), (42, -28, 42));
+    let monde = noms(&st, &autour);
+    let mut pire = 0;
+    let (mut dessus, mut dessous, mut flancs) = (0, 0, 0);
+    for (c, n) in &monde {
+        let m = h.masque(*c);
+        if m == 0 {
+            assert_eq!(n, AIR, "{c:?} : écrit hors de la boule");
+            continue;
+        }
+        let o = occupation(&p, n);
+        pire = pire.max((o ^ m).count_ones());
+        assert_eq!(
+            m & !o,
+            0,
+            "{c:?} : un huitième de la boule perdu ({m:08b} dans {o:08b})"
+        );
+        // L'escalier VERTICAL reste droit : on ne connaît pas la règle du
+        // serveur pour lui (`l_escalier_vertical_reste_droit…`).
+        if n.contains("_stairs") && prop(n, "vertical") != Some("true") {
+            assert_eq!(
+                Some(prop(n, "shape").unwrap()),
+                forme_du_jeu(&monde, *c),
+                "{c:?} : {n}"
+            );
+        }
+        if o != PLEINE && o != 0 {
+            match (c.y as f64) < centre[1] - 3.0 {
+                true if o & BAS == 0 || o & HAUT == HAUT => dessous += 1,
+                false if (c.y as f64) > centre[1] + 3.0 && o & HAUT == 0 => dessus += 1,
+                _ if (c.y as f64 - centre[1]).abs() < 1.5 => flancs += 1,
+                _ => {}
+            }
+        }
+    }
+    assert!(
+        pire <= 2,
+        "une forme s'écarte de {pire} huitièmes de la boule"
+    );
+    assert!(
+        dessus > 10 && dessous > 10 && flancs > 10,
+        "{dessus} {dessous} {flancs}"
+    );
+    assert!(
+        monde.values().any(|n| prop(n, "half") == Some("top")),
+        "aucun escalier retourné"
+    );
+    assert!(
+        monde.values().any(|n| prop(n, "type") == Some("top")),
+        "aucune dalle du haut"
+    );
+}
+
+/// **Sans huitièmes, poser en formes reste ce qu'il était** : un ensemble de
+/// cases habille son seul dessus — la forme au huitième près est une autre
+/// entrée, pas un changement de la première.
+#[test]
+fn des_cases_sans_huitiemes_n_habillent_que_le_dessus() {
+    let p = pack();
+    let st = monde();
+    let h = boule([32.0, -40.0, 32.0], 7.3);
+    poser_en_formes(&st, Forme::cases(h.cases().clone()), false, &avec_pack(&p)).unwrap();
+    let monde = noms(&st, &boite((22, -52, 22), (42, -28, 42)));
+    assert!(
+        !monde
+            .values()
+            .any(|n| prop(n, "half") == Some("top") || prop(n, "type") == Some("top")),
+        "le dessous ne s'habille pas sans huitièmes"
+    );
+}
+
+/// **L'image d'une forme au huitième près par la symétrie** : chaque case va
+/// où va la case, ses huitièmes tournent avec elle — miroir et quart de tour.
+#[test]
+fn les_huitiemes_suivent_la_symetrie() {
+    use tf_ops::huitiemes::Huitiemes;
+    use tf_ops::symetrie::{Image, Symetrie};
+    let mut h = Huitiemes::new();
+    let coin_nord_ouest_bas = bit(0, 0, 0);
+    h.poser(BlockPos::new(3, 0, 0), coin_nord_ouest_bas);
+    h.poser(BlockPos::new(4, 0, 0), PLEINE);
+    // Le nœud au coin (0, ·, 0) : en demi-blocs, (0, ·, 0).
+    let s = Symetrie::nouvelle([0, 0, 0], true, false, 4).unwrap();
+    let miroir = s.huitiemes(
+        Image {
+            miroir: true,
+            quarts: 0,
+        },
+        &h,
+    );
+    assert_eq!(miroir.masque(BlockPos::new(-4, 0, 0)), bit(1, 0, 0));
+    assert_eq!(miroir.masque(BlockPos::new(-5, 0, 0)), PLEINE);
+    let quart = s.huitiemes(
+        Image {
+            miroir: false,
+            quarts: 1,
+        },
+        &h,
+    );
+    // (x, z) → (−z, x) : la case (3, 0) va en (−1, 3), son coin nord-ouest
+    // (−, −) au coin (+, −).
+    assert_eq!(quart.masque(BlockPos::new(-1, 0, 3)), bit(1, 0, 0));
+    assert_eq!(quart.len(), 2);
+    // Un huitième qui n'est pas sur la diagonale : (+x, −z) devient (+x, +z)
+    // sous le quart de tour — x et z ne s'échangent pas sans leur signe.
+    let mut e = Huitiemes::new();
+    e.poser(BlockPos::new(10, 0, 0), bit(1, 0, 0));
+    let q = s.huitiemes(
+        Image {
+            miroir: false,
+            quarts: 1,
+        },
+        &e,
+    );
+    assert_eq!(q.masque(BlockPos::new(-1, 0, 10)), bit(1, 0, 1));
+}
+
+/// **L'union de deux formes au huitième près** prend les huitièmes de l'une
+/// ET de l'autre dans une case qu'elles partagent — et une case pleine
+/// l'emporte.
+#[test]
+fn l_union_de_deux_formes_au_huitieme_reunit_leurs_huitiemes() {
+    use tf_ops::huitiemes::Huitiemes;
+    let (a, b, c) = (
+        BlockPos::new(0, 0, 0),
+        BlockPos::new(1, 0, 0),
+        BlockPos::new(2, 0, 0),
+    );
+    let mut h = Huitiemes::new();
+    h.poser(a, BAS);
+    h.poser(b, bit(0, 0, 0));
+    let mut o = Huitiemes::new();
+    o.poser(a, HAUT);
+    o.poser(b, PLEINE);
+    o.poser(c, bit(1, 1, 1));
+    h.unir(&o);
+    assert_eq!(h.masque(a), PLEINE, "le bas et le haut font le plein");
+    assert_eq!(h.masque(b), PLEINE);
+    assert_eq!(h.masque(c), bit(1, 1, 1));
+    assert_eq!(h.len(), 3);
+}
+
+/// **Une case que même la forme couvrante laisse percée prend le bloc
+/// plein** : deux huitièmes en coins opposés (0x81) — aucun quart, aucune
+/// dalle ne tient les deux ; le plus proche qui couvre le plus est un quart
+/// qui en laisse un dehors, donc le cran d'après, le plein.
+#[test]
+fn une_case_que_rien_ne_couvre_prend_le_plein() {
+    use tf_ops::huitiemes::Huitiemes;
+    use tf_ops::lissage_formes::{Habilleur, Porte};
+    let p = pack();
+    let f = famille_toutes(&FamilleFigee::depuis(&p, PIERRE), &Demande::toute(PIERRE)).unwrap();
+    let mut h = Huitiemes::new();
+    let c = BlockPos::new(5, 5, 5);
+    h.poser(c, bit(0, 0, 0) | bit(1, 1, 1));
+    let habilleur = Habilleur::nouveau(&h, &f);
+    assert_eq!(habilleur.porte(c), Porte::Plein);
+    let couches = tf_ops::lissage_formes::habit_en_cles(&h, &f);
+    assert!(
+        couches.iter().any(|(k, e)| k == PIERRE && e.contient(c)),
+        "le plein se rend sous la clé de la matière : {couches:?}"
+    );
+    // Un seul huitième, lui, se couvre d'un quart de bloc, pas du plein.
+    let mut h = Huitiemes::new();
+    h.poser(c, bit(1, 0, 1));
+    let habilleur = Habilleur::nouveau(&h, &f);
+    let o = habilleur.occupation(habilleur.porte(c));
+    assert_eq!(o.count_ones(), 2, "{o:08b}");
+    assert_eq!(bit(1, 0, 1) & !o, 0);
+}
+
 fn chemin_du_pack() -> Option<PathBuf> {
     let p = PathBuf::from(std::env::var_os("TF_PACK")?);
     if p.is_relative() && !p.exists() {
@@ -2144,5 +2422,434 @@ fn le_pack_des_tests_est_celui_du_serveur() {
         cles(&la),
         cles(&ici),
         "les mêmes formes, dans le même ordre"
+    );
+}
+
+// ── le toit en formes ───────────────────────────────────────────────────────
+
+use tf_ops::elements::{
+    bornes as bornes_de, contient as contient_dans, rendre, Document, Element, Gabarit,
+    GabaritToit, HabitToit, Implantation, TypeElement,
+};
+use tf_ops::lissage_formes::{famille_toutes, FamilleFigee};
+use tf_ops::toit::{FormeToit, Orientation};
+use tf_world::coords::Height;
+
+fn habit(pente: u32, quarts: bool) -> HabitToit {
+    HabitToit {
+        matiere: PIERRE.into(),
+        pente,
+        escaliers: true,
+        escaliers_verticaux: true,
+        dalles: true,
+        dalles_verticales: true,
+        quarts,
+        famille: FamilleFigee::depuis(&pack(), PIERRE),
+    }
+}
+
+fn type_en_formes(forme: FormeToit, pente: u32, pignons: Option<&str>) -> TypeElement {
+    TypeElement {
+        id: 1,
+        nom: "toit en formes".into(),
+        gabarit: Gabarit::Toit(GabaritToit {
+            forme,
+            couverture: "minecraft:stone_stairs".into(),
+            faitage: "minecraft:stone_slab".into(),
+            pignons: pignons.map(Into::into),
+            debord: 1,
+            formes: Some(habit(pente, true)),
+        }),
+    }
+}
+
+fn toit_sur(points: Vec<[i32; 2]>, base: i32) -> Element {
+    Element {
+        id: 2,
+        type_id: 1,
+        dim: SURFACE,
+        monde: Height::MODERNE,
+        implantation: Implantation::Toit {
+            points,
+            base,
+            orientation: Orientation::Nord,
+        },
+    }
+}
+
+fn rect(x0: i32, z0: i32, x1: i32, z1: i32) -> Vec<[i32; 2]> {
+    vec![[x0, z0], [x1, z0], [x1, z1], [x0, z1]]
+}
+
+/// Chaque case du rendu et sa clé ; une case n'y est qu'UNE fois.
+fn monde_du_toit(t: &TypeElement, e: &Element) -> BTreeMap<BlockPos, String> {
+    let mut m = BTreeMap::new();
+    for (cle, c) in rendre(t, e).unwrap().couches {
+        for p in c.cases() {
+            assert!(m.insert(p, cle.clone()).is_none(), "{p:?} deux fois");
+        }
+    }
+    m
+}
+
+/// **La famille figée redonne la famille du pack**, quelle que soit la
+/// demande : c'est ce qui permet à un type de toit de se rendre sans le pack.
+#[test]
+fn la_famille_figee_redonne_celle_du_pack() {
+    let p = pack();
+    for m in [PIERRE, "minecraft:oak_planks", "minecraft:granite"] {
+        let figee = FamilleFigee::depuis(&p, m);
+        assert!(figee.est_celle_de(m), "{m}");
+        assert!(!figee.est_celle_de("minecraft:dirt"));
+        for genres in 0..32u8 {
+            let b = |i: u8| genres & (1 << i) != 0;
+            let d = Demande {
+                matiere: m.into(),
+                escaliers: b(0),
+                escaliers_verticaux: b(1),
+                dalles: b(2),
+                dalles_verticales: b(3),
+                quarts: b(4),
+                rayon: 0,
+                passes: 0,
+            };
+            assert_eq!(
+                famille_toutes(&figee, &d),
+                famille_toutes(&p, &d),
+                "{m} {genres}"
+            );
+            assert_eq!(famille(&figee, &d), famille(&p, &d), "{m} {genres}");
+        }
+    }
+    assert!(FamilleFigee::depuis(&p, "minecraft:inconnu")
+        .blocs
+        .is_empty());
+}
+
+/// **À 45°, un toit en formes est fait d'escaliers** à l'endroit, la moitié
+/// basse pleine, et chaque escalier a la forme que le jeu lui donnerait —
+/// arêtiers et noues d'une croupe compris.
+#[test]
+fn un_toit_en_formes_a_45_degres_est_fait_d_escaliers_stables() {
+    for forme in [FormeToit::DeuxPans, FormeToit::Croupe, FormeToit::Appentis] {
+        let t = type_en_formes(forme, 2, None);
+        let monde = monde_du_toit(&t, &toit_sur(rect(0, 0, 11, 15), 70));
+        let escaliers = monde.values().filter(|n| n.contains("_stairs")).count();
+        assert!(
+            escaliers * 10 >= monde.len() * 7,
+            "{forme:?} : {escaliers} / {}",
+            monde.len()
+        );
+        for (c, n) in &monde {
+            if n.contains("_stairs") && prop(n, "vertical") != Some("true") {
+                assert_eq!(
+                    prop(n, "shape"),
+                    forme_du_jeu(&monde, *c),
+                    "{forme:?} {c:?} : {n}"
+                );
+            }
+        }
+        assert!(
+            monde.values().all(|n| !n.contains("half=top")),
+            "{forme:?} : un escalier retourné sous un toit à 45°"
+        );
+    }
+}
+
+/// **Un toit bas est fait de dalles**, du bas et du haut en alternance, et
+/// un toit RAIDE ne laisse aucune fente : chaque colonne se tient d'un tenant.
+#[test]
+fn un_toit_bas_en_dalles_et_un_raide_sans_fente() {
+    let p = pack();
+    let t = type_en_formes(FormeToit::DeuxPans, 1, None);
+    let monde = monde_du_toit(&t, &toit_sur(rect(0, 0, 11, 15), 70));
+    let (mut bas, mut haut) = (0, 0);
+    for n in monde.values() {
+        match occupation(&p, n) {
+            BAS => bas += 1,
+            HAUT => haut += 1,
+            _ => {}
+        }
+    }
+    assert!(bas > 30 && haut > 30, "{bas} {haut}");
+    let t = type_en_formes(FormeToit::DeuxPans, 6, None);
+    let monde = monde_du_toit(&t, &toit_sur(rect(0, 0, 11, 15), 70));
+    let mut colonnes: BTreeMap<(i32, i32), Vec<i32>> = BTreeMap::new();
+    for c in monde.keys() {
+        colonnes.entry((c.x, c.z)).or_default().push(c.y);
+    }
+    for ((x, z), ys) in &colonnes {
+        let (lo, hi) = (ys.iter().min().unwrap(), ys.iter().max().unwrap());
+        assert_eq!(hi - lo + 1, ys.len() as i32, "({x}, {z}) troué");
+    }
+}
+
+/// **Les pignons montent du niveau jusque sous le toit**, sur le contour, et
+/// ne passent jamais dans le toit ; `bornes` et `contient` disent exactement
+/// ce que le rendu pose, et l'emprise le contient.
+#[test]
+fn les_pignons_et_les_bornes_suivent_le_rendu_en_formes() {
+    let t = type_en_formes(FormeToit::DeuxPans, 3, Some("minecraft:oak_planks"));
+    let e = toit_sur(rect(0, 0, 9, 13), 70);
+    let monde = monde_du_toit(&t, &e);
+    let pignons: Vec<&BlockPos> = monde
+        .iter()
+        .filter(|(_, n)| *n == "minecraft:oak_planks")
+        .map(|(c, _)| c)
+        .collect();
+    assert!(!pignons.is_empty());
+    for c in &pignons {
+        assert!(
+            c.z == 0 || c.z == 13 || c.x == 0 || c.x == 9,
+            "{c:?} hors du contour"
+        );
+        assert!(c.y >= 70, "{c:?} sous le niveau");
+        let dessus = BlockPos::new(c.x, c.y + 1, c.z);
+        assert!(
+            monde.contains_key(&dessus),
+            "{c:?} : le pignon ne touche pas le toit"
+        );
+    }
+    let b = bornes_de(&t, &e).unwrap().unwrap();
+    let emprise = e.emprise(&t).unwrap();
+    let mut vu = None::<BBox>;
+    for c in monde.keys() {
+        assert!(emprise.contains(*c), "{c:?} hors de l'emprise {emprise:?}");
+        match vu.as_mut() {
+            Some(v) => v.extend(*c),
+            None => vu = Some(BBox::single(*c)),
+        }
+    }
+    assert_eq!(Some(b), vu);
+    // À toute pente, l'emprise — calculée sans rien rendre — contient le
+    // toit, sur une emprise paire et impaire.
+    for pente in 1..=tf_ops::toit::PENTE_MAX {
+        for pts in [rect(0, 0, 9, 13), rect(0, 0, 10, 13), rect(0, 0, 13, 10)] {
+            for forme in [FormeToit::DeuxPans, FormeToit::Croupe, FormeToit::Appentis] {
+                let t = type_en_formes(forme, pente, None);
+                let e = toit_sur(pts.clone(), 70);
+                let emprise = e.emprise(&t).unwrap();
+                for c in monde_du_toit(&t, &e).keys() {
+                    assert!(
+                        emprise.contains(*c),
+                        "{forme:?} pente {pente} {c:?} hors de {emprise:?}"
+                    );
+                }
+            }
+        }
+    }
+    for x in emprise.min.x..=emprise.max.x {
+        for y in emprise.min.y..=emprise.max.y {
+            for z in emprise.min.z..=emprise.max.z {
+                let c = BlockPos::new(x, y, z);
+                assert_eq!(contient_dans(&t, &e, c), monde.contains_key(&c), "{c:?}");
+            }
+        }
+    }
+}
+
+/// **Le gabarit se normalise ou se refuse, en nommant ce qui manque**, et le
+/// document qui le porte monte en version 4, se relit au bit près, et se
+/// refuse tronqué à chaque longueur.
+#[test]
+fn le_toit_en_formes_se_normalise_et_se_relit() {
+    let t = type_en_formes(FormeToit::Croupe, 2, Some("minecraft:oak_planks"));
+    assert_eq!(t.gabarit.normaliser().unwrap(), t.gabarit);
+    let avec = |f: &dyn Fn(&mut HabitToit)| {
+        let mut g = t.gabarit.clone();
+        if let Gabarit::Toit(GabaritToit {
+            formes: Some(h), ..
+        }) = &mut g
+        {
+            f(h);
+        }
+        g.normaliser()
+    };
+    assert!(avec(&|h| h.pente = 0).unwrap_err().contains("pente"));
+    assert!(avec(&|h| h.pente = 9).unwrap_err().contains("pente"));
+    let e = avec(&|h| h.famille = FamilleFigee::default()).unwrap_err();
+    assert!(
+        e.contains("toit en formes") && e.contains("inconnu du pack"),
+        "{e}"
+    );
+    let e = avec(&|h| {
+        h.escaliers = false;
+        h.escaliers_verticaux = false;
+        h.dalles = false;
+        h.dalles_verticales = false;
+        h.quarts = false;
+    })
+    .unwrap_err();
+    assert!(e.contains("ni dalle"), "{e}");
+    let e = avec(&|h| h.matiere = "minecraft:stone_stairs".into()).unwrap_err();
+    assert!(e.contains("toit en formes"), "{e}");
+    let d = Document {
+        prochain: 3,
+        types: vec![t.clone()],
+        elements: vec![toit_sur(rect(-3, 4, 9, 11), 66)],
+    };
+    let octets = d.encoder();
+    assert_eq!(&octets[4..6], &[4, 0], "la version d'un toit en formes");
+    assert_eq!(Document::decoder(&octets).unwrap(), d);
+    for n in 1..octets.len() {
+        assert!(Document::decoder(&octets[..n]).is_err(), "tronqué à {n}");
+    }
+    // Le même toit en escaliers reste en version 3.
+    let mut classique = d.clone();
+    if let Gabarit::Toit(g) = &mut classique.types[0].gabarit {
+        g.formes = None;
+    }
+    assert_eq!(&classique.encoder()[4..6], &[3, 0]);
+}
+
+/// **Sur le pack RÉEL du serveur**, un toit en formes de pierre se fige, se
+/// normalise tel quel — les clés du pack sont canoniques —, se relit au bit
+/// près, et ne pose que des états que le pack déclare.
+#[test]
+fn un_toit_en_formes_sur_le_pack_du_serveur() {
+    let Some(racine) = chemin_du_pack() else {
+        eprintln!("TF_PACK non défini : test sauté");
+        return;
+    };
+    let src = tf_assets::Dossier::ouvrir(&racine).expect("pack lisible");
+    let mut cat = tf_assets::Catalogue::new(tf_assets::catalogue::Disposition::Codex);
+    cat.charger_codex(&src).expect("un codex");
+    cat.resoudre_modeles(&src);
+    let table = tf_blocks::Table::deriver(&cat);
+    for matiere in [PIERRE, "minecraft:spruce_planks", "minecraft:stone_bricks"] {
+        let mut t = type_en_formes(FormeToit::Croupe, 2, Some("minecraft:spruce_planks"));
+        if let Gabarit::Toit(GabaritToit {
+            formes: Some(h), ..
+        }) = &mut t.gabarit
+        {
+            h.matiere = matiere.into();
+            h.famille = FamilleFigee::depuis(&table, matiere);
+            assert!(h.famille.est_celle_de(matiere), "{matiere}");
+        }
+        assert_eq!(t.gabarit.normaliser().as_ref(), Ok(&t.gabarit), "{matiere}");
+        for pente in [1, 2, 3, 5] {
+            if let Gabarit::Toit(GabaritToit {
+                formes: Some(h), ..
+            }) = &mut t.gabarit
+            {
+                h.pente = pente;
+            }
+            let monde = monde_du_toit(&t, &toit_sur(rect(0, 0, 12, 17), 70));
+            let mut vus = std::collections::BTreeSet::new();
+            for n in monde.values() {
+                let nom = n.split_once('|').map_or(n.as_str(), |(a, _)| a);
+                let declare = table
+                    .formes(nom)
+                    .is_some_and(|v| v.iter().any(|(c, _)| c == n));
+                assert!(
+                    declare || n == "minecraft:spruce_planks",
+                    "{n} n'est pas déclaré"
+                );
+                vus.insert(nom.to_string());
+            }
+            eprintln!("{matiere} pente {pente} : {} cases, {vus:?}", monde.len());
+        }
+        let d = Document {
+            prochain: 3,
+            types: vec![t.clone()],
+            elements: vec![toit_sur(rect(0, 0, 12, 17), 70)],
+        };
+        assert_eq!(Document::decoder(&d.encoder()).unwrap(), d);
+    }
+}
+
+/// **Un toit en formes est ÉTANCHE** : chaque huitième que le toit demande
+/// est porté par la forme posée — escalier tourné par la règle du jeu
+/// compris —, à toute forme et toute pente. C'est ce qui manquait aux
+/// arêtiers : « une dalle et un huitième » choisissait la dalle, et le coin
+/// laissait voir le ciel.
+#[test]
+fn un_toit_en_formes_ne_perd_aucun_huitieme() {
+    use tf_ops::lissage_formes::Habilleur;
+    let p = pack();
+    let f = famille_toutes(&FamilleFigee::depuis(&p, PIERRE), &Demande::toute(PIERRE)).unwrap();
+    for forme in [FormeToit::DeuxPans, FormeToit::Croupe, FormeToit::Appentis] {
+        for pente in 1..=tf_ops::toit::PENTE_MAX {
+            let pts = rect(0, 0, 11, 14);
+            let t = tf_ops::toit::Toit {
+                points: &pts,
+                forme,
+                orientation: Orientation::naturelle(&pts),
+                base: 70,
+                debord: 1,
+                pignons: false,
+            };
+            let h = t.huitiemes(pente, -64, 319).unwrap();
+            let habilleur = Habilleur::nouveau(&h, &f);
+            for c in h.cases().cases() {
+                let m = h.masque(c);
+                let porte = habilleur.porte(c);
+                let o = habilleur.occupation(porte);
+                assert_eq!(
+                    m & !o,
+                    0,
+                    "{forme:?} pente {pente} {c:?} : {m:08b} dans {o:08b}"
+                );
+                if let Some(cle) = habilleur.cle(porte) {
+                    assert_eq!(occupation(&p, cle), o, "{cle}");
+                }
+            }
+        }
+    }
+    // À 45° sur une croupe, les arêtiers sont des escaliers EN COIN.
+    let t = type_en_formes(FormeToit::Croupe, 2, None);
+    let monde = monde_du_toit(&t, &toit_sur(rect(0, 0, 11, 14), 70));
+    assert!(
+        monde.values().any(|n| n.contains("outer_")),
+        "pas de coin d'arêtier"
+    );
+}
+
+/// **Un habit forgé ne se lit pas** : un bit de genre que l'écrivain ne pose
+/// jamais, un compte de blocs ou d'états démesuré — refusé, jamais une
+/// réservation de plusieurs gigaoctets.
+#[test]
+fn un_habit_de_toit_forge_est_refuse() {
+    let d = Document {
+        prochain: 3,
+        types: vec![type_en_formes(FormeToit::DeuxPans, 2, None)],
+        elements: Vec::new(),
+    };
+    let octets = d.encoder();
+    assert!(Document::decoder(&octets).is_ok());
+    // La matière, puis la pente (2) et les genres (tous : 0x1F).
+    let marque = [b"minecraft:stone".as_slice(), &[2, 0, 0, 0, 0x1F]].concat();
+    let i = octets
+        .windows(marque.len())
+        .position(|w| w == marque.as_slice())
+        .expect("l'habit dans le blob")
+        + marque.len();
+    let mut forge = octets.clone();
+    forge[i - 1] = 0x3F;
+    assert!(
+        Document::decoder(&forge).is_err(),
+        "un bit de genre inconnu"
+    );
+    // Le compte de blocs, juste après : démesuré.
+    let mut forge = octets.clone();
+    forge[i..i + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert!(
+        Document::decoder(&forge).is_err(),
+        "un compte de blocs démesuré"
+    );
+    // Le compte d'états du premier bloc, après son nom.
+    let nom = b"minecraft:stone";
+    let j = octets[i + 4..]
+        .windows(nom.len())
+        .position(|w| w == nom)
+        .expect("le premier bloc figé")
+        + i
+        + 4
+        + nom.len();
+    let mut forge = octets.clone();
+    forge[j..j + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert!(
+        Document::decoder(&forge).is_err(),
+        "un compte d'états démesuré"
     );
 }

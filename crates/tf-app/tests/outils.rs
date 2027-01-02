@@ -2659,6 +2659,7 @@ fn toit_de(forme: FormeToit, couverture: &str, debord: u32) -> Gabarit {
         faitage: "minecraft:oak_slab".into(),
         pignons: None,
         debord,
+        formes: None,
     })
 }
 
@@ -3158,7 +3159,7 @@ fn le_bord_haut_d_un_appentis_est_a_l_oppose_de_son_bas() {
         (Orientation::Ouest, 76.0, 0, 6.0),
     ];
     for (o, haut, axe, valeur) in cotes {
-        let v = filaire_toit([0, 0], [5, 3], FormeToit::Appentis, o, 0, 70);
+        let v = filaire_toit([0, 0], [5, 3], FormeToit::Appentis, o, 0, 70, 1.0);
         let au_sommet: Vec<_> = v
             .iter()
             .filter(|&&(p, q)| p[1] == haut && q[1] == haut)
@@ -3171,9 +3172,37 @@ fn le_bord_haut_d_un_appentis_est_a_l_oppose_de_son_bas() {
 
 #[test]
 fn le_filaire_dit_le_faitage_les_aretiers_et_le_bord_haut() {
+    // En formes, le pan monte de la moitié de sa pente par bloc : à une
+    // pente de 1, l'égout descend d'un demi-bloc par bloc de débord, et le
+    // faîtage d'un deux-pans de 12 × 8 (débord compris) monte de 2 au-dessus.
+    let w = filaire_toit(
+        [0, 0],
+        [9, 5],
+        FormeToit::DeuxPans,
+        Orientation::Sud,
+        1,
+        70,
+        0.5,
+    );
+    assert!(
+        segment_present(&w, [-1.0, 71.5, 3.0], [11.0, 71.5, 3.0]),
+        "le faîtage à mi-pente : {w:?}"
+    );
+    assert!(
+        segment_present(&w, [-1.0, 69.5, -1.0], [11.0, 69.5, -1.0]),
+        "l'égout un demi-bloc sous le plan : {w:?}"
+    );
     // 10 × 6 à deux pans : faîtage est-ouest, à mi-profondeur, trois blocs
     // au-dessus du plan.
-    let v = filaire_toit([0, 0], [9, 5], FormeToit::DeuxPans, Orientation::Sud, 0, 70);
+    let v = filaire_toit(
+        [0, 0],
+        [9, 5],
+        FormeToit::DeuxPans,
+        Orientation::Sud,
+        0,
+        70,
+        1.0,
+    );
     assert!(segment_present(&v, [0.0, 73.0, 3.0], [10.0, 73.0, 3.0]));
     assert!(
         segment_present(&v, [0.0, 70.0, 0.0], [0.0, 73.0, 3.0]),
@@ -3186,25 +3215,58 @@ fn le_filaire_dit_le_faitage_les_aretiers_et_le_bord_haut() {
         Orientation::Ouest,
         0,
         70,
+        1.0,
     );
     assert!(
         segment_present(&v, [5.0, 75.0, 0.0], [5.0, 75.0, 6.0]),
         "nord-sud"
     );
     // À croupe : un faîtage raccourci des deux croupes, quatre arêtiers.
-    let v = filaire_toit([9, 5], [0, 0], FormeToit::Croupe, Orientation::Sud, 0, 70);
+    let v = filaire_toit(
+        [9, 5],
+        [0, 0],
+        FormeToit::Croupe,
+        Orientation::Sud,
+        0,
+        70,
+        1.0,
+    );
     assert!(segment_present(&v, [3.0, 73.0, 3.0], [7.0, 73.0, 3.0]));
     assert!(segment_present(&v, [0.0, 70.0, 0.0], [3.0, 73.0, 3.0]));
     assert!(segment_present(&v, [10.0, 70.0, 6.0], [7.0, 73.0, 3.0]));
     // Un carré à croupe est une pointe : pas de faîtage.
-    let v = filaire_toit([0, 0], [3, 3], FormeToit::Croupe, Orientation::Sud, 0, 70);
+    let v = filaire_toit(
+        [0, 0],
+        [3, 3],
+        FormeToit::Croupe,
+        Orientation::Sud,
+        0,
+        70,
+        1.0,
+    );
     assert_eq!(v.len(), 4 + 4, "les égouts et quatre arêtiers");
     assert!(v[4..].iter().all(|&(_, q)| q == [2.0, 72.0, 2.0]));
     // Un appentis regarde le sud : son bord haut est au nord.
-    let v = filaire_toit([0, 0], [5, 3], FormeToit::Appentis, Orientation::Sud, 0, 70);
+    let v = filaire_toit(
+        [0, 0],
+        [5, 3],
+        FormeToit::Appentis,
+        Orientation::Sud,
+        0,
+        70,
+        1.0,
+    );
     assert!(segment_present(&v, [0.0, 74.0, 0.0], [6.0, 74.0, 0.0]));
     // Le débord élargit les égouts et les abaisse.
-    let v = filaire_toit([0, 0], [5, 3], FormeToit::Appentis, Orientation::Sud, 1, 70);
+    let v = filaire_toit(
+        [0, 0],
+        [5, 3],
+        FormeToit::Appentis,
+        Orientation::Sud,
+        1,
+        70,
+        1.0,
+    );
     assert!(segment_present(&v, [-1.0, 69.0, -1.0], [7.0, 69.0, -1.0]));
 }
 
@@ -3218,7 +3280,7 @@ fn le_filaire_monte_a_la_hauteur_du_rendu() {
     for forme in FormeToit::TOUTES {
         for o in [Orientation::Sud, Orientation::Est] {
             for (b, debord) in [([9, 5], 0), ([8, 4], 0), ([6, 11], 1), ([7, 7], 2)] {
-                let v = filaire_toit([0, 0], b, forme, o, debord, 70);
+                let v = filaire_toit([0, 0], b, forme, o, debord, 70, 1.0);
                 let haut = v
                     .iter()
                     .flat_map(|&(p, q)| [p[1], q[1]])
@@ -3478,6 +3540,28 @@ fn geste(c: &Commande) -> (&str, &'static str, &Valeur, BBox, Forme) {
 #[test]
 fn la_forme_se_pose_et_se_creuse_par_ses_cases() {
     let mut e = forme();
+    // En formes, la forme part au HUITIÈME près, à « Poser en formes » ;
+    // creuser reste creuser, par ses cases.
+    e.forme_en_formes = true;
+    match e.poser_forme(false) {
+        Some(Commande::Geste {
+            op,
+            trace: tf_app::moteur::Trace::Forme { huitiemes, .. },
+            ..
+        }) => {
+            assert_eq!(op, "poser-formes");
+            assert!(huitiemes, "en formes, la forme part au huitième");
+        }
+        autre => panic!("{autre:?}"),
+    }
+    match e.poser_forme(true) {
+        Some(Commande::Geste {
+            trace: tf_app::moteur::Trace::Forme { huitiemes, .. },
+            ..
+        }) => assert!(!huitiemes, "creuser reste au bloc"),
+        autre => panic!("{autre:?}"),
+    }
+    e.forme_en_formes = false;
     let c = e.poser_forme(false).expect("une forme posée");
     let (libelle, op, bloc, sel, f) = geste(&c);
     assert_eq!(libelle, "Poser une sphère");

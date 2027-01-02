@@ -106,6 +106,9 @@ pub enum Trace {
         reglage: crate::gestes::ReglageForme,
         boite: BBox,
         haut: [i32; 3],
+        /// Au HUITIÈME près (`Forme::Huitiemes`) : ce que « Poser en
+        /// formes » habille dessus, flancs et dessous.
+        huitiemes: bool,
     },
     /// Un texte de l'outil Texte : son raster, couché sur la face visée. Le
     /// raster vient de l'interface, qui le montre déjà en aperçu ; les CASES
@@ -125,6 +128,8 @@ pub enum Trace {
         reglage: crate::chemin::ReglageChemin,
         /// La hauteur du monde : ce qui en sort n'est pas posé.
         monde: Height,
+        /// Au HUITIÈME près, comme la forme.
+        huitiemes: bool,
     },
     /// Un VOLUME de l'outil Volume : la face tracée — ses points dans le
     /// plan perpendiculaire à `axe` — poussée de la première couche à la
@@ -154,6 +159,19 @@ impl Trace {
                 reglage,
                 boite,
                 haut,
+                huitiemes: true,
+            } => {
+                let h = reglage
+                    .huitiemes_dans(boite, *haut)
+                    .ok_or("la forme ne tient pas dans sa boîte")?;
+                let bornes = h.bornes().ok_or("la forme ne contient aucun bloc")?;
+                Ok((bornes, Forme::Huitiemes(std::sync::Arc::new(h))))
+            }
+            Trace::Forme {
+                reglage,
+                boite,
+                haut,
+                huitiemes: false,
             } => {
                 let cases = reglage
                     .cases_dans(boite, *haut)
@@ -166,6 +184,10 @@ impl Trace {
                 placement,
                 monde,
             } => {
+                if placement.demi {
+                    let (bornes, h) = placement.huitiemes(raster, *monde)?;
+                    return Ok((bornes, Forme::Huitiemes(std::sync::Arc::new(h))));
+                }
                 let (bornes, cases) = placement.cases(raster, *monde)?;
                 Ok((bornes, Forme::Cases(std::sync::Arc::new(cases))))
             }
@@ -173,7 +195,12 @@ impl Trace {
                 noeuds,
                 reglage,
                 monde,
+                huitiemes,
             } => {
+                if *huitiemes {
+                    let (bornes, h) = crate::chemin::huitiemes(noeuds, reglage, *monde)?;
+                    return Ok((bornes, Forme::Huitiemes(std::sync::Arc::new(h))));
+                }
                 let (bornes, cases) = crate::chemin::cases(noeuds, reglage, *monde)?;
                 Ok((bornes, Forme::Cases(std::sync::Arc::new(cases))))
             }

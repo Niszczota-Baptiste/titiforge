@@ -826,3 +826,146 @@ fn la_boite_suit_les_axes_negatifs() {
         Some(BBox::new(bp([-2, 64, 0]), bp([-1, 68, 3])))
     );
 }
+
+// ── le texte en formes ──────────────────────────────────────────────────────
+
+/// Un raster en demi-blocs qui double chaque case d'un raster au bloc.
+fn double(r: &Raster) -> Raster {
+    Raster::depuis_cases(r.cases().flat_map(|[x, y]| {
+        [
+            [2 * x, 2 * y],
+            [2 * x + 1, 2 * y],
+            [2 * x, 2 * y + 1],
+            [2 * x + 1, 2 * y + 1],
+        ]
+    }))
+}
+
+/// **Au demi-bloc, quatre demi-cases font une case** : un raster dont chaque
+/// case est doublée donne exactement les cases du raster au bloc, toutes
+/// pleines — sur un mur, sur un sol, pour poser comme pour graver.
+#[test]
+fn au_demi_bloc_quatre_demi_cases_font_une_case() {
+    let r = raster("Hi", Police::Pretendard, 7, Alignement::Gauche);
+    let d = double(&r);
+    let (avant, haut) = ([0.0, 0.0, -1.0], [0.0, 1.0, 0.0]);
+    for (case, pose, graver) in [
+        ([10, 64, 10], [10, 64, 11], false),
+        ([10, 64, 10], [10, 64, 9], false),
+        ([10, 64, 10], [11, 64, 10], true),
+        ([10, 64, 10], [10, 65, 10], false),
+    ] {
+        let p = placer_texte(bp(case), bp(pose), avant, haut, graver, 2).unwrap();
+        let (b, e) = p.cases(&r, Height::MODERNE).unwrap();
+        let q = PlacementTexte { demi: true, ..p };
+        let (bh, h) = q.huitiemes(&d, Height::MODERNE).unwrap();
+        assert_eq!(bh, b, "{case:?} → {pose:?}");
+        assert_eq!(h.cases(), &e);
+        assert_eq!(
+            h.bord().count(),
+            0,
+            "des demi-cases par quatre font des cases pleines"
+        );
+        assert_eq!(q.boite(&d), p.boite(&r));
+        // L'aperçu : le coin d'une demi-case paire est celui de la case.
+        for (u, v) in [(0, 0), (3, -2), (-1, 5)] {
+            assert_eq!(
+                q.coin(2 * u, 2 * v, 0.5),
+                p.coin(u, v, 0.5),
+                "{case:?} ({u}, {v})"
+            );
+        }
+    }
+}
+
+/// **Une demi-case est un quart de la face du bloc, sur toute son
+/// épaisseur**, du bon côté : la demi-case en haut à gauche d'un texte lu
+/// depuis le sud (droite = +X, haut = +Y) est le huitième x bas, y haut, sur
+/// les deux moitiés de z ; lu depuis le nord (droite = −X), c'est x haut.
+#[test]
+fn une_demi_case_est_un_quart_de_face_du_bon_cote() {
+    use tf_ops::huitiemes::bit;
+    let (avant, haut) = ([0.0, 0.0, -1.0], [0.0, 1.0, 0.0]);
+    // La demi-case (0, −2) : colonne gauche, rangée du HAUT de la case (0, −1).
+    let un = Raster::depuis_cases([[0, -2]]);
+    let sud = placer_texte(bp([0, 64, 0]), bp([0, 64, 1]), avant, haut, false, 1).unwrap();
+    let sud = PlacementTexte { demi: true, ..sud };
+    let (_, h) = sud.huitiemes(&un, Height::MODERNE).unwrap();
+    let c = sud.case(0, -1, 0).unwrap();
+    assert_eq!(h.masque(c), bit(0, 1, 0) | bit(0, 1, 1), "face sud");
+    let nord = placer_texte(bp([0, 64, 0]), bp([0, 64, -1]), avant, haut, false, 1).unwrap();
+    let nord = PlacementTexte { demi: true, ..nord };
+    let (_, h) = nord.huitiemes(&un, Height::MODERNE).unwrap();
+    let c = nord.case(0, -1, 0).unwrap();
+    assert_eq!(
+        h.masque(c),
+        bit(1, 1, 0) | bit(1, 1, 1),
+        "face nord : la droite est −X"
+    );
+    // La rangée du bas de la case (0, −1) : y = −1 → la moitié basse.
+    let bas = Raster::depuis_cases([[0, -1], [1, -1]]);
+    let (_, h) = sud.huitiemes(&bas, Height::MODERNE).unwrap();
+    assert_eq!(
+        h.masque(sud.case(0, -1, 0).unwrap()),
+        0x0F,
+        "une dalle du bas"
+    );
+}
+
+/// **L'outil écrit en formes au demi-bloc, et grave au bloc** : « Lettres au
+/// demi-bloc » fait partir « Poser en formes » avec la famille du bloc en
+/// main et un placement en demi-blocs ; la gravure reste au bloc, son raster
+/// à lui, et peint de l'air.
+#[test]
+fn le_texte_en_formes_ecrit_au_demi_bloc_et_grave_au_bloc() {
+    let mut e = texte_sur_un_mur();
+    let (classique, _) = match e.poser_texte(false).unwrap() {
+        Commande::Geste { trace, .. } => trace.cases().unwrap(),
+        autre => panic!("{autre:?}"),
+    };
+    e.reglage_texte.en_formes = true;
+    let c = e.poser_texte(false).expect("écrire en formes");
+    let Commande::Geste {
+        op, params, trace, ..
+    } = &c
+    else {
+        panic!("{c:?}")
+    };
+    assert_eq!(*op, "poser-formes");
+    assert_eq!(
+        params.get("matiere"),
+        Some(&Valeur::Texte("minecraft:stone".into()))
+    );
+    let Trace::Texte {
+        placement, raster, ..
+    } = trace
+    else {
+        panic!("{trace:?}")
+    };
+    assert!(placement.demi);
+    // L'aperçu lit le même placement, au demi-bloc — pour écrire comme pour
+    // graver, le raster en main étant en demi-blocs.
+    assert!(e.placement_de_texte(false).unwrap().demi);
+    assert!(e.placement_de_texte(true).unwrap().demi);
+    let (b, forme) = trace.cases().unwrap();
+    assert!(matches!(forme, tf_ops::Forme::Huitiemes(_)), "{forme:?}");
+    // La même taille de lettres : une capitale de 10 blocs, à une case près.
+    assert!(
+        (b.max.y - b.min.y - (classique.max.y - classique.min.y)).abs() <= 1,
+        "{b:?} / {classique:?}"
+    );
+    assert!(
+        raster.hauteur > 18,
+        "le raster est deux fois plus fin : {}",
+        raster.hauteur
+    );
+    let c = e.poser_texte(true).expect("graver");
+    let Commande::Geste { op, trace, .. } = &c else {
+        panic!("{c:?}")
+    };
+    assert_eq!(*op, "peindre");
+    let Trace::Texte { placement, .. } = trace else {
+        panic!("{trace:?}")
+    };
+    assert!(!placement.demi, "la gravure reste au bloc");
+}

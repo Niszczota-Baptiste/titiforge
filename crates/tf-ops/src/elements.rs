@@ -83,9 +83,11 @@ use crate::edition::{
 };
 use crate::ensemble::Ensemble;
 use crate::forme::Forme;
+use crate::lissage_formes::{famille_toutes, habit_en_cles, Demande, Famille, FamilleFigee};
 use crate::masque::Masque;
 use crate::motif::Motif;
 use crate::plan::{Plan, Visee};
+pub use crate::toit::PENTE_MAX;
 pub use crate::toit::{FormeToit, Orientation};
 use crate::toit::{Piece, Toit, DEBORD_MAX};
 use crate::trace::{self, etalement, Refus, EPAISSEUR_MAX};
@@ -99,7 +101,7 @@ const MAGIE: &[u8; 4] = b"TFE1";
 /// La version la plus récente qu'on lise. Un document d'une version PLUS
 /// RÉCENTE est refusé : le réécrire le tronquerait de ce qu'on n'en comprend
 /// pas.
-const VERSION: u16 = 3;
+const VERSION: u16 = 4;
 /// La version d'un document qui porte des OUVERTURES. Un lecteur de la
 /// version 1 ne connaît pas la catégorie : il doit dire « version plus
 /// récente », pas « document abîmé » — et surtout ne pas réécrire le document
@@ -109,6 +111,11 @@ const VERSION_OUVERTURES: u16 = 2;
 /// La version d'un document qui porte des TOITS — même règle : un document
 /// sans toit s'écrit dans la version d'avant.
 const VERSION_TOITS: u16 = 3;
+/// La version d'un document qui porte un toit EN FORMES. Un lecteur de la
+/// version 3 le lirait en escaliers — un autre toit que celui qui est écrit,
+/// et le redessiner effacerait le vrai : il doit dire « version plus
+/// récente ». Chaque type de toit y finit par l'octet de son habit.
+const VERSION_TOITS_EN_FORMES: u16 = 4;
 
 /// La plus grande hauteur d'un type de mur : toute celle d'un monde 1.18.
 /// Au-delà, le rendu serrerait de toute façon au plafond.
@@ -304,6 +311,58 @@ pub struct GabaritToit {
     pub pignons: Option<String>,
     /// De combien le toit dépasse l'emprise, en blocs.
     pub debord: u32,
+    /// **En formes** : au huitième près, à sa pente, habillé dans la famille
+    /// d'une matière — escaliers et escaliers retournés, dalles du bas et du
+    /// haut, quarts de bloc. Couverture et faîtage ne servent plus ; les
+    /// pignons, si.
+    pub formes: Option<HabitToit>,
+}
+
+/// **L'habit d'un toit en formes.**
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HabitToit {
+    /// Le bloc PLEIN de la famille : ce qui remplit une case entière.
+    pub matiere: String,
+    /// La pente, en demi-blocs de montée par bloc : 2 pour 45°, 1 pour un
+    /// toit bas de dalles, jusqu'à [`PENTE_MAX`].
+    pub pente: u32,
+    pub escaliers: bool,
+    pub escaliers_verticaux: bool,
+    pub dalles: bool,
+    pub dalles_verticales: bool,
+    pub quarts: bool,
+    /// Ce que le pack disait de la famille quand le type a été réglé
+    /// (`FamilleFigee::depuis`) : le rendu n'a pas besoin du pack, et se
+    /// rejoue tel qu'il a été écrit.
+    pub famille: FamilleFigee,
+}
+
+impl HabitToit {
+    /// La demande que la famille reçoit.
+    pub fn demande(&self) -> Demande {
+        Demande {
+            matiere: self.matiere.clone(),
+            escaliers: self.escaliers,
+            escaliers_verticaux: self.escaliers_verticaux,
+            dalles: self.dalles,
+            dalles_verticales: self.dalles_verticales,
+            quarts: self.quarts,
+            rayon: 0,
+            passes: 0,
+        }
+    }
+
+    /// La famille, re-dérivée sur ce qui a été figé — ou la phrase du refus.
+    pub fn famille(&self) -> Result<Famille, String> {
+        let f = famille_toutes(&self.famille, &self.demande())?;
+        if f.formes.is_empty() {
+            return Err(format!(
+                "« {} » n'a ni dalle, ni escalier, ni quart de bloc demandé dans le pack",
+                self.matiere
+            ));
+        }
+        Ok(f)
+    }
 }
 
 impl Gabarit {
@@ -390,6 +449,35 @@ impl Gabarit {
                     .map(|b| bloc("pignons", b))
                     .transpose()?,
                 debord: borne("débord", t.debord, 0, DEBORD_MAX)?,
+                formes: t
+                    .formes
+                    .as_ref()
+                    .map(|h| -> Result<HabitToit, String> {
+                        let habit = HabitToit {
+                            matiere: bloc("matière", &h.matiere)?,
+                            pente: borne("pente", h.pente, 1, PENTE_MAX)?,
+                            famille: FamilleFigee {
+                                blocs: h
+                                    .famille
+                                    .blocs
+                                    .iter()
+                                    .map(|(n, etats)| {
+                                        let etats = etats
+                                            .iter()
+                                            .map(|(k, m)| Ok((bloc("famille", k)?, *m)))
+                                            .collect::<Result<Vec<_>, String>>()?;
+                                        Ok((bloc("famille", n)?, etats))
+                                    })
+                                    .collect::<Result<Vec<_>, String>>()?,
+                            },
+                            ..h.clone()
+                        };
+                        habit
+                            .famille()
+                            .map_err(|m| format!("toit en formes : {m}"))?;
+                        Ok(habit)
+                    })
+                    .transpose()?,
             }),
         })
     }
@@ -433,6 +521,7 @@ pub fn modeles(c: Categorie) -> Vec<(&'static str, Gabarit)> {
             faitage: faitage.into(),
             pignons: pignons.map(Into::into),
             debord,
+            formes: None,
         })
     };
     use GenreOuverture::{Fenetre, Porte};
@@ -669,9 +758,22 @@ fn etage_toit(
         FormeToit::DeuxPans => (pente - 1) / 2,
         FormeToit::Appentis => pente - 1,
     };
-    let bas = base as i64 - d;
+    let (bas, haut) = match &g.formes {
+        None => (base as i64 - d, base as i64 - d + rang_max),
+        // Au huitième près, la grille est deux fois plus fine : le plus haut
+        // rang y est au plus `2 · rang_max + 1`, et la couche d'une
+        // demi-colonne de rang `r` est `2 · base + ⌊(r − 2 · débord) · pente / 2⌋`.
+        Some(h) => {
+            let p = h.pente.clamp(1, PENTE_MAX) as i64;
+            let couche = |r: i64| 2 * base as i64 + ((r - 2 * d) * p).div_euclid(2);
+            (
+                couche(0).div_euclid(2),
+                couche(2 * rang_max + 1).div_euclid(2),
+            )
+        }
+    };
     let lo = bas.max(monde.min_y as i64);
-    let hi = (bas + rang_max).min(monde.max_y as i64);
+    let hi = haut.min(monde.max_y as i64);
     (lo <= hi).then_some((lo as i32, hi as i32))
 }
 
@@ -773,9 +875,10 @@ pub fn rendre(t: &TypeElement, e: &Element) -> Result<Rendu, ErreurElement> {
         (Gabarit::Dalle(g), Implantation::Dalle { points, haut }) => {
             rendre_dalle(g, points, *haut, e.monde).map_err(ErreurElement::Refus)
         }
-        (Gabarit::Toit(g), Implantation::Toit { .. }) => {
-            rendre_toit(g, &toiture_de(g, e)?.unwrap_or_default())
-        }
+        (Gabarit::Toit(g), Implantation::Toit { .. }) => match &g.formes {
+            Some(h) => rendre_toit_en_formes(g, h, e),
+            None => rendre_toit(g, &toiture_de(g, e)?.unwrap_or_default()),
+        },
         (Gabarit::Ouverture(_), Implantation::Ouverture { .. }) => Err(sans_hote()),
         _ => Err(ErreurElement::Categorie {
             type_: t.gabarit.categorie(),
@@ -865,6 +968,18 @@ fn toiture_de(g: &GabaritToit, e: &Element) -> Result<Option<crate::toit::Toitur
 /// `None` : rien à dessiner.
 pub fn bornes(t: &TypeElement, e: &Element) -> Result<Option<BBox>, ErreurElement> {
     if let (Gabarit::Toit(g), Implantation::Toit { .. }) = (&t.gabarit, &e.implantation) {
+        if let Some(h) = &g.formes {
+            let r = rendre_toit_en_formes(g, h, e)?;
+            return Ok(r
+                .couches
+                .iter()
+                .filter_map(|(_, c)| c.bornes())
+                .reduce(|mut a, b| {
+                    a.extend(b.min);
+                    a.extend(b.max);
+                    a
+                }));
+        }
         return Ok(toiture_de(g, e)?.and_then(|t| t.bornes()));
     }
     Ok(trace_de(t, e)?.and_then(|tr| tr.bornes()))
@@ -878,6 +993,10 @@ pub fn contient(t: &TypeElement, e: &Element, p: BlockPos) -> bool {
         return false;
     }
     if let (Gabarit::Toit(g), Implantation::Toit { .. }) = (&t.gabarit, &e.implantation) {
+        if let Some(h) = &g.formes {
+            return matches!(rendre_toit_en_formes(g, h, e),
+                Ok(r) if r.couches.iter().any(|(_, c)| c.contient(p)));
+        }
         return matches!(toiture_de(g, e), Ok(Some(toit)) if toit.contient(p));
     }
     matches!(trace_de(t, e), Ok(Some(tr)) if tr.contient(p))
@@ -933,6 +1052,62 @@ fn rendre_dalle(
         r.pousser(bordure, c);
     }
     r.pousser(&g.remplissage, tout);
+    Ok(r)
+}
+
+/// **Le rendu d'un toit EN FORMES** : le toit au huitième près, à sa pente
+/// (`Toit::huitiemes`), habillé dans sa famille figée par la règle de
+/// l'habit (`lissage_formes::habit_en_cles`), puis ses pignons, sous la plus
+/// basse case de chaque colonne du contour.
+fn rendre_toit_en_formes(
+    g: &GabaritToit,
+    h: &HabitToit,
+    e: &Element,
+) -> Result<Rendu, ErreurElement> {
+    let Implantation::Toit {
+        points,
+        base,
+        orientation,
+    } = &e.implantation
+    else {
+        return Err(ErreurElement::Categorie {
+            type_: Categorie::Toit,
+            element: e.implantation.categorie(),
+        });
+    };
+    let toit = Toit {
+        points,
+        forme: g.forme,
+        orientation: *orientation,
+        base: *base,
+        debord: g.debord,
+        pignons: false,
+    };
+    let huitiemes = toit
+        .huitiemes(h.pente, e.monde.min_y, e.monde.max_y)
+        .map_err(ErreurElement::Refus)?;
+    let famille = h
+        .famille()
+        .map_err(|m| ErreurElement::Gabarit(format!("toit en formes : {m}")))?;
+    // Deux couches du même bloc se fondent en une : des pignons de la
+    // matière même du toit n'en font pas une seconde.
+    let mut blocs: BTreeMap<String, Ensemble> =
+        habit_en_cles(&huitiemes, &famille).into_iter().collect();
+    if let Some(bloc) = &g.pignons {
+        let mut tout = Ensemble::new();
+        for c in blocs.values() {
+            tout.unir(c);
+        }
+        let mut p = Ensemble::new();
+        for (z, x, y0, y1) in toit.pignons_sous_l_habit(&tout, e.monde.min_y, e.monde.max_y) {
+            p.inserer_boite(&BBox::new(BlockPos::new(x, y0, z), BlockPos::new(x, y1, z)));
+        }
+        blocs.entry(bloc.clone()).or_default().unir(&p);
+    }
+    let mut r = Rendu::default();
+    for (cle, c) in blocs {
+        r.pousser(&cle, c);
+    }
     Ok(r)
 }
 
@@ -1884,7 +2059,13 @@ impl Document {
                     .iter()
                     .any(|e| e.implantation.categorie() == c)
         };
-        let version = if avec(Categorie::Toit) {
+        let en_formes = self
+            .types
+            .iter()
+            .any(|t| matches!(&t.gabarit, Gabarit::Toit(g) if g.formes.is_some()));
+        let version = if en_formes {
+            VERSION_TOITS_EN_FORMES
+        } else if avec(Categorie::Toit) {
             VERSION_TOITS
         } else if avec_ouvertures {
             VERSION_OUVERTURES
@@ -1920,6 +2101,9 @@ impl Document {
                     c.u8(t.forme.code()).texte(&t.couverture).texte(&t.faitage);
                     opt(&mut c, &t.pignons);
                     c.u32(t.debord);
+                    if version >= VERSION_TOITS_EN_FORMES {
+                        ecrire_habit(&mut c, t.formes.as_ref());
+                    }
                 }
             }
             w.blob(&c.0);
@@ -2104,6 +2288,78 @@ fn lire_option(r: &mut R) -> Option<Option<String>> {
     }
 }
 
+/// L'habit d'un toit : 0, ou 1 puis la matière, la pente, les genres en un
+/// octet et la famille figée — bloc par bloc, état par état avec son
+/// occupation.
+fn ecrire_habit(c: &mut W, h: Option<&HabitToit>) {
+    let Some(h) = h else {
+        c.u8(0);
+        return;
+    };
+    let genres = [
+        h.escaliers,
+        h.escaliers_verticaux,
+        h.dalles,
+        h.dalles_verticales,
+        h.quarts,
+    ]
+    .iter()
+    .enumerate()
+    .fold(0u8, |a, (i, &b)| a | (u8::from(b) << i));
+    c.u8(1).texte(&h.matiere).u32(h.pente).u8(genres);
+    c.u32(h.famille.blocs.len() as u32);
+    for (nom, etats) in &h.famille.blocs {
+        c.texte(nom).u32(etats.len() as u32);
+        for (cle, o) in etats {
+            c.texte(cle).u8(*o);
+        }
+    }
+}
+
+fn lire_habit(r: &mut R) -> Option<Option<HabitToit>> {
+    match r.u8()? {
+        0 => return Some(None),
+        1 => {}
+        _ => return None,
+    }
+    let matiere = r.texte()?;
+    let pente = r.u32()?;
+    let genres = r.u8()?;
+    if genres >> 5 != 0 {
+        return None;
+    }
+    let bit = |i: u8| genres & (1 << i) != 0;
+    let n = r.u32()? as usize;
+    // Chaque bloc coûte au moins cinq octets : un compte démesuré se refuse
+    // avant de réserver.
+    if n > r.b.len().saturating_sub(r.p) / 5 {
+        return None;
+    }
+    let mut blocs = Vec::with_capacity(n);
+    for _ in 0..n {
+        let nom = r.texte()?;
+        let k = r.u32()? as usize;
+        if k > r.b.len().saturating_sub(r.p) / 5 {
+            return None;
+        }
+        let mut etats = Vec::with_capacity(k);
+        for _ in 0..k {
+            etats.push((r.texte()?, r.u8()?));
+        }
+        blocs.push((nom, etats));
+    }
+    Some(Some(HabitToit {
+        matiere,
+        pente,
+        escaliers: bit(0),
+        escaliers_verticaux: bit(1),
+        dalles: bit(2),
+        dalles_verticales: bit(3),
+        quarts: bit(4),
+        famille: FamilleFigee { blocs },
+    }))
+}
+
 /// Un booléen écrit sur un octet : 0 ou 1, rien d'autre.
 fn lire_bool(r: &mut R) -> Option<bool> {
     match r.u8()? {
@@ -2157,6 +2413,11 @@ fn lire_type(corps: &[u8], version: u16) -> Option<TypeElement> {
             faitage: r.texte()?,
             pignons: lire_option(&mut r)?,
             debord: r.u32()?,
+            formes: if version >= VERSION_TOITS_EN_FORMES {
+                lire_habit(&mut r)?
+            } else {
+                None
+            },
         }),
     };
     // Ce que l'écrivain écrit est canonique : un gabarit qui ne l'est pas ne
