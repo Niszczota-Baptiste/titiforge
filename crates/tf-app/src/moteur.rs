@@ -2514,7 +2514,7 @@ impl<S: RegionSource, O: RegionStore> Chantier<S, O> {
         // Ce que le pack sait des NOMS, pour les opérations qui le déclarent.
         // Attendu, lui : un renommage dont le résultat dépendrait de l'heure
         // à laquelle la dérivation finit ne serait pas rejouable.
-        let besoin_du_pack = tf_ops::catalogue::descripteur(op).is_some_and(|d| d.cout.pack);
+        let besoin_du_pack = tf_ops::catalogue::besoin_du_pack(op, params);
         let noms: Option<&dyn tf_ops::Noms> = if besoin_du_pack {
             regles.table().map(|t| t as &dyn tf_ops::Noms)
         } else {
@@ -2633,6 +2633,7 @@ impl<S: RegionSource, O: RegionStore> Chantier<S, O> {
                     self.staging.monde_vide(&self.dim).is_some(),
                 ),
                 cr.bilan.as_ref().map(dire_le_bilan).unwrap_or_default()
+                    + &cr.formes.as_ref().map(dire_les_formes).unwrap_or_default()
             ));
         };
         let note = self.noter(&records);
@@ -2689,6 +2690,9 @@ impl<S: RegionSource, O: RegionStore> Chantier<S, O> {
         }
         if let Some(b) = &cr.bilan {
             blocs.push_str(&dire_le_bilan(b));
+        }
+        if let Some(b) = &cr.formes {
+            blocs.push_str(&dire_les_formes(b));
         }
         // Un remplissage dit la taille de sa RÉGION — même sans comptage :
         // la diffusion l'a mesurée pour rien —, et un bassin jusqu'où l'eau
@@ -3071,19 +3075,43 @@ pub fn zones_de<'a>(
 /// **Ce qu'un renommage a fait, en noms** — ce qui a changé de bloc, puis ce
 /// qui a été visé sans équivalent. Le second se DIT : un build à moitié passé
 /// au sapin se lit « il manque des blocs », et ne désigne rien.
-pub fn dire_le_bilan(b: &tf_ops::Bilan) -> String {
+/// Quatre paires « départ → arrivée » d'un bilan, et combien d'autres.
+fn lister_paires(v: &std::collections::BTreeSet<(String, String)>) -> String {
     let court = |n: &str| n.strip_prefix("minecraft:").unwrap_or(n).to_string();
-    let lister = |v: &std::collections::BTreeSet<(String, String)>| {
-        let mut l: Vec<String> = v
-            .iter()
-            .take(4)
-            .map(|(a, b)| format!("{} → {}", court(a), court(b)))
-            .collect();
-        if v.len() > 4 {
-            l.push(format!("et {} autre(s)", v.len() - 4));
-        }
-        l.join(", ")
-    };
+    let mut l: Vec<String> = v
+        .iter()
+        .take(4)
+        .map(|(a, b)| format!("{} → {}", court(a), court(b)))
+        .collect();
+    if v.len() > 4 {
+        l.push(format!("et {} autre(s)", v.len() - 4));
+    }
+    l.join(", ")
+}
+
+/// **Ce qu'un peintre qui garde les formes en a fait**, à ajouter à son
+/// résumé : les formes qui ont changé de matière, et — surtout — celles que
+/// la matière n'a PAS, laissées telles quelles. Rien quand il n'a croisé
+/// aucune forme : un coup de pinceau sur des blocs pleins n'a rien raté.
+pub fn dire_les_formes(b: &tf_ops::Bilan) -> String {
+    let mut s = String::new();
+    if !b.renommes.is_empty() {
+        s.push_str(&format!(
+            " · formes gardées : {}",
+            lister_paires(&b.renommes)
+        ));
+    }
+    if !b.sans_equivalent.is_empty() {
+        s.push_str(&format!(
+            " · CETTE FORME MANQUE à la matière dans le pack, laissée telle quelle : {}",
+            lister_paires(&b.sans_equivalent)
+        ));
+    }
+    s
+}
+
+pub fn dire_le_bilan(b: &tf_ops::Bilan) -> String {
+    let lister = lister_paires;
     let mut s = String::new();
     if !b.renommes.is_empty() {
         s.push_str(&format!(" · {}", lister(&b.renommes)));

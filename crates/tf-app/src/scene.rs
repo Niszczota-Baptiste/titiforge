@@ -3417,7 +3417,7 @@ pub fn geste_en_cours(e: &crate::etat::Etat) -> Lignes {
                 ..
             } => rouge,
             But::Sculpture {
-                geste: Sculpture::Lisser,
+                geste: Sculpture::Lisser | Sculpture::LisserFormes,
                 ..
             } => tf_render::rgba(130, 190, 255, 255),
             // Le relief : monter apporte de la matière, descendre en retire ;

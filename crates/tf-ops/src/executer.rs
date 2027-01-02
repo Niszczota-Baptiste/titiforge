@@ -124,6 +124,11 @@ pub struct CompteRendu {
     /// Ce qu'un RENOMMAGE a fait, en noms : les blocs renommés, et ceux qu'il
     /// a visés sans leur trouver d'équivalent — laissés tels quels, NOMMÉS.
     pub bilan: Option<Bilan>,
+    /// Ce qu'un peintre qui GARDE les formes en a fait : les formes changées
+    /// de matière (`renommes`), et celles que la matière n'a pas
+    /// (`sans_equivalent`) — laissées telles quelles, NOMMÉES. Pas un
+    /// renommage : un peintre qui n'a croisé aucune forme n'a rien raté.
+    pub formes: Option<Bilan>,
     /// Ce qu'un REMPLISSAGE a pris : ses cases, comptées sans rien coûter, et
     /// en bassin le dessus de l'eau.
     pub rempli: Option<crate::remplissage::Rempli>,
@@ -165,13 +170,18 @@ impl CompteRendu {
             (r @ None, a) => *r = a,
             (Some(_), None) => {}
         }
-        match (&mut self.bilan, autre.bilan) {
-            (Some(b), Some(a)) => {
-                b.renommes.extend(a.renommes);
-                b.sans_equivalent.extend(a.sans_equivalent);
+        for (mien, sien) in [
+            (&mut self.bilan, autre.bilan),
+            (&mut self.formes, autre.formes),
+        ] {
+            match (mien, sien) {
+                (Some(b), Some(a)) => {
+                    b.renommes.extend(a.renommes);
+                    b.sans_equivalent.extend(a.sans_equivalent);
+                }
+                (b @ None, a) => *b = a,
+                (Some(_), None) => {}
             }
-            (b @ None, a) => *b = a,
-            (Some(_), None) => {}
         }
     }
 }
@@ -304,6 +314,28 @@ pub fn executer<S: RegionSource, O: RegionStore>(
             };
             cr.rapport = appliquer(staging, dim, folder, sel, &op, interner)?;
         }
+        Composee::GarderFormes { id, masque, motif } => {
+            let Some(noms) = opts.noms else {
+                return Err(Erreur::SansPack {
+                    operation: crate::catalogue::descripteur(id).map_or(id, |d| d.label),
+                    pourquoi: "garder les formes demande de savoir quelles dalles, quels \
+                               escaliers, quels quarts de bloc la matière a",
+                });
+            };
+            let mut op =
+                crate::garde_forme::PeintureEnFormes::nouveau(masque.clone(), motif.clone(), noms);
+            op.seed = opts.seed;
+            op.compter = opts.compter;
+            op.forme = opts.forme.clone();
+            // Une opération ne paie que sa PORTÉE, comme le plan qu'elle
+            // enveloppe : la sélection resserrée sur la forme.
+            let portee = match op.forme.bornes() {
+                Some(b) => sel.intersection(&b).unwrap_or(*sel),
+                None => *sel,
+            };
+            cr.rapport = appliquer(staging, dim, folder, &portee, &op, interner)?;
+            cr.formes = Some(op.bilan());
+        }
         Composee::LisserFormes(d) => {
             const OPERATION: &str = "Lisser en formes";
             let Some(noms) = opts.noms else {
@@ -318,28 +350,7 @@ pub fn executer<S: RegionSource, O: RegionStore>(
                     operation: OPERATION,
                     pourquoi,
                 })?;
-            let airs = crate::catalogue::AIRS.map(|a| interner.intern(a));
-            let connues: std::collections::HashMap<StateId, u8> = fam
-                .connues
-                .iter()
-                .map(|(cle, o)| (interner.intern(cle), *o))
-                .collect();
-            let posees: Vec<crate::lissage_formes::Posee> =
-                fam.formes
-                    .iter()
-                    .map(|f| crate::lissage_formes::Posee {
-                        id: interner.intern(&f.cle),
-                        escalier: f.escalier.as_ref().map(|e| {
-                            crate::lissage_formes::EscalierPose {
-                                facing: e.facing,
-                                bas: e.bas,
-                                regle: e.regle,
-                                etats: [0, 1, 2, 3, 4].map(|i| interner.intern(&e.variantes[i])),
-                            }
-                        }),
-                    })
-                    .collect();
-            let masques: Vec<u8> = fam.formes.iter().map(|f| f.occupation).collect();
+            let pret = crate::lissage_formes::preparer(&fam, interner);
             // La lecture DÉBORDE du rayon, comme celle du lissage : le bord se
             // moyenne contre ce qui est là, et les quarts d'une colonne du
             // bord lisent leur voisine du dehors.
@@ -357,7 +368,13 @@ pub fn executer<S: RegionSource, O: RegionStore>(
                 },
             );
             let brute = crate::lissage_formes::relever_surface(
-                staging, dim, folder, &large, &airs, &connues, interner,
+                staging,
+                dim,
+                folder,
+                &large,
+                &pret.airs,
+                &pret.connues,
+                interner,
             )?;
             cr.colonnes_relevees = brute.s.len();
             let lisse = brute.lissee(d.rayon, d.passes.max(1));
@@ -371,18 +388,123 @@ pub fn executer<S: RegionSource, O: RegionStore>(
                     }
                 }
             }
-            let op = crate::lissage_formes::LissageEnFormes {
-                surface: &voulue,
-                plein: interner.intern(&fam.plein),
-                formes: &posees,
-                masques: &masques,
-                connues: &connues,
-                airs,
-                vide: air,
-                compter: opts.compter,
-                forme: &opts.forme,
-            };
+            let op = pret.ecrivain(&voulue, air, opts.compter, &opts.forme);
             cr.rapport = appliquer(staging, dim, folder, sel, &op, interner)?;
+        }
+        Composee::PoserFormes { famille, garder } => {
+            const OPERATION: &str = "Poser en formes";
+            let Some(noms) = opts.noms else {
+                return Err(Erreur::SansPack {
+                    operation: OPERATION,
+                    pourquoi: "le dessus s'habille de dalles, d'escaliers et de quarts de \
+                               bloc, qui ne se lisent que dans le pack",
+                });
+            };
+            let fam = crate::lissage_formes::famille(noms, famille).map_err(|pourquoi| {
+                Erreur::Famille {
+                    operation: OPERATION,
+                    pourquoi,
+                }
+            })?;
+            let pret = crate::lissage_formes::preparer(&fam, interner);
+            // 1. La forme, du bloc PLEIN — dans l'air seul si l'on garde ce
+            //    qui est bâti.
+            let masque = if *garder {
+                Masque::parmi(pret.airs.to_vec())
+            } else {
+                Masque::Tout
+            };
+            let mut plan =
+                Plan::nouveau(masque, crate::motif::Motif::Bloc(pret.plein)).avec_seed(opts.seed);
+            if opts.compter {
+                plan = plan.en_comptant();
+            }
+            let plan = match &opts.forme {
+                Forme::Boite => plan,
+                f => plan.dans(f.clone()),
+            };
+            let portee = plan.portee(sel);
+            let mut total = appliquer(staging, dim, folder, &portee, &plan, interner)?;
+            // 2. Son dessus, habillé : la surface de la FORME, moyennée le
+            //    long d'elle seule, écrite dans la case du dessus de chaque
+            //    colonne et celle d'au-dessus.
+            let (dessus, habit) = dessus_de_la_forme(&opts.forme, &portee);
+            let voulue = dessus.lissee(famille.rayon, 1);
+            if voulue != dessus {
+                let habit = Forme::cases(habit);
+                // La portée suffit : une moyenne ne monte jamais au-dessus de
+                // la plus haute colonne, donc la case d'au-dessus d'une
+                // colonne qui monte est sous le haut de la forme.
+                let op = pret.ecrivain(&voulue, air, opts.compter, &habit);
+                match appliquer(staging, dim, folder, &portee, &op, interner) {
+                    Ok(r) => total.absorber(r),
+                    Err(e) => return Err(crate::edition::echouer(staging, &total, e)),
+                }
+            }
+            cr.rapport = total;
+        }
+        Composee::ReliefFormes { relief: t, famille } => {
+            let operation =
+                crate::catalogue::descripteur(travail.id()).map_or("Relief", |d| d.label);
+            let Some(noms) = opts.noms else {
+                return Err(Erreur::SansPack {
+                    operation,
+                    pourquoi: "en formes, la surface s'habille de dalles, d'escaliers et de \
+                               quarts de bloc, qui ne se lisent que dans le pack",
+                });
+            };
+            let fam = crate::lissage_formes::famille(noms, famille).map_err(|pourquoi| {
+                Erreur::Famille {
+                    operation,
+                    pourquoi,
+                }
+            })?;
+            let pret = crate::lissage_formes::preparer(&fam, interner);
+            // La lecture : une colonne de MARGE — les quarts d'une colonne du
+            // bord lisent leur voisine du dehors — et une case au-dessus de
+            // la sélection, comme le relief : une colonne dont le dessus est
+            // plus haut n'est pas à nous.
+            let lecture = BBox::new(
+                BlockPos {
+                    x: sel.min.x - 1,
+                    y: sel.min.y,
+                    z: sel.min.z - 1,
+                },
+                BlockPos {
+                    x: sel.max.x + 1,
+                    y: sel.max.y + 1,
+                    z: sel.max.z + 1,
+                },
+            );
+            let mut lue = crate::lissage_formes::relever_surface(
+                staging,
+                dim,
+                folder,
+                &lecture,
+                &pret.airs,
+                &pret.connues,
+                interner,
+            )?;
+            let plafond = (sel.max.y as i64 + 1) * crate::lissage_formes::UN;
+            for s in lue.s.iter_mut() {
+                if *s != crate::lissage_formes::SANS && *s > plafond {
+                    *s = crate::lissage_formes::SANS;
+                }
+            }
+            cr.colonnes_relevees = lue.s.len();
+            let dedans = emprise(&opts.forme, sel).dedans;
+            let voulue = relief_en_formes(t, &lue, &dedans, sel);
+            // La forme ne dit que QUELLES colonnes bougent, comme au bloc près :
+            // l'écriture va à la hauteur que la surface demande, pas seulement
+            // dans les cases de la forme — un trait qui élève de quatre pose
+            // au-dessus de ses propres cases.
+            if let Some((boite, cases)) =
+                crate::lissage_formes::cases_des_changements(&lue, &voulue, sel)
+            {
+                let cases = Forme::cases(cases);
+                let op = pret.ecrivain(&voulue, air, opts.compter, &cases);
+                cr.rapport = appliquer(staging, dim, folder, &boite, &op, interner)?;
+            }
         }
         Composee::Relief(t) => {
             // Les TROIS airs ne sont pas du sol : `cave_air` sous la surface
@@ -675,6 +797,102 @@ pub fn executer<S: RegionSource, O: RegionStore>(
         }
     }
     Ok(cr)
+}
+
+/// **Le dessus d'une forme**, colonne par colonne — le haut de sa plus haute
+/// case, en [`UN`]-ièmes, une colonne de marge autour, `SANS` là où la forme
+/// n'est pas —, et les cases que son habit peut toucher : ce dessus et la
+/// case juste au-dessus, dans chaque colonne. Une boîte pleine a un dessus
+/// plat : rien à habiller.
+///
+/// [`UN`]: crate::lissage_formes::UN
+pub fn dessus_de_la_forme(
+    forme: &Forme,
+    b: &BBox,
+) -> (crate::lissage_formes::Surface, crate::ensemble::Ensemble) {
+    use crate::lissage_formes::{Surface, UN};
+    let (sx, _, sz) = b.size();
+    let mut s = Surface::vide(b.min.x - 1, b.min.z - 1, sx + 2, sz + 2);
+    let mut haut = |x: i32, y: i32, z: i32| {
+        let v = (y as i64 + 1) * UN;
+        if s.get(x, z).is_none_or(|h| h < v) {
+            s.set(x, z, v);
+        }
+    };
+    match forme {
+        Forme::Boite => {}
+        Forme::Cases(e) => {
+            for c in e.cases().filter(|c| b.contains(*c)) {
+                haut(c.x, c.y, c.z);
+            }
+        }
+        f => {
+            for z in b.min.z..=b.max.z {
+                for x in b.min.x..=b.max.x {
+                    if let Some(y) = (b.min.y..=b.max.y).rev().find(|&y| f.contient(x, y, z)) {
+                        haut(x, y, z);
+                    }
+                }
+            }
+        }
+    }
+    let mut habit = crate::ensemble::Ensemble::new();
+    for z in b.min.z..=b.max.z {
+        for x in b.min.x..=b.max.x {
+            if let Some(v) = s.get(x, z) {
+                let y = (v / UN - 1) as i32;
+                habit.inserer(BlockPos { x, y, z });
+                if let Some(au_dessus) = y.checked_add(1) {
+                    habit.inserer(BlockPos { x, y: au_dessus, z });
+                }
+            }
+        }
+    }
+    (s, habit)
+}
+
+/// **La surface que le relief VEUT, en fractions de bloc** : la carte visée
+/// du relief (`Terrassement::visee_en`), calculée en [`UN`]-ièmes sur le
+/// DESSUS de chaque colonne — une dalle du bas est un dessus à mi-case —, puis
+/// rendue comme une surface (le haut de ce qui est rempli). Hors de
+/// l'emprise, et dans la marge, la surface reste celle du monde : c'est ce
+/// qui y sera encore après, et le bord s'y raccorde.
+///
+/// [`UN`]: crate::lissage_formes::UN
+pub fn relief_en_formes(
+    t: &crate::terrassement::Terrassement,
+    lue: &crate::lissage_formes::Surface,
+    dedans: &[bool],
+    sel: &BBox,
+) -> crate::lissage_formes::Surface {
+    use crate::lissage_formes::UN;
+    let (sx, _, sz) = sel.size();
+    let (l, p) = (sx as usize, sz as usize);
+    let dessus: Vec<Option<i64>> = (0..l * p)
+        .map(|i| {
+            lue.get(sel.min.x + (i % l) as i32, sel.min.z + (i / l) as i32)
+                .map(|s| s - UN)
+        })
+        .collect();
+    let visees = t.visee_en(
+        (sel.min.x, sel.min.z),
+        (l, p),
+        &dessus,
+        dedans,
+        (sel.min.y, sel.max.y),
+        UN,
+    );
+    let mut voulue = lue.clone();
+    for (i, v) in visees.into_iter().enumerate() {
+        if let Some(v) = v {
+            voulue.set(
+                sel.min.x + (i % l) as i32,
+                sel.min.z + (i / l) as i32,
+                v + UN,
+            );
+        }
+    }
+    voulue
 }
 
 /// Un renommage, de bout en bout : la forme, la portée, puis le bilan en noms.

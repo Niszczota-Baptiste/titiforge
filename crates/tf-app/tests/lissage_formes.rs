@@ -176,10 +176,9 @@ fn poser(st: &St, b: BBox, bloc: &str) {
     tf_ops::edition::appliquer(st, &SURFACE, Folder::Region, &b, &plan, &i).unwrap();
 }
 
-/// **Le fil moteur passe le pack** à l'opération qui le déclare : une
-/// falaise de `t:pierre` se lisse en dalles et en escaliers de la famille.
-#[test]
-fn le_fil_moteur_lisse_en_formes_avec_le_pack() {
+/// Une falaise de `t:pierre` dans une copie de travail, le fil moteur qui a
+/// le pack, la commande jouée ; rend les noms de tout ce que la zone porte.
+fn falaise_lissee(commande: impl FnOnce(BBox) -> Commande) -> Vec<String> {
     let j = Jetable::neuf("lissage-moteur");
     let t = table(j.chemin());
     let src = MemorySource::new();
@@ -209,25 +208,31 @@ fn le_fil_moteur_lisse_en_formes_avec_le_pack() {
     );
     let mut m = Moteur::lancer(st.clone(), SURFACE, Journal::new(), None);
     m.poser_regles(Regles::pretes(t));
-    let mut params = tf_ops::catalogue::descripteur("lisser-formes")
-        .unwrap()
-        .defauts();
-    params.poser("matiere", Valeur::texte("t:pierre"));
-    m.envoyer(Commande::Appliquer {
-        op: "lisser-formes",
-        params,
-        sel: BBox::new(BlockPos::new(4, -64, 4), BlockPos::new(27, -20, 27)),
-        forme: Forme::Boite,
-        compter: true,
-        seed: 0,
-    });
+    m.envoyer(commande(BBox::new(
+        BlockPos::new(4, -64, 4),
+        BlockPos::new(27, -20, 27),
+    )));
     match attendre(&mut m, Duration::from_secs(30)) {
         Some(Reponse::Fait { .. }) => {}
         autre => panic!("attendu Fait, reçu {autre:?}"),
     }
     let mut i = Interner::new();
     let p = tf_ops::edition::copier(&st, &SURFACE, Folder::Region, &tout, &mut i).unwrap();
-    let noms: Vec<&str> = p.blocs.iter().map(|b| i.resolve(*b).unwrap()).collect();
+    p.blocs
+        .iter()
+        .map(|b| i.resolve(*b).unwrap().to_string())
+        .collect()
+}
+
+fn params_de_pierre() -> tf_ops::catalogue::Params {
+    let mut params = tf_ops::catalogue::descripteur("lisser-formes")
+        .unwrap()
+        .defauts();
+    params.poser("matiere", Valeur::texte("t:pierre"));
+    params
+}
+
+fn dalles_et_escaliers(noms: &[String]) {
     assert!(
         noms.iter().any(|n| n.starts_with("t:pierre_slab")),
         "pas de dalle"
@@ -236,4 +241,116 @@ fn le_fil_moteur_lisse_en_formes_avec_le_pack() {
         noms.iter().any(|n| n.starts_with("t:pierre_stairs")),
         "pas d'escalier"
     );
+}
+
+/// **Le fil moteur passe le pack** à l'opération qui le déclare : une
+/// falaise de `t:pierre` se lisse en dalles et en escaliers de la famille.
+#[test]
+fn le_fil_moteur_lisse_en_formes_avec_le_pack() {
+    dalles_et_escaliers(&falaise_lissee(|sel| Commande::Appliquer {
+        op: "lisser-formes",
+        params: params_de_pierre(),
+        sel,
+        forme: Forme::Boite,
+        compter: true,
+        seed: 0,
+    }));
+}
+
+/// **Le pinceau de sculpture lisse en formes** : Ctrl + gauche, interrupteur
+/// allumé, le trait part par « Lisser en formes » avec les réglages de la
+/// fiche — et la fiche lit la même famille.
+#[test]
+fn le_pinceau_de_sculpture_lisse_en_formes() {
+    let j = Jetable::neuf("lissage-pinceau");
+    let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
+    e.regles = Regles::pretes(table(j.chemin()));
+    e.sculpture_en_formes = true;
+    e.lissage_formes = params_de_pierre();
+    let FamilleDeLissage::Trouvee(f) = e.famille_du_pinceau() else {
+        panic!("{:?}", e.famille_du_pinceau())
+    };
+    assert_eq!(f.blocs[0], ("plein", "t:pierre".to_string()));
+    dalles_et_escaliers(&falaise_lissee(|sel| Commande::Sculpter {
+        geste: tf_app::gestes::Sculpture::LisserFormes,
+        params: e.lissage_formes.clone(),
+        sel,
+        forme: Forme::Boite,
+        compter: true,
+        seed: 0,
+    }));
+}
+
+/// **La pente en formes passe par le fil moteur avec le pack** : la
+/// falaise mise en pente raide, interrupteur allumé, porte des escaliers de
+/// la famille ; éteint, le même geste ne pose que du bloc plein.
+#[test]
+fn la_pente_en_formes_passe_par_le_fil_moteur() {
+    let pente = |en_formes: bool| {
+        let mut params = tf_ops::catalogue::descripteur("pente").unwrap().defauts();
+        params.poser("depuis", Valeur::Vecteur([8, -41, 16]));
+        params.poser("vers", Valeur::Vecteur([16, -33, 16]));
+        params.poser("attenuation", Valeur::Entier(0));
+        params.poser(
+            "en_formes",
+            Valeur::texte(if en_formes { "oui" } else { "non" }),
+        );
+        params.poser("matiere", Valeur::texte("t:pierre"));
+        falaise_lissee(|sel| Commande::Appliquer {
+            op: "pente",
+            params,
+            sel,
+            forme: Forme::Boite,
+            compter: true,
+            seed: 0,
+        })
+    };
+    assert!(pente(true).iter().any(|n| n.starts_with("t:pierre_stairs")));
+    assert!(!pente(false).iter().any(|n| n.contains("_stairs")));
+}
+
+/// **Le chemin en formes** : Entrée envoie « Poser en formes », la matière
+/// étant le bloc EN MAIN ; le fil le pose — une route qui monte sur la
+/// falaise s'habille de dalles. Creuser reste creuser.
+#[test]
+fn le_chemin_en_formes_pose_en_formes_le_bloc_en_main() {
+    let mut e = Etat::cadre([0.0; 3], [32.0; 3], 1.0);
+    e.bloc_tirage = "t:pierre".into();
+    e.chemin_en_formes = true;
+    e.reglage_chemin.section = tf_app::chemin::Section::APlat;
+    e.reglage_chemin.rayon = 1;
+    e.noeuds_chemin = vec![BlockPos::new(4, -40, 16), BlockPos::new(27, -36, 16)];
+    let Some(Commande::Geste {
+        op, params, trace, ..
+    }) = e.poser_chemin()
+    else {
+        panic!("{}", e.message)
+    };
+    assert_eq!(op, "poser-formes");
+    assert_eq!(params.get("matiere"), Some(&Valeur::texte("t:pierre")));
+    assert_eq!(params.get("garder"), Some(&Valeur::texte("non")));
+    let j = Jetable::neuf("chemin-formes");
+    e.regles = Regles::pretes(table(j.chemin()));
+    let FamilleDeLissage::Trouvee(_) = e.famille_de_pose() else {
+        panic!("{:?}", e.famille_de_pose())
+    };
+    let noms = falaise_lissee(|_| Commande::Geste {
+        libelle: "Poser un chemin en formes".into(),
+        op,
+        params,
+        trace,
+        compter: true,
+        seed: 0,
+    });
+    assert!(
+        noms.iter().any(|n| n.starts_with("t:pierre_slab")),
+        "pas de dalle"
+    );
+    // Creuser n'a pas de formes : il peint de l'air.
+    e.reglage_chemin.creuser = true;
+    e.noeuds_chemin = vec![BlockPos::new(4, -40, 16), BlockPos::new(27, -36, 16)];
+    let Some(Commande::Geste { op, .. }) = e.poser_chemin() else {
+        panic!()
+    };
+    assert_eq!(op, "peindre");
 }

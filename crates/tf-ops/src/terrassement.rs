@@ -115,8 +115,10 @@ impl Sens {
         Sens::TOUS.into_iter().find(|s| s.nom() == n)
     }
 
-    /// La hauteur `voulue` d'une colonne qui est à `h`, permise par le sens.
-    pub fn permet(self, h: i32, voulue: i32) -> i32 {
+    /// La hauteur `voulue` d'une colonne qui est à `h`, permise par le sens
+    /// — en blocs pour le relief, en fractions de bloc pour le relief en
+    /// formes : la même règle.
+    pub fn permet<T: Ord>(self, h: T, voulue: T) -> T {
         match self {
             Sens::Niveler => voulue,
             Sens::Remblayer => voulue.max(h),
@@ -187,9 +189,18 @@ impl Terrassement {
     /// zéro). Le cône passe par une racine — un flottant correctement arrondi,
     /// donc le même sur toutes les machines.
     pub fn hauteur_visee(&self, x: i32, z: i32, h: i32) -> i64 {
+        self.hauteur_visee_en(x, z, h as i64, 1)
+    }
+
+    /// [`hauteur_visee`](Self::hauteur_visee) dans une unité de `un` par
+    /// bloc : `h` et le résultat en `un`-ièmes de bloc. À `un = 1`, c'est
+    /// elle — une seule règle ; à `UN` (`lissage_formes`), la rampe garde
+    /// sa fraction au lieu de s'arrondir au bloc, et le relief en formes
+    /// l'habille de dalles et d'escaliers.
+    pub fn hauteur_visee_en(&self, x: i32, z: i32, h: i64, un: i64) -> i64 {
         match self.cible {
-            Cible::Decalage(d) => h as i64 + d as i64,
-            Cible::Niveau(y) => y as i64,
+            Cible::Decalage(d) => h + d as i64 * un,
+            Cible::Niveau(y) => y as i64 * un,
             Cible::Pente {
                 depuis,
                 vers,
@@ -204,16 +215,16 @@ impl Terrassement {
                     // Refusé à la construction ; une valeur sûre si on passait.
                     return a[1] as i64;
                 }
-                a[1] as i64
+                a[1] as i64 * un
                     + match forme {
                         FormePente::Plan => {
                             let num = (px * dx + pz * dz).clamp(0, den);
-                            arrondi(num as i128 * dy as i128, den as i128) as i64
+                            arrondi(num as i128 * dy as i128 * un as i128, den as i128) as i64
                         }
                         FormePente::Cone => {
                             let r = ((px * px + pz * pz) as f64).sqrt();
                             let t = (r / (den as f64).sqrt()).min(1.0);
-                            (t * dy as f64).round() as i64
+                            (t * (dy * un) as f64).round() as i64
                         }
                     }
             }
@@ -228,9 +239,44 @@ impl Terrassement {
     /// écrire.
     ///
     /// Pure : `lue` et `dedans` ont la même grille, celle de la sélection.
-    pub fn visee(&self, lue: &Carte, dedans: &[bool], (y_bas, y_haut): (i32, i32)) -> Carte {
-        let (l, p) = (lue.largeur as usize, lue.profondeur as usize);
+    pub fn visee(&self, lue: &Carte, dedans: &[bool], bornes: (i32, i32)) -> Carte {
+        let hauteurs: Vec<Option<i64>> = lue
+            .h
+            .iter()
+            .map(|&h| (h != SANS_SOL).then_some(h as i64))
+            .collect();
         let mut out = Carte::vide(lue.x0, lue.z0, lue.largeur, lue.profondeur);
+        let visees = self.visee_en(
+            (lue.x0, lue.z0),
+            (lue.largeur as usize, lue.profondeur as usize),
+            &hauteurs,
+            dedans,
+            bornes,
+            1,
+        );
+        for (o, v) in out.h.iter_mut().zip(visees) {
+            if let Some(v) = v {
+                *o = v as i32;
+            }
+        }
+        out
+    }
+
+    /// **Le cœur de [`visee`](Self::visee)**, dans une unité de `un` par
+    /// bloc : les hauteurs du dessus de chaque colonne (`None` : pas de sol),
+    /// en `un`-ièmes de bloc, et ce qu'elles deviennent. À `un = 1` c'est la
+    /// carte du relief, au bloc près ; à `UN`, le relief en formes, dont
+    /// l'atténuation et la pente gardent leur fraction.
+    pub fn visee_en(
+        &self,
+        (x0, z0): (i32, i32),
+        (l, p): (usize, usize),
+        hauteurs: &[Option<i64>],
+        dedans: &[bool],
+        (y_bas, y_haut): (i32, i32),
+        un: i64,
+    ) -> Vec<Option<i64>> {
+        let mut out = vec![None; l * p];
         let d2 = distances_au_bord(dedans, l, p);
         let plus_loin = (d2.iter().copied().max().unwrap_or(0) as f64).sqrt();
         // La distance au BORD d'une colonne : celle de son centre au centre de
@@ -238,8 +284,10 @@ impl Terrassement {
         // du trait de la limite.
         let fondu = (plus_loin - 0.5).max(0.0) * self.attenuation.min(100) as f64 / 100.0;
         for i in 0..l * p {
-            let h = lue.h[i];
-            if !dedans[i] || h == SANS_SOL {
+            let Some(h) = hauteurs[i] else {
+                continue;
+            };
+            if !dedans[i] {
                 continue;
             }
             // Une colonne de l'emprise est à une case au moins du dehors, donc
@@ -248,11 +296,11 @@ impl Terrassement {
             // poids partout, une marche au bord.
             let t = ((d2[i] as f64).sqrt() - 0.5) / fondu;
             let w = self.profil.poids(t);
-            let (x, z) = (lue.x0 + (i % l) as i32, lue.z0 + (i / l) as i32);
-            let ecart = self.hauteur_visee(x, z, h) - h as i64;
-            let voulue = h as i64 + (ecart as f64 * w).round() as i64;
-            let voulue = voulue.clamp(y_bas as i64 - 1, y_haut as i64) as i32;
-            out.h[i] = self.sens.permet(h, voulue);
+            let (x, z) = (x0 + (i % l) as i32, z0 + (i / l) as i32);
+            let ecart = self.hauteur_visee_en(x, z, h, un) - h;
+            let voulue = h + (ecart as f64 * w).round() as i64;
+            let voulue = voulue.clamp((y_bas as i64 - 1) * un, y_haut as i64 * un);
+            out[i] = Some(self.sens.permet(h, voulue));
         }
         out
     }

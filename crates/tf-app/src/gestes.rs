@@ -289,16 +289,25 @@ pub enum Sculpture {
     /// Moyenne la hauteur du terrain sous le pinceau — le `//smooth` de
     /// WorldEdit, borné au trait.
     Lisser,
+    /// Le même lissage, la surface habillée de dalles, d'escaliers et de
+    /// quarts de bloc de la famille choisie dans la fiche.
+    LisserFormes,
 }
 
 impl Sculpture {
-    pub const TOUTES: [Sculpture; 3] = [Sculpture::Ajouter, Sculpture::Creuser, Sculpture::Lisser];
+    pub const TOUTES: [Sculpture; 4] = [
+        Sculpture::Ajouter,
+        Sculpture::Creuser,
+        Sculpture::Lisser,
+        Sculpture::LisserFormes,
+    ];
 
     pub const fn nom(self) -> &'static str {
         match self {
             Sculpture::Ajouter => "ajouter",
             Sculpture::Creuser => "creuser",
             Sculpture::Lisser => "lisser",
+            Sculpture::LisserFormes => "lisser en formes",
         }
     }
 
@@ -310,6 +319,7 @@ impl Sculpture {
             Sculpture::Ajouter => "ajouter",
             Sculpture::Creuser => "peindre",
             Sculpture::Lisser => "lisser",
+            Sculpture::LisserFormes => "lisser-formes",
         }
     }
 }

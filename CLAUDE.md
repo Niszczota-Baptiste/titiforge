@@ -222,7 +222,7 @@ sur un multiple de seize — passe par le complément : **7,7 ms au lieu de
 ## Commandes
 
 ```bash
-cargo test            # tous les crates (2684 tests aujourd’hui)
+cargo test            # tous les crates (2719 tests aujourd’hui)
 cargo clippy --all-targets
 cargo fmt
 
@@ -314,6 +314,12 @@ cargo run --release -p tf-ops --example editer -- D:\monde-essai --sel "0,-60,0,
 # donne — dalles, escaliers, droits ou verticaux, quarts de bloc ; chaque
 # genre s'éteint par --choix (quarts=non, dalles_verticales=non…)
 cargo run --release -p tf-ops --example editer -- D:\monde-essai --sel "4,-64,4,108,-10,108" --lisser-formes minecraft:stone --entier rayon=3 --pack ../titisite/public/codex
+# PEINDRE EN GARDANT LA FORME : un escalier repeint reste un escalier, une
+# dalle verticale une dalle verticale — pinceau, mélange, dégradé, bruit
+cargo run --release -p tf-ops --example editer -- D:\monde-essai --sel "4,-64,4,108,-10,108" --peindre minecraft:andesite --choix formes=oui --pack ../titisite/public/codex
+# le RELIEF EN FORMES : la surface visée garde sa fraction — une rampe douce
+# en dalles, à 45° en escaliers ; la matière par --choix matiere=…
+cargo run --release -p tf-ops --example editer -- D:\monde-essai --sel "0,-64,0,63,40,63" --pente "8,-41,32" "16,-33,32" --choix en_formes=oui --entier attenuation=0 --pack ../titisite/public/codex
 # le DÉGRADÉ : des blocs dans l'ordre, du départ à l'arrivée ; --choix règle
 # forme, passage, bouts et cible, les mots tapés sans accent
 cargo run --release -p tf-ops --example editer -- D:\monde-essai --sel "0,-60,0,31,-20,31" --degrade "1:deepslate,1:stone,1:diorite,1:calcite" "0,-60,0" "0,-20,0" --choix passage=doux
@@ -592,6 +598,28 @@ crates/
                leur recalculerait parmi ceux qu'on pose, chunk voisin
                compris ; jamais une grotte comblée, la surface relue en
                comptant les formes pour ce qu'elles remplissent
+               PEINDRE EN GARDANT LA FORME ✅ (`garde_forme.rs`, « Garder
+               les formes » de peindre, mélange, dégradé, bruit) : le
+               peintre choisit la matière par case comme avant, puis chaque
+               escalier, dalle, quart de bloc devient CELUI de la matière —
+               propriétés par la règle de « Remplacer en gardant l'état »,
+               et la forme MESURÉE en huitièmes : un arrivant qui ne
+               remplirait pas les mêmes (une dalle du jeu sans `vertical`)
+               n'est pas la même forme, elle reste et se NOMME. Une section
+               d'un seul bloc garde l'étage palette
+               RELIEF EN FORMES ✅ (« En formes » d'élever, aplanir, pente) :
+               la carte visée du relief calculée en 4 096ᵉ de bloc
+               (`Terrassement::visee_en`, la même règle qu'au bloc près,
+               `un = 1`), puis habillée par l'écrivain du lissage en formes
+               (`Pret::ecrivain`) ; ne décode que les colonnes qui changent
+               (`cases_des_changements`). Une rampe douce se pose en dalles,
+               une rampe à 45° en escaliers
+               POSER EN FORMES ✅ (`poser-formes`) : la forme posée du bloc
+               plein d'une famille, puis son DESSUS — moyenné le long d'elle
+               seule, jamais du terrain d'à côté — habillé dans la case du
+               dessus et celle d'au-dessus ; l'outil Chemin et l'outil Forme
+               le prennent. Les flancs et le dessous d'une sphère ne
+               s'habillent pas encore
                COMPOSANTS ✅ (`composant.rs`) : une définition, N instances,
                la mise à jour PARTOUT (toutes les dimensions) en une entrée
                de journal ; n'écrit que ce qui CHANGE entre deux définitions,
@@ -901,6 +929,15 @@ crates/
                  (`Etat::famille_de_lissage`, sans attendre la dérivation) —
                  icône et nom de chaque genre, ce qui manque ; une matière
                  refusée grise « Appliquer » avec la phrase du moteur
+               · LES FORMES PARTOUT ✅ : Sculpter, « En formes » allumé, fait
+                 de Ctrl + gauche un lissage EN FORMES sous le pinceau ; le
+                 pinceau de peinture (et la fiche du mélange, du dégradé, du
+                 bruit) « Garde les formes » ; le Relief et la Pente ont
+                 « En formes », la famille et sa carte n'apparaissant
+                 qu'allumé ; le Chemin et la Forme « Habillent le dessus »
+                 dans la famille du bloc EN MAIN (`Etat::params_de_pose`).
+                 Chaque carte de famille est lue par la même règle
+                 (`Etat::famille_depuis`)
                · COMPOSANTS ✅ : l'outil « Composant » (poser, tourner,
                  mettre à jour, détacher), leurs contours dans la vue, et le
                  document PUBLIÉ par le fil — l'interface ne décode rien
@@ -1453,6 +1490,9 @@ couvriront le même terrain.
 | Un ÉTAGE d'exécution (une autre façon de ne pas itérer) | sa variante d'`Etage` (`tf-ops/src/plan.rs`) À LA FIN, son rang dans `rang_etage` (`edition.rs`) et une case de plus à `RapportRegion::etages` — les premiers gardent leur rang, les hôtes les lisent par position —, son verdict dans `etage_et_couverture`, qui ne DÉPACKE rien et doit annoncer l'étage que `appliquer` prendra, puis son bras dans `appliquer`. Si sa règle porte sur la section, UNE fonction de `Section` que le verdict et l'exécution lisent tous les deux (`complement_possible`) : deux copies d'une règle divergent, et l'exécution refuserait ce que le verdict a promis. Son croisement au chemin lent, case par case et compte compris, sur des sections tirées au hasard (`le_complement_rend_le_monde_du_chemin_lent`), un bout en bout qui relit le fichier (`tests/edition.rs`), et son compte dans le bench (`compte_etages`) |
 | Un MOTIF qui peut être UNIFORME sur une section (un bruit à seuil, un dégradé borné qui la rate entière) | son bras dans `Plan::uniforme_sur` (`tf-ops/src/plan.rs`) : c'est lui que le verdict ET les étages section, palette et complément lisent, donc un motif qui y répond prend les trois étages rapides sans une ligne de plus. Sa règle est une question sur la GÉOMÉTRIE de la section, jamais sur ses cases — le verdict ne dépacke rien —, écrite comme la règle case par case du motif (`TirageDegrade::bande_de_la_boite` reprend la boucle de `choisir` sur les bornes de la position dans la boîte). Son croisement au chemin lent sur des sections posées un peu partout, qui EXIGE que chaque étage serve (`une_section_dans_une_bande_pure_rend_le_chemin_lent`) : un raccourci qui ne se prend jamais passe tous les tests |
 | Un GENRE de forme pour le lissage en formes (des murets, des marches plates) | une ligne de `genres` dans `lissage_formes::famille` — son nom, le suffixe où le chercher (`candidats`), ses deux interrupteurs —, son paramètre `Choix(&OUI_NON)` dans le descripteur « lisser-formes » et sa lecture dans `construire`, et ses états dans le pack des tests (`tf-ops/tests/lissage_formes.rs`), MESURÉS sur le serveur : `le_pack_des_tests_est_celui_du_serveur` les croise au codex quand `TF_PACK` le désigne. Rien pour l'occupation — elle se dérive du pack —, rien dans la fiche : `Etat::famille_de_lissage` appelle la même fonction |
+| Un PEINTRE qui doit pouvoir garder les formes | `GARDER_LES_FORMES` dans les paramètres de son descripteur, et `peintre(id, plan, &p)` dans son bras de `construire` : allumé, le même masque et le même motif partent par `Composee::GarderFormes` (`garde_forme.rs`). `chaque_peintre_garde_les_formes_sur_demande` boucle sur les peintres ; la fiche le dessine seule |
+| Une FORME de plus que la peinture sait garder (un suffixe de bloc) | `SUFFIXES_DE_FORME` (`tf-ops/src/garde_forme.rs`), le plus LONG d'abord quand l'un finit l'autre (`_flat_stairs` avant `_stairs`) — un test l'exige. La famille se cherche par `lissage_formes::candidats`, la forme se vérifie par l'occupation : rien d'autre à écrire |
+| Une opération qui HABILLE une surface de formes (un relief, un tracé) | la surface VOULUE en `UN`-ièmes de bloc (`lissage_formes::Surface`, le haut de ce qui est rempli), la famille par `famille` puis `preparer`, et l'écrivain `Pret::ecrivain` sur les cases de `cases_des_changements` — jamais un second écrivain. Ses paramètres : `EN_FORMES` et `PARAMS_DE_FAMILLE` (`catalogue.rs`), que `besoin_du_pack` lit pour que l'hôte attende le pack ; côté coque, `interface::en_formes` (un relief) ou `pose_en_formes` (un outil qui pose), et `Etat::famille_depuis` pour la carte |
 | Ce qu'une opération doit savoir des FORMES des blocs (leur occupation) | `Noms::formes` (`tf-ops/src/renommer.rs`), que la table des règles remplit (`Table::formes`, `tf_assets::occupation`) ; l'opération le déclare par `Cout::pack`, et l'hôte passe la table. Jamais une table de formes écrite à la main : la moitié des formes du serveur n'existent pas en vanilla |
 | Un piège rencontré | ici, en disant ce qu'il a COÛTÉ et comment on l'a mesuré |
 
@@ -4452,6 +4492,47 @@ propres à ce dépôt.
   barre au milieu de la case dans le jeu. L'ordre des états est celui du
   pack — les RÈGLES d'un `multipart` —, et le croisement au vrai codex le
   tient.
+- **Un seuil atteint PILE n'est pas « au-dessus ».** La pente en formes à
+  45° passe exactement sur les seuils des huitièmes (¼ et ¾ de case, au
+  centre de chaque quart de colonne) ; `>=` les remplissait, et la rampe
+  sortait en blocs pleins coiffés d'un quart de bloc — ZÉRO escalier sur une
+  rampe de huit blocs, mesuré par `une_rampe_raide_s_habille_d_escaliers`.
+  Sur le seuil, le huitième est à moitié plein : à égalité, la case la moins
+  pleine, comme le choix de la forme. La documentation disait déjà « passe
+  au-dessus » ; c'est le code qui ne le faisait pas.
+- **Une propriété qui TOMBE peut changer la forme sans rien dire.** Repeindre
+  une dalle verticale du serveur en andésite : la dalle du jeu ne déclare pas
+  `vertical`, la règle des propriétés la laisse tomber — juste pour un nom —,
+  et la dalle verticale devenait une dalle couchée. Garder une forme se
+  MESURE : l'arrivant doit remplir les mêmes huitièmes, sinon la case reste
+  et se nomme.
+- **Borner l'écriture d'un relief aux CASES de sa forme.** Le relief en
+  formes passait la forme du trait à l'écrivain du lissage, qui n'écrit que
+  dans ses cases : un trait de pinceau — une couche au niveau du sol — qui
+  élève de quatre n'aurait rien pu poser AU-DESSUS de lui. Pour le relief,
+  la forme ne dit que QUELLES colonnes bougent (`cases_des_changements`).
+  Trouvé en relisant, pas par un test : tous posaient le relief sur une
+  boîte. `un_trait_de_relief_en_formes_monte_au_dessus_de_ses_cases` le
+  tient.
+- **Une boîte commune n'est pas une règle par colonne.** Le relief en formes
+  bornait son écriture par la BOÎTE de ce qui change ; l'écrivain, lui, lit
+  les quarts d'une colonne sur ses voisines, et au bord d'un ravin il
+  descend dans la berge — aussi bas que la boîte, c'est-à-dire aussi bas que
+  ce qu'une AUTRE colonne avait demandé. Trois mutations de la boîte
+  survivaient : aucun test ne distinguait la boîte de ce qu'elle laissait
+  faire. Les cases permises se calculent maintenant colonne par colonne
+  (`cases_des_changements`), et `la_berge_d_un_ravin_ne_se_creuse_pas`
+  comme `contre_un_mur_la_colonne_ne_grimpe_pas` la tiennent.
+- **Un plafond compté dans la mauvaise unité ne se voit pas sous zéro.** Le
+  serrage du relief en formes au haut de la sélection, oublié en blocs au
+  lieu de 4 096ᵉ, valait « −20 » : au-dessus de toutes les hauteurs d'un
+  monde de test, qui vit entre −64 et −1. La mutation survivait ; sur un
+  vrai terrain à y = 64, le sol serait redescendu vers zéro. Un test au-dessus
+  de zéro la tue.
+- **Une rampe douce n'a pas d'escalier — c'est juste.** Une montée de 1/6
+  s'habille de dalles seules : un escalier ne remplit trois quarts de case
+  que d'un côté, il n'épouse qu'une pente raide. Le test qui exigeait des
+  escaliers sur une pente douce se trompait de question.
 - **`cargo test --workspace` s'arrête au premier binaire rouge.** Un test de
   couleur cassé par la correction des teintes a arrêté la suite au 66ᵉ
   binaire sur 170 : tout ce qui suivait n'avait pas tourné, et le résumé ne

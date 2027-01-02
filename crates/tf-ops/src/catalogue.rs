@@ -540,14 +540,18 @@ pub const OPS: &[Descripteur] = &[
         id: "peindre",
         we: &["//brush paint", "//replace !air"],
         label: "Peindre",
-        resume: "Change la MATIÈRE de ce qui est bâti sans en changer la forme : \
-                 l'air reste de l'air. Le pinceau d'Axiom.",
-        params: &[Param {
-            nom: "bloc",
-            label: "Bloc",
-            saisie: Saisie::Bloc,
-            defaut: Some(Defaut::Texte("minecraft:stone")),
-        }],
+        resume: "Change la MATIÈRE de ce qui est bâti : l'air reste de l'air. Le \
+                 pinceau d'Axiom. « Garder les formes » : une dalle, un escalier, un \
+                 quart de bloc repeints restent une dalle, un escalier, un quart de bloc.",
+        params: &[
+            Param {
+                nom: "bloc",
+                label: "Bloc",
+                saisie: Saisie::Bloc,
+                defaut: Some(Defaut::Texte("minecraft:stone")),
+            },
+            GARDER_LES_FORMES,
+        ],
         cout: AVEC_FORME,
     },
     Descripteur {
@@ -571,12 +575,15 @@ pub const OPS: &[Descripteur] = &[
         label: "Mélange",
         resume: "Un tirage pondéré, haché sur la POSITION : rejouable, et \
                  indépendant de l'ordre de parcours.",
-        params: &[Param {
-            nom: "melange",
-            label: "Mélange",
-            saisie: Saisie::Melange,
-            defaut: Some(Defaut::MelangeVide),
-        }],
+        params: &[
+            Param {
+                nom: "melange",
+                label: "Mélange",
+                saisie: Saisie::Melange,
+                defaut: Some(Defaut::MelangeVide),
+            },
+            GARDER_LES_FORMES,
+        ],
         cout: AVEC_FORME,
     },
     Descripteur {
@@ -631,6 +638,7 @@ pub const OPS: &[Descripteur] = &[
                 saisie: Saisie::Choix(&CIBLES),
                 defaut: Some(Defaut::Texte(CIBLES[0])),
             },
+            GARDER_LES_FORMES,
         ],
         cout: AVEC_FORME,
     },
@@ -731,6 +739,7 @@ pub const OPS: &[Descripteur] = &[
                 saisie: Saisie::Choix(&CIBLES),
                 defaut: Some(Defaut::Texte(CIBLES[0])),
             },
+            GARDER_LES_FORMES,
         ],
         cout: AVEC_FORME,
     },
@@ -1072,42 +1081,12 @@ pub const OPS: &[Descripteur] = &[
                  la surface, le bloc plein ; au-dessus, de l'air. Les escaliers prennent la \
                  forme que le jeu leur recalculerait.",
         params: &[
-            Param {
-                nom: "matiere",
-                label: "Bloc plein",
-                saisie: Saisie::Bloc,
-                defaut: Some(Defaut::Texte("minecraft:stone")),
-            },
-            Param {
-                nom: "escaliers",
-                label: "Escaliers",
-                saisie: Saisie::Choix(&OUI_NON),
-                defaut: Some(Defaut::Texte("oui")),
-            },
-            Param {
-                nom: "escaliers_verticaux",
-                label: "Escaliers verticaux",
-                saisie: Saisie::Choix(&OUI_NON),
-                defaut: Some(Defaut::Texte("oui")),
-            },
-            Param {
-                nom: "dalles",
-                label: "Dalles",
-                saisie: Saisie::Choix(&OUI_NON),
-                defaut: Some(Defaut::Texte("oui")),
-            },
-            Param {
-                nom: "dalles_verticales",
-                label: "Dalles verticales",
-                saisie: Saisie::Choix(&OUI_NON),
-                defaut: Some(Defaut::Texte("oui")),
-            },
-            Param {
-                nom: "quarts",
-                label: "Quarts de bloc",
-                saisie: Saisie::Choix(&OUI_NON),
-                defaut: Some(Defaut::Texte("oui")),
-            },
+            MATIERE_DE_FAMILLE,
+            ESCALIERS,
+            ESCALIERS_VERTICAUX,
+            DALLES,
+            DALLES_VERTICALES,
+            QUARTS,
             Param {
                 nom: "rayon",
                 label: "Rayon",
@@ -1123,6 +1102,43 @@ pub const OPS: &[Descripteur] = &[
         ],
         // Le PACK : les formes de la famille et ce qu'elles remplissent ne se
         // lisent que là.
+        cout: Cout {
+            forme: true,
+            materialise: None,
+            colonne: true,
+            pack: true,
+        },
+    },
+    Descripteur {
+        id: "poser-formes",
+        we: &["//set"],
+        label: "Poser en formes",
+        resume: "Pose la FORME du bloc plein d'une famille, puis habille son DESSUS de \
+                 dalles, d'escaliers et de quarts de bloc : chaque colonne prend pour surface \
+                 le dessus de ses cases, moyenné le long de la forme SEULE — le terrain d'à \
+                 côté n'y entre pas. Un chemin à plat devient une route en pente douce, un \
+                 dôme s'arrondit. L'habit ne touche que la case du dessus de chaque colonne \
+                 et celle juste au-dessus.",
+        params: &[
+            MATIERE_DE_FAMILLE,
+            ESCALIERS,
+            ESCALIERS_VERTICAUX,
+            DALLES,
+            DALLES_VERTICALES,
+            QUARTS,
+            Param {
+                nom: "rayon",
+                label: "Lissage du dessus (rayon)",
+                saisie: Saisie::Entier { min: 0, max: 8 },
+                defaut: Some(Defaut::Entier(2)),
+            },
+            Param {
+                nom: "garder",
+                label: "Garder ce qui est bâti",
+                saisie: Saisie::Choix(&OUI_NON),
+                defaut: Some(Defaut::Texte("non")),
+            },
+        ],
         cout: Cout {
             forme: true,
             materialise: None,
@@ -1162,6 +1178,13 @@ pub const OPS: &[Descripteur] = &[
                 saisie: Saisie::Choix(&PROFILS),
                 defaut: Some(Defaut::Texte(PROFILS[1])),
             },
+            EN_FORMES,
+            MATIERE_DE_FAMILLE,
+            ESCALIERS,
+            ESCALIERS_VERTICAUX,
+            DALLES,
+            DALLES_VERTICALES,
+            QUARTS,
         ],
         cout: RELIEF,
     },
@@ -1198,6 +1221,13 @@ pub const OPS: &[Descripteur] = &[
                 saisie: Saisie::Choix(&PROFILS),
                 defaut: Some(Defaut::Texte(PROFILS[1])),
             },
+            EN_FORMES,
+            MATIERE_DE_FAMILLE,
+            ESCALIERS,
+            ESCALIERS_VERTICAUX,
+            DALLES,
+            DALLES_VERTICALES,
+            QUARTS,
         ],
         cout: RELIEF,
     },
@@ -1245,6 +1275,13 @@ pub const OPS: &[Descripteur] = &[
                 saisie: Saisie::Choix(&PROFILS),
                 defaut: Some(Defaut::Texte(PROFILS[1])),
             },
+            EN_FORMES,
+            MATIERE_DE_FAMILLE,
+            ESCALIERS,
+            ESCALIERS_VERTICAUX,
+            DALLES,
+            DALLES_VERTICALES,
+            QUARTS,
         ],
         cout: RELIEF,
     },
@@ -1843,6 +1880,25 @@ pub enum Composee {
     },
     /// Le lissage qui habille la surface de dalles, d'escaliers et de quarts.
     LisserFormes(crate::lissage_formes::Demande),
+    /// Un peintre — masque et motif — dont chaque case GARDE sa forme
+    /// (`garde_forme.rs`). L'identifiant est celui du peintre.
+    GarderFormes {
+        id: &'static str,
+        masque: Masque,
+        motif: Motif,
+    },
+    /// Une forme posée du bloc plein d'une famille, son dessus habillé
+    /// (`executer::dessus_de_la_forme`).
+    PoserFormes {
+        famille: crate::lissage_formes::Demande,
+        garder: bool,
+    },
+    /// Un relief dont la surface visée garde sa FRACTION et s'habille des
+    /// formes d'une famille (`executer::relief_en_formes`).
+    ReliefFormes {
+        relief: crate::terrassement::Terrassement,
+        famille: crate::lissage_formes::Demande,
+    },
     Creuser {
         epaisseur: u32,
     },
@@ -1920,6 +1976,8 @@ impl Travail {
                 Composee::Biome { .. } => "biome",
                 Composee::Lisser { .. } => "lisser",
                 Composee::LisserFormes(_) => "lisser-formes",
+                Composee::GarderFormes { id, .. } => id,
+                Composee::PoserFormes { .. } => "poser-formes",
                 Composee::Creuser { .. } => "creuser",
                 Composee::RemplacerEtat { .. } => "remplacer-etat",
                 Composee::Essence { .. } => "essence",
@@ -1929,7 +1987,7 @@ impl Travail {
                 Composee::Revolution { .. } => "revolution",
                 Composee::Torsion { .. } => "torsion",
                 Composee::Suivre { .. } => "suivre",
-                Composee::Relief(t) => match t.cible {
+                Composee::Relief(t) | Composee::ReliefFormes { relief: t, .. } => match t.cible {
                     crate::terrassement::Cible::Decalage(_) => "elever",
                     crate::terrassement::Cible::Niveau(_) => "aplanir",
                     crate::terrassement::Cible::Pente { .. } => "pente",
@@ -1947,6 +2005,98 @@ pub const AIRS: [&str; 3] = ["minecraft:air", "minecraft:cave_air", "minecraft:v
 /// Un interrupteur : la fiche le dessine comme tel, et la valeur reste le MOT
 /// — un journal qui dit « oui » se relit sans table.
 pub const OUI_NON: [&str; 2] = ["non", "oui"];
+
+/// **« Garder les formes »**, le paramètre des peintres : allumé, une dalle,
+/// un escalier, un quart de bloc repeints gardent leur forme dans la
+/// nouvelle matière (`garde_forme.rs`). Éteint par défaut : un journal d'hier
+/// se rejoue comme hier.
+pub const GARDER_LES_FORMES: Param = Param {
+    nom: "formes",
+    label: "Garder les formes",
+    saisie: Saisie::Choix(&OUI_NON),
+    defaut: Some(Defaut::Texte("non")),
+};
+
+/// **« En formes »**, le paramètre du relief : allumé, la surface visée garde
+/// sa FRACTION et s'habille des formes de la famille du bloc plein — dalles,
+/// escaliers, quarts de bloc —, comme le lissage en formes. Éteint par
+/// défaut : un journal d'hier se rejoue comme hier.
+pub const EN_FORMES: Param = Param {
+    nom: "en_formes",
+    label: "En formes",
+    saisie: Saisie::Choix(&OUI_NON),
+    defaut: Some(Defaut::Texte("non")),
+};
+
+/// Le bloc PLEIN d'une famille de formes : ce qui comble sous la surface, et
+/// le nom d'où se tirent ses dalles, ses escaliers, ses quarts de bloc.
+pub const MATIERE_DE_FAMILLE: Param = Param {
+    nom: "matiere",
+    label: "Bloc plein",
+    saisie: Saisie::Bloc,
+    defaut: Some(Defaut::Texte("minecraft:stone")),
+};
+
+const fn genre_de_famille(nom: &'static str, label: &'static str) -> Param {
+    Param {
+        nom,
+        label,
+        saisie: Saisie::Choix(&OUI_NON),
+        defaut: Some(Defaut::Texte("oui")),
+    }
+}
+
+pub const ESCALIERS: Param = genre_de_famille("escaliers", "Escaliers");
+pub const ESCALIERS_VERTICAUX: Param =
+    genre_de_famille("escaliers_verticaux", "Escaliers verticaux");
+pub const DALLES: Param = genre_de_famille("dalles", "Dalles");
+pub const DALLES_VERTICALES: Param = genre_de_famille("dalles_verticales", "Dalles verticales");
+pub const QUARTS: Param = genre_de_famille("quarts", "Quarts de bloc");
+
+/// Les paramètres qui décrivent une FAMILLE de formes, dans l'ordre des
+/// fiches. Une fiche les cache tant que « En formes » est éteint : ils ne
+/// changeraient rien.
+pub const PARAMS_DE_FAMILLE: [&str; 6] = [
+    MATIERE_DE_FAMILLE.nom,
+    ESCALIERS.nom,
+    ESCALIERS_VERTICAUX.nom,
+    DALLES.nom,
+    DALLES_VERTICALES.nom,
+    QUARTS.nom,
+];
+
+/// La famille que ces paramètres (normalisés) désignent.
+fn demande_de_famille(p: &Params, rayon: u32, passes: u32) -> crate::lissage_formes::Demande {
+    crate::lissage_formes::Demande {
+        matiere: p.texte(MATIERE_DE_FAMILLE.nom).to_string(),
+        escaliers: p.texte(ESCALIERS.nom) == "oui",
+        escaliers_verticaux: p.texte(ESCALIERS_VERTICAUX.nom) == "oui",
+        dalles: p.texte(DALLES.nom) == "oui",
+        dalles_verticales: p.texte(DALLES_VERTICALES.nom) == "oui",
+        quarts: p.texte(QUARTS.nom) == "oui",
+        rayon,
+        passes,
+    }
+}
+
+/// Un interrupteur allumé.
+fn allume(p: &Params, nom: &str) -> bool {
+    matches!(p.get(nom), Some(Valeur::Texte(t)) if t == "oui")
+}
+
+/// **L'opération a-t-elle besoin du PACK avec ces paramètres ?** Son
+/// descripteur le dit (`Cout::pack`) — ou son paramètre « formes », allumé :
+/// garder une forme demande de savoir quelles formes existent. L'hôte lit
+/// CETTE fonction pour attendre les règles, jamais le seul descripteur : un
+/// pinceau ordinaire ne les attend pas.
+pub fn besoin_du_pack(op: &str, p: &Params) -> bool {
+    descripteur(op).is_some_and(|d| {
+        d.cout.pack
+            || d.params.iter().any(|x| {
+                (x.nom == GARDER_LES_FORMES.nom || x.nom == EN_FORMES.nom) && allume(p, x.nom)
+            })
+    })
+}
 
 /// **Le dégradé que ces paramètres décrivent**, sans le plan autour : ce
 /// que `construire` fait de « degrade », et ce qu'un APERÇU dessine.
@@ -2065,6 +2215,21 @@ fn masque_de_cible(p: &Params, interner: &mut tf_anvil::Interner) -> Masque {
 ///
 /// `interner` est passé parce qu'un `StateId` n'a de sens que relativement au
 /// sien. Le lui faire deviner serait rouvrir une heure déjà perdue.
+/// **Un peintre**, qui garde les formes si son paramètre « formes » le
+/// demande : le même plan, exécuté case par case sur les NOMS
+/// (`garde_forme.rs`) au lieu des étages du plan.
+fn peintre(id: &'static str, plan: Plan, p: &Params) -> Travail {
+    if allume(p, GARDER_LES_FORMES.nom) {
+        Travail::Composee(Composee::GarderFormes {
+            id,
+            masque: plan.masque,
+            motif: plan.motif,
+        })
+    } else {
+        Travail::Direct { id, plan }
+    }
+}
+
 pub fn construire(
     nom: &str,
     p: &Params,
@@ -2088,15 +2253,16 @@ pub fn construire(
         // pour le jeu ; les peindre remplirait les grottes d'un monde ancien
         // et le dessous de ses îles. Un masque sur l'ÉTAT : il s'évalue par
         // entrée de palette, donc une section pleine garde l'étage palette.
-        "peindre" => Travail::Direct {
-            id: "peindre",
-            plan: Plan::nouveau(
+        "peindre" => peintre(
+            "peindre",
+            Plan::nouveau(
                 Masque::Non(Box::new(Masque::parmi(
                     AIRS.iter().map(|a| interner.intern(a)).collect(),
                 ))),
                 Motif::Bloc(interner.intern(p.texte("bloc"))),
             ),
-        },
+            &p,
+        ),
         // **Les TROIS airs, et rien d'autre** : le contraire exact de
         // « peindre », avec le même masque retourné. Un masque sur l'ÉTAT :
         // une section d'air pleine garde l'étage palette, donc remplir le
@@ -2113,27 +2279,30 @@ pub fn construire(
                 Some(Valeur::Melange(v)) => v.clone(),
                 _ => Vec::new(),
             };
-            Travail::Direct {
-                id: "melanger",
-                plan: Plan::nouveau(
+            peintre(
+                "melanger",
+                Plan::nouveau(
                     Masque::Tout,
                     Motif::melange(v.iter().map(|(n, b)| (*n, interner.intern(b))).collect()),
                 ),
-            }
+                &p,
+            )
         }
         "degrade" => {
             let degrade = lire_degrade(d, &p, interner)?;
-            Travail::Direct {
-                id: "degrade",
-                plan: Plan::nouveau(masque_de_cible(&p, interner), Motif::degrade(degrade)),
-            }
+            peintre(
+                "degrade",
+                Plan::nouveau(masque_de_cible(&p, interner), Motif::degrade(degrade)),
+                &p,
+            )
         }
         "bruit" => {
             let bruit = lire_bruit(d, &p, interner)?;
-            Travail::Direct {
-                id: "bruit",
-                plan: Plan::nouveau(masque_de_cible(&p, interner), Motif::bruit(bruit)),
-            }
+            peintre(
+                "bruit",
+                Plan::nouveau(masque_de_cible(&p, interner), Motif::bruit(bruit)),
+                &p,
+            )
         }
         "copier-vers" => Travail::Composee(Composee::CopierVers {
             decalage: p.vecteur("decalage"),
@@ -2201,18 +2370,15 @@ pub fn construire(
             rayon: p.entier("rayon").max(0) as u32,
             passes: p.entier("passes").max(0) as u32,
         }),
-        "lisser-formes" => {
-            Travail::Composee(Composee::LisserFormes(crate::lissage_formes::Demande {
-                matiere: p.texte("matiere").to_string(),
-                escaliers: p.texte("escaliers") == "oui",
-                escaliers_verticaux: p.texte("escaliers_verticaux") == "oui",
-                dalles: p.texte("dalles") == "oui",
-                dalles_verticales: p.texte("dalles_verticales") == "oui",
-                quarts: p.texte("quarts") == "oui",
-                rayon: p.entier("rayon").max(0) as u32,
-                passes: p.entier("passes").max(0) as u32,
-            }))
-        }
+        "lisser-formes" => Travail::Composee(Composee::LisserFormes(demande_de_famille(
+            &p,
+            p.entier("rayon").max(0) as u32,
+            p.entier("passes").max(0) as u32,
+        ))),
+        "poser-formes" => Travail::Composee(Composee::PoserFormes {
+            famille: demande_de_famille(&p, p.entier("rayon").max(0) as u32, 1),
+            garder: allume(&p, "garder"),
+        }),
         "creuser" => Travail::Composee(Composee::Creuser {
             epaisseur: p.entier("epaisseur").max(0) as u32,
         }),
@@ -2257,12 +2423,20 @@ pub fn construire(
                     }
                 }
             };
-            Travail::Composee(Composee::Relief(Terrassement {
+            let relief = Terrassement {
                 cible,
                 sens,
                 attenuation: p.entier("attenuation") as u32,
                 profil: Profil::depuis_nom(p.texte("profil")).unwrap_or(Profil::Doux),
-            }))
+            };
+            Travail::Composee(if allume(&p, EN_FORMES.nom) {
+                Composee::ReliefFormes {
+                    relief,
+                    famille: demande_de_famille(&p, 1, 1),
+                }
+            } else {
+                Composee::Relief(relief)
+            })
         }
         "remplacer-etat" => {
             let (de, filtre) = tf_anvil::split_key(p.texte("de"));

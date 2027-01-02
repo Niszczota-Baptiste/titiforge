@@ -185,6 +185,14 @@ son PC », « mettre des blocs en favoris ».
   et son nom, lus dans le pack par la règle du moteur — et ce qui manque ; une
   matière qui ne remplit pas sa case grise « Appliquer », avec la phrase du
   moteur.
+- **Les formes partout**, un interrupteur dans la fiche de chaque outil qui
+  pose ou travaille la matière, éteint par défaut : *Sculpter* « En formes »
+  (Ctrl + gauche lisse en dalles, escaliers et quarts), *Peindre* et les
+  fiches du mélange, du dégradé et du bruit « Garder les formes » (un
+  escalier repeint reste un escalier), *Relief* et *Pente* « En formes » (la
+  famille, ses genres et sa carte n'apparaissent qu'allumé), *Chemin* et
+  *Forme* « Habiller le dessus », dans la famille du bloc EN MAIN. Chaque
+  carte de famille est lue dans le pack par la même règle que le moteur.
 
 **Écarts assumés.** Une vue ne flotte pas au-dessus des autres fenêtres : la
 scène se rend SOUS l'interface, et une fenêtre flottante passerait sous les

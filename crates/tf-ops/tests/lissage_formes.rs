@@ -376,8 +376,9 @@ fn une_forme_debout_donne_sa_hauteur_en_huitiemes() {
     assert_eq!(hauteur_de(0x05), UN / 4);
 }
 
-/// **L'occupation visée** : un huitième du bas est plein au-dessus de
-/// `y + ¼`, un du haut au-dessus de `y + ¾` — en négatif aussi.
+/// **L'occupation visée** : un huitième du bas est plein STRICTEMENT
+/// au-dessus de `y + ¼`, un du haut au-dessus de `y + ¾` — en négatif aussi ;
+/// sur le seuil pile, le huitième est à moitié plein, et reste vide.
 #[test]
 fn l_occupation_visee_suit_la_surface_au_quart_pres() {
     let plat = |s: i64| [16 * s; 4];
@@ -386,10 +387,15 @@ fn l_occupation_visee_suit_la_surface_au_quart_pres() {
     assert_eq!(occupation_visee(&plat(-40 * UN), -40), 0);
     // À −39,5 : une dalle.
     assert_eq!(occupation_visee(&plat(-40 * UN + UN / 2), -40), BAS);
-    // Juste sous le quart : rien ; au quart pile : le bas.
-    assert_eq!(occupation_visee(&plat(-40 * UN + UN / 4 - 1), -40), 0);
-    assert_eq!(occupation_visee(&plat(-40 * UN + UN / 4), -40), BAS);
-    assert_eq!(occupation_visee(&plat(-40 * UN + 3 * UN / 4), -40), PLEINE);
+    // Au quart pile : rien ; juste au-dessus : le bas. De même aux trois
+    // quarts.
+    assert_eq!(occupation_visee(&plat(-40 * UN + UN / 4), -40), 0);
+    assert_eq!(occupation_visee(&plat(-40 * UN + UN / 4 + 1), -40), BAS);
+    assert_eq!(occupation_visee(&plat(-40 * UN + 3 * UN / 4), -40), BAS);
+    assert_eq!(
+        occupation_visee(&plat(-40 * UN + 3 * UN / 4 + 1), -40),
+        PLEINE
+    );
     // Un quart par colonne : la colonne sud-est seule monte.
     let q = [
         16 * 10 * UN,
@@ -1437,6 +1443,650 @@ fn le_descripteur_du_lissage_en_formes() {
 }
 
 // ── le vrai pack ────────────────────────────────────────────────────────────
+
+// ── le relief en formes ─────────────────────────────────────────────────────
+
+/// Un relief du catalogue, ses réglages par-dessus ses défauts.
+fn relief(
+    st: &St,
+    op: &str,
+    reglages: &[(&str, Valeur)],
+    sel: &BBox,
+    o: &Options,
+) -> Result<CompteRendu, Erreur> {
+    let mut p = descripteur(op).unwrap().defauts();
+    for (k, v) in reglages {
+        p.poser(k, v.clone());
+    }
+    let mut i = Interner::new();
+    let t = construire(op, &p, &mut i).unwrap();
+    executer(&t, st, &SURFACE, Folder::Region, sel, &mut i, o)
+}
+
+/// Un sol plat de pierre : le dessus de ses blocs à −41, sa surface à −40.
+fn plat(st: &St) {
+    poser(st, boite((0, -64, 0), (63, -41, 63)), PIERRE);
+}
+
+fn oui(b: bool) -> Valeur {
+    Valeur::texte(if b { "oui" } else { "non" })
+}
+
+/// La plus haute marche entre deux colonnes voisines le long de x.
+fn plus_haute_marche(h: &BTreeMap<(i32, i32), i64>) -> i64 {
+    h.iter()
+        .filter_map(|(&(x, z), &a)| h.get(&(x + 1, z)).map(|&b| (a - b).abs()))
+        .max()
+        .unwrap_or(0)
+}
+
+fn rampe(en_formes: bool, vers: [i32; 3]) -> Vec<(&'static str, Valeur)> {
+    vec![
+        ("depuis", Valeur::Vecteur([8, -41, 32])),
+        ("vers", Valeur::Vecteur(vers)),
+        ("attenuation", Valeur::Entier(0)),
+        ("en_formes", oui(en_formes)),
+        ("matiere", Valeur::texte(PIERRE)),
+    ]
+}
+
+/// La rampe posée sur un sol plat, et la surface relue de l'intérieur.
+/// Sur les deux rangées du bord, la rampe retombe vers le terrain resté plat
+/// DEHORS : c'est un talus — dalles verticales, quarts de bloc —, pas la
+/// rampe. On la juge à l'intérieur.
+fn poser_la_rampe(
+    en_formes: bool,
+    vers: [i32; 3],
+) -> (BTreeMap<BlockPos, String>, BTreeMap<(i32, i32), i64>) {
+    let p = pack();
+    let sel = boite((8, -64, 28), (56, -20, 36));
+    let st = monde();
+    plat(&st);
+    relief(&st, "pente", &rampe(en_formes, vers), &sel, &avec_pack(&p)).unwrap();
+    let monde = noms(&st, &sel);
+    let h = hauteurs(&monde, &p, &sel)
+        .into_iter()
+        .filter(|((_, z), _)| (29..=35).contains(z))
+        .collect();
+    (monde, h)
+}
+
+/// **La pente en formes suit la rampe à la demi-case**, là où la pente
+/// ordinaire monte par marches d'un bloc : huit blocs sur quarante-huit
+/// colonnes, une montée de 1/6. La surface relue — chaque forme comptée pour
+/// ce qu'elle remplit — reste à moins d'une demi-case de la rampe EXACTE,
+/// calculée ici à la main, et deux colonnes voisines ne diffèrent jamais
+/// d'un bloc entier. Si douce, la rampe est toute en DALLES : un escalier
+/// n'épouse qu'une pente raide.
+#[test]
+fn la_pente_en_formes_suit_la_rampe_a_la_demi_case() {
+    let vers = [56, -33, 32];
+    let (ordinaire, marches) = poser_la_rampe(false, vers);
+    assert_eq!(
+        plus_haute_marche(&marches),
+        UN,
+        "la pente ordinaire monte par blocs"
+    );
+    assert!(ordinaire.values().all(|n| n == PIERRE || n == AIR));
+    let (monde_formes, h) = poser_la_rampe(true, vers);
+    assert!(plus_haute_marche(&h) <= UN / 2, "{}", plus_haute_marche(&h));
+    for (&(x, z), &v) in &h {
+        // Le dessus visé en (x, z) : −41 + 8·(x − 8)/48, la surface un bloc
+        // au-dessus.
+        let voulue = (-40 * UN * 6 + (x as i64 - 8) * UN) as f64 / 6.0;
+        assert!(
+            (v as f64 - voulue).abs() <= (UN / 2) as f64,
+            "({x}, {z}) : {} au lieu de {}",
+            v as f64 / UN as f64,
+            voulue / UN as f64
+        );
+    }
+    let dalles = monde_formes
+        .iter()
+        .filter(|(c, n)| (29..=35).contains(&c.z) && n.contains("_slab"))
+        .count();
+    assert!(dalles >= 7 * 20, "{dalles} dalles seulement");
+}
+
+/// **Une rampe à 45° s'habille d'ESCALIERS** qui montent vers l'est — au
+/// milieu de la rampe, loin des bords —, chacun de la forme que le jeu lui
+/// recalculerait ; la surface reste à moins d'une demi-case de la rampe. Elle
+/// passe exactement sur les seuils des huitièmes : c'est la règle d'égalité
+/// d'`occupation_visee` qui en fait un escalier, pas un bloc coiffé d'un
+/// quart.
+#[test]
+fn une_rampe_raide_s_habille_d_escaliers() {
+    let (monde_formes, h) = poser_la_rampe(true, [16, -33, 32]);
+    for (&(x, z), &v) in &h {
+        let voulue = (-40 + (x - 8).clamp(0, 8)) as i64 * UN;
+        assert!(
+            (v - voulue).abs() <= UN / 2,
+            "({x}, {z}) : {v} au lieu de {voulue}"
+        );
+    }
+    let mut escaliers = 0;
+    for (c, n) in &monde_formes {
+        if n.contains("_stairs") && (30..=34).contains(&c.z) {
+            assert_eq!(prop(n, "facing"), Some("east"), "{c:?} : {n}");
+            assert_eq!(prop(n, "vertical"), Some("false"), "{c:?} : {n}");
+            assert_eq!(
+                Some(prop(n, "shape").unwrap()),
+                forme_du_jeu(&monde_formes, *c)
+            );
+            escaliers += 1;
+        }
+    }
+    assert!(escaliers >= 5 * 7, "{escaliers} escaliers seulement");
+}
+
+/// **Éteint, c'est le relief d'avant** : même terrassement, au bloc près ;
+/// allumé, le même terrassement et la famille demandée.
+#[test]
+fn le_relief_ne_s_habille_que_sur_demande() {
+    for op in ["elever", "aplanir", "pente"] {
+        let d = descripteur(op).unwrap();
+        assert_eq!(d.defauts().get("en_formes"), Some(&oui(false)), "{op}");
+        let mut p = d.defauts();
+        if op == "pente" {
+            p.poser("vers", Valeur::Vecteur([9, 4, 0]));
+        }
+        let mut i = Interner::new();
+        let Ok(Travail::Composee(Composee::Relief(t))) = construire(op, &p, &mut i) else {
+            panic!("{op} : éteint, le relief ordinaire")
+        };
+        p.poser("en_formes", oui(true));
+        p.poser("matiere", Valeur::texte("minecraft:oak_planks"));
+        p.poser("quarts", oui(false));
+        let Ok(Travail::Composee(Composee::ReliefFormes { relief, famille })) =
+            construire(op, &p, &mut i)
+        else {
+            panic!("{op} : allumé, en formes")
+        };
+        assert_eq!(relief, t, "{op}");
+        assert_eq!(famille.matiere, "minecraft:oak_planks");
+        assert!(!famille.quarts && famille.dalles && famille.escaliers);
+    }
+}
+
+/// **Une butte élevée en formes** : six blocs au milieu, l'atténuation
+/// jusqu'au bord. La surface relue est celle que le calcul PUR vise
+/// (`relief_en_formes`) à moins d'une demi-case, sans surplomb ni trou sous
+/// elle, et chaque escalier a la forme que le jeu lui recalculerait.
+#[test]
+fn une_butte_elevee_en_formes_est_la_surface_visee() {
+    let p = pack();
+    let st = monde();
+    plat(&st);
+    let sel = boite((16, -64, 16), (47, -20, 47));
+    let reglages = [
+        ("hauteur", Valeur::Entier(6)),
+        ("attenuation", Valeur::Entier(100)),
+        ("en_formes", oui(true)),
+        ("matiere", Valeur::texte(PIERRE)),
+    ];
+    let cr = relief(&st, "elever", &reglages, &sel, &avec_pack(&p)).unwrap();
+    assert!(cr.rapport.blocs.unwrap() > 0);
+    // La surface visée, par le calcul pur, sur le sol plat relu à la main.
+    let mut pr = descripteur("elever").unwrap().defauts();
+    for (k, v) in &reglages {
+        pr.poser(k, v.clone());
+    }
+    let Ok(Travail::Composee(Composee::ReliefFormes { relief: t, .. })) =
+        construire("elever", &pr, &mut Interner::new())
+    else {
+        panic!()
+    };
+    let mut lue = Surface::vide(15, 15, 34, 34);
+    for s in lue.s.iter_mut() {
+        *s = -40 * UN;
+    }
+    let dedans = tf_ops::terrassement::emprise(&Forme::Boite, &sel).dedans;
+    let voulue = tf_ops::executer::relief_en_formes(&t, &lue, &dedans, &sel);
+    let apres = noms(&st, &sel);
+    let h = hauteurs(&apres, &p, &sel);
+    let mut pire = 0;
+    for (&(x, z), &v) in &h {
+        pire = pire.max((v - voulue.get(x, z).unwrap()).abs());
+    }
+    assert!(pire <= UN / 2, "écart {} case", pire as f64 / UN as f64);
+    assert!(h.values().any(|&v| v >= -35 * UN), "le milieu est monté");
+    for (c, n) in &apres {
+        if c.y < -41 {
+            assert_ne!(n, AIR, "{c:?} : le sol ne se creuse pas");
+        }
+        if n != AIR && c.y > sel.min.y {
+            let dessous = &apres[&BlockPos::new(c.x, c.y - 1, c.z)];
+            assert_ne!(dessous, AIR, "{c:?} : {n} en surplomb");
+        }
+        if n.contains("_stairs") {
+            assert_eq!(
+                Some(prop(n, "shape").unwrap()),
+                forme_du_jeu(&apres, *c),
+                "{c:?}"
+            );
+        }
+    }
+    for genre in ["_slab", "_stairs"] {
+        assert!(apres.values().any(|n| n.contains(genre)), "aucun {genre}");
+    }
+}
+
+/// **Un relief qui ne change rien ne décode rien** : aplanir un sol plat à
+/// sa propre hauteur n'écrit pas un bloc et ne touche aucun chunk.
+#[test]
+fn un_relief_en_formes_qui_ne_change_rien_n_ecrit_rien() {
+    let p = pack();
+    let st = monde();
+    plat(&st);
+    let sel = boite((8, -64, 8), (40, -20, 40));
+    let cr = relief(
+        &st,
+        "aplanir",
+        &[
+            ("niveau", Valeur::Entier(-41)),
+            ("en_formes", oui(true)),
+            ("matiere", Valeur::texte(PIERRE)),
+        ],
+        &sel,
+        &avec_pack(&p),
+    )
+    .unwrap();
+    assert!(cr.rapport.patches.is_empty(), "{:?}", cr.rapport.blocs);
+    assert_eq!(cr.rapport.etages, [0; 5], "aucune section parcourue");
+}
+
+/// **Une colonne dont le dessus dépasse la sélection n'est pas à nous**,
+/// en formes comme au bloc près : un pilier qui sort par le haut reste
+/// entier quand on arase tout autour.
+#[test]
+fn une_colonne_qui_depasse_la_selection_reste_entiere() {
+    let p = pack();
+    let st = monde();
+    plat(&st);
+    poser(&st, boite((20, -40, 20), (20, -10, 20)), PIERRE);
+    let sel = boite((8, -64, 8), (40, -20, 40));
+    relief(
+        &st,
+        "aplanir",
+        &[
+            ("niveau", Valeur::Entier(-45)),
+            ("attenuation", Valeur::Entier(0)),
+            ("en_formes", oui(true)),
+            ("matiere", Valeur::texte(PIERRE)),
+        ],
+        &sel,
+        &avec_pack(&p),
+    )
+    .unwrap();
+    let pilier = noms(&st, &boite((20, -50, 20), (20, -10, 20)));
+    assert!(pilier.values().all(|n| n == PIERRE), "{pilier:?}");
+    assert_eq!(
+        noms(&st, &boite((30, -44, 30), (30, -44, 30)))[&BlockPos::new(30, -44, 30)],
+        AIR,
+        "autour, le sol est arasé"
+    );
+}
+
+/// **Un trait de relief en formes monte au-dessus de ses propres cases** :
+/// la forme — ici une couche d'un bloc au niveau du sol, ce qu'un pinceau
+/// laisse — ne dit que QUELLES colonnes bougent ; le terrain monte de quatre
+/// dans ses colonnes, et pas ailleurs.
+#[test]
+fn un_trait_de_relief_en_formes_monte_au_dessus_de_ses_cases() {
+    let p = pack();
+    let st = monde();
+    plat(&st);
+    let mut trait_ = tf_ops::Ensemble::new();
+    for z in 20..=27 {
+        trait_.inserer_rangee(-41, z, 20, 27);
+    }
+    let sel = boite((12, -64, 12), (35, -20, 35));
+    let mut pr = descripteur("elever").unwrap().defauts();
+    for (k, v) in [
+        ("hauteur", Valeur::Entier(4)),
+        ("attenuation", Valeur::Entier(0)),
+        ("en_formes", oui(true)),
+        ("matiere", Valeur::texte(PIERRE)),
+    ] {
+        pr.poser(k, v);
+    }
+    let mut i = Interner::new();
+    let t = construire("elever", &pr, &mut i).unwrap();
+    let o = Options {
+        forme: Forme::cases(trait_),
+        ..avec_pack(&p)
+    };
+    executer(&t, &st, &SURFACE, Folder::Region, &sel, &mut i, &o).unwrap();
+    let h = hauteurs(&noms(&st, &sel), &p, &sel);
+    assert_eq!(
+        h[&(23, 23)],
+        -36 * UN,
+        "le milieu du trait est monté de quatre"
+    );
+    assert_eq!(h[&(12, 12)], -40 * UN, "hors du trait, rien ne bouge");
+    assert_eq!(h[&(19, 23)], -40 * UN, "la colonne d'à côté non plus");
+}
+
+/// **Un habillage EMPILÉ que le relief recouvre redevient plein** : une
+/// dalle posée sur un escalier, le terrain élevé de trois en formes — sous la
+/// nouvelle surface, plus une forme partielle, ni la dalle ni l'escalier
+/// d'en dessous.
+#[test]
+fn un_habillage_empile_que_le_relief_recouvre_redevient_plein() {
+    let p = pack();
+    let st = monde();
+    plat(&st);
+    let escalier = "minecraft:stone_stairs|facing=east,half=bottom,shape=straight,vertical=false";
+    let dalle = "minecraft:stone_slab|facing=north,type=bottom,vertical=false";
+    // Sur toute la sélection et une case autour : chaque colonne, et chacune
+    // de ses voisines, porte l'empilement.
+    poser(&st, boite((7, -41, 7), (32, -41, 32)), escalier);
+    poser(&st, boite((7, -40, 7), (32, -40, 32)), dalle);
+    let sel = boite((8, -64, 8), (31, -20, 31));
+    relief(
+        &st,
+        "elever",
+        &[
+            ("hauteur", Valeur::Entier(3)),
+            ("attenuation", Valeur::Entier(0)),
+            ("en_formes", oui(true)),
+            ("matiere", Valeur::texte(PIERRE)),
+        ],
+        &sel,
+        &avec_pack(&p),
+    )
+    .unwrap();
+    for (c, n) in noms(&st, &boite((8, -42, 8), (31, -39, 31))) {
+        assert_eq!(n, PIERRE, "{c:?} : une forme partielle sous la surface");
+    }
+}
+
+/// **Au-dessus de zéro aussi** : la surface visée se serre au haut de la
+/// sélection en 4 096ᵉ de bloc, comme le reste. Un sol à y = 10, élevé de
+/// quatre sous une sélection qui monte à 40 : il monte de quatre — un
+/// plafond compté en blocs l'aurait ramené vers zéro, rasé.
+#[test]
+fn au_dessus_de_zero_le_relief_en_formes_monte_aussi() {
+    let p = pack();
+    let t = Terrain {
+        side: 2,
+        sections: 8,
+        ..Terrain::default()
+    };
+    let src = MemorySource::new();
+    src.put_region(SURFACE, Folder::Region, ZERO, region(&t));
+    let st = Staging::new(src, MemorySource::new());
+    poser(&st, boite((0, -64, 0), (31, 63, 31)), AIR);
+    poser(&st, boite((0, -64, 0), (31, 10, 31)), PIERRE);
+    let sel = boite((4, -64, 4), (27, 40, 27));
+    relief(
+        &st,
+        "elever",
+        &[
+            ("hauteur", Valeur::Entier(4)),
+            ("attenuation", Valeur::Entier(0)),
+            ("en_formes", oui(true)),
+            ("matiere", Valeur::texte(PIERRE)),
+        ],
+        &sel,
+        &avec_pack(&p),
+    )
+    .unwrap();
+    let h = hauteurs(&noms(&st, &sel), &p, &sel);
+    assert_eq!(h[&(15, 15)], 15 * UN);
+}
+
+/// **La berge d'un ravin ne se creuse pas** : élever d'un bloc un terrain
+/// qui longe un ravin de vingt, hors de la sélection. Les quarts des colonnes
+/// du bord lisent le fond du ravin ; l'écriture, elle, reste entre l'ancienne
+/// et la nouvelle surface de CHAQUE colonne, une case de marge.
+#[test]
+fn la_berge_d_un_ravin_ne_se_creuse_pas() {
+    let p = pack();
+    let st = monde();
+    plat(&st);
+    poser(&st, boite((0, -60, 24), (63, -41, 31)), AIR);
+    let sel = boite((8, -64, 8), (40, -20, 23));
+    relief(
+        &st,
+        "elever",
+        &[
+            ("hauteur", Valeur::Entier(1)),
+            ("attenuation", Valeur::Entier(0)),
+            ("en_formes", oui(true)),
+            ("matiere", Valeur::texte(PIERRE)),
+        ],
+        &sel,
+        &avec_pack(&p),
+    )
+    .unwrap();
+    let berge = noms(&st, &boite((8, -60, 23), (40, -43, 23)));
+    assert!(berge.values().all(|n| n == PIERRE), "la berge creusée");
+}
+
+/// **Contre un mur, la colonne ne grimpe pas** : élever de deux un terrain
+/// qui longe un mur de vingt, hors de la sélection. Les quarts du bord lisent
+/// le haut du mur ; l'écriture, elle, s'arrête à la nouvelle surface de
+/// chaque colonne — rien au-dessus.
+#[test]
+fn contre_un_mur_la_colonne_ne_grimpe_pas() {
+    let p = pack();
+    let st = monde();
+    plat(&st);
+    poser(&st, boite((0, -40, 24), (63, -21, 31)), PIERRE);
+    let sel = boite((8, -64, 8), (40, -20, 23));
+    relief(
+        &st,
+        "elever",
+        &[
+            ("hauteur", Valeur::Entier(2)),
+            ("attenuation", Valeur::Entier(0)),
+            ("en_formes", oui(true)),
+            ("matiere", Valeur::texte(PIERRE)),
+        ],
+        &sel,
+        &avec_pack(&p),
+    )
+    .unwrap();
+    let pied = noms(&st, &boite((8, -38, 23), (40, -30, 23)));
+    assert!(
+        pied.values().all(|n| n == AIR),
+        "la colonne a grimpé contre le mur"
+    );
+    // Aux deux bouts, la colonne longe aussi le terrain resté bas dehors :
+    // sa case du dessus y prend une forme. Le sol se juge entre les deux.
+    let sol = noms(&st, &boite((10, -39, 23), (38, -39, 23)));
+    assert!(
+        sol.values().all(|n| n == PIERRE),
+        "le sol est monté de deux"
+    );
+}
+
+/// **Le cône en formes** : un cratère de six blocs autour du départ, sa
+/// surface à moins d'une demi-case du cône EXACT — la distance au départ,
+/// calculée ici à la main.
+#[test]
+fn le_cone_en_formes_suit_le_cone_a_la_demi_case() {
+    let p = pack();
+    let st = monde();
+    plat(&st);
+    let sel = boite((8, -64, 8), (40, -20, 40));
+    let (cx, cz, r) = (24, 24, 12);
+    relief(
+        &st,
+        "pente",
+        &[
+            ("depuis", Valeur::Vecteur([cx, -47, cz])),
+            ("vers", Valeur::Vecteur([cx + r, -41, cz])),
+            ("forme", Valeur::texte("cône")),
+            ("attenuation", Valeur::Entier(0)),
+            ("en_formes", oui(true)),
+            ("matiere", Valeur::texte(PIERRE)),
+        ],
+        &sel,
+        &avec_pack(&p),
+    )
+    .unwrap();
+    let interieur = boite((14, -64, 14), (34, -20, 34));
+    let h = hauteurs(&noms(&st, &interieur), &p, &interieur);
+    for (&(x, z), &v) in &h {
+        let d = (((x - cx).pow(2) + (z - cz).pow(2)) as f64).sqrt();
+        let voulue = (-46.0 + 6.0 * (d / r as f64).min(1.0)) * UN as f64;
+        assert!(
+            (v as f64 - voulue).abs() <= (UN / 2) as f64 + 1.0,
+            "({x}, {z}) : {} au lieu de {}",
+            v as f64 / UN as f64,
+            voulue / UN as f64
+        );
+    }
+}
+
+/// **Sans pack, le relief en formes refuse** avant d'écrire.
+#[test]
+fn sans_pack_le_relief_en_formes_refuse() {
+    let st = monde();
+    plat(&st);
+    let sel = boite((8, -64, 28), (56, -20, 36));
+    let avant = noms(&st, &sel);
+    let r = relief(
+        &st,
+        "pente",
+        &rampe(true, [56, -33, 32]),
+        &sel,
+        &Options::default(),
+    );
+    assert!(matches!(r, Err(Erreur::SansPack { .. })), "{r:?}");
+    assert_eq!(noms(&st, &sel), avant);
+}
+
+// ── poser en formes ─────────────────────────────────────────────────────────
+
+fn poser_en_formes(
+    st: &St,
+    forme: Forme,
+    garder: bool,
+    o: &Options,
+) -> Result<CompteRendu, Erreur> {
+    let mut p = descripteur("poser-formes").unwrap().defauts();
+    p.poser("matiere", Valeur::texte(PIERRE));
+    p.poser("garder", oui(garder));
+    let mut i = Interner::new();
+    let t = construire("poser-formes", &p, &mut i).unwrap();
+    let sel = match &forme {
+        Forme::Cases(e) => e.bornes().unwrap(),
+        _ => boite((8, -60, 28), (40, -50, 34)),
+    };
+    let o = Options {
+        forme,
+        noms: o.noms,
+        compter: o.compter,
+        ..Options::default()
+    };
+    executer(&t, st, &SURFACE, Folder::Region, &sel, &mut i, &o)
+}
+
+/// Un ruban d'une case d'épaisseur, large de trois, qui monte d'un bloc
+/// toutes les quatre colonnes — ce que l'outil Chemin pose « à plat » sur une
+/// pente de 1/4 —, dans le vide : un pont.
+fn ruban() -> tf_ops::Ensemble {
+    let mut e = tf_ops::Ensemble::new();
+    for x in 8..=40 {
+        let y = -60 + (x - 8) / 4;
+        for z in 30..=32 {
+            e.inserer(BlockPos::new(x, y, z));
+        }
+    }
+    e
+}
+
+/// **Un chemin en pente se pose en dalles** : le ruban du chemin, posé en
+/// formes, n'a plus une seule marche d'un bloc — son dessus, moyenné le long
+/// du ruban SEUL, s'habille de dalles —, et rien n'est écrit hors du ruban et
+/// de la case juste au-dessus.
+#[test]
+fn un_chemin_en_pente_se_pose_en_dalles() {
+    let p = pack();
+    let st = monde();
+    let e = ruban();
+    let cr = poser_en_formes(&st, Forme::cases(e.clone()), false, &avec_pack(&p)).unwrap();
+    assert!(cr.rapport.blocs.unwrap() > 0);
+    let autour = boite((0, -64, 24), (48, -40, 38));
+    let apres = noms(&st, &autour);
+    let mut permis = e.clone();
+    for c in e.cases() {
+        permis.inserer(BlockPos::new(c.x, c.y + 1, c.z));
+    }
+    for (c, n) in &apres {
+        if !permis.contient(*c) {
+            assert_eq!(n, AIR, "{c:?} : écrit hors du ruban");
+        }
+    }
+    let milieu = boite((8, -64, 31), (40, -40, 31));
+    let h = hauteurs(&noms(&st, &milieu), &p, &milieu);
+    assert!(plus_haute_marche(&h) <= UN / 2, "{}", plus_haute_marche(&h));
+    assert!(
+        apres
+            .values()
+            .any(|n| n.starts_with("minecraft:stone_slab")),
+        "des dalles"
+    );
+    assert!(
+        e.cases()
+            .any(|c| apres[&BlockPos::new(c.x, c.y + 1, c.z)] != AIR),
+        "l'habit pose aussi AU-DESSUS du ruban, là où la moyenne monte"
+    );
+    // Les deux bouts gardent leur hauteur à la demi-case : l'habit suit le
+    // ruban, il ne le redessine pas.
+    assert!((h[&(8, 31)] - (-59 * UN)).abs() <= UN / 2);
+    assert!((h[&(40, 31)] - (-51 * UN)).abs() <= UN / 2);
+}
+
+/// **Une boîte n'a rien à habiller** : son dessus est plat, et poser en
+/// formes pose ce que « poser » poserait.
+#[test]
+fn une_boite_se_pose_sans_habit() {
+    let p = pack();
+    let st = monde();
+    let sel = boite((8, -60, 28), (40, -50, 34));
+    poser_en_formes(&st, Forme::Boite, false, &avec_pack(&p)).unwrap();
+    assert!(noms(&st, &sel).values().all(|n| n == PIERRE));
+}
+
+/// **« Garder ce qui est bâti »** : la forme ne remplit que l'air — la terre
+/// sous le ruban reste de la terre.
+#[test]
+fn poser_en_formes_garde_ce_qui_est_bati() {
+    let p = pack();
+    let st = monde();
+    let mut e = ruban();
+    for c in ruban().cases() {
+        e.inserer(BlockPos::new(c.x, c.y - 1, c.z));
+    }
+    let dessous = BlockPos::new(20, -58, 31);
+    poser(&st, boite((20, -58, 31), (20, -58, 31)), "minecraft:dirt");
+    poser_en_formes(&st, Forme::cases(e), true, &avec_pack(&p)).unwrap();
+    assert_eq!(
+        noms(&st, &BBox::single(dessous))[&dessous],
+        "minecraft:dirt"
+    );
+    // Deux cases d'épaisseur : le dessus est celui de la couche du HAUT, et
+    // il s'habille comme le ruban seul.
+    let milieu = boite((8, -64, 31), (40, -40, 31));
+    let h = hauteurs(&noms(&st, &milieu), &p, &milieu);
+    assert!(plus_haute_marche(&h) <= UN / 2, "{}", plus_haute_marche(&h));
+    assert!((h[&(8, 31)] - (-59 * UN)).abs() <= UN / 2);
+}
+
+/// **Sans pack, poser en formes refuse** avant d'écrire.
+#[test]
+fn sans_pack_poser_en_formes_refuse() {
+    let st = monde();
+    let r = poser_en_formes(&st, Forme::cases(ruban()), false, &Options::default());
+    assert!(matches!(r, Err(Erreur::SansPack { .. })), "{r:?}");
+    assert!(noms(&st, &boite((8, -60, 30), (40, -50, 32)))
+        .values()
+        .all(|n| n == AIR));
+}
 
 fn chemin_du_pack() -> Option<PathBuf> {
     let p = PathBuf::from(std::env::var_os("TF_PACK")?);

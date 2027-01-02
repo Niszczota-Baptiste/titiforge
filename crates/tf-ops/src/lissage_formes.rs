@@ -489,17 +489,21 @@ impl Surface {
 }
 
 /// **L'occupation visée de la case de hauteur `y`**, d'après les quarts de
-/// sa colonne : un huitième du bas est plein quand la surface passe au-dessus
-/// de `y + ¼`, un du haut au-dessus de `y + ¾`.
+/// sa colonne : un huitième du bas est plein quand la surface passe
+/// STRICTEMENT au-dessus de `y + ¼` — elle le remplit alors à plus de
+/// moitié —, un du haut au-dessus de `y + ¾`. Sur le seuil pile, le huitième
+/// est à moitié plein : à égalité, la case la MOINS pleine, comme
+/// [`choisir`]. C'est ce qui fait d'une rampe à 45° un escalier — elle passe
+/// exactement sur les seuils —, au lieu d'un bloc plein coiffé d'un quart.
 pub fn occupation_visee(quarts: &[i64; 4], y: i32) -> u8 {
     let base = 16 * (y as i64) * UN;
     let mut m = 0u8;
     for (i, &q) in quarts.iter().enumerate() {
         let (ox, oz) = (i & 1, i >> 1);
-        if q >= base + 4 * UN {
+        if q > base + 4 * UN {
             m |= bit(ox, 0, oz);
         }
-        if q >= base + 12 * UN {
+        if q > base + 12 * UN {
             m |= bit(ox, 1, oz);
         }
     }
@@ -562,6 +566,119 @@ pub struct EscalierPose {
 pub struct Posee {
     pub id: StateId,
     pub escalier: Option<EscalierPose>,
+}
+
+/// **Une famille prête à poser** : ses états internés dans la table du fil
+/// — ce que l'écrivain compare et pose. Le lissage, le relief et le chemin
+/// en formes la préparent par la même fonction : une seule lecture de la
+/// famille, donc une seule façon de la poser.
+pub struct Pret {
+    pub airs: [StateId; 3],
+    pub connues: HashMap<StateId, u8>,
+    pub posees: Vec<Posee>,
+    pub masques: Vec<u8>,
+    pub plein: StateId,
+}
+
+/// Interne la famille dans la table du fil.
+pub fn preparer(fam: &Famille, interner: &mut Interner) -> Pret {
+    let airs = crate::catalogue::AIRS.map(|a| interner.intern(a));
+    let connues = fam
+        .connues
+        .iter()
+        .map(|(cle, o)| (interner.intern(cle), *o))
+        .collect();
+    let posees = fam
+        .formes
+        .iter()
+        .map(|f| Posee {
+            id: interner.intern(&f.cle),
+            escalier: f.escalier.as_ref().map(|e| EscalierPose {
+                facing: e.facing,
+                bas: e.bas,
+                regle: e.regle,
+                etats: [0, 1, 2, 3, 4].map(|i| interner.intern(&e.variantes[i])),
+            }),
+        })
+        .collect();
+    Pret {
+        airs,
+        connues,
+        posees,
+        masques: fam.formes.iter().map(|f| f.occupation).collect(),
+        plein: interner.intern(&fam.plein),
+    }
+}
+
+impl Pret {
+    /// L'écrivain de cette famille, pour cette surface voulue.
+    pub fn ecrivain<'a>(
+        &'a self,
+        surface: &'a Surface,
+        vide: StateId,
+        compter: bool,
+        forme: &'a Forme,
+    ) -> LissageEnFormes<'a> {
+        LissageEnFormes {
+            surface,
+            plein: self.plein,
+            formes: &self.posees,
+            masques: &self.masques,
+            connues: &self.connues,
+            airs: self.airs,
+            vide,
+            compter,
+            forme,
+        }
+    }
+}
+
+/// **Les cases qu'un relief en formes a le droit d'écrire**, et leur boîte :
+/// dans chaque colonne de la sélection dont la surface voulue diffère de la
+/// surface lue — hors de l'emprise, la voulue EST la lue —, de la case de
+/// la plus haute des deux surfaces à celle de la plus basse, et une de plus
+/// dessous : une forme empilée sous le dessus, que la surface recouvre,
+/// redevient pleine. Rien au-dessus : contre un voisin plus haut, la colonne
+/// ne grimpe pas. Une règle PAR
+/// COLONNE, jamais l'union des autres : au bord d'un ravin, les quarts d'une
+/// colonne lisent la voisine du fond, et une boîte commune laisserait
+/// l'écrivain creuser la berge de plusieurs blocs selon ce qu'il y a
+/// ailleurs. `None` : rien ne change, rien à décoder.
+pub fn cases_des_changements(
+    lue: &Surface,
+    voulue: &Surface,
+    sel: &BBox,
+) -> Option<(BBox, crate::ensemble::Ensemble)> {
+    // La case qui porte une hauteur `s` est celle qui contient son dernier
+    // huitième : `(s − 1) / UN`, à la division plancher.
+    let case = |s: i64| (s - 1).div_euclid(UN);
+    let mut e = crate::ensemble::Ensemble::new();
+    let mut b: Option<BBox> = None;
+    for z in sel.min.z..=sel.max.z {
+        for x in sel.min.x..=sel.max.x {
+            let (Some(a), Some(v)) = (lue.get(x, z), voulue.get(x, z)) else {
+                continue;
+            };
+            if a == v {
+                continue;
+            }
+            let bas = (case(a.min(v)) - 1).max(sel.min.y as i64) as i32;
+            let haut = case(a.max(v)).min(sel.max.y as i64) as i32;
+            if bas > haut {
+                continue;
+            }
+            for y in bas..=haut {
+                e.inserer(BlockPos::new(x, y, z));
+            }
+            for p in [BlockPos::new(x, bas, z), BlockPos::new(x, haut, z)] {
+                match b.as_mut() {
+                    Some(b) => b.extend(p),
+                    None => b = Some(BBox::single(p)),
+                }
+            }
+        }
+    }
+    b.map(|b| (b, e))
 }
 
 /// **L'opération** : elle applique une surface déjà lissée, colonne par

@@ -2360,6 +2360,20 @@ pub struct Etat {
     /// Les paramètres du LISSAGE au pinceau : ceux de l'opération « Lisser »,
     /// bornes comprises — la fiche les dessine depuis son descripteur.
     pub lissage: Params,
+    /// Ctrl + gauche lisse-t-il EN FORMES — dalles, escaliers, quarts de
+    /// bloc de la famille choisie ? Et les paramètres de « Lisser en
+    /// formes » que le trait emporte alors.
+    pub sculpture_en_formes: bool,
+    pub lissage_formes: Params,
+    /// Le pinceau de PEINTURE garde-t-il les formes — une dalle repeinte
+    /// reste une dalle (`tf_ops::garde_forme`) ?
+    pub peinture_en_formes: bool,
+    /// L'outil Forme et le Chemin posent-ils EN FORMES — « Poser en
+    /// formes », le dessus habillé de la famille du bloc en main ? Et les
+    /// réglages de cette famille, communs aux deux : genres et lissage.
+    pub forme_en_formes: bool,
+    pub chemin_en_formes: bool,
+    pub pose_formes: Params,
     /// Le peintre en DÉGRADÉ : les paramètres de l'opération « degrade »,
     /// et ses deux points.
     pub degrade: ReglageDegrade,
@@ -3197,6 +3211,16 @@ impl Etat {
             memo_courbe: Default::default(),
             memo_bande: Default::default(),
             pinceau: Pinceau::default(),
+            sculpture_en_formes: false,
+            peinture_en_formes: false,
+            forme_en_formes: false,
+            chemin_en_formes: false,
+            pose_formes: catalogue::descripteur("poser-formes")
+                .map(|d| d.defauts())
+                .unwrap_or_default(),
+            lissage_formes: catalogue::descripteur(Sculpture::LisserFormes.op())
+                .map(|d| d.defauts())
+                .unwrap_or_default(),
             lissage: catalogue::descripteur(Sculpture::Lisser.op())
                 .expect("le lissage est au catalogue")
                 .defauts(),
@@ -3532,22 +3556,56 @@ impl Etat {
     /// n'est pas celle-là.
     pub fn famille_de_lissage(&self) -> Option<FamilleDeLissage> {
         let d = self.atelier.descripteur();
-        if d.id != "lisser-formes" {
+        let en_formes = d.params.iter().any(|p| p.nom == catalogue::EN_FORMES.nom)
+            && matches!(
+                self.atelier.params.get(catalogue::EN_FORMES.nom),
+                Some(Valeur::Texte(t)) if t == "oui"
+            );
+        if d.id != "lisser-formes" && !en_formes {
             return None;
         }
+        Some(self.famille_depuis(&self.atelier.params))
+    }
+
+    /// **La famille que le pinceau de sculpture posera** en lissant en
+    /// formes — les paramètres de sa fiche, par la même règle.
+    pub fn famille_du_pinceau(&self) -> FamilleDeLissage {
+        self.famille_depuis(&self.lissage_formes)
+    }
+
+    /// Les paramètres de « Poser en formes » pour l'outil Forme et le Chemin :
+    /// les réglages de la fiche, la matière étant le bloc EN MAIN.
+    pub fn params_de_pose(&self, garder: bool) -> Params {
+        let mut p = self.pose_formes.clone();
+        p.poser(
+            catalogue::MATIERE_DE_FAMILLE.nom,
+            Valeur::Texte(self.bloc_tirage.clone()),
+        );
+        p.poser("garder", Valeur::texte(if garder { "oui" } else { "non" }));
+        p
+    }
+
+    /// **La famille que l'outil Forme ou le Chemin posera** en formes.
+    pub fn famille_de_pose(&self) -> FamilleDeLissage {
+        self.famille_depuis(&self.params_de_pose(false))
+    }
+
+    /// La famille que des paramètres de « Lisser en formes » désignent, lue
+    /// dans les règles du pack SANS attendre.
+    pub fn famille_depuis(&self, params: &Params) -> FamilleDeLissage {
         let table = match self.regles.sans_attendre() {
-            None => return Some(FamilleDeLissage::EnCours),
-            Some(None) => return Some(FamilleDeLissage::SansPack),
+            None => return FamilleDeLissage::EnCours,
+            Some(None) => return FamilleDeLissage::SansPack,
             Some(Some(t)) => t,
         };
-        let texte = |nom: &str| match self.atelier.params.get(nom) {
+        let texte = |nom: &str| match params.get(nom) {
             Some(Valeur::Texte(t)) => t.clone(),
             _ => String::new(),
         };
         let oui = |nom: &str| texte(nom) == "oui";
         let matiere = match catalogue::cle_de_bloc(&texte("matiere")) {
             Ok(m) => m,
-            Err(e) => return Some(FamilleDeLissage::Refusee(e)),
+            Err(e) => return FamilleDeLissage::Refusee(e),
         };
         let demande = tf_ops::lissage_formes::Demande {
             matiere,
@@ -3559,10 +3617,10 @@ impl Etat {
             rayon: 1,
             passes: 1,
         };
-        Some(match tf_ops::lissage_formes::famille(table, &demande) {
+        match tf_ops::lissage_formes::famille(table, &demande) {
             Ok(f) => FamilleDeLissage::Trouvee(f),
             Err(e) => FamilleDeLissage::Refusee(e),
-        })
+        }
     }
 
     /// **Suit le conseil** : passe à l'opération qui vise tous les états du
@@ -6186,7 +6244,8 @@ impl Etat {
                             "le bruit peint ce qui est bâti — rien sous le curseur".into();
                     }
                     But::Sculpture {
-                        geste: g @ (Sculpture::Creuser | Sculpture::Lisser),
+                        geste:
+                            g @ (Sculpture::Creuser | Sculpture::Lisser | Sculpture::LisserFormes),
                         ..
                     } => {
                         self.message = format!("rien à {} : c'est le plan de référence", g.nom());
@@ -6260,6 +6319,9 @@ impl Etat {
                 let sel = cases.bornes()?;
                 let mut params = Params::new();
                 params.poser("bloc", Valeur::Texte(bloc));
+                if self.peinture_en_formes {
+                    params.poser(catalogue::GARDER_LES_FORMES.nom, Valeur::texte("oui"));
+                }
                 Some(Commande::Appliquer {
                     op: "peindre",
                     params,
@@ -6283,6 +6345,7 @@ impl Etat {
                         p
                     }
                     Sculpture::Lisser => self.lissage.clone(),
+                    Sculpture::LisserFormes => self.lissage_formes.clone(),
                 };
                 Some(Commande::Sculpter {
                     geste,
@@ -6367,6 +6430,8 @@ impl Etat {
     pub fn commencer_sculpture(&mut self, ctrl: bool, droit: bool) -> bool {
         let geste = if droit {
             Sculpture::Creuser
+        } else if ctrl && self.sculpture_en_formes {
+            Sculpture::LisserFormes
         } else if ctrl {
             Sculpture::Lisser
         } else {
@@ -7242,9 +7307,16 @@ impl Etat {
         };
         let mut params = Params::new();
         params.poser("bloc", Valeur::Texte(bloc));
+        let en_formes = self.forme_en_formes && !creuser;
+        let (op, params) = if en_formes {
+            ("poser-formes", self.params_de_pose(r.garder))
+        } else {
+            (op, params)
+        };
         let verbe = if creuser { "Creuser" } else { "Poser" };
+        let suffixe = if en_formes { " en formes" } else { "" };
         self.symetriser(Some(Commande::Geste {
-            libelle: format!("{verbe} {}", r.genre.avec_article()),
+            libelle: format!("{verbe} {}{suffixe}", r.genre.avec_article()),
             op,
             params,
             // Les cases se jugent dans le FIL : seize millions pour une
@@ -7516,12 +7588,19 @@ impl Etat {
         };
         let mut params = Params::new();
         params.poser("bloc", Valeur::Texte(bloc));
+        let en_formes = self.chemin_en_formes && !r.creuser;
+        let (op, params) = if en_formes {
+            ("poser-formes", self.params_de_pose(r.garder))
+        } else {
+            (op, params)
+        };
         let noeuds = std::mem::take(&mut self.noeuds_chemin);
         self.dernier_chemin = noeuds.clone();
         let verbe = if r.creuser { "Creuser" } else { "Poser" };
+        let suffixe = if en_formes { " en formes" } else { "" };
         let c = Some(Commande::Geste {
             libelle: format!(
-                "{verbe} un chemin ({}, {} nœuds)",
+                "{verbe} un chemin{suffixe} ({}, {} nœuds)",
                 r.courbe.nom(),
                 noeuds.len()
             ),

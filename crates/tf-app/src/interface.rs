@@ -3615,7 +3615,14 @@ fn fiche_sculpture(ui: &mut Ui, e: &mut Etat) {
             "AJOUTE le bloc en main dans l'air, devant la surface visée",
         ),
         ("droit", "CREUSE ce qui est bâti sous le pinceau"),
-        ("Ctrl + gauche", "LISSE le terrain sous le pinceau"),
+        (
+            "Ctrl + gauche",
+            if e.sculpture_en_formes {
+                "LISSE le terrain sous le pinceau, en dalles, escaliers et quarts de bloc"
+            } else {
+                "LISSE le terrain sous le pinceau"
+            },
+        ),
     ] {
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(geste).strong());
@@ -3633,20 +3640,24 @@ fn fiche_sculpture(ui: &mut Ui, e: &mut Etat) {
     bloc_en_main(ui, e);
     ui.add_space(4.0);
     etiquette(ui, &p, "Lissage");
-    if let Some(d) = tf_ops::catalogue::descripteur(gestes::Sculpture::Lisser.op()) {
-        for decl in d.params {
-            // Les défauts du descripteur y sont depuis le départ : un
-            // paramètre absent est un paramètre que « Lisser » a gagné
-            // depuis, et la fiche le montrera dès la prochaine séance.
-            let Some(mut v) = e.lissage.get(decl.nom).cloned() else {
-                continue;
-            };
-            ui.label(decl.label);
-            let aide = aide!(e);
-            if champ(ui, decl, &mut v, aide) {
-                e.lissage.poser(decl.nom, v);
-            }
-        }
+    ui.add(Interrupteur::new(&mut e.sculpture_en_formes, "En formes"))
+        .on_hover_text(
+            "Ctrl + gauche habille la surface lissée de dalles, d'escaliers et de quarts de \
+             bloc de la famille du bloc plein — « Lisser en formes » sous le pinceau",
+        );
+    if e.sculpture_en_formes {
+        champs_de(ui, e, gestes::Sculpture::LisserFormes.op(), &[], |e| {
+            &mut e.lissage_formes
+        });
+        let f = e.famille_du_pinceau();
+        famille_du_lissage(ui, e, &f);
+    } else {
+        // Les défauts du descripteur y sont depuis le départ : un paramètre
+        // absent est un paramètre que « Lisser » a gagné depuis, et la fiche
+        // le montrera dès la prochaine séance.
+        champs_de(ui, e, gestes::Sculpture::Lisser.op(), &[], |e| {
+            &mut e.lissage
+        });
     }
 }
 
@@ -3687,13 +3698,66 @@ fn gestes_de_l_outil(ui: &mut Ui, p: &Palette, lignes: &[(&str, &str)]) {
     }
 }
 
+/// `sauf`, plus « En formes » et les paramètres de la famille, que
+/// [`en_formes`] dessine à part.
+fn sans_famille<'a>(sauf: &[&'a str]) -> Vec<&'a str> {
+    let mut v = sauf.to_vec();
+    v.push(catalogue::EN_FORMES.nom);
+    v.extend(catalogue::PARAMS_DE_FAMILLE);
+    v
+}
+
+/// **« En formes »** dans la fiche d'un relief : l'interrupteur, puis —
+/// allumé — le bloc plein, ses genres de formes, et la famille que le pack
+/// lui donne, lue par la règle du moteur. Éteint, rien de la famille ne se
+/// montre : il ne changerait rien.
+fn en_formes(ui: &mut Ui, e: &mut Etat, op: &str, quel: fn(&mut Etat) -> &mut catalogue::Params) {
+    let p = pal(ui);
+    ui.add_space(4.0);
+    etiquette(ui, &p, "En formes");
+    let nom = catalogue::EN_FORMES.nom;
+    let mut allume = matches!(quel(e).get(nom), Some(Valeur::Texte(t)) if t == "oui");
+    if ui
+        .add(Interrupteur::new(
+            &mut allume,
+            "Dalles, escaliers et quarts de bloc",
+        ))
+        .on_hover_text(
+            "La surface visée garde sa fraction — la pente exacte, l'atténuation sans marche — \
+             et chaque case du bord prend la forme de la famille qui l'épouse le mieux. Ce \
+             qui monte est du bloc plein de la famille",
+        )
+        .changed()
+    {
+        quel(e).poser(nom, Valeur::texte(if allume { "oui" } else { "non" }));
+    }
+    if !allume {
+        return;
+    }
+    let Some(d) = tf_ops::catalogue::descripteur(op) else {
+        return;
+    };
+    let autres: Vec<&str> = d
+        .params
+        .iter()
+        .map(|x| x.nom)
+        .filter(|n| !catalogue::PARAMS_DE_FAMILLE.contains(n))
+        .collect();
+    champs_de(ui, e, op, &autres, quel);
+    let params = quel(e).clone();
+    let f = e.famille_depuis(&params);
+    famille_du_lissage(ui, e, &f);
+}
+
 /// **La fiche du Relief** — l'*Elevation* d'Axiom : le pinceau, la hauteur
 /// d'un trait, l'atténuation et son profil, puis le niveau et le sens
 /// d'« Aplanir », et les mêmes gestes sur la sélection entière.
 fn fiche_relief(ui: &mut Ui, e: &mut Etat) {
     let p = pal(ui);
     reglage_pinceau(ui, e);
-    champs_de(ui, e, "elever", &[], |e| &mut e.relief.params);
+    champs_de(ui, e, "elever", &sans_famille(&[]), |e| {
+        &mut e.relief.params
+    });
     gestes_de_l_outil(
         ui,
         &p,
@@ -3717,9 +3781,14 @@ fn fiche_relief(ui: &mut Ui, e: &mut Etat) {
     );
     ui.add_space(4.0);
     etiquette(ui, &p, "Aplanir");
-    champs_de(ui, e, "aplanir", &["attenuation", "profil"], |e| {
-        &mut e.relief.params
-    });
+    champs_de(
+        ui,
+        e,
+        "aplanir",
+        &sans_famille(&["attenuation", "profil"]),
+        |e| &mut e.relief.params,
+    );
+    en_formes(ui, e, "elever", |e| &mut e.relief.params);
     let actif = e.editable && !e.occupe && e.selection.boite().is_some();
     let h = e.relief.hauteur();
     let mut demande = None;
@@ -3768,7 +3837,10 @@ fn fiche_relief(ui: &mut Ui, e: &mut Etat) {
 fn fiche_pente(ui: &mut Ui, e: &mut Etat) {
     let p = pal(ui);
     reglage_pinceau(ui, e);
-    champs_de(ui, e, "pente", &["depuis", "vers"], |e| &mut e.pente.params);
+    champs_de(ui, e, "pente", &sans_famille(&["depuis", "vers"]), |e| {
+        &mut e.pente.params
+    });
+    en_formes(ui, e, "pente", |e| &mut e.pente.params);
     ui.add_space(4.0);
     etiquette(ui, &p, "Points");
     let case = |c: Option<tf_world::coords::BlockPos>| {
@@ -4109,6 +4181,7 @@ fn fiche_forme(ui: &mut Ui, e: &mut Etat) {
         .color(p.texte_3),
     );
     bloc_en_main(ui, e);
+    pose_en_formes(ui, e, |e| &mut e.forme_en_formes);
 }
 
 /// L'identifiant du champ de l'outil Texte : un test y tape comme au
@@ -4385,6 +4458,31 @@ fn fiche_chemin(ui: &mut Ui, e: &mut Etat) {
         .color(p.texte_3),
     );
     bloc_en_main(ui, e);
+    pose_en_formes(ui, e, |e| &mut e.chemin_en_formes);
+}
+
+/// **« En formes »** dans la fiche d'un outil qui POSE (la forme, le
+/// chemin) : l'interrupteur, puis — allumé — les genres de formes de la
+/// famille du bloc en main, le lissage du dessus, et la famille que le pack
+/// lui donne, lue par la règle du moteur (`Etat::famille_de_pose`).
+fn pose_en_formes(ui: &mut Ui, e: &mut Etat, quel: fn(&mut Etat) -> &mut bool) {
+    let p = pal(ui);
+    ui.add_space(4.0);
+    etiquette(ui, &p, "En formes");
+    ui.add(Interrupteur::new(quel(e), "Habiller le dessus"))
+        .on_hover_text(
+            "Pose dans le bloc en main, puis habille le DESSUS de dalles, d'escaliers et de \
+             quarts de bloc de sa famille : le dessus se moyenne le long de ce qu'on pose \
+             seul — une route en pente douce, un dôme arrondi. Creuser reste creuser",
+        );
+    if !*quel(e) {
+        return;
+    }
+    champs_de(ui, e, "poser-formes", &["matiere", "garder"], |e| {
+        &mut e.pose_formes
+    });
+    let f = e.famille_de_pose();
+    famille_du_lissage(ui, e, &f);
 }
 
 fn reglage_pinceau(ui: &mut Ui, e: &mut Etat) {
@@ -6044,6 +6142,16 @@ fn fiche_outil(ui: &mut Ui, e: &mut Etat) {
                 )
                 .small()
                 .color(p.texte_3),
+            );
+            ui.add(Interrupteur::new(
+                &mut e.peinture_en_formes,
+                "Garder les formes",
+            ))
+            .on_hover_text(
+                "Une dalle, un escalier, un quart de bloc repeints restent une dalle, un \
+                 escalier, un quart de bloc — dans la matière du bloc en main, tournés de \
+                 même. Une forme que la matière n'a pas reste telle quelle, et le journal \
+                 la nomme",
             );
             bloc_en_main(ui, e);
             return;

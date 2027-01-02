@@ -439,20 +439,28 @@ fn peindre_ne_commence_pas_sur_le_plan() {
 
 /// **Un bouton, un geste ; un geste, une opération** — sur les cases du
 /// trait, jamais sa boîte, et en UNE commande. Ajouter pose le bloc EN MAIN,
-/// creuser peint de l'AIR, lisser emporte les réglages de la fiche.
+/// creuser peint de l'AIR, lisser emporte les réglages de la fiche — ceux du
+/// lissage EN FORMES quand son interrupteur est allumé.
 #[test]
 fn chaque_geste_de_sculpture_part_par_son_operation() {
-    for (ctrl, droit, geste) in [
-        (false, false, Sculpture::Ajouter),
-        (false, true, Sculpture::Creuser),
-        (true, false, Sculpture::Lisser),
-        // Ctrl ne change pas le sens du bouton droit.
-        (true, true, Sculpture::Creuser),
+    for (ctrl, droit, en_formes, geste) in [
+        (false, false, false, Sculpture::Ajouter),
+        (false, true, false, Sculpture::Creuser),
+        (true, false, false, Sculpture::Lisser),
+        (true, false, true, Sculpture::LisserFormes),
+        // Ctrl ne change pas le sens du bouton droit, « en formes » non plus.
+        (true, true, false, Sculpture::Creuser),
+        (true, true, true, Sculpture::Creuser),
+        // Sans Ctrl, « en formes » n'est pas un lissage : gauche ajoute.
+        (false, false, true, Sculpture::Ajouter),
     ] {
         let mut e = etat();
         e.pinceau.rayon = 1;
         e.bloc_tirage = "minecraft:gold_block".into();
         e.lissage.poser("rayon", Valeur::Entier(5));
+        e.sculpture_en_formes = en_formes;
+        e.lissage_formes
+            .poser("matiere", Valeur::texte("minecraft:stone_bricks"));
         viser(&mut e, 0, 0, 0);
         e.vise.pose = Some(BlockPos::new(0, 1, 0));
         assert!(e.commencer_sculpture(ctrl, droit), "{geste:?}");
@@ -482,12 +490,22 @@ fn chaque_geste_de_sculpture_part_par_son_operation() {
         let bloc = match geste {
             Sculpture::Ajouter => Some(Valeur::texte("minecraft:gold_block")),
             Sculpture::Creuser => Some(Valeur::texte("minecraft:air")),
-            Sculpture::Lisser => None,
+            Sculpture::Lisser | Sculpture::LisserFormes => None,
         };
         assert_eq!(params.get("bloc").cloned(), bloc, "{geste:?}");
         if geste == Sculpture::Lisser {
             assert_eq!(params, e.lissage, "les réglages de la fiche, tels quels");
             assert_eq!(params.get("rayon"), Some(&Valeur::Entier(5)));
+        }
+        if geste == Sculpture::LisserFormes {
+            assert_eq!(
+                params, e.lissage_formes,
+                "les réglages EN FORMES de la fiche"
+            );
+            assert_eq!(
+                params.get("matiere"),
+                Some(&Valeur::texte("minecraft:stone_bricks"))
+            );
         }
         let Forme::Cases(c) = forme else { panic!() };
         assert_eq!(c.len(), n, "tout le trait, en une fois");
