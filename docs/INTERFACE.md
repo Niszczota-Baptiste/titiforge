@@ -177,6 +177,14 @@ son PC », « mettre des blocs en favoris ».
   choisir.
 - **Le Presse-papiers** (*Clipboard*) : ce qu'il tient, d'où, comment il se
   pose, et Copier, Couper, Coller, Ranger.
+- **L'Opération** : la palette des opérations (« //smooth » en propose
+  deux : *Lisser* et *Lisser en formes*) et la fiche de celle qu'on choisit,
+  engendrée depuis son descripteur. Un choix « non / oui » s'y dessine en
+  INTERRUPTEUR. La fiche de *Lisser en formes* dit aussi sa FAMILLE — le bloc
+  plein, ses dalles, ses escaliers, ses quarts de bloc, chacun avec son icône
+  et son nom, lus dans le pack par la règle du moteur — et ce qui manque ; une
+  matière qui ne remplit pas sa case grise « Appliquer », avec la phrase du
+  moteur.
 
 **Écarts assumés.** Une vue ne flotte pas au-dessus des autres fenêtres : la
 scène se rend SOUS l'interface, et une fenêtre flottante passerait sous les

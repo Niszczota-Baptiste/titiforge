@@ -76,6 +76,7 @@ fn lancer() {
     // Une capture n'a pas de souris : son curseur est au CENTRE, sauf si on
     // le pose — en pixels, comptés depuis le haut à gauche, comme une souris.
     let mut curseur: Option<[f32; 2]> = None;
+    let mut sans_selection = false;
     let mut outil: Option<tf_app::etat::Outil> = None;
     let mut a_importer: Option<String> = None;
     let mut mode = tf_render::controles::Mode::Edition;
@@ -222,12 +223,21 @@ fn lancer() {
                         }
                     }
                     // L'orbite autour du point sous --curseur, tournée de
-                    // tant de degrés autour de lui.
-                    ("orbite", n, None) => match n.map_or(Ok(0.0), str::parse::<f32>) {
-                        Ok(n) if n.is_finite() => VueDeCapture::Orbite(n),
+                    // tant de degrés autour de lui, puis approchée de tant
+                    // de crans de molette (facultatif).
+                    ("orbite", n, m) => match (
+                        n.map_or(Ok(0.0), str::parse::<f32>),
+                        m.map_or(Ok(0.0), str::parse::<f32>),
+                    ) {
+                        (Ok(n), Ok(m)) if n.is_finite() && m.is_finite() => {
+                            VueDeCapture::Orbite(n, m)
+                        }
                         _ => {
-                            eprintln!("--vue : « {v} » — l'orbite prend un angle en degrés");
-                            VueDeCapture::Orbite(0.0)
+                            eprintln!(
+                                "--vue : « {v} » — l'orbite prend un angle en degrés, puis \
+                                 des crans d'approche"
+                            );
+                            VueDeCapture::Orbite(0.0, 0.0)
                         }
                     },
                     // La couche montée (ou descendue) de tant de blocs, comme
@@ -697,6 +707,9 @@ fn lancer() {
                     ),
                 }
             }
+            // Une capture de TERRAIN : ni la sélection de démonstration, ni
+            // le quadrillage des chunks par-dessus ce qu'on veut regarder.
+            "--sans-selection" => sans_selection = true,
             "--curseur" => {
                 let v: Vec<f32> = args
                     .next()
@@ -904,6 +917,7 @@ fn lancer() {
                     accueil,
                     nuancier,
                     familles: ouvert.assets.familles(),
+                    regles: ouvert.assets.regles_en_fond(),
                     couleurs: ouvert.assets.couleurs(),
                     vignettes: ouvert.assets.vignettes(),
                     proprietes: ouvert.assets.proprietes(),
@@ -921,6 +935,7 @@ fn lancer() {
                     elements,
                     presse: a_importer.map(|f| presse_de(&f)),
                     curseur,
+                    sans_selection,
                     niveau,
                     theme,
                     vue,
@@ -993,6 +1008,9 @@ struct AMontrer {
     accueil: Option<tf_app::accueil::Accueil>,
     nuancier: tf_app::nuancier::Nuancier,
     familles: tf_app::etat::Familles,
+    /// Les règles du pack, dérivées en fond — la fiche d'une opération qui
+    /// a besoin du pack les ATTEND, comme le moteur les attendrait.
+    regles: tf_app::regles::Regles,
     /// La couleur des blocs du pack — l'assistant de dégradé la lit.
     couleurs: std::sync::Arc<tf_assets::couleur::Couleurs>,
     /// L'icône des blocs du pack — la barre de blocs et le sélecteur.
@@ -1020,6 +1038,8 @@ struct AMontrer {
     presse: Option<tf_app::moteur::PressePapiers>,
     /// Le curseur, en pixels ; `None` = le centre de l'image.
     curseur: Option<[f32; 2]>,
+    /// Ni sélection de démonstration, ni quadrillage.
+    sans_selection: bool,
     /// Ce que `level.dat` dit du monde : un monde vide allume le plan de
     /// référence, comme dans la fenêtre.
     niveau: Option<tf_world::niveau::Niveau>,
@@ -1211,8 +1231,9 @@ enum VueDeCapture {
     Coupe,
     /// L'élévation, sa coupe poussée de tant de blocs.
     Elevation(f32),
-    /// L'orbite autour du point visé, tournée de tant de degrés.
-    Orbite(f32),
+    /// L'orbite autour du point visé, tournée de tant de degrés, approchée
+    /// de tant de crans.
+    Orbite(f32, f32),
     /// La couche montée de tant de blocs (négatif : descendue).
     Couche(i32),
 }
@@ -1305,6 +1326,7 @@ fn capturer(
         accueil,
         nuancier,
         familles,
+        regles,
         bloc,
         operation,
         params,
@@ -1313,6 +1335,7 @@ fn capturer(
         elements,
         presse,
         curseur,
+        sans_selection,
         niveau,
         theme,
         vue,
@@ -1420,12 +1443,18 @@ fn capturer(
     ));
     etat.quadrillage.chunks = Some(1);
     etat.quadrillage.mca = Some(0);
+    if sans_selection {
+        etat.selection = tf_world::selection::Selection::nouvelle();
+        etat.quadrillage.chunks = None;
+        etat.quadrillage.mca = None;
+    }
     if let Some(a) = accueil {
         etat.accueil = a;
         etat.accueil.ouvert = true;
     }
     etat.nuancier = nuancier;
     etat.familles = familles;
+    etat.regles = regles;
     etat.poser_couleurs(couleurs);
     // Une capture montre ce que la fenêtre montrera une fois les icônes
     // dessinées : elle les ATTEND, la fenêtre non.
@@ -1447,6 +1476,11 @@ fn capturer(
     }
     if let Some(op) = operation {
         if etat.atelier.choisir(&op) {
+            // Une capture montre la fiche telle qu'elle sera une fois le
+            // pack lu : elle attend les règles, la fenêtre non.
+            if etat.atelier.descripteur().cout.pack {
+                let _ = etat.regles.table();
+            }
             for (k, v) in &params {
                 use tf_ops::catalogue::Saisie;
                 use tf_ops::catalogue::Valeur;
@@ -1769,9 +1803,10 @@ fn capturer(
             etat.basculer_elevation();
             etat.pousser_coupe(n);
         }
-        VueDeCapture::Orbite(degres) => {
+        VueDeCapture::Orbite(degres, crans) => {
             etat.basculer_orbite();
             etat.tourner_vue(degres.to_radians(), 0.0);
+            etat.molette(crans, 1.0, None, larg as f32 / haut.max(1) as f32);
             println!("  {}", etat.message);
         }
         VueDeCapture::Couche(n) => {

@@ -222,7 +222,7 @@ sur un multiple de seize — passe par le complément : **7,7 ms au lieu de
 ## Commandes
 
 ```bash
-cargo test            # tous les crates (2651 tests aujourd’hui)
+cargo test            # tous les crates (2684 tests aujourd’hui)
 cargo clippy --all-targets
 cargo fmt
 
@@ -310,6 +310,10 @@ cargo run --release -p tf-ops --example editer -- D:\monde-essai --sel "0,-40,0,
 cargo run --release -p tf-ops --example editer -- D:\monde-essai --sel "0,-64,0,255,60,255" --naturaliser
 cargo run --release -p tf-ops --example editer -- D:\monde-essai --sel "0,-64,0,63,63,63" --biome minecraft:desert
 cargo run --release -p tf-ops --example editer -- D:\monde-essai --sel "0,-60,0,63,-20,63" --lisser 4 --passes 3
+# … EN FORMES : la matière (le bloc plein), et la famille que le pack lui
+# donne — dalles, escaliers, droits ou verticaux, quarts de bloc ; chaque
+# genre s'éteint par --choix (quarts=non, dalles_verticales=non…)
+cargo run --release -p tf-ops --example editer -- D:\monde-essai --sel "4,-64,4,108,-10,108" --lisser-formes minecraft:stone --entier rayon=3 --pack ../titisite/public/codex
 # le DÉGRADÉ : des blocs dans l'ordre, du départ à l'arrivée ; --choix règle
 # forme, passage, bouts et cible, les mots tapés sans accent
 cargo run --release -p tf-ops --example editer -- D:\monde-essai --sel "0,-60,0,31,-20,31" --degrade "1:deepslate,1:stone,1:diorite,1:calcite" "0,-60,0" "0,-20,0" --choix passage=doux
@@ -411,6 +415,12 @@ cargo run --release -p tf-app -- ../titisite/public/codex --capture chaises.png 
 # croisée au codex
 cargo run --release -p tf-app --example engendrer_minefield -- ../titisite/public/codex crates/tf-app/src/minefield.txt
 TF_PACK=../titisite/public/codex cargo test -p tf-app --test minefield
+# les formes de la pierre du serveur — dalle et escalier verticaux, quart de
+# bloc — telles que le lissage en formes les lit, croisées au pack des tests
+TF_PACK=../titisite/public/codex cargo test -p tf-ops --test lissage_formes
+# la fiche de « Lisser en formes » : ses interrupteurs et la FAMILLE lue dans
+# le pack (une fenêtre haute : la fiche est longue)
+cargo run --release -p tf-app -- ../titisite/public/codex --capture fiche.png --taille 1400x1700 --operation lisser-formes --fenetre operation
 # une MESURE du mètre, figée, et son étiquette dans la vue (deux cases ; le
 # nom d'outil se tape sans accent)
 cargo run --release -p tf-app -- ../titisite/public/codex --capture metre.png --outil metre --mesure "0,-10,63 62,-10,63"
@@ -476,6 +486,9 @@ cargo run --release -p tf-app -- ../titisite/public/codex --capture niveaux.png 
 # l'ORBITE autour du bloc sous --curseur, tournée de tant de degrés ; la
 # COUCHE montée (ou descendue) de tant de blocs, comme autant de Page ↑
 cargo run --release -p tf-app -- ../titisite/public/codex --capture orbite.png --vue "orbite 60" --curseur 720,250
+# … approchée de 14 crans de molette, sans la sélection de démonstration ni
+# le quadrillage : une capture de TERRAIN, de près
+cargo run --release -p tf-app -- ../titisite/public/codex --capture pres.png --monde D:\monde --zone "0,0,6,6" --vue "orbite 25 14" --curseur 860,400 --sans-selection
 cargo run --release -p tf-app -- ../titisite/public/codex --capture couche.png --vue "couche -6"
 # les VUES enregistrées, en onglets : des noms séparés par « ; », une étoile
 # à la fin épingle la vue
@@ -568,6 +581,17 @@ crates/
                déplacement ; ce qui ne se transforme pas est NOMMÉ
                //move ✅ · //stack ✅ · formes ✅ · portée `Colonne` ✅
                //naturalize ✅ · //setbiome ✅ · //smooth ✅ · //hollow ✅
+               LISSER EN FORMES ✅ (`lissage_formes.rs`, `//smooth`) : la
+               surface gardée FRACTIONNAIRE (virgule fixe, division
+               euclidienne), puis chaque case du bord habillée de la forme
+               d'une FAMILLE qui l'épouse le mieux en huitièmes — dalles,
+               escaliers, droits ou verticaux, quarts de bloc, tirés du pack
+               depuis le nom du bloc plein (`famille`) ; l'occupation vient
+               du pack (`Noms::formes`), jamais d'une table. Ni surplomb ni
+               forme tournante ; les escaliers prennent la forme que le jeu
+               leur recalculerait parmi ceux qu'on pose, chunk voisin
+               compris ; jamais une grotte comblée, la surface relue en
+               comptant les formes pour ce qu'elles remplissent
                COMPOSANTS ✅ (`composant.rs`) : une définition, N instances,
                la mise à jour PARTOUT (toutes les dimensions) en une entrée
                de journal ; n'écrit que ce qui CHANGE entre deux définitions,
@@ -794,7 +818,10 @@ crates/
                d'un bloc, dessus et deux côtés en isométrie, par la règle
                des uv du jeu, cuboïde par cuboïde du plus loin au plus
                proche, cadrée sur ce qu'elle dessine ; à plat ce qui est
-               penché) · éléments penchés à venir
+               penché) · OCCUPATION ✅ (`occupation.rs` : les huitièmes
+               de case qu'un état remplit — cuboïdes tournés, la moitié d'un
+               huitième suffit —, pour chaque état déclaré, dans l'ordre du
+               pack ; la table des règles la porte) · éléments penchés à venir
   tf-mesh/     glouton ✅ · modèles ✅ · instances ✅ · teinte par BIOME ✅
                (gloutonne ET modèles) · FLUIDES ✅ (la passe du jeu, croisée à
                une référence indépendante ; le remaillage lit en DIAGONALE)
@@ -868,6 +895,12 @@ crates/
                  `chair`), le catalogue se range en RAYONS (`Rayon` : tout,
                  Minecraft, Minefield, chaque catégorie), un bloc sans icône
                  montre ses initiales (`gestes::monogramme`)
+               · LISSER EN FORMES ✅ : la fiche a cinq INTERRUPTEURS (un
+                 `Choix` « non / oui » se dessine ainsi) et la FAMILLE lue
+                 dans les règles du pack par la règle du moteur
+                 (`Etat::famille_de_lissage`, sans attendre la dérivation) —
+                 icône et nom de chaque genre, ce qui manque ; une matière
+                 refusée grise « Appliquer » avec la phrase du moteur
                · COMPOSANTS ✅ : l'outil « Composant » (poser, tourner,
                  mettre à jour, détacher), leurs contours dans la vue, et le
                  document PUBLIÉ par le fil — l'interface ne décode rien
@@ -1419,6 +1452,8 @@ couvriront le même terrain.
 | Un outil qui TRACE sur une face quelconque (pas seulement sur le niveau) | `PlanDeVolume` (`tf-app/src/volume.rs`) : `dans_le_plan`, `coin` et `noms` prennent le repère de `tf_ops::trace::du_plan` — celui du générateur, sur les trois axes ; une seconde convention enverrait l'aperçu dans le mur d'à côté, et `le_repere_du_dessin_est_celui_du_generateur` les croise. La case visée vient de `SousLeCurseur::pour_le_volume` (`viser_frontiere` sur un plan fixé), et `Etat::vise_du_trace` la donne au tracé, longueurs tapées comprises |
 | Un ÉTAGE d'exécution (une autre façon de ne pas itérer) | sa variante d'`Etage` (`tf-ops/src/plan.rs`) À LA FIN, son rang dans `rang_etage` (`edition.rs`) et une case de plus à `RapportRegion::etages` — les premiers gardent leur rang, les hôtes les lisent par position —, son verdict dans `etage_et_couverture`, qui ne DÉPACKE rien et doit annoncer l'étage que `appliquer` prendra, puis son bras dans `appliquer`. Si sa règle porte sur la section, UNE fonction de `Section` que le verdict et l'exécution lisent tous les deux (`complement_possible`) : deux copies d'une règle divergent, et l'exécution refuserait ce que le verdict a promis. Son croisement au chemin lent, case par case et compte compris, sur des sections tirées au hasard (`le_complement_rend_le_monde_du_chemin_lent`), un bout en bout qui relit le fichier (`tests/edition.rs`), et son compte dans le bench (`compte_etages`) |
 | Un MOTIF qui peut être UNIFORME sur une section (un bruit à seuil, un dégradé borné qui la rate entière) | son bras dans `Plan::uniforme_sur` (`tf-ops/src/plan.rs`) : c'est lui que le verdict ET les étages section, palette et complément lisent, donc un motif qui y répond prend les trois étages rapides sans une ligne de plus. Sa règle est une question sur la GÉOMÉTRIE de la section, jamais sur ses cases — le verdict ne dépacke rien —, écrite comme la règle case par case du motif (`TirageDegrade::bande_de_la_boite` reprend la boucle de `choisir` sur les bornes de la position dans la boîte). Son croisement au chemin lent sur des sections posées un peu partout, qui EXIGE que chaque étage serve (`une_section_dans_une_bande_pure_rend_le_chemin_lent`) : un raccourci qui ne se prend jamais passe tous les tests |
+| Un GENRE de forme pour le lissage en formes (des murets, des marches plates) | une ligne de `genres` dans `lissage_formes::famille` — son nom, le suffixe où le chercher (`candidats`), ses deux interrupteurs —, son paramètre `Choix(&OUI_NON)` dans le descripteur « lisser-formes » et sa lecture dans `construire`, et ses états dans le pack des tests (`tf-ops/tests/lissage_formes.rs`), MESURÉS sur le serveur : `le_pack_des_tests_est_celui_du_serveur` les croise au codex quand `TF_PACK` le désigne. Rien pour l'occupation — elle se dérive du pack —, rien dans la fiche : `Etat::famille_de_lissage` appelle la même fonction |
+| Ce qu'une opération doit savoir des FORMES des blocs (leur occupation) | `Noms::formes` (`tf-ops/src/renommer.rs`), que la table des règles remplit (`Table::formes`, `tf_assets::occupation`) ; l'opération le déclare par `Cout::pack`, et l'hôte passe la table. Jamais une table de formes écrite à la main : la moitié des formes du serveur n'existent pas en vanilla |
 | Un piège rencontré | ici, en disant ce qu'il a COÛTÉ et comment on l'a mesuré |
 
 ## Pièges déjà rencontrés
@@ -4399,3 +4434,26 @@ propres à ce dépôt.
   avertissement, et l'ancienne option ne répondait plus. Renommée
   `--rayon-catalogue` ; un avertissement de motif inatteignable dans ce
   `match` est une régression, pas du bruit.
+- **Un angle de variante peut être NÉGATIF.** Le prolongement nord du quart
+  de bloc du serveur s'écrit `"x": -90` ; lu en entier non signé, il valait
+  zéro, et le morceau se dessinait couché — sans erreur, un modèle parmi
+  d'autres. `rem_euclid(360)`, et un test qui l'exige.
+- **`tintindex` ne veut pas dire « teinté ».** Le jeu ne teint une face
+  marquée que si un gestionnaire de couleur est enregistré pour le BLOC ; le
+  quart de bloc du serveur porte la marque sur toutes ses faces, pierre
+  comprise (171 modèles du codex). Teindre en herbe tout ce qui la portait
+  rendait vert chaque quart de pierre qu'un lissage pose — vu sur la
+  vignette de la fiche, pas dans un test. L'herbe est maintenant réservée à
+  ce que le jeu teint d'herbe.
+- **À occupation égale, le premier dans l'ordre ALPHABÉTIQUE n'est pas le
+  bon.** Le quart de bloc déclare ses arêtes, puis ses `center_axis_*`, que
+  le codex dessine avec le modèle d'une arête : trié par nom,
+  `center_axis_y` passait devant `north_west` et le lissage aurait posé une
+  barre au milieu de la case dans le jeu. L'ordre des états est celui du
+  pack — les RÈGLES d'un `multipart` —, et le croisement au vrai codex le
+  tient.
+- **`cargo test --workspace` s'arrête au premier binaire rouge.** Un test de
+  couleur cassé par la correction des teintes a arrêté la suite au 66ᵉ
+  binaire sur 170 : tout ce qui suivait n'avait pas tourné, et le résumé ne
+  le disait pas autrement que par son silence. `--no-fail-fast` pour une
+  vérification complète.

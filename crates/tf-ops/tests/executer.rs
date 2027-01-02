@@ -115,6 +115,42 @@ fn remplir(d: &tf_ops::catalogue::Descripteur) -> Params {
     p
 }
 
+/// Un pack qui ne connaît que trois cubes : leurs noms, sans propriété, et
+/// leur forme — une case pleine.
+struct PackMinuscule {
+    noms: std::collections::BTreeMap<String, tf_blocks::Declarees>,
+    formes: std::collections::BTreeMap<String, Vec<(String, u8)>>,
+}
+
+impl PackMinuscule {
+    fn nouveau() -> PackMinuscule {
+        let cubes = [
+            "minecraft:stone",
+            "minecraft:oak_planks",
+            "minecraft:spruce_planks",
+        ];
+        PackMinuscule {
+            noms: cubes
+                .iter()
+                .map(|n| (n.to_string(), Default::default()))
+                .collect(),
+            formes: cubes
+                .iter()
+                .map(|n| (n.to_string(), vec![(n.to_string(), 0xFF)]))
+                .collect(),
+        }
+    }
+}
+
+impl tf_ops::Noms for PackMinuscule {
+    fn declarees(&self, nom: &str) -> Option<&tf_blocks::Declarees> {
+        self.noms.get(nom)
+    }
+    fn formes(&self, nom: &str) -> Option<&[(String, u8)]> {
+        self.formes.get(nom).map(Vec::as_slice)
+    }
+}
+
 /// **Déclaré, décrit, construit — et inexécutable.** La forme la plus tardive
 /// du piège : tout se compile, le formulaire s'affiche, et le bouton lève une
 /// erreur. On l'exige donc au bout de la chaîne, pas au milieu.
@@ -127,16 +163,10 @@ fn chaque_operation_du_catalogue_s_execute() {
         let travail = construire(d.id, &remplir(d), &mut interner)
             .unwrap_or_else(|e| panic!("« {} » ne se construit pas : {e}", d.id));
         // Une opération qui DÉCLARE avoir besoin du pack le reçoit — un pack
-        // minuscule, qui ne connaît que ce que ce test pose. Sans lui, elle
-        // a le droit de refuser, et ce refus se teste à part.
-        let pack: std::collections::BTreeMap<String, tf_blocks::Declarees> = [
-            "minecraft:stone",
-            "minecraft:oak_planks",
-            "minecraft:spruce_planks",
-        ]
-        .iter()
-        .map(|n| (n.to_string(), Default::default()))
-        .collect();
+        // minuscule, qui ne connaît que ce que ce test pose : des noms, et la
+        // forme de chacun (trois cubes). Sans lui, elle a le droit de
+        // refuser, et ce refus se teste à part.
+        let pack = PackMinuscule::nouveau();
         let opts = Options {
             noms: d.cout.pack.then_some(&pack as &dyn tf_ops::Noms),
             ..Options::default()

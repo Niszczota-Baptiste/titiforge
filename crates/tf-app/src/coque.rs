@@ -290,6 +290,9 @@ impl ApplicationHandler for Coque {
                 g.etat.poser_couleurs(self.ouvert.assets.couleurs());
                 g.etat.vignettes = self.ouvert.assets.vignettes();
                 g.etat.proprietes = self.ouvert.assets.proprietes();
+                // Les MÊMES règles que le fil moteur : la fiche de « Lisser en
+                // formes » y lit la famille qu'il posera.
+                g.etat.regles = self.regles.clone();
                 g.etat.dialogues_natifs = cfg!(windows);
                 g.etat.plans.racine = tf_app::bibliotheque::racine_par_defaut();
                 g.etat.relire_plans();
@@ -1163,6 +1166,7 @@ impl Coque {
             g.etat.poser_couleurs(self.ouvert.assets.couleurs());
             g.etat.vignettes = self.ouvert.assets.vignettes();
             g.etat.proprietes = self.ouvert.assets.proprietes();
+            g.etat.regles = self.regles.clone();
             let nom_du_jeu = niveau.as_ref().and_then(|n| n.nom.clone());
             g.etat.message = reprise.texte().unwrap_or_else(|| {
                 format!(

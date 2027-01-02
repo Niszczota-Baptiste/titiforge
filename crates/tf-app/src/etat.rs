@@ -2215,6 +2215,10 @@ pub struct Etat {
     /// Ce que les champs de bloc proposent. La coque le nourrit — le pack à
     /// l'ouverture, les états de la scène à mesure qu'ils arrivent.
     pub nuancier: crate::nuancier::Nuancier,
+    /// Les règles du pack, celles que le fil moteur reçoit — la coque pose
+    /// les mêmes. La fiche de « Lisser en formes » y lit la famille qu'elle
+    /// posera, SANS attendre (`Regles::sans_attendre`).
+    pub regles: crate::regles::Regles,
     /// L'état de la case visée, tel que la scène le tient : ce que la pipette
     /// prend, et la première proposition de chaque champ de bloc.
     pub bloc_vise: Option<String>,
@@ -2545,6 +2549,30 @@ pub const ARETES_SELECTION: usize = 60_000;
 /// Le premier `DataVersion` dont le monde descend à −64 (21w37a, la
 /// première capture de 1.18). Avant, le monde va de 0 à 255.
 pub const DV_HAUTEUR_MODERNE: i32 = 2834;
+
+/// Ce que la fiche de « Lisser en formes » dit de sa famille.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FamilleDeLissage {
+    /// Les règles du pack se dérivent encore : le moteur les attendra.
+    EnCours,
+    /// Aucun pack : le moteur refusera — les formes ne se lisent que là.
+    SansPack,
+    /// La matière ne convient pas, et la phrase du moteur dit pourquoi.
+    Refusee(String),
+    /// Ce qu'elle posera.
+    Trouvee(tf_ops::lissage_formes::Famille),
+}
+
+impl FamilleDeLissage {
+    /// L'opération PARTIRAIT-elle ? Non si le moteur la refuserait : le refus
+    /// se dit avant le clic.
+    pub fn laisse_partir(&self) -> bool {
+        matches!(
+            self,
+            FamilleDeLissage::EnCours | FamilleDeLissage::Trouvee(_)
+        )
+    }
+}
 
 /// **Un bloc à état, tapé SANS état dans un masque d'état exact.** Le jeu
 /// écrit toujours `grass_block[snowy=false]` et les quatre propriétés d'un
@@ -3118,6 +3146,7 @@ impl Etat {
             message: String::new(),
             accueil: crate::accueil::Accueil::default(),
             nuancier: crate::nuancier::Nuancier::default(),
+            regles: crate::regles::Regles::absentes(),
             bloc_vise: None,
             pipette_armee: false,
             plan: PlanDeReference::default(),
@@ -3494,6 +3523,45 @@ impl Etat {
                 etats,
                 par_nom: m.par_nom,
             })
+        })
+    }
+
+    /// **La famille que « Lisser en formes » posera**, lue dans les règles du
+    /// pack par la règle du MOTEUR (`lissage_formes::famille`) : la fiche et
+    /// l'exécution ne peuvent pas se contredire. `None` si l'opération choisie
+    /// n'est pas celle-là.
+    pub fn famille_de_lissage(&self) -> Option<FamilleDeLissage> {
+        let d = self.atelier.descripteur();
+        if d.id != "lisser-formes" {
+            return None;
+        }
+        let table = match self.regles.sans_attendre() {
+            None => return Some(FamilleDeLissage::EnCours),
+            Some(None) => return Some(FamilleDeLissage::SansPack),
+            Some(Some(t)) => t,
+        };
+        let texte = |nom: &str| match self.atelier.params.get(nom) {
+            Some(Valeur::Texte(t)) => t.clone(),
+            _ => String::new(),
+        };
+        let oui = |nom: &str| texte(nom) == "oui";
+        let matiere = match catalogue::cle_de_bloc(&texte("matiere")) {
+            Ok(m) => m,
+            Err(e) => return Some(FamilleDeLissage::Refusee(e)),
+        };
+        let demande = tf_ops::lissage_formes::Demande {
+            matiere,
+            escaliers: oui("escaliers"),
+            escaliers_verticaux: oui("escaliers_verticaux"),
+            dalles: oui("dalles"),
+            dalles_verticales: oui("dalles_verticales"),
+            quarts: oui("quarts"),
+            rayon: 1,
+            passes: 1,
+        };
+        Some(match tf_ops::lissage_formes::famille(table, &demande) {
+            Ok(f) => FamilleDeLissage::Trouvee(f),
+            Err(e) => FamilleDeLissage::Refusee(e),
         })
     }
 

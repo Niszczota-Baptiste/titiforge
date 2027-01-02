@@ -23,12 +23,22 @@ pub struct Variante {
     pub poids: u32,
 }
 
+/// Un angle de variante, ramené dans 0..360 : le serveur en écrit de
+/// NÉGATIFS (`"x": -90`, le prolongement nord d'un quart de bloc), qu'une
+/// lecture en entier non signé prenait pour zéro — le morceau se dessinait à
+/// plat. Un angle qui n'est pas un entier vaut zéro, comme avant.
+fn angle(v: Option<&Value>) -> u16 {
+    v.and_then(|n| n.as_i64())
+        .map(|a| a.rem_euclid(360) as u16)
+        .unwrap_or(0)
+}
+
 impl Variante {
     fn depuis_json(v: &Value) -> Option<Variante> {
         Some(Variante {
             modele: Id::parse(v.get("model")?.as_str()?),
-            x: v.get("x").and_then(|n| n.as_u64()).unwrap_or(0) as u16,
-            y: v.get("y").and_then(|n| n.as_u64()).unwrap_or(0) as u16,
+            x: angle(v.get("x")),
+            y: angle(v.get("y")),
             uvlock: v.get("uvlock").and_then(|b| b.as_bool()).unwrap_or(false),
             poids: v.get("weight").and_then(|n| n.as_u64()).unwrap_or(1) as u32,
         })

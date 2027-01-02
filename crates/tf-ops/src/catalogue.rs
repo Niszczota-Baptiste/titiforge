@@ -1063,6 +1063,74 @@ pub const OPS: &[Descripteur] = &[
         },
     },
     Descripteur {
+        id: "lisser-formes",
+        we: &["//smooth"],
+        label: "Lisser en formes",
+        resume: "Lisse le terrain en gardant la surface FRACTIONNAIRE, puis habille chaque \
+                 case du bord de la forme qui l'épouse le mieux — dalles, escaliers, droits \
+                 ou verticaux, quarts de bloc —, tirées du pack à partir du bloc plein. Sous \
+                 la surface, le bloc plein ; au-dessus, de l'air. Les escaliers prennent la \
+                 forme que le jeu leur recalculerait.",
+        params: &[
+            Param {
+                nom: "matiere",
+                label: "Bloc plein",
+                saisie: Saisie::Bloc,
+                defaut: Some(Defaut::Texte("minecraft:stone")),
+            },
+            Param {
+                nom: "escaliers",
+                label: "Escaliers",
+                saisie: Saisie::Choix(&OUI_NON),
+                defaut: Some(Defaut::Texte("oui")),
+            },
+            Param {
+                nom: "escaliers_verticaux",
+                label: "Escaliers verticaux",
+                saisie: Saisie::Choix(&OUI_NON),
+                defaut: Some(Defaut::Texte("oui")),
+            },
+            Param {
+                nom: "dalles",
+                label: "Dalles",
+                saisie: Saisie::Choix(&OUI_NON),
+                defaut: Some(Defaut::Texte("oui")),
+            },
+            Param {
+                nom: "dalles_verticales",
+                label: "Dalles verticales",
+                saisie: Saisie::Choix(&OUI_NON),
+                defaut: Some(Defaut::Texte("oui")),
+            },
+            Param {
+                nom: "quarts",
+                label: "Quarts de bloc",
+                saisie: Saisie::Choix(&OUI_NON),
+                defaut: Some(Defaut::Texte("oui")),
+            },
+            Param {
+                nom: "rayon",
+                label: "Rayon",
+                saisie: Saisie::Entier { min: 1, max: 64 },
+                defaut: Some(Defaut::Entier(2)),
+            },
+            Param {
+                nom: "passes",
+                label: "Passes",
+                saisie: Saisie::Entier { min: 1, max: 16 },
+                defaut: Some(Defaut::Entier(1)),
+            },
+        ],
+        // Le PACK : les formes de la famille et ce qu'elles remplissent ne se
+        // lisent que là.
+        cout: Cout {
+            forme: true,
+            materialise: None,
+            colonne: true,
+            pack: true,
+        },
+    },
+    Descripteur {
         id: "elever",
         // WorldEdit n'en a pas : le nom qu'on TAPERAIT — l'outil Elevation
         // d'Axiom s'y retrouve.
@@ -1773,6 +1841,8 @@ pub enum Composee {
         rayon: u32,
         passes: u32,
     },
+    /// Le lissage qui habille la surface de dalles, d'escaliers et de quarts.
+    LisserFormes(crate::lissage_formes::Demande),
     Creuser {
         epaisseur: u32,
     },
@@ -1849,6 +1919,7 @@ impl Travail {
                 Composee::Naturaliser { .. } => "naturaliser",
                 Composee::Biome { .. } => "biome",
                 Composee::Lisser { .. } => "lisser",
+                Composee::LisserFormes(_) => "lisser-formes",
                 Composee::Creuser { .. } => "creuser",
                 Composee::RemplacerEtat { .. } => "remplacer-etat",
                 Composee::Essence { .. } => "essence",
@@ -1872,6 +1943,10 @@ impl Travail {
 /// Les états que le jeu tient pour de l'AIR. Ce que « peindre » laisse tel
 /// quel ; la baguette les écarte par la même liste.
 pub const AIRS: [&str; 3] = ["minecraft:air", "minecraft:cave_air", "minecraft:void_air"];
+
+/// Un interrupteur : la fiche le dessine comme tel, et la valeur reste le MOT
+/// — un journal qui dit « oui » se relit sans table.
+pub const OUI_NON: [&str; 2] = ["non", "oui"];
 
 /// **Le dégradé que ces paramètres décrivent**, sans le plan autour : ce
 /// que `construire` fait de « degrade », et ce qu'un APERÇU dessine.
@@ -2126,6 +2201,18 @@ pub fn construire(
             rayon: p.entier("rayon").max(0) as u32,
             passes: p.entier("passes").max(0) as u32,
         }),
+        "lisser-formes" => {
+            Travail::Composee(Composee::LisserFormes(crate::lissage_formes::Demande {
+                matiere: p.texte("matiere").to_string(),
+                escaliers: p.texte("escaliers") == "oui",
+                escaliers_verticaux: p.texte("escaliers_verticaux") == "oui",
+                dalles: p.texte("dalles") == "oui",
+                dalles_verticales: p.texte("dalles_verticales") == "oui",
+                quarts: p.texte("quarts") == "oui",
+                rayon: p.entier("rayon").max(0) as u32,
+                passes: p.entier("passes").max(0) as u32,
+            }))
+        }
         "creuser" => Travail::Composee(Composee::Creuser {
             epaisseur: p.entier("epaisseur").max(0) as u32,
         }),

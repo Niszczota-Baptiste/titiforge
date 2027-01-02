@@ -21,7 +21,7 @@ n'y valent rien, **les comptes si**.
 
 | | |
 |---|---:|
-| Tests | **2651**, zéro échec |
+| Tests | **2684**, zéro échec |
 | `cargo clippy --all-targets` | propre |
 | Crates finis | tf-nbt · tf-anvil · tf-world · tf-blocks · tf-ops · tf-formats · tf-mesh · tf-assets · tf-render |
 | Crates commencés | **tf-app** — la coque : fenêtre `winit`, interface `egui`, et le même rendu hors écran |
@@ -41,7 +41,7 @@ n'y valent rien, **les comptes si**.
 cargo test --workspace
 ```
 
-2651 tests, répartis par ce qu’ils PROUVENT :
+2684 tests, répartis par ce qu’ils PROUVENT :
 
 | Famille | Tests | Ce qu'elle tient |
 |---|---:|---|
@@ -71,6 +71,7 @@ cargo test --workspace
 | `tf-ops` deplacer | 10 | `//move` et `//stack`, et l'annulation d'une opération à PLUSIEURS passes ; qu'un `//move` vers du terrain jamais généré est REFUSÉ avant d'effacer quoi que ce soit — un chunk à charge vide compte comme absent, un chunk à mi-génération aussi — mais qu'un extrait bordé d'air peut déborder sur du vide |
 | `tf-ops` vide | 8 | le monde VIDE : une opération y CRÉE les chunks qui manquent, relus par le décodeur gelé ; annuler rend l'ABSENCE — la région créée disparaît et la copie redevient propre ; rien d'écrit, rien de créé ; un chunk à mi-génération y est remplacé, et l'annulation le rend intact ; le plafond de création est exact, et ne vaut ni pour les entités, ni pour le Nether, ni avant 1.18 ; un monde qui a du terrain ne crée jamais ; et un `//move` vers le vide passe ; et un `//move` CLAIRSEMÉ se garde sur ce qu'il écrit, pas sur sa boîte : deux pierres aux coins d'une boîte au-delà du plafond de création passent |
 | `tf-ops` biome | 10 | `//setbiome`, et que sa grille est de 4 blocs et pas d'un |
+| `tf-ops` lissage_formes | 24 | le LISSAGE EN FORMES : les noms où chercher une forme, la plus proche en huitièmes puis la moins pleine, la hauteur qu'une forme donne, l'occupation visée au quart près en négatif aussi, les quarts d'une colonne (9, 3, 3, 1) et la voisine sans sol ; la famille de la pierre du serveur — vingt et une formes, ni surplomb, ni forme tournante, ni `center_axis_*`, ni forme qui ne dessine rien —, chaque interrupteur qui retire ses formes, ce que le pack n'a pas NOMMÉ, une matière qui ne remplit pas sa case refusée en la nommant ; sur un monde : une falaise couverte de dalles et d'escaliers qui montent, rien hors de la sélection ni des bornes, le compte exact ; chaque escalier à la forme que le jeu lui RECALCULERAIT, croisé à une transcription indépendante sur un terrain de plots où les quatre marches tournantes apparaissent ; l'escalier vertical droit, et toutes les formes qui servent sur des pentes raides ; relisser qui ne fait pas monter ; du plat qui reste plat ; une grotte jamais comblée, la terre coupée prend une forme, jamais le bloc plein ; une forme qui borne l'écriture ; un état qui ne remplit rien n'est pas du sol ; une forme en surplomb qui ne fait pas combler sa grotte, un habillage empilé que la surface recouvre et qui redevient plein jusqu'en bas ; le bord recalculé à part contre le monde du dehors ; sans pack, refus ; et, avec `TF_PACK`, le pack des tests croisé au vrai codex, forme pour forme et dans l'ordre |
 | `tf-ops` relief | 11 | la carte de hauteurs, et l'unité qui traverse la frontière ; et un lissage dans une FORME n'écrit que dans la forme, en y écrivant exactement ce que le lissage entier y aurait écrit — croisé case par case, par l'exécuteur |
 | `tf-ops` terrassement | 41 | le RELIEF : la distance au bord est EXACTE — croisée à la recherche exhaustive sur des emprises tirées au hasard —, le poids passe de 0 au bord à 1 au cœur selon le profil, sur la part que dit l'atténuation ; la rampe est exacte en entiers, à ses bouts comme en travers, et le cône tourne autour du départ ; niveler, remblayer, araser ne vont que dans leur sens ; et sur un monde : la surface monte et descend avec sa PEAU — la fleur reste au sommet, la terre remplit, l'air de grotte n'est pas une peau —, une colonne dont le sol dépasse la sélection n'est pas touchée, une colonne sans sol ne se remplit pas, rien ne s'écrit quand rien ne change, le compte et les bornes sont ceux des cases changées, et le relief s'annule et se refait à l'octet |
 | `tf-ops` naturaliser | 11 | la portée `Colonne`, et qu'une colonne n'a qu'UNE surface |
@@ -91,8 +92,9 @@ cargo test --workspace
 | `tf-ops` creuser | 12 | `//hollow` : le critère est TOPOLOGIQUE, et un coffre vidé ne revient pas en fantôme |
 | `tf-ops` extrusion | 16 | l'EXTRUSION : la face reste dans son plan, ne passe pas par les coins, s'arrête où le critère le dit et, tronquée par sa limite, le DIT ; le bord des entiers n'est pas une voisine ; le front d'une boîte est sa tranche, celui d'un U le haut de ses deux bras ; la boîte lue suit le sens du geste ; une colonne avance dans l'air jusqu'à l'obstacle et recule jusqu'au vide, ni l'air ni la forme ne s'extrudent, les couches sont bornées ; un mur tiré puis ramené, la boîte et ses cases qui extrudent pareil, une seconde passe qui échoue et défait la première, zéro couche qui ne fait rien |
 | `tf-ops` pivot | 19 | TOURNER SUR PLACE (`//rotate`, `//flip`) : la boîte tourne autour de son centre en division TRONQUÉE — quatre quarts de tour et chaque geste suivi de son inverse la ramènent au bloc près, sur toutes les parités et de part et d'autre de zéro — ; chaque case a son arrivée, distincte ; chaque bloc arrive sur sa case pour les cinq transformations, et l'air de l'extrait laisse le terrain de l'arrivée en place ; un lasso tourne pour ce qu'il est, son air compris s'il le faut, son dehors jamais écrit ni compté ; compter compte les DEUX passes ; coffres et règles suivent ; une pose ou des entités qui refusent ne laissent rien, et une arrivée dans du terrain absent se refuse AVANT d'écrire |
+| `tf-assets` occupation | 5 | l'OCCUPATION d'un état en huitièmes, sur un pack écrit à la main : le bit suit l'ordre YZX, un huitième est plein à la MOITIÉ pile, deux morceaux s'additionnent ; la dalle en bas, en haut et VERTICALE (le sens des rotations du jeu), l'escalier dans ses quatre directions, retourné et vertical, le modèle vide ; le quart de bloc suit son arête et l'angle NÉGATIF se lit ; chaque état déclaré, dans l'ordre des règles, une règle répétée comptée une fois, et la première variante d'une liste |
 | `tf-assets` climat | 12 | la couleur d'un biome, DÉRIVÉE : table × température |
-| `tf-assets` pack/textures/rotation/jeu/codex_reel | 72 | parents, uv, atlas, `.jar`, détection d'installation ; et qu'étendre l'atlas par une texture plus GRANDE donne, couche par couche, les pixels d'un bâti direct — plafond compris ; sur le codex RÉEL, que l'eau et la lave n'ont aucun cube qui double leur surface et que leurs textures se trouvent sans repli — et qu'un `TF_PACK` relatif se lit depuis la racine du dépôt, au lieu de faire sauter le test en disant « non défini » ; et, compté sur le vrai pack, ce que le rendu ne pose pas encore — aucune portion de tuile sur un cube plein, 299 blocs à élément penché |
+| `tf-assets` pack/textures/rotation/jeu/codex_reel | 73 | parents, uv, atlas, `.jar`, détection d'installation ; et qu'étendre l'atlas par une texture plus GRANDE donne, couche par couche, les pixels d'un bâti direct — plafond compris ; qu'une teinte ne se pose que sur ce que le JEU teint — l'herbe et ses cousines, les feuilles, l'eau ; ni la pierre, ni le quart de bloc de pierre, ni une chaîne ; sur le codex RÉEL, que l'eau et la lave n'ont aucun cube qui double leur surface et que leurs textures se trouvent sans repli — et qu'un `TF_PACK` relatif se lit depuis la racine du dépôt, au lieu de faire sauter le test en disant « non défini » ; et, compté sur le vrai pack, ce que le rendu ne pose pas encore — aucune portion de tuile sur un cube plein, 299 blocs à élément penché |
 | `tf-assets` uv | 7 | le SENS d'une texture, éprouvé par ce qu'il doit vouloir dire : les uv par défaut sont la projection de l'élément sur sa face ; sans `uvlock` la texture suit la géométrie, sommet par sommet, sur 400 éléments tirés au hasard dans toutes les rotations ; avec, elle reste alignée sur le monde ; une bûche couchée garde ses fibres le long de son axe ; et le catalogue donne à chaque face la rotation ET l'`uvlock` de SA variante |
 | `tf-assets` fluides | 4 | quel état porte un fluide — `level`, `waterlogged=true` sur n'importe quel bloc, `minefield:*` compris, et les cinq blocs pleins d'eau EN DUR — quand le pack n'en dit rien ; que l'eau reste de l'AIR pour les passes de blocs, qu'un escalier inondé est un modèle ET de l'eau, qu'une croix de varech n'arrête pas un fluide ; et que chaque face trouve sa couche, le voile se repliant sur le courant |
 | `tf-assets` couleur | 17 | la COULEUR d'un bloc : OKLab rejoint une voie INDÉPENDANTE (sRGB → XYZ, puis les M1 et M2 d'Ottosson, ancrée à sa table) partout à 2·10⁻³ près, et les primaires de CSS Color 4 à 2·10⁻⁵ ; le blanc et les gris sur l'axe neutre, l'aller-retour, l'écart est une distance, un octet sRGB fait l'aller-retour et la conversion SATURE (NaN et −∞ à 0, +∞ à 255) ; un damier vu de loin est un gris LINÉAIRE (l'octet 188, pas 127,5) et chaque pixel pèse son alpha ; chaque face pèse son AIRE (la bûche, la dalle), une frange teintée ne pèse que ce qu'elle COUVRE et la teinte ne touche que les faces qui la demandent ; ce qu'on voit au travers n'est pas opaque, une croix n'est pas un cube ; une face sans aire ne compte pas, ni une face qu'aucun f32 ne sait peser (aire indéfinie ou infinie), et un bloc sans face visible n'a pas de couleur ; la table se range par nom et garde la première couleur |
@@ -126,6 +128,7 @@ cargo test --workspace
 | `tf-app` habit | 11 | que chaque texte de chaque thème — Ardoise (Axiom), Nuit (le site), Graphite (Apple) — et de chaque MODE, accent compris, tient 4,5:1 sur le fond qu'on VOIT : un panneau translucide devant une scène blanche ou noire, une carte, un élément choisi ; que le bouton principal se lit sur son accent plein ; que les couleurs de sens ne se confondent pas ; que les icônes passent devant le texte dans chaque famille ; que le style suit le thème sans toucher aux animations que l'hôte a réglées ; et qu'un contexte sans nos polices ne panique pas — elles s'y posent, et prennent la main à l'image suivante ; que GRAPHITE est le défaut et le premier du menu, jusque sur un contexte nu ; qu'un thème se nomme (« apple », « site » compris) et qu'un mot inconnu se refuse au lieu d'être deviné ; et que l'ALLURE tient ses règles — un contrôle jamais plus rond que ce qui le contient, un texte qui TIENT dans son contrôle, mesuré avec nos polices, et un style qui recopie l'allure |
 | `tf-app` glyphes | 1 | que chaque caractère non ASCII que la coque ÉCRIT — lu dans les sources, entre guillemets, hors terminal — existe dans la police d'egui : sans, il s'affiche en carré, sans erreur ni avertissement |
 | `tf-app` regles | 8 | qu'une rotation lancée DEPUIS LA COQUE tourne aussi les états — un pack écrit à la volée, des règles dérivées de lui, le fil moteur, la copie de travail relue ; que sans règles la case bouge, l'orientation non, et que la réponse le DIT ; qu'un bloc que le pack ne sait pas tourner se signale autrement ; qu'un `//set` n'attend pas une dérivation en cours quand une rotation, si ; et qu'une dérivation MORTE vaut « aucune règle » au lieu d'un moteur qui attend pour toujours — chaque scénario dans un fil témoin à attente bornée ; et que « Changer d'essence » ATTEND le pack comme une rotation, garde l'état et nomme le renommage dans sa réponse — sans pack, il refuse en disant quoi faire, quand « Remplacer en gardant l'état » passe |
+| `tf-app` lissage_formes | 3 | la fiche de « Lisser en formes » lit la FAMILLE dans les règles du pack — la dalle et les escaliers trouvés, les formes verticales et les quarts dits absents, un interrupteur éteint qui retire son genre — et refuse avant le clic ce que le moteur refuserait, avec sa phrase ; sans pack, elle le dit, pendant la dérivation elle laisse partir ; et le fil moteur passe le pack à l'opération : une falaise se lisse en dalles et en escaliers de la famille |
 | `tf-app` minefield | 8 | les BLOCS DU SERVEUR embarqués : le fichier se relit, et il est EXACTEMENT ce que l'encodeur écrit — une retouche à la main se voit ici ; chaque état embarqué se TAPE, relu par `cle_de_bloc` ; une liste se relit au bit près (accents, valeur négative, fins de ligne Windows) et se refuse au moindre doute, dix-neuf écarts un par un contre un témoin ; la liste se fait depuis le codex — blocs du serveur seuls, triés, la première fiche gagne, rognée — et refuse ce qui ne s'écrirait pas ; compléter garde ce que le pack déclare ; sur un vrai codex qui n'a que 221 des blocs du serveur, tous sont dans la liste, les absents AVEC leurs propriétés ; et, avec `TF_PACK`, le fichier est celui que le codex du site engendre |
 | `tf-app` nuancier | 17 | le SÉLECTEUR DE BLOCS : le visé, puis les récents, puis le monde — pas le pack entier — quand rien n'est tapé ; la correspondance classe avant l'origine, et chaque mot d'une recherche compte ; les états que le JEU a écrits passent avant le nom nu ; la syntaxe du jeu tapée à la main trouve ses états ; un ordre TOTAL, le même quel que soit l'ordre d'entrée ; des récents canoniques, sans air ni doublon, bornés, qui survivent au fichier ; et un bloc inconnu du pack ET du monde qui se signale ; et qu'un bloc à état tapé NU dans un masque d'état exact se SIGNALE — l'herbe que le jeu écrit `snowy=false`, un escalier porté nu ET avec état (« les laissera ») —, que le compte s'arrête aux deux bords de la liste triée, que l'état complet, le nom porté seulement nu, le nom absent, le champ d'arrivée et une autre opération se taisent, et que suivre le conseil garde la saisie ; et le NOM FRANÇAIS des blocs du serveur : il se cherche sans casse ni accent — « encrier », « chene », « chaise chêne », le milieu d'un mot —, sans ses fiches les mêmes mots ne trouvent rien ; un mot entier passe avant un début de mot, qui passe avant un bout, l'identifiant tapé en entier avant tout nom, et un mot qui répond des deux côtés prend le MEILLEUR rang ; la fiche se lit par le nom, l'état n'y change rien, et survit à un changement de monde ; le titre et la bulle ; les RAYONS du catalogue, comptés et rangés de la catégorie la plus fournie à la moins fournie, jamais vides ; et le catalogue qui range et cherche dans un rayon, au plus `max` |
 | `tf-app` gestes | 83 | les GESTES purs, sans état ni écran : combiner deux sélections fait ce que dit le mode case par case, et retirer l'emporte sur ajouter ; une sélection vidée n'en est plus une ; une boîte ne se matérialise en cases que sous le plafond ; l'aperçu d'un trait ne se refait que quand il grandit ; un segment se couche sur l'axe en deçà de 22,5° et une longueur tapée compte les deux bouts ; un clic sur le dernier point ferme la dalle sur le premier ; les niveaux s'ajoutent un étage au-dessus du plus haut, le dernier reste et l'actif suit les retraits ; la barre porte neuf blocs lisibles sous un nom court qui garde ce qui les distingue ; une saisie de longueur se tape chiffre par chiffre sans dépasser le plafond ; et UNE table de raccourcis : aucune touche ne sert deux fois, chaque action a la sienne, un modificateur absent compte, et seuls annuler, refaire et retirer un point se rejouent touche tenue ; un rectangle se parcourt en TOURNANT, jamais en croix, et aplati il devient segment puis point ; un coin tapé compte les deux bouts et part du côté de la souris ; une saisie porte une ou deux dimensions (« 5,3 »), et le plafond vaut pour chacune ; et aucune lettre de VOL (ZQSD, WASD) n'est un raccourci sans Ctrl — une touche prise par un raccourci ne vole plus ; que le MÈTRE compte en blocs BORNES COMPRISES (un mur de 0 à 9 fait dix blocs), nomme son axe, donne boîte et diagonale hors d'un axe, ne dépend pas du sens, ne déborde pas aux bouts du domaine, et écrit ses nombres à la française ; que la FORME posée au clic est celle de WorldEdit — une sphère de taille impaire case pour case, pleine et creuse, chaque étage d'un cylindre son disque —, qu'une pyramide monte d'une marche par étage, qu'une pointe ne disparaît jamais et qu'une base garde toute sa largeur, même plate ; que toute forme est symétrique, qu'une coque a l'épaisseur demandée, ouverte ou non, qu'un dôme s'assied sur un disque plein et qu'un tore a un trou ; qu'elle se couche le long de la face visée dans les six directions, s'assied sur la face, sort d'un mur et pend d'un plafond, refuse une boîte qui n'est pas la sienne, ne déborde pas au bout du monde, garde ses proportions liées, et se prend à la lettre F ; et que le TEXTE se prend à la lettre Y ; et que le CHEMIN se prend à Ctrl+L, L restant au lasso ; et que le dégradé se prend à Ctrl+I, I seul restant le pinceau ; et que le bruit se prend à Ctrl+B, B seul restant la baguette ; des niveaux TAPÉS (`--niveaux`) : le nom coupé au dernier deux-points, une seule étoile, et ce qui ne se lit pas refusé en nommant le morceau ; et que la boîte d'un trait de RELIEF couvre ce que la surface doit ATTEINDRE — ses colonnes, de la peau jusqu'à la hauteur visée, serrées au monde — croisée à l'union recalculée à la main, hauteur de départ par hauteur de départ ; et qu'abaisser est une hauteur NÉGATIVE, zéro restant « élever », au journal comme sur le bouton de la sélection ; que le POT se prend à Ctrl+G sans prendre G, que sa portée est un cube autour du départ, serré de 1 à son plafond et coupé par le monde, que ses mots sont ceux que le moteur relit — les 96 combinaisons passent par `construire` —, et que la plus grande portée passe la garde du moteur et pèse ce que la fiche annonce, 226 Mo ; et les FIGURES : R fait le tour des cinq modes et revient à la polyligne, chacun son nom, ce qu'on tape après le premier point suit ce point — un centre attend un rayon, un coin des dimensions, une polyligne la longueur du segment —, et deux points ne font une figure qu'hors polyligne ; deux points font la figure du GÉNÉRATEUR — le point cliqué est sur l'anneau du cercle, pour chacun des 2 601 points d'un carré de 51 blocs autour du centre, le polygone à la même distance tourné vers lui —, trop loin elle se refuse, aux bouts des entiers comprise ; un rayon tapé fait le cercle et le polygone, tourné vers la souris (un sommet au nord : trois quarts de tour, en pas de 90/5 degrés), et ne fait rien en rectangle ni en ellipse ; la fiche mesure chaque figure — boîte, rayon et diamètre, côtés ramenés comme le générateur les ramène —, et rien pour une polyligne ; seul l'arc d'un MUR reste ouvert ; deux points font l'arc ou le secteur du générateur — la case cliquée dans le trait ou dans la face —, et un rayon tapé tourne l'arc vers la souris, au nord sans elle ; la fiche dit « arc » ou « secteur », l'angle ramené ; que deux clics font le tracé que SUIVRE envoie — le rectangle fermé, aplati il part ouvert, le polygone par ses SOMMETS quel que soit le réglage, le cercle, l'arc et l'ellipse par leur courbe, un polygone trop large refusé avec les mots des figures — et que la figure dessinée est le tracé du moteur au bloc près : la colonne d'écart 0 du profil se pose sous elle, sur chaque case ; qu'une polyligne retient la hauteur de chaque clic, et qu'`enrouler` fait monter un cercle (depuis son second point) ou un arc, et rien d'autre ; que la COURBE passe par chaque point dans l'ordre et suit la vraie — recalculée sous sa forme de Hermite, indépendante de celle du Chemin — à sa tolérance et un demi-bloc près, qu'elle garde peu de sommets, que des points alignés restent une ligne, que sa hauteur suit sa LONGUEUR — pente constante, mesurée sur la vraie courbe —, qu'elle se refuse avec ses mots, et jamais deux sommets pareils d'affilée sur douze mille courbes serrées tirées au hasard ; et les INITIALES d'un bloc sans icône : les deux premiers mots qui comptent, les petits mots sautés, un mot seul en deux lettres |
@@ -4644,6 +4647,88 @@ survécu, chacun faute d'un cas que personne n'avait écrit : une clé SANS
 espace de noms (la règle du chemin la refusait déjà pour `minecraft:`), un
 bloc d'un TROISIÈME espace de noms — un mod, ni du jeu ni du serveur —,
 pour chacun des deux rayons, et un petit mot en majuscule (« De la chaux »).
+
+### Lisser en formes : dalles, escaliers et quarts de bloc épousent la surface
+
+```bash
+cargo test -p tf-assets --test occupation --test pack
+cargo test -p tf-ops --test lissage_formes
+TF_PACK=../titisite/public/codex cargo test -p tf-ops --test lissage_formes
+cargo test -p tf-app --test lissage_formes
+cargo run --release -p tf-blocks --example deriver -- ../titisite/public/codex
+cargo run --release -p tf-ops --example editer -- D:\monde-essai --sel "4,-64,4,108,-10,108" --lisser-formes minecraft:stone --entier rayon=3 --pack ../titisite/public/codex --compter
+cargo run --release -p tf-app -- ../titisite/public/codex --capture fiche.png --taille 1400x1700 --operation lisser-formes --fenetre operation
+```
+
+La consigne : « la commande smooth aurait un sélecteur des blocs de pierre à
+utiliser — le bloc de pierre normal, mais on pourrait rajouter les escaliers,
+les escaliers verticaux, les dalles et dalles verticales et les quarts de
+bloc ».
+
+- **L'occupation d'un état, en huitièmes** (`tf_assets::occupation`) : une case
+  coupée en deux dans chaque sens ; un huitième est plein quand les cuboïdes
+  du modèle, tournés comme la variante le dit, en couvrent au moins la
+  moitié. DÉRIVÉE du pack, jamais écrite à la main : la dalle verticale
+  (`vertical=true`, un modèle tourné de 90°), l'escalier vertical (trois
+  colonnes pleines) et le quart de bloc du serveur s'y rangent comme
+  l'escalier du jeu. La table des règles la porte pour chaque état déclaré
+  (`Table::formes`), dans l'ordre du pack : dérivation **676 ms** au lieu de
+  **630** (trois mesures alternées de chaque, `deriver`), dans le fil des
+  règles, qu'aucune image ne paie.
+- **Un angle négatif se lit** : le serveur écrit `"x": -90` (le prolongement
+  nord du quart de bloc), que la lecture en entier non signé prenait pour
+  zéro — le morceau se dessinait couché.
+- **La famille se tire du nom de la matière** (`lissage_formes::famille`) :
+  `stone` → `stone_slab`, `stone_stairs`, `minefield:stone_quarter_block` ;
+  `stone_bricks` → `stone_brick_*` ; `oak_planks` → `oak_*`. Sur le codex du
+  serveur, la pierre donne **21 formes** distinctes — une dalle, quatre dalles
+  verticales, quatre escaliers droits, quatre escaliers verticaux, quatre
+  quarts couchés, quatre debout. Ni surplomb (dalle du haut, escalier
+  retourné), ni forme tournante d'escalier, ni `outer` que le pack déclare
+  sans rien dessiner, ni `center_axis_*` que le codex dessine comme une arête
+  : à occupation égale, le PREMIER déclaré gagne. Ce qui manque se dit.
+- **La surface reste fractionnaire** : hauteurs en virgule fixe (4 096 par
+  bloc), moyennées en division euclidienne comme le lissage d'avant. Un
+  huitième est visé quand la surface, interpolée au centre de son quart de
+  colonne (9, 3, 3, 1), passe son milieu ; la forme posée est la plus proche
+  en huitièmes, à égalité la moins pleine. Hors de la sélection, la surface
+  reste celle du MONDE — le bord s'y raccorde, recalculé à part dans un test.
+- **Les escaliers prennent la forme que le jeu leur recalculerait**
+  (`StairBlock.getStairsShape`) parmi ceux que l'opération pose, d'une colonne
+  à l'autre, chunk voisin compris — croisé à une transcription indépendante
+  sur un terrain de plots où les quatre marches tournantes apparaissent.
+  L'escalier vertical reste droit : on ne connaît pas la règle du serveur
+  pour lui.
+- **On ne touche qu'entre l'ancien dessus et la nouvelle surface** : jamais
+  une grotte comblée, la terre coupée par la surface prend une forme — jamais
+  le bloc plein —, une dalle d'un lissage d'avant que la surface recouvre
+  redevient pleine, et relisser ne fait pas monter le terrain (la moyenne
+  bouge de moins d'un seizième de bloc).
+- **Sur le terrain de démonstration** (une pyramide à gradins, un plateau, un
+  cylindre : 105 × 55 × 105), **15 ms** pour 7 206 blocs écrits, dont
+  1 520 quarts, 1 480 escaliers et 745 dalles (`editer --lisser-formes`, puis
+  `--nomenclature`).
+- **La fiche** (Opération › Lisser en formes) : le bloc plein, cinq
+  interrupteurs, et la FAMILLE lue dans le pack par la règle du moteur — icône,
+  nom et bloc de chaque genre, nombre de formes, ce qui manque ; une matière
+  qui ne remplit pas sa case se refuse AVANT le clic, avec la phrase du
+  moteur. Le lissage d'avant reste, sous le même `//smooth`.
+- **Une teinte seulement où le jeu en met une** : le quart de bloc du serveur
+  porte `tintindex` sur toutes ses faces, pierre comprise (171 modèles du
+  codex) ; tout ce qui le portait se teignait en herbe, et chaque quart de
+  pierre d'un lissage sortait VERT. L'herbe est réservée à l'herbe et ses
+  cousines, le feuillage aux feuilles et lianes.
+
+**85 mutations ciblées : 84 tuées, une équivalente** — le compte d'une
+colonne quand l'opération ne compte pas, que la jonction ignore
+(`op.compte()` décide avant elle). Neuf avaient d'abord survécu, chacune
+faute d'un cas que personne n'avait écrit : une voisine sans sol à côté
+d'une colonne qui n'est pas à zéro ; un état qui ne remplit rien sur assez
+de colonnes pour bouger la moyenne ; une dalle en SURPLOMB d'une grotte ; un
+habillage EMPILÉ recouvert ; une matière de dalles seules, où le bloc plein
+sert vraiment, sur une terre que la surface entame ; des escaliers verticaux
+que la règle du jeu tournerait ; un poteau au coin d'un huitième, dehors sur
+deux axes.
 
 ## 4. Le rendu
 

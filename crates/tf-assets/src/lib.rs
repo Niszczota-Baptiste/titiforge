@@ -26,6 +26,7 @@ pub mod couleur;
 pub mod fluides;
 pub mod jeu;
 pub mod modele;
+pub mod occupation;
 pub mod rotation;
 pub mod source;
 pub mod texture;

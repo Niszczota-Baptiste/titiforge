@@ -113,7 +113,9 @@ impl Teintes {
         match GenreTeinte::pour(nom) {
             GenreTeinte::Eau => self.eau,
             GenreTeinte::Feuillage => self.feuillage,
-            _ => self.herbe,
+            GenreTeinte::Herbe => self.herbe,
+            // Le blanc ne change rien : une multiplication par un.
+            GenreTeinte::Aucune => [255; 3],
         }
     }
 }
@@ -170,22 +172,36 @@ pub fn teinte_finale(couleur: [u8; 3]) -> [f32; 3] {
     out
 }
 
+/// Les mots des blocs que le jeu teint de la couleur de l'HERBE du biome.
+const HERBES: [&str; 5] = ["grass", "fern", "sugar_cane", "stem", "lily_pad"];
+
 impl GenreTeinte {
     /// Le genre de teinte d'un bloc, d'après son NOM.
     ///
     /// Sur les noms plutôt que sur une liste exhaustive : le catalogue
     /// Minefield en compte 1 678, et une liste écrite à la main en raterait la
-    /// moitié le jour de la prochaine mise à jour du serveur. C'est l'herbe
-    /// par défaut, parce que c'est ce que le jeu fait de tout ce qui porte un
-    /// `tintindex` sans être ni feuille ni eau.
+    /// moitié le jour de la prochaine mise à jour du serveur.
+    ///
+    /// **Rien par défaut.** Le jeu ne teint une face marquée `tintindex` que
+    /// si un gestionnaire de couleur est enregistré pour le BLOC ; sinon la
+    /// marque ne fait rien. Or le quart de bloc du serveur la porte sur
+    /// toutes ses faces, pour toutes ses matières — 171 modèles du codex, la
+    /// pierre comprise : teindre tout ce qui la porte en herbe rendait vert
+    /// chaque quart de pierre qu'un lissage pose. L'herbe se réserve donc aux
+    /// blocs dont le jeu teint l'herbe (herbe, fougère, canne à sucre, tiges,
+    /// nénuphar), le feuillage aux feuilles et lianes, l'eau à l'eau — et un
+    /// quart de feuilles de chêne, qui porte `leaves` dans son nom, reste
+    /// vert.
     pub fn pour(nom: &str) -> GenreTeinte {
         let feuille = nom.rsplit(':').next().unwrap_or(nom);
         if feuille.contains("water") || feuille.contains("cauldron") {
             GenreTeinte::Eau
         } else if feuille.contains("leaves") || feuille.contains("vine") {
             GenreTeinte::Feuillage
-        } else {
+        } else if HERBES.iter().any(|h| feuille.contains(h)) {
             GenreTeinte::Herbe
+        } else {
+            GenreTeinte::Aucune
         }
     }
 }

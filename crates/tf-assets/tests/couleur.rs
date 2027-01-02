@@ -365,7 +365,9 @@ fn table() -> Couleurs {
     let mut faces_herbe = vec![("up", "blanc", true), ("down", "terre", false)];
     faces_herbe.extend(cotes("terre", false));
     d.bloc(
-        "herbe",
+        // Le nom du JEU : c'est lui qui dit que la face teintée l'est en
+        // herbe — un bloc que le jeu ne teint pas garderait sa texture.
+        "grass_block",
         &modele(&[
             element([0.0; 3], [16.0; 3], &faces_herbe),
             element([0.0; 3], [16.0; 3], &cotes("frange", true)),
@@ -475,7 +477,7 @@ fn ce_qu_on_voit_au_travers_n_est_pas_opaque() {
 #[test]
 fn une_frange_teintee_ne_pese_que_ce_qu_elle_couvre() {
     let t = table();
-    let h = bloc(&t, "herbe");
+    let h = bloc(&t, "grass_block");
     let vert = tf_assets::apparence::teinte_finale(Teintes::default().herbe);
     let terre = [150, 100, 60].map(lin);
     let gris = lin(180);

@@ -304,6 +304,86 @@ pub fn executer<S: RegionSource, O: RegionStore>(
             };
             cr.rapport = appliquer(staging, dim, folder, sel, &op, interner)?;
         }
+        Composee::LisserFormes(d) => {
+            const OPERATION: &str = "Lisser en formes";
+            let Some(noms) = opts.noms else {
+                return Err(Erreur::SansPack {
+                    operation: OPERATION,
+                    pourquoi: "ses formes — dalles, escaliers, quarts de bloc — et ce \
+                               qu'elles remplissent ne se lisent que dans le pack",
+                });
+            };
+            let fam =
+                crate::lissage_formes::famille(noms, d).map_err(|pourquoi| Erreur::Famille {
+                    operation: OPERATION,
+                    pourquoi,
+                })?;
+            let airs = crate::catalogue::AIRS.map(|a| interner.intern(a));
+            let connues: std::collections::HashMap<StateId, u8> = fam
+                .connues
+                .iter()
+                .map(|(cle, o)| (interner.intern(cle), *o))
+                .collect();
+            let posees: Vec<crate::lissage_formes::Posee> =
+                fam.formes
+                    .iter()
+                    .map(|f| crate::lissage_formes::Posee {
+                        id: interner.intern(&f.cle),
+                        escalier: f.escalier.as_ref().map(|e| {
+                            crate::lissage_formes::EscalierPose {
+                                facing: e.facing,
+                                bas: e.bas,
+                                regle: e.regle,
+                                etats: [0, 1, 2, 3, 4].map(|i| interner.intern(&e.variantes[i])),
+                            }
+                        }),
+                    })
+                    .collect();
+            let masques: Vec<u8> = fam.formes.iter().map(|f| f.occupation).collect();
+            // La lecture DÉBORDE du rayon, comme celle du lissage : le bord se
+            // moyenne contre ce qui est là, et les quarts d'une colonne du
+            // bord lisent leur voisine du dehors.
+            let m = d.rayon.max(1) as i32;
+            let large = BBox::new(
+                BlockPos {
+                    x: sel.min.x - m,
+                    y: sel.min.y,
+                    z: sel.min.z - m,
+                },
+                BlockPos {
+                    x: sel.max.x + m,
+                    y: sel.max.y,
+                    z: sel.max.z + m,
+                },
+            );
+            let brute = crate::lissage_formes::relever_surface(
+                staging, dim, folder, &large, &airs, &connues, interner,
+            )?;
+            cr.colonnes_relevees = brute.s.len();
+            let lisse = brute.lissee(d.rayon, d.passes.max(1));
+            // Hors de la sélection, la surface reste celle du MONDE : c'est ce
+            // qui y sera encore après, et le bord s'y raccorde.
+            let mut voulue = brute.clone();
+            for z in sel.min.z..=sel.max.z {
+                for x in sel.min.x..=sel.max.x {
+                    if let Some(v) = lisse.get(x, z) {
+                        voulue.set(x, z, v);
+                    }
+                }
+            }
+            let op = crate::lissage_formes::LissageEnFormes {
+                surface: &voulue,
+                plein: interner.intern(&fam.plein),
+                formes: &posees,
+                masques: &masques,
+                connues: &connues,
+                airs,
+                vide: air,
+                compter: opts.compter,
+                forme: &opts.forme,
+            };
+            cr.rapport = appliquer(staging, dim, folder, sel, &op, interner)?;
+        }
         Composee::Relief(t) => {
             // Les TROIS airs ne sont pas du sol : `cave_air` sous la surface
             // d'un monde ancien n'est pas une surface.

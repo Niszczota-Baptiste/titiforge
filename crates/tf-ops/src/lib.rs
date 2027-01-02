@@ -31,6 +31,7 @@ pub mod extrusion;
 pub mod figure;
 pub mod forme;
 pub mod hash;
+pub mod lissage_formes;
 pub mod masque;
 pub mod mobiles;
 pub mod motif;

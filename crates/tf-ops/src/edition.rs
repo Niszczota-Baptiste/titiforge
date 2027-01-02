@@ -319,6 +319,13 @@ pub enum Erreur {
         operation: &'static str,
         pourquoi: &'static str,
     },
+    /// Le pack ne donne pas à l'opération ce qu'il lui faut — une matière
+    /// qu'il ne connaît pas, un bloc qui ne remplit pas sa case. Refusé avant
+    /// de lire, en NOMMANT le bloc : c'est lui qu'il faut changer.
+    Famille {
+        operation: &'static str,
+        pourquoi: String,
+    },
     /// La région d'un REMPLISSAGE sort de la sélection : la remplir écrirait
     /// jusqu'où elle s'ouvre — le ciel, une grotte voisine. Refusé avant
     /// d'écrire, en nommant la case par où elle sort : c'est là qu'est le
@@ -437,6 +444,10 @@ impl std::fmt::Display for Erreur {
                 "l'arrivée sortirait des coordonnées du monde. Rien n'a été écrit"
             ),
             Erreur::Refus {
+                operation,
+                pourquoi,
+            } => write!(f, "« {operation} » : {pourquoi}. Rien n'a été écrit"),
+            Erreur::Famille {
                 operation,
                 pourquoi,
             } => write!(f, "« {operation} » : {pourquoi}. Rien n'a été écrit"),

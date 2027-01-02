@@ -63,11 +63,25 @@ pub trait Noms: Sync {
     /// Les propriétés que le blockstate de ce bloc DÉCLARE, et leurs valeurs ;
     /// `None` s'il ne le connaît pas. Une planche rend une table vide.
     fn declarees(&self, nom: &str) -> Option<&tf_blocks::Declarees>;
+
+    /// **Les états que le pack déclare pour ce bloc, et leur OCCUPATION** en
+    /// huitièmes de case (`tf_assets::occupation`), dans l'ordre où il les
+    /// déclare ; `None` s'il ne le connaît pas. C'est ce que le lissage en
+    /// formes lit pour poser la dalle, l'escalier ou le quart de bloc qui
+    /// épouse la surface. Par défaut, rien : un hôte qui ne sait que les noms
+    /// ne ment pas sur les formes.
+    fn formes(&self, _nom: &str) -> Option<&[(String, u8)]> {
+        None
+    }
 }
 
 impl Noms for tf_blocks::Table {
     fn declarees(&self, nom: &str) -> Option<&tf_blocks::Declarees> {
         tf_blocks::Table::declarees(self, nom)
+    }
+
+    fn formes(&self, nom: &str) -> Option<&[(String, u8)]> {
+        tf_blocks::Table::formes(self, nom)
     }
 }
 

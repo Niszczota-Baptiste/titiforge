@@ -274,6 +274,13 @@ pub struct Table {
     /// parce que les deux questions n'ont pas le même domaine : un bloc
     /// qu'on ne sait pas tourner reste un bloc qui EXISTE.
     noms: BTreeMap<String, Declarees>,
+    /// Chaque état que le pack DÉCLARE, par bloc, et son OCCUPATION en
+    /// huitièmes de case (`tf_assets::occupation`) — la clé canonique
+    /// (`nom|k=v`, triée), dans l'ordre où le pack les DÉCLARE : c'est lui qui
+    /// départage deux états de même occupation. C'est ce qu'un lissage en
+    /// formes lit pour poser la dalle, l'escalier ou le quart qui épouse la
+    /// surface. Calculée pour tout le pack, une fois, dans le fil des règles.
+    formes: BTreeMap<String, Vec<(String, u8)>>,
     /// Ce qu'on n'a pas su dériver. **Vide n'est pas garanti**, et c'est
     /// pourquoi c'est public : un bloc qu'on ne sait pas tourner doit se VOIR
     /// plutôt que tourner de travers.
@@ -497,6 +504,14 @@ impl Table {
             // AVANT tout `continue` : un bloc qu'on ne dérive pas existe
             // quand même, et c'est ce que le renommage demande.
             table.noms.insert(nom.clone(), bs.valeurs());
+            let mut formes: Vec<(String, u8)> = Vec::new();
+            for (mut etat, o) in tf_assets::occupation::occupations_declarees(cat, bs) {
+                let cle = tf_anvil::state_key(nom, &mut etat);
+                if !formes.iter().any(|(c, _)| *c == cle) {
+                    formes.push((cle, o));
+                }
+            }
+            table.formes.insert(nom.clone(), formes);
             let Blockstate::Variants(variants) = bs else {
                 // Les `multipart` (293 blocs Minefield) demandent un autre
                 // raisonnement : leurs propriétés désignent des CÔTÉS, pas une
@@ -1173,6 +1188,12 @@ impl Table {
     /// nomme donc pas (`Blockstate::valeurs`).
     pub fn declarees(&self, bloc: &str) -> Option<&Declarees> {
         self.noms.get(bloc)
+    }
+
+    /// **Les états déclarés d'un bloc et leur occupation** en huitièmes —
+    /// `None` si le pack ne le connaît pas.
+    pub fn formes(&self, bloc: &str) -> Option<&[(String, u8)]> {
+        self.formes.get(bloc).map(Vec::as_slice)
     }
 
     /// Combien de blocs le pack connaît — dérivables ou non.

@@ -8585,6 +8585,13 @@ fn operations(ui: &mut Ui, e: &mut Etat) {
         }
     }
 
+    // La FAMILLE que « Lisser en formes » posera, lue dans le pack par la
+    // règle du moteur — et son refus, avant le clic.
+    let famille = e.famille_de_lissage();
+    if let Some(f) = &famille {
+        famille_du_lissage(ui, e, f);
+    }
+
     if d.cout.forme {
         volume(ui, e);
     }
@@ -8619,7 +8626,10 @@ fn operations(ui: &mut Ui, e: &mut Etat) {
     }
 
     ui.add_space(4.0);
-    let pret = !notes.iter().any(|n| n.bloque()) && e.editable && !e.occupe;
+    let pret = !notes.iter().any(|n| n.bloque())
+        && famille.as_ref().is_none_or(|f| f.laisse_partir())
+        && e.editable
+        && !e.occupe;
     ui.horizontal(|ui| {
         ui.add_enabled_ui(pret, |ui| {
             if ui
@@ -8646,6 +8656,79 @@ fn operations(ui: &mut Ui, e: &mut Etat) {
             }
         });
     });
+}
+
+/// **La famille de « Lisser en formes »** : ce que le pack a donné — le bloc
+/// plein, les dalles, les escaliers, les quarts, chacun avec son icône et
+/// son nom —, combien de formes en sortent, et ce qui manque. Rien ne s'y
+/// décide : `Etat::famille_de_lissage` a lu le pack par la règle du moteur.
+fn famille_du_lissage(ui: &mut Ui, e: &Etat, f: &crate::etat::FamilleDeLissage) {
+    use crate::etat::FamilleDeLissage as F;
+    let p = pal(ui);
+    let a = allure(ui);
+    ui.add_space(4.0);
+    etiquette(ui, &p, "Famille");
+    let petit = |ui: &mut Ui, t: &str, c: egui::Color32| {
+        ui.label(RichText::new(t).small().color(c));
+    };
+    match f {
+        F::EnCours => petit(
+            ui,
+            "les formes du pack se lisent encore — le lissage les attendra",
+            p.texte_3,
+        ),
+        F::SansPack => petit(
+            ui,
+            "✖ aucun pack : dalles, escaliers et quarts ne se lisent que dans le pack — \
+             désigner les assets du jeu",
+            p.erreur,
+        ),
+        F::Refusee(pourquoi) => petit(ui, &format!("✖ {pourquoi}"), p.erreur),
+        F::Trouvee(fam) => {
+            for (genre, bloc) in &fam.blocs {
+                ui.horizontal(|ui| {
+                    let (rect, _) =
+                        ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::hover());
+                    ui.painter().rect_filled(rect, a.rayon_carte, p.champ);
+                    vignette_ou_initiales(ui, e, bloc, rect.shrink(2.0));
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new(e.nuancier.titre(bloc)).color(p.texte));
+                        ui.label(
+                            RichText::new(format!("{genre} · {bloc}"))
+                                .small()
+                                .color(p.texte_3),
+                        );
+                    });
+                })
+                .response
+                .on_hover_text(e.nuancier.bulle(bloc));
+            }
+            let escaliers = fam
+                .formes
+                .iter()
+                .filter(|x| x.escalier.as_ref().is_some_and(|s| s.regle))
+                .count();
+            let mut t = format!(
+                "{} forme{} pour épouser la surface",
+                fam.formes.len(),
+                if fam.formes.len() > 1 { "s" } else { "" }
+            );
+            if escaliers > 0 {
+                t.push_str(" — les escaliers prennent en coin la forme que le jeu leur donnerait");
+            }
+            petit(ui, &t, p.texte_3);
+            if !fam.absents.is_empty() {
+                petit(
+                    ui,
+                    &format!(
+                        "⚠ absent du pack : {} — le lissage pose ce qui existe",
+                        fam.absents.join(", ")
+                    ),
+                    p.attention,
+                );
+            }
+        }
+    }
 }
 
 /// Le VOLUME visé dans la sélection — et il n'apparaît que pour les
@@ -8840,6 +8923,15 @@ pub fn champ(ui: &mut Ui, p: &Param, v: &mut Valeur, aide: Aide) -> bool {
         // plus de quatre, une liste. Un mot inconnu (une valeur venue d'un
         // vieux journal) reste affiché tel quel, sans être remplacé : c'est
         // le normaliseur qui le refusera, en nommant les choix.
+        // « non / oui » : un interrupteur, la valeur restant le MOT.
+        (Saisie::Choix(mots), Valeur::Texte(t)) if mots == catalogue::OUI_NON => {
+            let mut b = t == "oui";
+            let libelle = if b { "oui" } else { "non" };
+            if ui.add(Interrupteur::new(&mut b, libelle)).changed() {
+                *t = if b { "oui" } else { "non" }.to_string();
+            }
+            true
+        }
         (Saisie::Choix(mots), Valeur::Texte(t)) => {
             if mots.len() <= 4 {
                 ui.horizontal_wrapped(|ui| {

@@ -914,3 +914,43 @@ fn les_valeurs_declarees_se_lisent_dans_les_variants_et_les_multipart() {
         .valeurs()
         .is_empty());
 }
+
+/// **Le jeu ne teint que ce qu'il connaît.** Une face marquée `tintindex`
+/// d'un bloc sans gestionnaire de couleur n'est pas teinte : le quart de bloc
+/// du serveur porte la marque sur toutes ses faces, pierre comprise, et le
+/// teindre en herbe rendait vert chaque quart de pierre d'un lissage. Un
+/// quart de FEUILLES garde son feuillage, l'herbe et ses cousines leur herbe.
+#[test]
+fn seul_ce_que_le_jeu_teint_prend_une_teinte() {
+    use tf_assets::GenreTeinte as G;
+    for (nom, genre) in [
+        ("minecraft:grass_block", G::Herbe),
+        ("minecraft:tall_grass", G::Herbe),
+        ("minecraft:large_fern", G::Herbe),
+        ("minecraft:potted_fern", G::Herbe),
+        ("minecraft:sugar_cane", G::Herbe),
+        ("minecraft:attached_melon_stem", G::Herbe),
+        ("minecraft:lily_pad", G::Herbe),
+        ("minecraft:oak_leaves", G::Feuillage),
+        ("minecraft:vine", G::Feuillage),
+        ("minecraft:water", G::Eau),
+        ("minecraft:water_cauldron", G::Eau),
+        ("minefield:oak_leaves_quarter_block", G::Feuillage),
+        ("minefield:grass_slab", G::Herbe),
+        ("minefield:stone_quarter_block", G::Aucune),
+        ("minefield:oak_quarter_block", G::Aucune),
+        ("minefield:horizontal_thick_chain", G::Aucune),
+        ("minecraft:stone", G::Aucune),
+    ] {
+        assert_eq!(G::pour(nom), genre, "{nom}");
+    }
+    let t = tf_assets::Teintes::default();
+    assert_eq!(
+        t.pour("minefield:stone_quarter_block"),
+        [255; 3],
+        "sans teinte, la multiplication par un"
+    );
+    assert_eq!(t.pour("minecraft:grass_block"), t.herbe);
+    assert_eq!(t.pour("minecraft:birch_leaves"), t.feuillage);
+    assert_eq!(t.pour("minecraft:water"), t.eau);
+}

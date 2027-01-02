@@ -555,32 +555,36 @@ fn lire_args() -> Args {
             "--nomenclature" => args.nomenclature = true,
             "--ecrire" => args.ecrire = true,
             // **Le repli du catalogue** : toute opération dont les paramètres
-            // sont des BLOCS ou des BIOMES se lance par `--<id>` suivi de ses
-            // valeurs, dans l'ordre du descripteur — `--essence
-            // minecraft:oak_planks minecraft:spruce_planks`. L'aide liste
-            // chaque opération sous ce nom ; sans ce repli, elle en annonçait
-            // trois que la ligne de commande refusait (« Peindre », et les deux
-            // renommages), et un texte d'aide faux se lit exactement comme un
-            // texte d'aide juste.
-            autre => match autre
-                .strip_prefix("--")
-                .and_then(tf_ops::catalogue::descripteur)
-                .filter(|d| {
-                    d.params.iter().all(|p| {
-                        matches!(
-                            p.saisie,
-                            tf_ops::catalogue::Saisie::Bloc | tf_ops::catalogue::Saisie::Biome
-                        )
-                    })
-                }) {
-                Some(d) => {
-                    args.op = Some(d.id);
-                    for p in d.params {
-                        args.params.poser(p.nom, texte(a.next()));
+            // sont des BLOCS ou des BIOMES — les autres ayant un défaut — se
+            // lance par `--<id>` suivi de ses blocs, dans l'ordre du
+            // descripteur : `--essence minecraft:oak_planks
+            // minecraft:spruce_planks`, `--lisser-formes minecraft:stone` ; le
+            // reste par `--choix` et `--entier`. L'aide liste chaque opération
+            // sous ce nom ; sans ce repli, elle en annonçait trois que la ligne
+            // de commande refusait (« Peindre », et les deux renommages), et
+            // un texte d'aide faux se lit exactement comme un texte d'aide
+            // juste.
+            autre => {
+                let bloc = |p: &tf_ops::catalogue::Param| {
+                    matches!(
+                        p.saisie,
+                        tf_ops::catalogue::Saisie::Bloc | tf_ops::catalogue::Saisie::Biome
+                    )
+                };
+                match autre
+                    .strip_prefix("--")
+                    .and_then(tf_ops::catalogue::descripteur)
+                    .filter(|d| d.params.iter().all(|p| bloc(p) || p.defaut.is_some()))
+                {
+                    Some(d) => {
+                        args.op = Some(d.id);
+                        for p in d.params.iter().filter(|p| bloc(p)) {
+                            args.params.poser(p.nom, texte(a.next()));
+                        }
                     }
+                    None => usage(),
                 }
-                None => usage(),
-            },
+            }
         }
     }
     // Rotation et miroir se recollent ici : `--tourner` peut précéder

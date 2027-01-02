@@ -108,4 +108,11 @@ impl Regles {
     pub fn connues(&self) -> bool {
         self.0.get().is_some()
     }
+
+    /// **Les règles, SANS attendre** : `None` tant que la dérivation court,
+    /// `Some(None)` si elles n'existent pas. Ce que l'interface lit — elle
+    /// n'attend jamais, une image qui attendrait 629 ms serait un gel.
+    pub fn sans_attendre(&self) -> Option<Option<&tf_blocks::Table>> {
+        self.0.get().map(Option::as_ref)
+    }
 }
